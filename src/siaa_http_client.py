@@ -8,11 +8,11 @@ Fluxo em 4 etapas:
   4. GET  — ativa abas lazy do TabView e busca cada iframe descoberto
 
 Uso:
-    python siaa_http_client.py 39982564 --debug
+    python run.py --rgm 39982564 --from-siaa-http --debug
 
-Cookies: variável SIAA_COOKIE ou arquivo siaa_cookies.txt (formato header Cookie).
-         Módulos separados: SIAA_ACADEMICO_COOKIE / siaa_academico_cookies.txt
-                            SIAA_FINANCEIRO_COOKIE / siaa_financeiro_cookies.txt
+Cookies: variável SIAA_COOKIE ou cookies/academico.txt (formato header Cookie).
+         Módulos separados: SIAA_ACADEMICO_COOKIE / cookies/academico.txt
+                            SIAA_FINANCEIRO_COOKIE / cookies/financeiro.txt
 """
 
 from __future__ import annotations
@@ -29,6 +29,10 @@ from urllib.parse import urljoin
 from xml.etree import ElementTree as ET
 
 import requests
+from dotenv import load_dotenv as _load_dotenv
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_load_dotenv(_PROJECT_ROOT / ".env", override=True)
 
 log = logging.getLogger("siaa_http")
 
@@ -37,10 +41,10 @@ ENDPOINT = (
     "consulta/wacdcon18/consultaAcademico.jsf"
 )
 ORIGIN = "https://siaa.cruzeirodosul.edu.br"
-CAPTURAS_DIR = Path("capturas_siaa")
-COOKIES_FILE = Path("siaa_cookies.txt")
-COOKIES_FILE_ACADEMICO = Path("siaa_academico_cookies.txt")
-COOKIES_FILE_FINANCEIRO = Path("siaa_financeiro_cookies.txt")
+CAPTURAS_DIR = _PROJECT_ROOT / "capturas_siaa"
+COOKIES_FILE = _PROJECT_ROOT / "siaa_cookies.txt"
+COOKIES_FILE_ACADEMICO = _PROJECT_ROOT / "cookies" / "academico.txt"
+COOKIES_FILE_FINANCEIRO = _PROJECT_ROOT / "cookies" / "financeiro.txt"
 
 # Módulo financeiro
 FIN_BASE = "https://siaa.cruzeirodosul.edu.br/siaa_financeiro/secure/fin/wteseve02/"
@@ -150,7 +154,7 @@ def _load_cookie_header(module: str = "academico") -> str:
 
     Ordem de precedência:
       1. Variável de ambiente específica  (SIAA_ACADEMICO_COOKIE / SIAA_FINANCEIRO_COOKIE)
-      2. Arquivo específico               (siaa_academico_cookies.txt / siaa_financeiro_cookies.txt)
+      2. Arquivo específico               (cookies/academico.txt / cookies/financeiro.txt)
       3. Variável de ambiente geral       (SIAA_COOKIE)
       4. Arquivo geral                    (siaa_cookies.txt)
 
@@ -814,7 +818,7 @@ def buscar_financeiro_aluno(
 
     # ── Aplicar cookies do módulo financeiro ────────────────────────────────
     # siaa_financeiro é um WAR separado com JSESSIONID próprio.
-    # Tenta carregar siaa_financeiro_cookies.txt (ou fallback geral).
+    # Tenta carregar cookies/financeiro.txt (ou fallback geral).
     try:
         fin_cookie_header = _load_cookie_header(module="financeiro")
         _apply_cookies(session, fin_cookie_header)
@@ -822,7 +826,6 @@ def buscar_financeiro_aluno(
         log.warning("[Fin] %s — usando cookies já configurados na session", exc)
 
     # ── Etapa 0: inicializar sessão do módulo financeiro ─────────────────────
-    # Navegar para a URL base do módulo pode propagar o SSO.
     fin_base_init = FIN_BASE + "index.jsf"
     try:
         log.info("[Fin] GET base init: %s", fin_base_init)
@@ -840,10 +843,10 @@ def buscar_financeiro_aluno(
         if _is_access_denied_html(consulta_html):
             error = (
                 "Módulo financeiro retornou acesso negado (access_denied). "
-                "Os cookies de siaa_cookies.txt cobrem apenas o módulo acadêmico. "
+                "Os cookies de cookies/academico.txt cobrem apenas o módulo acadêmico. "
                 "Para acessar o financeiro, capture os cookies da sessão siaa_financeiro "
                 "(DevTools > Network > request a consultaTesouraria.jsf > cabeçalho Cookie) "
-                "e adicione-os ao siaa_cookies.txt."
+                "e salve em cookies/financeiro.txt."
             )
             log.warning("[Fin] %s", error)
             if debug:

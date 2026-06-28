@@ -1,91 +1,6 @@
 # Eduit Insights
 
-Consulta online de dados acadêmicos e financeiros de alunos via SIAA (Cruzeiro do Sul).
-
-Funcionalidades:
-- Busca direta no SIAA por RGM via HTTP (sem extensão de navegador)
-- Extração de dados acadêmicos: curso, situação, documentos pendentes
-- Extração de títulos financeiros vencidos
-- Interface web executiva com cards de status, risco e próxima ação
-- API para integração com outros sistemas
-
----
-
-## Pré-requisitos
-
-- Python 3.11+
-- Variáveis de ambiente: `SUPABASE_URL` e `SUPABASE_KEY` (ver `.env.example`)
-
-```bash
-python -m venv .venv
-.venv\Scripts\activate        # Windows
-# source .venv/bin/activate   # Linux/macOS
-pip install -r requirements.txt
-```
-
-Crie um arquivo `.env` na raiz com:
-
-```env
-SUPABASE_URL=https://<projeto>.supabase.co
-SUPABASE_KEY=<anon-key>
-```
-
----
-
-## Como rodar o servidor
-
-```bash
-python eduit_insights/demo.py --serve
-```
-
-Acesse: [http://127.0.0.1:5055/eduit-insights](http://127.0.0.1:5055/eduit-insights)
-
----
-
-## Como atualizar a sessão SIAA
-
-O SIAA exige cookies de sessão ativos para consultas HTTP.
-O servidor expõe uma tela de atualização via snippet de navegador.
-
-1. Suba o servidor (`--serve`)
-2. Acesse [http://127.0.0.1:5055/siaa-session](http://127.0.0.1:5055/siaa-session)
-3. **Sessão Acadêmica:** abra o SIAA Acadêmico no navegador, faça login, vá até a tela de Consulta de Aluno, pressione F12 → Console e execute o snippet exibido
-4. **Sessão Financeira:** ainda logado, navegue até a tela de Tesouraria/Financeiro e execute o snippet financeiro
-
-Os cookies são salvos em:
-- `siaa_academico_cookies.txt` — módulo acadêmico
-- `siaa_financeiro_cookies.txt` — módulo financeiro
-
-> **Atenção:** se `JSESSIONID` não aparecer em `document.cookie` (cookie HttpOnly), copie o valor do cabeçalho `Cookie` manualmente pelo DevTools → Network → qualquer request → cabeçalho `Cookie` e cole diretamente no arquivo `.txt`.
-
----
-
-## Como consultar um RGM
-
-### Via interface web (recomendado)
-
-```
-http://127.0.0.1:5055/eduit-insights?rgm=47546751&refresh=1
-```
-
-O parâmetro `refresh=1` dispara uma nova consulta online ao SIAA.
-Sem `refresh=1`, exibe a última captura salva no Supabase.
-
-### Via linha de comando
-
-```bash
-# Consulta completa (SIAA HTTP + salva no Supabase)
-python eduit_insights/demo.py --rgm 47546751 --from-siaa-http
-
-# Com saída de debug (salva arquivos em capturas_siaa/)
-python eduit_insights/demo.py --rgm 47546751 --from-siaa-http --debug
-
-# Ver última captura salva no Supabase
-python eduit_insights/demo.py latest 47546751
-
-# Sem salvar no Supabase
-python eduit_insights/demo.py --rgm 47546751 --from-siaa-http --no-supabase
-```
+Consulta inteligente ao SIAA — documentação, financeiro e próxima ação em um único painel.
 
 ---
 
@@ -93,32 +8,146 @@ python eduit_insights/demo.py --rgm 47546751 --from-siaa-http --no-supabase
 
 ```
 eduit-insights/
-├── eduit_insights/
-│   ├── __init__.py
-│   ├── demo.py             # Servidor Flask + CLI
-│   ├── parser.py           # Extração e persistência de dados
-│   └── siaa_http_client.py # Cliente HTTP do SIAA (JSF/PrimeFaces)
-├── .gitignore
+│
+├── run.py                    ← único ponto de entrada
+├── .env                      ← variáveis de ambiente (não commitar)
 ├── requirements.txt
-└── README.md
-```
-
-Arquivos gerados localmente (ignorados pelo git):
-```
-siaa_academico_cookies.txt   # cookies do módulo acadêmico
-siaa_financeiro_cookies.txt  # cookies do módulo financeiro
-capturas_siaa/               # debug de requisições HTTP
-data/                        # capturas locais em JSON
+├── README.md
+├── .gitignore
+│
+├── src/
+│   ├── __init__.py
+│   ├── demo.py               ← servidor Flask + lógica de insights
+│   ├── parser.py             ← parser de capturas SIAA → Supabase
+│   └── siaa_http_client.py   ← client HTTP JSF/PrimeFaces para o SIAA
+│
+├── cookies/                  ← cookies de sessão SIAA (não commitar)
+│   ├── academico.txt
+│   └── financeiro.txt
+│
+├── capturas_siaa/            ← capturas brutas e arquivos de debug
+├── data/                     ← JSONs temporários
+└── logs/                     ← logs de execução
 ```
 
 ---
 
-## Variáveis de ambiente
+## Configuração inicial
 
-| Variável | Descrição |
+### 1. Instalar dependências
+
+```bash
+pip install -r requirements.txt
+```
+
+### 2. Criar o arquivo `.env`
+
+Crie `.env` na raiz do projeto com:
+
+```
+SUPABASE_URL=https://<seu-projeto>.supabase.co
+SUPABASE_KEY=<sua-anon-key>
+```
+
+---
+
+## Como iniciar o servidor
+
+```bash
+python run.py --serve
+```
+
+Acesse: [http://127.0.0.1:5055/eduit-insights](http://127.0.0.1:5055/eduit-insights)
+
+Para mudar a porta, defina `EDUIT_INSIGHTS_PORT` no `.env`:
+
+```
+EDUIT_INSIGHTS_PORT=8080
+```
+
+---
+
+## Como consultar um RGM
+
+### Via interface web
+
+Com o servidor rodando, acesse `/eduit-insights`, informe o RGM e clique em **Buscar**.
+
+### Via linha de comando (SIAA HTTP direto)
+
+```bash
+python run.py --rgm 47546751 --from-siaa-http --debug
+```
+
+### Via arquivo de captura em disco
+
+```bash
+python run.py process 47546751
+python run.py process data/47546751.json
+```
+
+### Resumo da última captura no Supabase
+
+```bash
+python run.py latest 47546751
+```
+
+---
+
+## Como atualizar cookies do SIAA
+
+Os cookies são necessários para a consulta direta ao SIAA (`--from-siaa-http` ou botão **Consultar SIAA agora**).
+
+### Opção 1 — Snippet no console do navegador
+
+Com o servidor rodando, acesse:
+
+```
+http://127.0.0.1:5055/siaa-session
+```
+
+Siga as instruções para executar o snippet no console do navegador enquanto estiver logado no SIAA.
+
+### Opção 2 — Manual
+
+1. Abra o SIAA no navegador e faça login
+2. Abra o DevTools (F12) → aba **Network**
+3. Clique em qualquer requisição para o SIAA → copie o cabeçalho **Cookie**
+4. Cole o conteúdo em:
+   - `cookies/academico.txt` — para o módulo acadêmico
+   - `cookies/financeiro.txt` — para o módulo financeiro
+
+### Opção 3 — Variáveis de ambiente
+
+```
+SIAA_ACADEMICO_COOKIE=JSESSIONID=abc123; ...
+SIAA_FINANCEIRO_COOKIE=JSESSIONID=xyz456; ...
+```
+
+---
+
+## Comandos disponíveis
+
+| Comando | Descrição |
 |---|---|
-| `SUPABASE_URL` | URL do projeto Supabase |
-| `SUPABASE_KEY` | Chave anon do Supabase |
-| `SIAA_ACADEMICO_COOKIE` | Cookie do módulo acadêmico (alternativa ao arquivo) |
-| `SIAA_FINANCEIRO_COOKIE` | Cookie do módulo financeiro (alternativa ao arquivo) |
-| `SIAA_COOKIE` | Fallback geral se os específicos não estiverem definidos |
+| `python run.py --serve` | Sobe o servidor Flask |
+| `python run.py --rgm <RGM> --from-siaa-http` | Consulta o SIAA diretamente |
+| `python run.py --rgm <RGM> --from-siaa-http --debug` | Consulta com logs detalhados |
+| `python run.py --rgm <RGM> --from-siaa-http --no-supabase` | Consulta sem persistir |
+| `python run.py process <RGM\|arquivo>` | Processa captura JSON em disco |
+| `python run.py latest <RGM>` | Mostra última captura do Supabase |
+
+---
+
+## Variáveis de ambiente (.env)
+
+| Variável | Obrigatória | Descrição |
+|---|---|---|
+| `SUPABASE_URL` | Sim | URL do projeto Supabase |
+| `SUPABASE_KEY` | Sim | Chave anon do Supabase |
+| `EDUIT_INSIGHTS_PORT` | Não | Porta do servidor (padrão: 5055) |
+| `EDUIT_INSIGHTS_PUBLIC_URL` | Não | URL pública (para proxies reversos) |
+| `FLASK_DEBUG` | Não | `1` habilita debug do Flask |
+| `SIAA_ACADEMICO_COOKIE` | Não | Cookie do módulo acadêmico |
+| `SIAA_FINANCEIRO_COOKIE` | Não | Cookie do módulo financeiro |
+| `SIAA_COOKIE` | Não | Cookie geral (fallback) |

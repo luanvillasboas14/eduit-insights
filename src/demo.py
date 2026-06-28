@@ -1,16 +1,16 @@
 """Demo isolada do Eduit Insights — Flask standalone, sem banco local do painel.
 
-Rodar da raiz do projeto:
-    python eduit_insights/demo.py --serve
-    python eduit_insights/demo.py --rgm 47546751 --from-siaa-http --debug
+Rodar via ponto de entrada único:
+    python run.py --serve
+    python run.py --rgm 47546751 --from-siaa-http --debug
 """
 from __future__ import annotations
 
 import sys
 from pathlib import Path as _Path
 
-# Garante que a raiz do projeto está no sys.path quando executado como script
-_PROJECT_ROOT = _Path(__file__).resolve().parent.parent
+# Garante que a raiz do projeto está no sys.path
+_PROJECT_ROOT = _Path(__file__).resolve().parents[1]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
@@ -26,7 +26,7 @@ import requests
 from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template_string, request
 
-from eduit_insights.parser import (
+from src.parser import (
     fetch_latest_captura,
     parse_captura_payload,
     persist_parsed_to_supabase,
@@ -34,7 +34,13 @@ from eduit_insights.parser import (
     process_siaa_http_rgm,
 )
 
-load_dotenv(_PROJECT_ROOT / ".env")
+_ENV_FILE = _PROJECT_ROOT / ".env"
+_env_loaded = load_dotenv(_ENV_FILE, override=True)
+if not _env_loaded:
+    import logging as _logging
+    _logging.getLogger("eduit_insights").warning(
+        "Arquivo .env não encontrado em %s — variáveis de ambiente devem estar configuradas no SO.", _ENV_FILE
+    )
 
 logging.basicConfig(
     level=logging.INFO,
@@ -44,12 +50,12 @@ log = logging.getLogger("eduit_insights")
 
 SUPABASE_URL = (os.environ.get("SUPABASE_URL", "") or "").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "") or ""
-CAPTURAS_DIR = _PROJECT_ROOT / "data" / "eduit_insights_capturas"
+CAPTURAS_DIR = _PROJECT_ROOT / "capturas_siaa"
 ONLINE_REQUEST_FILE = _PROJECT_ROOT / "data" / "eduit_insights_online_request.json"
-SIAA_COOKIES_BASE = _PROJECT_ROOT
+SIAA_COOKIES_BASE = _PROJECT_ROOT / "cookies"
 SIAA_COOKIE_FILES = {
-    "academico": SIAA_COOKIES_BASE / "siaa_academico_cookies.txt",
-    "financeiro": SIAA_COOKIES_BASE / "siaa_financeiro_cookies.txt",
+    "academico": SIAA_COOKIES_BASE / "academico.txt",
+    "financeiro": SIAA_COOKIES_BASE / "financeiro.txt",
 }
 
 app = Flask(__name__)
@@ -1621,11 +1627,12 @@ LIMIT 1;"""
     sys.stdout.buffer.write(("\n".join(lines) + "\n").encode("utf-8", errors="replace"))
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Ponto de entrada principal — chamado por run.py."""
     import argparse as _argparse
 
     # -----------------------------------------------------------------------
-    # CLI mode: python eduit_insights_demo.py [subcommand / flags]
+    # CLI mode
     # -----------------------------------------------------------------------
     _cli = _argparse.ArgumentParser(
         description="Eduit Insights — CLI",
@@ -1653,6 +1660,11 @@ if __name__ == "__main__":
         help="Não persiste no Supabase",
     )
     _cli.add_argument("--debug", action="store_true", help="Logs detalhados")
+    _cli.add_argument(
+        "--serve",
+        action="store_true",
+        help="Sobe o servidor Flask (padrão quando nenhum outro comando é dado)",
+    )
 
     _args, _extra = _cli.parse_known_args()
 
@@ -1695,3 +1707,7 @@ if __name__ == "__main__":
     if not _supabase_configured():
         print("AVISO: SUPABASE_URL / SUPABASE_KEY não configurados.")
     app.run(host="0.0.0.0", port=port, debug=debug)
+
+
+if __name__ == "__main__":
+    main()

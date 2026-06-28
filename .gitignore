@@ -1,6 +1,7 @@
 # Python
 __pycache__/
 *.pyc
+*.pyo
 *.egg-info/
 .venv/
 venv/
@@ -9,6 +10,7 @@ venv/
 .env
 
 # Cookies SIAA — NUNCA commitar
+cookies/
 siaa_cookies.txt
 siaa_academico_cookies.txt
 siaa_financeiro_cookies.txt
@@ -16,12 +18,13 @@ siaa_financeiro_cookies.txt
 
 # Dados capturados — sensíveis / volumosos
 capturas_siaa/
-data/
+data/*.json
 *_response.xml
 *_combined.html
 *_iframe_*.html
 *_debug_*.txt
 
 # Logs
+logs/
 *.log
 app_output.log

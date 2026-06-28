@@ -14,6 +14,10 @@ from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
 
 import requests
+from dotenv import load_dotenv as _load_dotenv
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_load_dotenv(_PROJECT_ROOT / ".env", override=True)
 
 log = logging.getLogger("eduit_insights.parser")
 
@@ -1217,7 +1221,7 @@ def _dump_academic_debug(rgm: str, http_result: dict[str, Any], payload: dict[st
     import re as _re
     from pathlib import Path as _Path
 
-    out_dir = _Path(__file__).parent / "capturas_siaa"
+    out_dir = _Path(__file__).resolve().parents[1] / "capturas_siaa"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{rgm}_debug_academic_fields.txt"
 
@@ -1314,7 +1318,7 @@ def _dump_financeiro_debug(rgm: str, vencidos_html: str) -> None:
     """
     from pathlib import Path as _Path
 
-    out_dir = _Path(__file__).parent / "capturas_siaa"
+    out_dir = _Path(__file__).resolve().parents[1] / "capturas_siaa"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{rgm}_debug_financeiro_tables.txt"
 
@@ -1387,15 +1391,15 @@ def process_siaa_http_rgm(
     Retorna o mesmo formato de process_captura_file().
     """
     try:
+        from src.siaa_http_client import buscar_aluno
+    except ImportError:
         try:
-            from eduit_insights.siaa_http_client import buscar_aluno  # dentro do pacote
-        except ImportError:
-            from siaa_http_client import buscar_aluno  # fallback: mesmo diretório no PYTHONPATH
-    except ImportError as exc:
-        raise RuntimeError(
-            "siaa_http_client não encontrado. "
-            "Certifique-se de que eduit_insights/ está acessível no PYTHONPATH."
-        ) from exc
+            from siaa_http_client import buscar_aluno  # fallback: mesmo diretório
+        except ImportError as exc:
+            raise RuntimeError(
+                "siaa_http_client não encontrado. "
+                "Execute via 'python run.py' a partir da raiz do projeto."
+            ) from exc
 
     rgm_norm = _normalize_rgm(rgm)
 
