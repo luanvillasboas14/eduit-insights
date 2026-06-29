@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from html import unescape
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlencode as _urlencode
 
 import requests
 from dotenv import load_dotenv as _load_dotenv
@@ -1041,9 +1041,8 @@ def _supabase_post(table: str, rows: list[dict] | dict) -> list[dict]:
 
 def _supabase_get(table: str, params: dict[str, str]) -> list[dict]:
     """GET /rest/v1/{table} com filtros PostgREST."""
-    import urllib.parse as _urlparse
     base = os.environ.get("SUPABASE_URL", "").rstrip("/")
-    qs = _urlparse.urlencode(params)
+    qs = _urlencode(params)
     resp = requests.get(
         f"{base}/rest/v1/{table}?{qs}",
         headers=_supabase_headers(),
@@ -1057,9 +1056,8 @@ def _supabase_get(table: str, params: dict[str, str]) -> list[dict]:
 
 def _supabase_count(table: str, captura_id: Any) -> int:
     """Conta linhas em uma tabela filtrando por captura_id."""
-    import urllib.parse as _urlparse
     base = os.environ.get("SUPABASE_URL", "").rstrip("/")
-    qs = _urlparse.urlencode({"captura_id": f"eq.{captura_id}", "select": "id"})
+    qs = _urlencode({"captura_id": f"eq.{captura_id}", "select": "id"})
     headers = {**_supabase_headers(), "Prefer": "count=exact", "Range-Unit": "items", "Range": "0-0"}
     resp = requests.get(f"{base}/rest/v1/{table}?{qs}", headers=headers, timeout=30)
     cr = resp.headers.get("Content-Range", "")
@@ -1152,6 +1150,7 @@ def persist_parsed_to_supabase(parsed: ParsedCaptura) -> dict[str, Any]:
     captura_rows = _supabase_post("siaa_capturas", parsed.captura)
     captura_id = captura_rows[0]["id"]
     log.info("[Parser] Captura salva no Supabase id=%s rgm=%s", captura_id, parsed.rgm)
+    print(f"[OK] Supabase atualizado — captura_id={captura_id} rgm={parsed.rgm}")
 
     docs_saved = 0
     if parsed.documentos:
@@ -1167,6 +1166,7 @@ def persist_parsed_to_supabase(parsed: ParsedCaptura) -> dict[str, Any]:
         titulos_saved = len(rows)
         log.info("[Parser] Títulos financeiros salvos: %d", titulos_saved)
 
+    print(f"[OK] Documentos salvos: {docs_saved} | Títulos salvos: {titulos_saved}")
     return {
         "captura_id": captura_id,
         "rgm": parsed.rgm,
@@ -1176,10 +1176,14 @@ def persist_parsed_to_supabase(parsed: ParsedCaptura) -> dict[str, Any]:
 
 
 def process_captura_file(path: Path | str, *, save_supabase: bool = True) -> dict[str, Any]:
+    path = Path(path)
+    print(f"[...] Processando captura: {path.name}")
     payload = load_captura_file(path)
     parsed = parse_captura_payload(payload)
     for line in parsed.logs:
         log.info(line)
+
+    print(f"[OK] Parser concluído — rgm={parsed.rgm} docs={len(parsed.documentos)} títulos={len(parsed.titulos)}")
 
     result: dict[str, Any] = {
         "rgm": parsed.rgm,
@@ -1218,10 +1222,7 @@ def _dump_academic_debug(rgm: str, http_result: dict[str, Any], payload: dict[st
     - todos os <option selected> encontrados
     - todos os inputs readonly com value
     """
-    import re as _re
-    from pathlib import Path as _Path
-
-    out_dir = _Path(__file__).resolve().parents[1] / "capturas_siaa"
+    out_dir = _PROJECT_ROOT / "capturas_siaa"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{rgm}_debug_academic_fields.txt"
 
@@ -1258,7 +1259,7 @@ def _dump_academic_debug(rgm: str, http_result: dict[str, Any], payload: dict[st
         lines.append(f"\n  [{label}]  total_len={len(html)}")
 
         # 2. Ocorrências de "curso" com contexto ±300 chars
-        curso_hits = list(_re.finditer(r'(?i)curso', html))
+        curso_hits = list(re.finditer(r'(?i)curso', html))
         lines.append(f"    Ocorrências de 'curso': {len(curso_hits)}")
         for m in curso_hits[:10]:
             start = max(0, m.start() - 300)
@@ -1268,20 +1269,19 @@ def _dump_academic_debug(rgm: str, http_result: dict[str, Any], payload: dict[st
             lines.append(f"    {snippet}")
 
         # 3. <option selected ...>...</option>
-        opts = _re.findall(r'<option[^>]+selected[^>]*>([^<]{1,200})</option>', html, _re.IGNORECASE)
+        opts = re.findall(r'<option[^>]+selected[^>]*>([^<]{1,200})</option>', html, re.IGNORECASE)
         lines.append(f"    <option selected>: {len(opts)} encontrado(s)")
         for o in opts[:20]:
             lines.append(f"    OPTION: {o.strip()}")
 
         # 4. inputs readonly com value
-        inputs = _re.findall(
+        inputs = re.findall(
             r'<input[^>]+readonly[^>]*value=["\']([^"\']{1,200})["\'][^>]*/?>',
-            html, _re.IGNORECASE
+            html, re.IGNORECASE
         )
-        # also capture reversed order: value comes before readonly
-        inputs += _re.findall(
+        inputs += re.findall(
             r'<input[^>]+value=["\']([^"\']{1,200})["\'][^>]+readonly[^>]*/?>',
-            html, _re.IGNORECASE
+            html, re.IGNORECASE
         )
         inputs = list(dict.fromkeys(inputs))  # dedupe preserving order
         lines.append(f"    inputs readonly com value: {len(inputs)}")
@@ -1316,9 +1316,7 @@ def _dump_financeiro_debug(rgm: str, vencidos_html: str) -> None:
     - valores monetários encontrados por regex
     - datas encontradas por regex
     """
-    from pathlib import Path as _Path
-
-    out_dir = _Path(__file__).resolve().parents[1] / "capturas_siaa"
+    out_dir = _PROJECT_ROOT / "capturas_siaa"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{rgm}_debug_financeiro_tables.txt"
 
@@ -1404,10 +1402,14 @@ def process_siaa_http_rgm(
     rgm_norm = _normalize_rgm(rgm)
 
     log.info("[SiaaHttp] Buscando RGM=%s no SIAA...", rgm_norm)
+    print(f"[...] Buscando RGM {rgm_norm} no SIAA via HTTP...")
     http_result = buscar_aluno(rgm_norm, debug=debug)
 
     if not http_result.get("found"):
         log.warning("[SiaaHttp] Aluno RGM=%s não encontrado na resposta SIAA", rgm_norm)
+        print(f"[AVISO] RGM {rgm_norm} não encontrado na resposta SIAA (verifique cookies)")
+    else:
+        print(f"[OK] Consulta SIAA realizada — RGM {rgm_norm} encontrado")
 
     payload: dict[str, Any] = {
         "rgm": rgm_norm,
@@ -1452,6 +1454,7 @@ def process_siaa_http_rgm(
         "[SiaaHttp] Payload montado: %d iframes para o parser",
         len(payload["iframes"]),
     )
+    print(f"[OK] Financeiro carregado — {len(payload['iframes'])} iframe(s) prontos para o parser")
 
     if debug:
         _dump_academic_debug(rgm_norm, http_result, payload)
@@ -1462,6 +1465,8 @@ def process_siaa_http_rgm(
     parsed = parse_captura_payload(payload)
     for line in parsed.logs:
         log.info(line)
+
+    print(f"[OK] Parser concluído — rgm={parsed.rgm} docs={len(parsed.documentos)} títulos={len(parsed.titulos)}")
 
     result: dict[str, Any] = {
         "rgm": parsed.rgm,

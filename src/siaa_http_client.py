@@ -512,11 +512,12 @@ def _ativar_tab(
         tab_index, label, len(panel_content), [f["src"] for f in iframes],
     )
 
-    # Salva debug do XML e HTML da aba
-    CAPTURAS_DIR.mkdir(parents=True, exist_ok=True)
-    (CAPTURAS_DIR / f"_tab{tab_index}_{label[:20].replace(' ','_')}_raw.html").write_text(
-        tab_html, encoding="utf-8", errors="replace"
-    )
+    # Salva debug do XML e HTML da aba somente quando debug=True
+    if debug:
+        CAPTURAS_DIR.mkdir(parents=True, exist_ok=True)
+        (CAPTURAS_DIR / f"_tab{tab_index}_{label[:20].replace(' ','_')}_raw.html").write_text(
+            tab_html, encoding="utf-8", errors="replace"
+        )
 
     return {"tab_html": tab_html, "panel_content": panel_content, "view_state": new_vs, "iframes": iframes, "error": None}
 
@@ -822,8 +823,9 @@ def buscar_financeiro_aluno(
     try:
         fin_cookie_header = _load_cookie_header(module="financeiro")
         _apply_cookies(session, fin_cookie_header)
+        log.info("[OK] Cookies financeiros carregados (%d chars)", len(fin_cookie_header))
     except ValueError as exc:
-        log.warning("[Fin] %s — usando cookies já configurados na session", exc)
+        log.warning("[AVISO] Cookies financeiros não encontrados — %s", exc)
 
     # ── Etapa 0: inicializar sessão do módulo financeiro ─────────────────────
     fin_base_init = FIN_BASE + "index.jsf"
@@ -933,6 +935,7 @@ def buscar_aluno(rgm: str, *, debug: bool = False) -> dict[str, Any]:
 
     cookie_header = _load_cookie_header(module="academico")
     _apply_cookies(session, cookie_header)
+    log.info("[OK] Cookies acadêmicos carregados (%d chars)", len(cookie_header))
 
     # ------------------------------------------------------------------
     # Etapa 1 — GET inicial

@@ -682,7 +682,7 @@ def api_capturar_aluno():
         resp.status_code = 500
         return _corsify(resp)
 
-    rel = path.relative_to(Path(__file__).parent).as_posix()
+    rel = path.relative_to(_PROJECT_ROOT).as_posix()
     processed = _try_process_saved_captura(payload)
     resp = jsonify({"success": True, "rgm": rgm, "file": rel, "processed": processed})
     return _corsify(resp)
@@ -845,7 +845,7 @@ def api_receber_captura_online():
     resp = jsonify({
         "success": True,
         "rgm": rgm,
-        "file": path.relative_to(Path(__file__).parent).as_posix(),
+        "file": path.relative_to(_PROJECT_ROOT).as_posix(),
         "processed": processed,
     })
     return _corsify(resp)
@@ -1324,7 +1324,6 @@ PAGE_HTML = """<!DOCTYPE html>
 
 @app.route("/siaa-session/update", methods=["POST", "OPTIONS"])
 def siaa_session_update():
-    from flask import request, jsonify
     if request.method == "OPTIONS":
         resp = jsonify({"ok": True})
         resp.headers["Access-Control-Allow-Origin"] = "*"
@@ -1673,6 +1672,15 @@ def main() -> None:
         _path = Path(_args.target)
         if not _path.exists():
             _path = CAPTURAS_DIR / f"{_normalize_rgm(_args.target)}.json"
+        if not _path.exists():
+            print(
+                f"[ERRO] Arquivo de captura não encontrado: {_path}\n"
+                f"       O arquivo JSON é gerado pelo endpoint POST /api/capturar-aluno\n"
+                f"       ou via captura online. Para consultar o SIAA diretamente use:\n"
+                f"       python run.py --rgm {_args.target} --from-siaa-http",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         _result = process_captura_file(_path, save_supabase=True)
         print(json.dumps(_result, ensure_ascii=False, indent=2))
         sys.exit(0)
@@ -1687,25 +1695,30 @@ def main() -> None:
     if _args.from_siaa_http:
         _rgm = _args.rgm or (_args.target if _args.target else None)
         if not _rgm:
-            print("Erro: --from-siaa-http requer --rgm <RGM>", file=sys.stderr)
+            print("[ERRO] --from-siaa-http requer --rgm <RGM>", file=sys.stderr)
             sys.exit(1)
         if _args.debug:
             logging.getLogger().setLevel(logging.DEBUG)
-        _result = process_siaa_http_rgm(
-            _rgm,
-            save_supabase=not _args.no_supabase,
-            debug=_args.debug,
-        )
+        print(f"[...] Consultando SIAA para RGM {_normalize_rgm(_rgm)}...")
+        try:
+            _result = process_siaa_http_rgm(
+                _rgm,
+                save_supabase=not _args.no_supabase,
+                debug=_args.debug,
+            )
+        except Exception as _exc:
+            print(f"[ERRO] Falha na consulta SIAA → {_exc}", file=sys.stderr)
+            sys.exit(1)
         print(json.dumps(_result, ensure_ascii=False, indent=2))
         sys.exit(0)
 
     port = int(os.environ.get("EDUIT_INSIGHTS_PORT", "5055"))
-    debug = os.environ.get("FLASK_DEBUG", "1") == "1"
-    print(f"Eduit Insights demo em http://127.0.0.1:{port}/eduit-insights")
-    print(f"Captura API: http://127.0.0.1:{port}/api/capturar-aluno")
-    print(f"Captura online: http://127.0.0.1:{port}/api/solicitar-captura-online")
+    debug = os.environ.get("FLASK_DEBUG", "0") == "1"
+    print(f"[OK] Eduit Insights iniciando em http://127.0.0.1:{port}/eduit-insights")
+    print(f"[OK] Captura API: http://127.0.0.1:{port}/api/capturar-aluno")
+    print(f"[OK] Atualizar sessão: http://127.0.0.1:{port}/siaa-session")
     if not _supabase_configured():
-        print("AVISO: SUPABASE_URL / SUPABASE_KEY não configurados.")
+        print("[AVISO] SUPABASE_URL / SUPABASE_KEY não configurados.")
     app.run(host="0.0.0.0", port=port, debug=debug)
 
 
