@@ -280,9 +280,11 @@ def _parse_date(value: Any) -> Optional[date]:
     if isinstance(value, date) and not isinstance(value, datetime):
         return value
     text = str(value).strip()
-    for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S%z", "%d/%m/%Y"):
+    # Tenta formatos sem fatiamento — o fatiamento anterior quebrava datas BR (dd/mm/yyyy)
+    # pois text[:8] produzia "25/05/20" que Python 3.13+ rejeita para %d/%m/%Y.
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y-%m-%dT%H:%M:%S"):
         try:
-            return datetime.strptime(text[: len(fmt.replace("%z", "+0000"))], fmt).date()
+            return datetime.strptime(text, fmt).date()
         except ValueError:
             continue
     try:
@@ -292,6 +294,11 @@ def _parse_date(value: Any) -> Optional[date]:
 
 
 def _is_titulo_vencido(titulo: dict, today: date) -> bool:
+    # Títulos vindos da categoria "vencidos" já são vencidos por definição —
+    # o endpoint financeiro/vencidos.xhtml só retorna títulos em atraso.
+    if titulo.get("categoria") == "vencidos":
+        return True
+
     situacao = _norm_situacao(_pick(titulo, "situacao", "status", "situacao_titulo"))
     if situacao in {"vencido", "inadimplente", "atrasado", "em atraso"}:
         return True
