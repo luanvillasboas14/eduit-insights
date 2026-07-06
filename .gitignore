@@ -9,6 +9,9 @@ venv/
 # Ambiente
 .env
 
+# Perfil persistente do navegador do coletor (contém sessão logada)
+.siaa_profile*
+
 # Cookies SIAA — NUNCA commitar
 cookies/
 siaa_cookies.txt

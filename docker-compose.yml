@@ -1,0 +1,21 @@
+services:
+  keepalive:
+    build: .
+    command: ["python", "-m", "src.session_keepalive", "--interval", "180"]
+    env_file: .env
+    restart: unless-stopped
+    volumes:
+      - cookies:/app/cookies
+
+  session-api:
+    build: .
+    command: ["python", "-m", "src.session_service"]
+    env_file: .env
+    restart: unless-stopped
+    ports:
+      - "5056:5056"
+    volumes:
+      - cookies:/app/cookies
+
+volumes:
+  cookies:

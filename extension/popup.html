@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body { font-family: 'Segoe UI', system-ui, sans-serif; width: 320px; padding: 14px; background: #0b1623; color: #e6edf6; }
+    h1 { font-size: 1rem; margin: 0 0 10px; }
+    label { display: block; font-size: .75rem; color: #8da4be; margin: 8px 0 2px; }
+    input { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid #2a3a52; background: #122033; color: #e6edf6; font-size: .8rem; }
+    .row { display: flex; gap: 8px; }
+    .row > div { flex: 1; }
+    button { margin-top: 12px; width: 100%; padding: 8px; border: none; border-radius: 6px; background: #22d3ee; color: #06222b; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #1a2942; color: #e6edf6; }
+    #status { margin-top: 10px; font-size: .75rem; min-height: 1.2rem; white-space: pre-wrap; }
+    .ok { color: #86efac; } .err { color: #f87171; }
+  </style>
+</head>
+<body>
+  <h1>Eduit Insights - Sessao SIAA</h1>
+
+  <label>URL do servidor</label>
+  <input id="serverUrl" placeholder="http://127.0.0.1:5055" />
+
+  <label>Token (SIAA_SESSION_TOKEN)</label>
+  <input id="token" placeholder="(vazio = sem token, uso local)" />
+
+  <label>Intervalo de renovacao (minutos)</label>
+  <input id="intervalMinutes" type="number" min="1" value="5" />
+
+  <button id="save" class="secondary">Salvar configuracao</button>
+  <button id="sync">Sincronizar agora</button>
+
+  <div id="status"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

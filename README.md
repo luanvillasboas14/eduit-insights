@@ -124,6 +124,117 @@ SIAA_ACADEMICO_COOKIE=JSESSIONID=abc123; ...
 SIAA_FINANCEIRO_COOKIE=JSESSIONID=xyz456; ...
 ```
 
+### Opção 4 — Coletor automático de sessão (Playwright)
+
+Mantém um navegador logado no SIAA e renova os cookies sozinho, sem cópia manual.
+Indicado para rodar no servidor.
+
+Setup local:
+
+```bash
+pip install playwright
+playwright install chromium
+```
+
+Primeiro login (interativo — Entra ID + MFA). Abre o navegador e aguarda você logar:
+
+```bash
+python -m src.session_collector validate
+```
+
+Depois de logado, o perfil fica salvo (em `SIAA_PROFILE_DIR`, padrão `.siaa_profile/`).
+Para renovar os cookies continuamente:
+
+```bash
+python -m src.session_collector watch --interval 300
+```
+
+Quando a sessão Entra expira de vez, refaça apenas o `validate` (re-MFA).
+
+---
+
+## Servidor de sessão 24/7
+
+Para manter a sessão SIAA ativa sem depender da máquina local, use dois servidores:
+
+**Servidor de sessão** (novo — IP onde o SIAA aceita cookies):
+
+```bash
+# Preencha .env com SIAA_SESSION_TOKEN=<segredo-forte>
+docker compose up -d
+```
+
+Isso sobe dois contêineres:
+- `keepalive` — renova os cookies a cada 3 minutos.
+- `session-api` — expõe a API REST na porta `5056`.
+
+**Semeadura inicial** (antes do keep-alive funcionar, faça login manual):
+
+Acesse `http://<servidor-de-sessao>:5056/?token=<seu-token>`, escolha o módulo,
+cole o cabeçalho Cookie copiado do DevTools e clique em **Salvar sessão**.
+
+Alternativamente, via `curl`:
+
+```bash
+curl -X POST "http://<servidor>:5056/session/academico?token=SEU_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"cookie":"JSESSIONID=abc; TS01x=..."}'
+```
+
+**Servidor do painel** (antigo): adicione ao `.env`:
+
+```
+SIAA_SESSION_URL=https://sessao.seudominio.com
+SIAA_SESSION_TOKEN=<o-mesmo-segredo>
+```
+
+O cliente HTTP passará a puxar os cookies do servidor de sessão antes de usar
+os arquivos locais como fallback.
+
+> **HTTPS obrigatório em produção** — o cabeçalho Cookie é sensível; exponha
+> o `session-api` exclusivamente por HTTPS (ex.: Nginx/Caddy na frente da porta 5056).
+
+---
+
+## Implantação no servidor (Docker)
+
+A aplicação roda em servidor com a sessão hospedada via Playwright + noVNC.
+
+> Pré-requisito: a sessão do SIAA **não é amarrada ao IP** (validado), então o
+> servidor pode consultar o SIAA com cookies coletados nele mesmo.
+
+1. Configure o `.env` (inclua `SIAA_SESSION_TOKEN` — obrigatório quando exposto):
+
+```
+SUPABASE_URL=...
+SUPABASE_KEY=...
+SIAA_SESSION_TOKEN=<um-segredo-forte>
+SIAA_PROFILE_DIR=/data/siaa_profile
+```
+
+2. Primeiro login (uma vez por ciclo de sessão), via noVNC:
+
+```bash
+docker compose run --rm -p 6080:6080 login
+```
+
+Acesse `http://<servidor>:6080/vnc.html` e conclua o login + MFA na janela do navegador.
+
+3. Suba os serviços (painel + coletor):
+
+```bash
+docker compose up -d
+```
+
+- `app` — servidor Flask na porta `5055`.
+- `collector` — renova os cookies periodicamente (`COLLECT_INTERVAL`).
+
+HTTPS: configure o domínio/SSL no proxy reverso do seu painel apontando para a porta `5055`.
+
+> Validação da Fase 0: se o login Entra falhar a partir do IP do servidor
+> (Conditional Access), rode o coletor em uma máquina/VM de IP permitido e deixe o
+> servidor apenas consumir os cookies via `POST /siaa-session/update` (com token).
+
 ---
 
 ## Checklist para Demonstração
@@ -215,6 +326,9 @@ Os logs exibem:
 | `python run.py --rgm <RGM> --from-siaa-http --no-supabase` | Consulta sem persistir |
 | `python run.py process <RGM\|arquivo>` | Processa captura JSON em disco |
 | `python run.py latest <RGM>` | Mostra última captura do Supabase |
+| `python -m src.session_collector validate` | Login interativo no SIAA (Entra + MFA) |
+| `python -m src.session_collector collect` | Coleta cookies uma vez do perfil logado |
+| `python -m src.session_collector watch` | Renova cookies periodicamente |
 
 ---
 
@@ -230,3 +344,5 @@ Os logs exibem:
 | `SIAA_ACADEMICO_COOKIE` | Não | Cookie do módulo acadêmico |
 | `SIAA_FINANCEIRO_COOKIE` | Não | Cookie do módulo financeiro |
 | `SIAA_COOKIE` | Não | Cookie geral (fallback) |
+| `SIAA_SESSION_TOKEN` | Não* | Token do endpoint `/siaa-session/update`. *Obrigatório quando exposto na internet |
+| `SIAA_PROFILE_DIR` | Não | Diretório do perfil do navegador do coletor (padrão: `.siaa_profile/`) |

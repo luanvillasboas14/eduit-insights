@@ -3,3 +3,4 @@ python-dotenv>=1.0
 flask>=3.0
 cryptography>=41.0
 browser-cookie3>=0.19.1
+playwright>=1.40

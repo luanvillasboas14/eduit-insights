@@ -14,10 +14,11 @@ from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse, urlencode as _urlencode
 
 import requests
-from dotenv import load_dotenv as _load_dotenv
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[1]
-_load_dotenv(_PROJECT_ROOT / ".env", override=True)
+from src.env_loader import get_project_root, load_project_env
+
+_PROJECT_ROOT = get_project_root()
+load_project_env()
 
 log = logging.getLogger("eduit_insights.parser")
 
@@ -68,12 +69,15 @@ DOC_HEADER_MAP = {
 FIN_HEADER_MAP = {
     "tipo_titulo": ("tipo titulo", "tipo título", "tipo de titulo"),
     "numero_titulo": ("nr titulo", "nr. titulo", "numero titulo", "nº titulo", "número titulo"),
-    "vencimento": ("vencimento", "dt vencimento", "data vencimento", "data pagamento"),
+    "vencimento": ("vencimento", "dt vencimento", "data vencimento"),
     "atraso": ("atraso", "dias atraso", "dias"),
     "valor": ("valor", "vlr"),
     "desconto": ("desconto",),
     "multa_juros": ("multa", "juros", "multa/juros", "multa juros"),
-    "total": ("total", "vl total", "valor pago", "valor/total"),
+    "total": ("total", "vl total", "valor/total"),
+    "data_pagamento": ("data pagamento", "data de pagamento", "dt pagamento", "data pgto"),
+    "tipo_pagamento": ("tipo pagamento", "tipo de pagamento", "forma pagamento", "forma de pagamento"),
+    "valor_pago": ("valor pago", "vlr pago", "valor/pago", "valor liquido", "valor líquido"),
 }
 
 NOME_BLOCKLIST = frozenset({
@@ -728,7 +732,7 @@ def _parse_titulos_from_html(
             if _is_finance_placeholder_row(row):
                 continue
             mapped = _map_row(headers, row, FIN_HEADER_MAP)
-            if not any(mapped.get(k) for k in ("vencimento", "valor", "total", "numero_titulo")):
+            if not any(mapped.get(k) for k in ("vencimento", "valor", "total", "numero_titulo", "data_pagamento", "valor_pago")):
                 continue
             tipo = mapped.get("tipo_titulo", "")
             if _norm_key(tipo) in {"nenhum registro encontrado", "sem registros", "nenhum registro"}:
@@ -739,7 +743,14 @@ def _parse_titulos_from_html(
             total_parsed = _parse_money(mapped.get("total", ""))
             vencimento = mapped.get("vencimento", "")
             numero = mapped.get("numero_titulo", "")
-            if not vencimento and valor_parsed is None and total_parsed is None and not numero:
+            if (
+                not vencimento
+                and valor_parsed is None
+                and total_parsed is None
+                and not numero
+                and not mapped.get("data_pagamento")
+                and mapped.get("valor_pago") is None
+            ):
                 continue
             tit = {
                 "rgm": rgm,
@@ -752,6 +763,9 @@ def _parse_titulos_from_html(
                 "desconto": _parse_money(mapped.get("desconto", "")),
                 "multa_juros": _parse_money(mapped.get("multa_juros", "")),
                 "total": total_parsed,
+                "data_pagamento": mapped.get("data_pagamento", ""),
+                "tipo_pagamento": mapped.get("tipo_pagamento", ""),
+                "valor_pago": _parse_money(mapped.get("valor_pago", "")),
             }
             titulos.append(tit)
             _plog(
@@ -824,8 +838,11 @@ def _parse_rows_as_titulos(rows: Any, rgm: Optional[str], categoria: str, logs: 
             "desconto": _parse_money(str(row.get("desconto") or row.get("Desconto") or "")),
             "multa_juros": _parse_money(str(row.get("multa_juros") or row.get("multa") or "")),
             "total": _parse_money(str(row.get("total") or row.get("Total") or "")),
+            "data_pagamento": str(row.get("data_pagamento") or row.get("data pagamento") or ""),
+            "tipo_pagamento": str(row.get("tipo_pagamento") or row.get("tipo pagamento") or ""),
+            "valor_pago": _parse_money(str(row.get("valor_pago") or row.get("valor pago") or "")),
         }
-        if any(tit.get(k) for k in ("vencimento", "valor", "total", "numero_titulo")):
+        if any(tit.get(k) for k in ("vencimento", "valor", "total", "numero_titulo", "data_pagamento", "valor_pago")):
             titulos.append(tit)
             _plog(f"Título financeiro extraído [{categoria}]: total={tit.get('total')}", logs)
     return titulos
@@ -952,6 +969,7 @@ def parse_captura_payload(payload: dict[str, Any]) -> ParsedCaptura:
             tit.get("categoria", ""),
             tit.get("numero_titulo", ""),
             tit.get("vencimento", ""),
+            tit.get("data_pagamento", ""),
             str(tit.get("total", "")),
         )
         if key in tit_seen:
@@ -1438,7 +1456,7 @@ def process_siaa_http_rgm(
         ],
     }
 
-    # Adiciona iframe financeiro (vencidos) ao payload, se disponível
+    # Adiciona iframes financeiros ao payload, se disponíveis
     fin = http_result.get("financeiro") or {}
     vencidos_html = fin.get("vencidos_html") or ""
     if vencidos_html and fin.get("vencidos_status") == 200:
@@ -1449,6 +1467,26 @@ def process_siaa_http_rgm(
             "iframes": [],
         })
         log.info("[SiaaHttp] Iframe financeiro/vencidos.xhtml adicionado (%d chars)", len(vencidos_html))
+
+    avencer_html = fin.get("avencer_html") or ""
+    if avencer_html and fin.get("avencer_status") == 200:
+        payload["iframes"].append({
+            "src": "financeiro/aVencer.xhtml",
+            "outerHTML": avencer_html,
+            "html": avencer_html,
+            "iframes": [],
+        })
+        log.info("[SiaaHttp] Iframe financeiro/aVencer.xhtml adicionado (%d chars)", len(avencer_html))
+
+    pagos_html = fin.get("pagos_html") or ""
+    if pagos_html and fin.get("pagos_status") == 200:
+        payload["iframes"].append({
+            "src": "financeiro/pagos.xhtml",
+            "outerHTML": pagos_html,
+            "html": pagos_html,
+            "iframes": [],
+        })
+        log.info("[SiaaHttp] Iframe financeiro/pagos.xhtml adicionado (%d chars)", len(pagos_html))
 
     log.info(
         "[SiaaHttp] Payload montado: %d iframes para o parser",

@@ -10,9 +10,8 @@ import sys
 from pathlib import Path as _Path
 
 # Garante que a raiz do projeto está no sys.path
-_PROJECT_ROOT = _Path(__file__).resolve().parents[1]
-if str(_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PROJECT_ROOT))
+if str(_Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))
 
 import json
 import logging
@@ -23,9 +22,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 import requests
-from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template_string, request
 
+from src.env_loader import get_project_root, load_project_env
+from src import session_store
 from src.parser import (
     fetch_latest_captura,
     parse_captura_payload,
@@ -34,13 +34,7 @@ from src.parser import (
     process_siaa_http_rgm,
 )
 
-_ENV_FILE = _PROJECT_ROOT / ".env"
-_env_loaded = load_dotenv(_ENV_FILE, override=True)
-if not _env_loaded:
-    import logging as _logging
-    _logging.getLogger("eduit_insights").warning(
-        "Arquivo .env não encontrado em %s — variáveis de ambiente devem estar configuradas no SO.", _ENV_FILE
-    )
+load_project_env()
 
 logging.basicConfig(
     level=logging.INFO,
@@ -48,8 +42,17 @@ logging.basicConfig(
 )
 log = logging.getLogger("eduit_insights")
 
-SUPABASE_URL = (os.environ.get("SUPABASE_URL", "") or "").rstrip("/")
-SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "") or ""
+_PROJECT_ROOT = get_project_root()
+
+
+def _get_supabase_url() -> str:
+    return (os.environ.get("SUPABASE_URL", "") or "").rstrip("/")
+
+
+def _get_supabase_key() -> str:
+    return os.environ.get("SUPABASE_KEY", "") or ""
+
+
 CAPTURAS_DIR = _PROJECT_ROOT / "capturas_siaa"
 ONLINE_REQUEST_FILE = _PROJECT_ROOT / "data" / "eduit_insights_online_request.json"
 SIAA_COOKIES_BASE = _PROJECT_ROOT / "cookies"
@@ -65,22 +68,23 @@ app = Flask(__name__)
 # ---------------------------------------------------------------------------
 
 def _supabase_headers() -> dict[str, str]:
+    key = _get_supabase_key()
     return {
-        "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
         "Accept": "application/json",
     }
 
 
 def _supabase_configured() -> bool:
-    return bool(SUPABASE_URL and SUPABASE_KEY)
+    return bool(_get_supabase_url() and _get_supabase_key())
 
 
 def _supabase_get(table: str, params: list[tuple[str, str]]) -> tuple[list[dict], Optional[str]]:
     if not _supabase_configured():
         return [], "SUPABASE_URL e SUPABASE_KEY não configurados."
 
-    url = f"{SUPABASE_URL}/rest/v1/{table}"
+    url = f"{_get_supabase_url()}/rest/v1/{table}"
     try:
         resp = requests.get(url, headers=_supabase_headers(), params=params, timeout=20)
     except requests.RequestException as exc:
@@ -293,6 +297,132 @@ def _parse_date(value: Any) -> Optional[date]:
         return None
 
 
+def _fmt_money(value: Any) -> str:
+    if value is None:
+        return "—"
+    try:
+        f = float(value)
+        # Formata como R$ 1.234,56
+        return "R$ {:,.2f}".format(f).replace(",", "X").replace(".", ",").replace("X", ".")
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _to_num(value: Any) -> float:
+    """Coage valores numéricos que podem vir como str do Supabase (ex.: '302.11' ou '302,11')."""
+    if value is None or value == "":
+        return 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip()
+    # Formato decimal EN (ex.: "302.11") ou inteiro
+    if re.match(r"^\d+(\.\d+)?$", s):
+        try:
+            return float(s)
+        except (ValueError, TypeError):
+            return 0.0
+    # Formato decimal BR com vírgula (ex.: "302,11")
+    if re.match(r"^\d+,\d+$", s):
+        try:
+            return float(s.replace(",", "."))
+        except (ValueError, TypeError):
+            return 0.0
+    # Fallback genérico
+    try:
+        return float(s.replace(".", "").replace(",", "."))
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def analisar_pagamentos(titulos: list[dict]) -> dict:
+    from collections import Counter
+
+    mensalidades = [
+        t for t in titulos
+        if t.get("categoria") == "pagos"
+        and "mensalidade" in (t.get("tipo_titulo") or "").lower()
+    ]
+    qtd_analisada = len(mensalidades)
+
+    dias: list[int] = []
+    for t in mensalidades:
+        d = _parse_date(t.get("data_pagamento"))
+        if d is not None:
+            dias.append(d.day)
+
+    if len(dias) >= 2:
+        dia_min = min(dias)
+        dia_max = max(dias)
+        dia_medio = round(sum(dias) / len(dias))
+        amplitude = dia_max - dia_min
+        if amplitude <= 3:
+            consistencia = "Muito consistente"
+        elif amplitude <= 7:
+            consistencia = "Consistente"
+        else:
+            consistencia = "Irregular"
+        if consistencia == "Muito consistente" and dia_min == dia_max:
+            frase = f"Sempre paga no dia {dia_min}."
+        else:
+            frase = f"Costuma pagar entre o dia {dia_min} e {dia_max} do mês (média: dia {dia_medio})."
+    else:
+        dia_min = dia_max = dia_medio = amplitude = None
+        consistencia = "Sem dados"
+        frase = "Histórico de pagamentos insuficiente para identificar um padrão de dia."
+
+    valores = [_to_num(t.get("valor_pago")) for t in mensalidades if t.get("valor_pago") is not None]
+    if valores:
+        sorted_v = sorted(valores)
+        mid = len(sorted_v) // 2
+        valor_tipico: float = (
+            sorted_v[mid]
+            if len(sorted_v) % 2 == 1
+            else (sorted_v[mid - 1] + sorted_v[mid]) / 2
+        )
+    else:
+        valor_tipico = None
+
+    def _strip_code(tp: str) -> str:
+        return re.sub(r"^\d+-", "", (tp or "").strip())
+
+    formas = [
+        _strip_code(t.get("tipo_pagamento") or "")
+        for t in mensalidades
+        if (t.get("tipo_pagamento") or "").strip()
+    ]
+    forma_predominante = Counter(formas).most_common(1)[0][0] if formas else "—"
+    if not forma_predominante:
+        forma_predominante = "—"
+
+    atrasos_num: list[int] = []
+    em_dia = 0
+    for t in mensalidades:
+        try:
+            a = int(t.get("atraso") or 0)
+            atrasos_num.append(a)
+            if a == 0:
+                em_dia += 1
+        except (ValueError, TypeError):
+            pass
+
+    pct_em_dia = round(100 * em_dia / len(atrasos_num)) if atrasos_num else 0
+    atraso_medio = round(sum(atrasos_num) / len(atrasos_num), 1) if atrasos_num else 0.0
+
+    return {
+        "frase": frase,
+        "consistencia": consistencia,
+        "dia_min": dia_min,
+        "dia_max": dia_max,
+        "dia_medio": dia_medio,
+        "amplitude": amplitude,
+        "valor_tipico": valor_tipico,
+        "forma_predominante": forma_predominante,
+        "qtd_analisada": qtd_analisada,
+        "pct_em_dia": pct_em_dia,
+        "atraso_medio": atraso_medio,
+    }
+
+
 def _is_titulo_vencido(titulo: dict, today: date) -> bool:
     # Títulos vindos da categoria "vencidos" já são vencidos por definição —
     # o endpoint financeiro/vencidos.xhtml só retorna títulos em atraso.
@@ -402,6 +532,7 @@ def build_insights(
             },
             "siaa_online": False,
             "meta": None,
+            "financeiro_detalhe": None,
         }
 
     nome = _pick(captura, "nome", "nome_aluno", "aluno", default="")
@@ -447,7 +578,10 @@ def build_insights(
 
     recusados = [d for d in documentos if _norm_situacao(_pick(d, "situacao", "status")) == "recusado"]
     pendentes = [d for d in documentos if _norm_situacao(_pick(d, "situacao", "status")) == "pendente"]
-    vencidos = [t for t in titulos if _is_titulo_vencido(t, today)]
+    vencidos_lst = [t for t in titulos if t.get("categoria") == "vencidos"]
+    avencer_lst  = [t for t in titulos if t.get("categoria") == "a_vencer"]
+    pagos_lst    = [t for t in titulos if t.get("categoria") == "pagos"]
+    vencidos = vencidos_lst  # alias para compatibilidade com blocos abaixo
 
     # Documentação card
     if recusados:
@@ -476,15 +610,23 @@ def build_insights(
         doc_label_pill = ""
 
     # Financeiro card
-    if vencidos:
+    if vencidos_lst:
         fin_value = "Em atenção"
         fin_tone = "critical"
-        fin_detail = f"{len(vencidos)} título(s) vencido(s) identificado(s)."
+        fin_detail = (
+            f"{len(vencidos_lst)} vencido(s) · "
+            f"{len(avencer_lst)} a vencer · "
+            f"{len(pagos_lst)} pago(s)"
+        )
         fin_label_pill = "Crítico"
     elif titulos:
         fin_value = "Regular"
         fin_tone = "ok"
-        fin_detail = f"{len(titulos)} título(s) sem vencimento crítico."
+        fin_detail = (
+            f"{len(vencidos_lst)} vencido(s) · "
+            f"{len(avencer_lst)} a vencer · "
+            f"{len(pagos_lst)} pago(s)"
+        )
         fin_label_pill = "Regular"
     else:
         fin_value = "Regular"
@@ -578,6 +720,51 @@ def build_insights(
             "documentos_count": len(documentos),
             "titulos_count": len(titulos),
             "ultima_consulta": ultima_consulta,
+        },
+        "financeiro_detalhe": {
+            "vencidos": {
+                "tem": bool(vencidos_lst),
+                "count": len(vencidos_lst),
+                "total": sum(_to_num(t.get("total")) for t in vencidos_lst),
+                "itens": [
+                    {
+                        "tipo_titulo": t.get("tipo_titulo", ""),
+                        "numero_titulo": t.get("numero_titulo", ""),
+                        "vencimento": t.get("vencimento", ""),
+                        "atraso": t.get("atraso", ""),
+                        "total": t.get("total"),
+                    }
+                    for t in vencidos_lst
+                ],
+            },
+            "a_vencer": {
+                "count": len(avencer_lst),
+                "total": sum(_to_num(t.get("total")) for t in avencer_lst),
+                "itens": [
+                    {
+                        "tipo_titulo": t.get("tipo_titulo", ""),
+                        "numero_titulo": t.get("numero_titulo", ""),
+                        "vencimento": t.get("vencimento", ""),
+                        "total": t.get("total"),
+                    }
+                    for t in avencer_lst
+                ],
+            },
+            "pagos": {
+                "count": len(pagos_lst),
+                "itens": [
+                    {
+                        "tipo_titulo": t.get("tipo_titulo", ""),
+                        "numero_titulo": t.get("numero_titulo", ""),
+                        "data_pagamento": t.get("data_pagamento", ""),
+                        "valor_pago": t.get("valor_pago"),
+                        "tipo_pagamento": t.get("tipo_pagamento", ""),
+                        "atraso": t.get("atraso", ""),
+                    }
+                    for t in pagos_lst
+                ],
+                "analise": analisar_pagamentos(titulos),
+            },
         },
     }
 
@@ -1152,6 +1339,61 @@ PAGE_HTML = """<!DOCTYPE html>
       .aluno-fields { grid-template-columns: 1fr; }
       button { width: 100%; }
     }
+
+    /* ── Detalhe financeiro (details/summary) ────── */
+    .fin-details-group { display: flex; flex-direction: column; gap: .6rem; margin-top: 1rem; }
+    .fin-details {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 14px; overflow: hidden;
+    }
+    .fin-details.tone-critical { border-color: rgba(248,113,113,.28); }
+    .fin-details.tone-ok       { border-color: rgba(52,211,153,.22); }
+    .fin-details summary {
+      display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+      padding: .95rem 1.15rem; cursor: pointer; list-style: none;
+      font-weight: 700; font-size: .92rem; user-select: none;
+      position: relative;
+    }
+    .fin-details summary::-webkit-details-marker { display: none; }
+    .fin-details summary::after {
+      content: "▸"; font-size: .8rem; color: var(--text-muted);
+      transition: transform .2s; flex-shrink: 0;
+    }
+    .fin-details[open] summary::after { transform: rotate(90deg); }
+    .fin-details summary .fin-sum-left { display: flex; align-items: center; gap: .6rem; flex: 1; min-width: 0; }
+    .fin-details summary .fin-sum-title { white-space: nowrap; }
+    .fin-details summary .fin-sum-badge {
+      font-size: .67rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+      padding: .22rem .5rem; border-radius: 999px; border: 1px solid transparent; white-space: nowrap;
+    }
+    .fin-details.tone-critical summary .fin-sum-badge { background: var(--crit-dim); color: var(--crit); border-color: rgba(248,113,113,.3); }
+    .fin-details.tone-ok       summary .fin-sum-badge { background: var(--ok-dim);   color: var(--ok);   border-color: rgba(52,211,153,.28); }
+    .fin-details.tone-neutral  summary .fin-sum-badge { background: rgba(139,163,192,.12); color: var(--text-muted); }
+    .fin-details .fin-body { padding: 0 1.15rem 1rem; border-top: 1px solid var(--border); }
+    .fin-analise {
+      background: var(--bg-elevated); border-radius: 10px;
+      padding: .85rem 1rem; margin-bottom: .85rem; margin-top: .75rem;
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .55rem .9rem;
+    }
+    .fin-analise-item label { font-size: .67rem; text-transform: uppercase; letter-spacing: .07em; color: var(--text-muted); font-weight: 700; display: block; margin-bottom: .15rem; }
+    .fin-analise-item .val { font-size: .94rem; font-weight: 700; color: var(--text-primary); }
+    .fin-analise-frase { font-size: .92rem; color: var(--text-primary); margin-bottom: .7rem; margin-top: .75rem; line-height: 1.5; }
+    .fin-table-wrap { overflow-x: auto; margin-top: .5rem; }
+    .fin-table {
+      width: 100%; border-collapse: collapse; font-size: .82rem;
+    }
+    .fin-table th {
+      text-align: left; font-size: .68rem; text-transform: uppercase; letter-spacing: .06em;
+      color: var(--text-muted); font-weight: 700; padding: .5rem .6rem;
+      border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    .fin-table td {
+      padding: .52rem .6rem; color: var(--text-primary); border-bottom: 1px solid rgba(76,112,154,.12);
+      vertical-align: top;
+    }
+    .fin-table tr:last-child td { border-bottom: none; }
+    .fin-table tr:hover td { background: rgba(255,255,255,.025); }
+    .fin-empty { color: var(--text-muted); font-size: .87rem; padding: .75rem 0; }
   </style>
 </head>
 <body>
@@ -1279,6 +1521,135 @@ PAGE_HTML = """<!DOCTYPE html>
 
       </div>
 
+      {# ── Detalhe financeiro (barras clicáveis) ── #}
+      {% if insights.financeiro_detalhe %}
+      {% set fd = insights.financeiro_detalhe %}
+      <div class="fin-details-group">
+
+        {# Vencidos #}
+        {% set fv = fd.vencidos %}
+        <details class="fin-details {% if fv.tem %}tone-critical{% else %}tone-ok{% endif %}">
+          <summary>
+            <span class="fin-sum-left">
+              <span class="fin-sum-title">Títulos vencidos</span>
+              {% if fv.tem %}
+              <span class="fin-sum-badge">R$ {{ "%.2f"|format(fv.total)|replace(".", ",")|replace(",", ".", 1) if fv.total else "0,00" }} ({{ fv.count }})</span>
+              {% else %}
+              <span class="fin-sum-badge">Nenhum vencido</span>
+              {% endif %}
+            </span>
+          </summary>
+          <div class="fin-body">
+            {% if fv.itens %}
+            <div class="fin-table-wrap">
+              <table class="fin-table">
+                <thead><tr>
+                  <th>Tipo</th><th>Nº Título</th><th>Vencimento</th><th>Atraso</th><th>Total</th>
+                </tr></thead>
+                <tbody>
+                {% for it in fv.itens %}
+                <tr>
+                  <td>{{ it.tipo_titulo }}</td>
+                  <td>{{ it.numero_titulo }}</td>
+                  <td>{{ it.vencimento }}</td>
+                  <td>{{ it.atraso }}</td>
+                  <td>{{ it.total|float|round(2) if it.total is not none else "—" }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            {% else %}
+            <p class="fin-empty">Nenhum título vencido.</p>
+            {% endif %}
+          </div>
+        </details>
+
+        {# A vencer #}
+        {% set fa = fd.a_vencer %}
+        <details class="fin-details tone-neutral">
+          <summary>
+            <span class="fin-sum-left">
+              <span class="fin-sum-title">A vencer</span>
+              <span class="fin-sum-badge">{{ fa.count }} título(s)</span>
+            </span>
+          </summary>
+          <div class="fin-body">
+            {% if fa.itens %}
+            <div class="fin-table-wrap">
+              <table class="fin-table">
+                <thead><tr>
+                  <th>Tipo</th><th>Nº Título</th><th>Vencimento</th><th>Total</th>
+                </tr></thead>
+                <tbody>
+                {% for it in fa.itens %}
+                <tr>
+                  <td>{{ it.tipo_titulo }}</td>
+                  <td>{{ it.numero_titulo }}</td>
+                  <td>{{ it.vencimento }}</td>
+                  <td>{{ it.total|float|round(2) if it.total is not none else "—" }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            {% else %}
+            <p class="fin-empty">Nenhum título a vencer.</p>
+            {% endif %}
+          </div>
+        </details>
+
+        {# Pagos #}
+        {% set fp = fd.pagos %}
+        {% set an = fp.analise %}
+        <details class="fin-details tone-ok">
+          <summary>
+            <span class="fin-sum-left">
+              <span class="fin-sum-title">Pagos</span>
+              <span class="fin-sum-badge">{{ fp.count }} pago(s)</span>
+            </span>
+          </summary>
+          <div class="fin-body">
+            <p class="fin-analise-frase">{{ an.frase }}</p>
+            {% if an.consistencia != "Sem dados" %}
+            <div class="fin-analise">
+              <div class="fin-analise-item"><label>Consistência</label><span class="val">{{ an.consistencia }}</span></div>
+              {% if an.dia_medio %}<div class="fin-analise-item"><label>Dia médio</label><span class="val">{{ an.dia_medio }}</span></div>{% endif %}
+              {% if an.valor_tipico %}<div class="fin-analise-item"><label>Valor típico</label><span class="val">R$ {{ "%.2f"|format(an.valor_tipico)|replace(".", ",") }}</span></div>{% endif %}
+              <div class="fin-analise-item"><label>Forma predominante</label><span class="val">{{ an.forma_predominante }}</span></div>
+              {% if an.qtd_analisada %}<div class="fin-analise-item"><label>Mensalidades analisadas</label><span class="val">{{ an.qtd_analisada }}</span></div>{% endif %}
+              {% if an.pct_em_dia is defined %}<div class="fin-analise-item"><label>Em dia</label><span class="val">{{ an.pct_em_dia }}%</span></div>{% endif %}
+            </div>
+            {% endif %}
+            {% if fp.itens %}
+            <div class="fin-table-wrap">
+              <table class="fin-table">
+                <thead><tr>
+                  <th>Tipo</th><th>Nº Título</th><th>Data Pagamento</th><th>Valor Pago</th><th>Forma</th><th>Atraso</th>
+                </tr></thead>
+                <tbody>
+                {% for it in fp.itens %}
+                <tr>
+                  <td>{{ it.tipo_titulo }}</td>
+                  <td>{{ it.numero_titulo }}</td>
+                  <td>{{ it.data_pagamento }}</td>
+                  <td>{{ it.valor_pago|float|round(2) if it.valor_pago is not none else "—" }}</td>
+                  <td>{{ it.tipo_pagamento }}</td>
+                  <td>{{ it.atraso }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            {% else %}
+            <p class="fin-empty">Nenhum pagamento registrado.</p>
+            {% endif %}
+          </div>
+        </details>
+
+      </div>
+      {% endif %}
+
       {# ── Próxima melhor ação ── #}
       {% set acao = insights.proxima_acao %}
       <article class="card-acao tone-{{ acao.tone }}">
@@ -1338,25 +1709,32 @@ def siaa_session_update():
         resp.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
         return resp
 
+    # Autenticação por token (quando SIAA_SESSION_TOKEN está configurado).
+    # Aceita o token via header X-Session-Token ou Authorization: Bearer <token>.
+    provided = request.headers.get("X-Session-Token")
+    if not provided:
+        auth = request.headers.get("Authorization", "")
+        if auth.lower().startswith("bearer "):
+            provided = auth[7:]
+    if not session_store.check_token(provided):
+        resp = jsonify({"ok": False, "error": "Token de sessão inválido ou ausente."})
+        resp.status_code = 401
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        return resp
+
     data = request.get_json(silent=True) or {}
     module = (data.get("module") or "").strip().lower()
     cookies = (data.get("cookies") or "").strip()
     url = (data.get("url") or "").strip()
 
-    if module not in SIAA_COOKIE_FILES:
-        resp = jsonify({"ok": False, "error": f"module deve ser 'academico' ou 'financeiro', recebido: {module!r}"})
+    try:
+        target = session_store.save_module_cookies(module, cookies)
+    except ValueError as exc:
+        resp = jsonify({"ok": False, "error": str(exc)})
         resp.status_code = 400
         resp.headers["Access-Control-Allow-Origin"] = "*"
         return resp
 
-    if not cookies:
-        resp = jsonify({"ok": False, "error": "Campo 'cookies' está vazio."})
-        resp.status_code = 400
-        resp.headers["Access-Control-Allow-Origin"] = "*"
-        return resp
-
-    target = SIAA_COOKIE_FILES[module]
-    target.write_text(cookies, encoding="utf-8")
     app.logger.info("[SiaaSession] Cookies %s atualizados (%d chars) — url=%s", module, len(cookies), url)
 
     resp = jsonify({

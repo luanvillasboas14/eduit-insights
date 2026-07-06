@@ -29,10 +29,11 @@ from urllib.parse import urljoin
 from xml.etree import ElementTree as ET
 
 import requests
-from dotenv import load_dotenv as _load_dotenv
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[1]
-_load_dotenv(_PROJECT_ROOT / ".env", override=True)
+from src.env_loader import get_project_root, load_project_env
+
+_PROJECT_ROOT = get_project_root()
+load_project_env()
 
 log = logging.getLogger("siaa_http")
 
@@ -50,6 +51,8 @@ COOKIES_FILE_FINANCEIRO = _PROJECT_ROOT / "cookies" / "financeiro.txt"
 FIN_BASE = "https://siaa.cruzeirodosul.edu.br/siaa_financeiro/secure/fin/wteseve02/"
 FIN_CONSULTA = FIN_BASE + "consultaTesouraria.jsf"
 FIN_VENCIDOS = FIN_BASE + "vencidos.xhtml"
+FIN_AVENCER  = FIN_BASE + "aVencer.xhtml"
+FIN_PAGOS    = FIN_BASE + "pagos.xhtml"
 FIN_COD_EMPR_DEFAULT = "12"
 FIN_COD_INST_DEFAULT = "18"
 
@@ -164,6 +167,34 @@ def _load_cookie_header(module: str = "academico") -> str:
 
     env_specific   = {"academico": "SIAA_ACADEMICO_COOKIE", "financeiro": "SIAA_FINANCEIRO_COOKIE"}.get(module)
     file_specific  = {"academico": COOKIES_FILE_ACADEMICO,  "financeiro": COOKIES_FILE_FINANCEIRO }.get(module)
+
+    # 0. Servidor de sessão remoto (SIAA_SESSION_URL)
+    session_url = os.environ.get("SIAA_SESSION_URL", "").strip().rstrip("/")
+    if session_url:
+        try:
+            headers: dict[str, str] = {}
+            tok = os.environ.get("SIAA_SESSION_TOKEN", "").strip()
+            if tok:
+                headers["Authorization"] = f"Bearer {tok}"
+            r = requests.get(
+                f"{session_url}/session/{module}",
+                headers=headers,
+                timeout=6,
+            )
+            if r.status_code == 200:
+                cookie = (r.json().get("cookie") or "").strip()
+                if cookie:
+                    try:
+                        fp = file_specific
+                        if fp:
+                            fp.parent.mkdir(parents=True, exist_ok=True)
+                            fp.write_text(cookie, encoding="utf-8")
+                    except Exception:
+                        pass
+                    log.info("[Cookies] Usando cookie %s do servidor de sessao remoto", module)
+                    return cookie
+        except Exception as exc:
+            log.warning("[Cookies] Falha ao puxar sessao remota (%s); usando fallback local", exc)
 
     # 1. Env específica
     if env_specific:
@@ -765,12 +796,14 @@ def buscar_financeiro_aluno(
     debug: bool = False,
 ) -> dict[str, Any]:
     """
-    Acessa o módulo financeiro do SIAA para buscar títulos vencidos.
+    Acessa o módulo financeiro do SIAA para buscar títulos vencidos, a vencer e pagos.
 
     Fluxo:
       1. GET consultaTesouraria.jsf?init=1&cod_empr=<e>&cod_inst=<i>&rgm_alun=<rgm>
          (estabelece contexto de sessão do módulo financeiro)
       2. GET vencidos.xhtml  (iframe com tabela de vencidos)
+      3. GET aVencer.xhtml   (iframe com tabela a vencer)
+      4. GET pagos.xhtml     (iframe com tabela de pagos)
 
     Retorna dict com chave "financeiro".
     """
@@ -814,8 +847,12 @@ def buscar_financeiro_aluno(
     error: Optional[str] = None
     consulta_status = 0
     vencidos_status = 0
+    avencer_status = 0
+    pagos_status = 0
     consulta_html = ""
     vencidos_html = ""
+    avencer_html = ""
+    pagos_html = ""
 
     # ── Aplicar cookies do módulo financeiro ────────────────────────────────
     # siaa_financeiro é um WAR separado com JSESSIONID próprio.
@@ -860,6 +897,12 @@ def buscar_financeiro_aluno(
                 "consulta_status": consulta_status,
                 "vencidos_status": 0,
                 "vencidos_html": "",
+                "avencer_url": FIN_AVENCER,
+                "avencer_status": 0,
+                "avencer_html": "",
+                "pagos_url": FIN_PAGOS,
+                "pagos_status": 0,
+                "pagos_html": "",
                 "cod_inst": cod_inst,
                 "error": error,
             }}
@@ -876,6 +919,12 @@ def buscar_financeiro_aluno(
             "consulta_status": consulta_status,
             "vencidos_status": 0,
             "vencidos_html": "",
+            "avencer_url": FIN_AVENCER,
+            "avencer_status": 0,
+            "avencer_html": "",
+            "pagos_url": FIN_PAGOS,
+            "pagos_status": 0,
+            "pagos_html": "",
             "cod_inst": cod_inst,
             "error": error,
         }}
@@ -898,7 +947,40 @@ def buscar_financeiro_aluno(
     except Exception as exc:
         error = f"vencidos.xhtml falhou: {exc}"
         log.warning("[Fin] %s", error)
-        # Não quebra: retorna o que temos
+
+    # ── Etapa 3: iframe a vencer ─────────────────────────────────────────────
+    try:
+        log.info("[Fin] GET aVencer.xhtml RGM=%s", rgm)
+        aresp = session.get(FIN_AVENCER, headers=iframe_headers, timeout=30)
+        avencer_status = aresp.status_code
+        avencer_html = aresp.text
+        log.info("[Fin] aVencer.xhtml status=%d html_len=%d", avencer_status, len(avencer_html))
+        if _is_access_denied_html(avencer_html):
+            log.warning("[Fin] aVencer.xhtml retornou acesso negado")
+            avencer_html = ""
+        if debug:
+            path = CAPTURAS_DIR / f"{rgm}_financeiro_avencer.html"
+            path.write_text(aresp.text, encoding="utf-8", errors="replace")
+            log.info("[Fin] Debug salvo: %s", path)
+    except Exception as exc:
+        log.warning("[Fin] aVencer.xhtml falhou: %s", exc)
+
+    # ── Etapa 4: iframe pagos ────────────────────────────────────────────────
+    try:
+        log.info("[Fin] GET pagos.xhtml RGM=%s", rgm)
+        presp = session.get(FIN_PAGOS, headers=iframe_headers, timeout=30)
+        pagos_status = presp.status_code
+        pagos_html = presp.text
+        log.info("[Fin] pagos.xhtml status=%d html_len=%d", pagos_status, len(pagos_html))
+        if _is_access_denied_html(pagos_html):
+            log.warning("[Fin] pagos.xhtml retornou acesso negado")
+            pagos_html = ""
+        if debug:
+            path = CAPTURAS_DIR / f"{rgm}_financeiro_pagos.html"
+            path.write_text(presp.text, encoding="utf-8", errors="replace")
+            log.info("[Fin] Debug salvo: %s", path)
+    except Exception as exc:
+        log.warning("[Fin] pagos.xhtml falhou: %s", exc)
 
     return {"financeiro": {
         "consulta_url": consulta_url,
@@ -906,6 +988,12 @@ def buscar_financeiro_aluno(
         "consulta_status": consulta_status,
         "vencidos_status": vencidos_status,
         "vencidos_html": vencidos_html,
+        "avencer_url": FIN_AVENCER,
+        "avencer_status": avencer_status,
+        "avencer_html": avencer_html,
+        "pagos_url": FIN_PAGOS,
+        "pagos_status": pagos_status,
+        "pagos_html": pagos_html,
         "cod_inst": cod_inst,
         "error": error,
     }}
