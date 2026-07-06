@@ -2,7 +2,6 @@ services:
   keepalive:
     build: .
     command: ["python", "-m", "src.session_keepalive", "--interval", "180"]
-    env_file: .env
     restart: unless-stopped
     volumes:
       - cookies:/app/cookies
@@ -10,7 +9,8 @@ services:
   session-api:
     build: .
     command: ["python", "-m", "src.session_service"]
-    env_file: .env
+    environment:
+      - SIAA_SESSION_TOKEN=${SIAA_SESSION_TOKEN:-}
     restart: unless-stopped
     ports:
       - "5056:5056"
