@@ -1892,6 +1892,76 @@ def index():
     )
 
 
+@app.route("/api/aluno/<rgm>", methods=["GET", "OPTIONS"])
+def api_aluno(rgm):
+    if request.method == "OPTIONS":
+        return _corsify(jsonify({"ok": True}))
+
+    rgm_norm = _normalize_rgm(rgm)
+    if not rgm_norm:
+        resp = _corsify(jsonify({"ok": False, "error": "RGM inválido"}))
+        resp.status_code = 400
+        return resp
+
+    do_refresh = request.args.get("refresh", "0") == "1"
+
+    if not _supabase_configured():
+        resp = _corsify(jsonify({"ok": False, "error": "SUPABASE_URL e SUPABASE_KEY não configurados."}))
+        resp.status_code = 500
+        return resp
+
+    refresh_status = None
+    refresh_message = None
+    if do_refresh:
+        try:
+            process_siaa_http_rgm(rgm_norm, save_supabase=True, debug=False)
+            refresh_status = "ok"
+            refresh_message = "Consulta online ao SIAA realizada automaticamente."
+        except Exception as exc:
+            log.warning("[api_aluno] refresh falhou rgm=%s: %s", rgm_norm, exc)
+            refresh_status = "fail"
+            refresh_message = "Não foi possível consultar o SIAA agora. Exibindo a última captura disponível."
+
+    captura, err = _fetch_latest_captura(rgm_norm)
+    if err:
+        resp = _corsify(jsonify({"ok": False, "error": err, "rgm": rgm_norm}))
+        resp.status_code = 502
+        return resp
+
+    if not captura:
+        return _corsify(jsonify({
+            "ok": True,
+            "found": False,
+            "rgm": rgm_norm,
+            "refresh_status": refresh_status or "not_found",
+            "refresh_message": refresh_message or "Nenhuma captura encontrada para este RGM.",
+            "insights": build_insights(None, [], []),
+        }))
+
+    captura_id = captura.get("id")
+    documentos, doc_err = _fetch_documentos(captura_id)
+    titulos, tit_err = _fetch_titulos(captura_id)
+
+    if doc_err or tit_err:
+        resp = _corsify(jsonify({
+            "ok": False,
+            "error": " · ".join([e for e in (doc_err, tit_err) if e]),
+            "rgm": rgm_norm,
+        }))
+        resp.status_code = 502
+        return resp
+
+    insights = build_insights(captura, documentos, titulos)
+    return _corsify(jsonify({
+        "ok": True,
+        "found": True,
+        "rgm": rgm_norm,
+        "refresh_status": refresh_status,
+        "refresh_message": refresh_message,
+        "insights": insights,
+    }))
+
+
 @app.route("/eduit-insights")
 def eduit_insights():
     rgm = (request.args.get("rgm") or "").strip()
