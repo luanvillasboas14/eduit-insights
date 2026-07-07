@@ -12,8 +12,8 @@ services:
     environment:
       - SIAA_SESSION_TOKEN=${SIAA_SESSION_TOKEN:-}
     restart: unless-stopped
-    ports:
-      - "5056:5056"
+    expose:
+      - "5056"
     volumes:
       - cookies:/app/cookies
 
