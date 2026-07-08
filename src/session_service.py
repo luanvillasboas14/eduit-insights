@@ -256,6 +256,15 @@ ol{{margin:10px 0 16px 20px;padding:0;line-height:1.7}}
   <li>Clique com o botão direito em qualquer requisição para <code>siaa.cruzeirodosul.edu.br</code>.</li>
   <li>Escolha <strong>Copiar → Copiar como cURL (bash)</strong> e cole na caixa correspondente abaixo.</li>
 </ol>
+<hr style="margin:20px 0">
+<div>
+  <label>Colar a saída do coletor (os dois módulos de uma vez)
+    <textarea id="both" placeholder="===ACADEMICO===&#10;Cookie: JSESSIONID=ABC...&#10;&#10;===FINANCEIRO===&#10;Cookie: JSESSIONID=XYZ..."></textarea>
+  </label>
+  <button type="button" id="testarBoth">Testar os dois</button>
+  <button type="button" id="semearBoth">Semear os dois</button>
+</div>
+<hr style="margin:20px 0">
 <form id="form">
   <label>Token de autenticação
     <input type="password" id="tok" placeholder="SIAA_SESSION_TOKEN">
@@ -318,6 +327,81 @@ async function _run(pathSuffix, emptyText, formatOk) {{
     div.appendChild(line);
   }}
 }}
+
+function parseBoth() {{
+  const text = document.getElementById('both').value;
+  const acRe = /===\s*ACADEMICO\s*===/i;
+  const fiRe = /===\s*FINANCEIRO\s*===/i;
+  const acMatch = acRe.exec(text);
+  const fiMatch = fiRe.exec(text);
+  let academico = '';
+  let financeiro = '';
+  if (acMatch && fiMatch) {{
+    academico = text.slice(acMatch.index + acMatch[0].length, fiMatch.index).trim();
+    financeiro = text.slice(fiMatch.index + fiMatch[0].length).trim();
+  }} else if (acMatch) {{
+    academico = text.slice(acMatch.index + acMatch[0].length).trim();
+  }} else if (fiMatch) {{
+    financeiro = text.slice(fiMatch.index + fiMatch[0].length).trim();
+  }}
+  return {{academico, financeiro}};
+}}
+
+async function _runBoth(pathSuffix, emptyText, formatOk) {{
+  const tok = document.getElementById('tok').value.trim();
+  localStorage.setItem('siaa_seed_token', tok);
+  const parsed = parseBoth();
+  const modules = [
+    {{mod: 'academico',  cookie: parsed.academico,  label: 'Acadêmico'}},
+    {{mod: 'financeiro', cookie: parsed.financeiro, label: 'Financeiro'}}
+  ];
+  const div = document.getElementById('resultado');
+  div.innerHTML = '';
+  for (const {{mod, cookie, label}} of modules) {{
+    const line = document.createElement('div');
+    if (!cookie) {{
+      line.className = 'neu';
+      line.textContent = label + ': ' + emptyText;
+      div.appendChild(line);
+      continue;
+    }}
+    try {{
+      const r = await fetch('/session/' + mod + pathSuffix + '?token=' + encodeURIComponent(tok), {{
+        method: 'POST',
+        headers: {{'Content-Type': 'application/json'}},
+        body: JSON.stringify({{cookie}})
+      }});
+      const data = await r.json().catch(() => ({{}}));
+      if (r.ok) {{
+        const res = formatOk(data, label);
+        line.className = res.cls;
+        line.textContent = res.text;
+      }} else {{
+        line.className = 'err';
+        line.textContent = label + ': erro: ' + (data.error || r.status);
+      }}
+    }} catch (err) {{
+      line.className = 'err';
+      line.textContent = label + ': erro de rede: ' + err.message;
+    }}
+    div.appendChild(line);
+  }}
+}}
+
+document.getElementById('semearBoth').addEventListener('click', async function() {{
+  await _runBoth('', '(vazio, não enviado)', function(data, label) {{
+    return {{cls: 'msg', text: label + ': salvo (' + data.length + ' chars)'}};
+  }});
+}});
+
+document.getElementById('testarBoth').addEventListener('click', async function() {{
+  await _runBoth('/test', '(vazio, não testado)', function(data, label) {{
+    return {{
+      cls: data.alive ? 'msg' : 'err',
+      text: label + ': ' + (data.alive ? 'VIVO' : 'MORTO') + ' (HTTP ' + data.status + ')'
+    }};
+  }});
+}});
 
 document.getElementById('form').addEventListener('submit', async function(e) {{
   e.preventDefault();
