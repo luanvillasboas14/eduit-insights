@@ -145,6 +145,29 @@ def session_post(module: str):
     return jsonify({"ok": True, "module": module, "length": len(cookie)})
 
 
+@app.route("/session/<module>/test", methods=["POST"])
+def session_test(module: str):
+    err = _check_auth()
+    if err:
+        return err
+    if not session_store.is_valid_module(module):
+        return jsonify({"error": f"modulo invalido: {module!r}"}), 400
+
+    data = request.get_json(silent=True) or {}
+    cookie = (data.get("cookie") or request.form.get("cookie") or "").strip()
+    cookie = extract_cookie_header(cookie)
+
+    if "JSESSIONID" not in cookie:
+        return jsonify({"error": 'cookie deve conter JSESSIONID (cole o header Cookie ou o "Copiar como cURL")'}), 400
+
+    from src.session_keepalive import probe_cookie  # import tardio p/ evitar acoplamento no import
+    try:
+        result = probe_cookie(module, cookie)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+    return jsonify(result)
+
+
 # ---------------------------------------------------------------------------
 # Histórico de checagens do keep-alive
 # ---------------------------------------------------------------------------
@@ -244,6 +267,7 @@ ol{{margin:10px 0 16px 20px;padding:0;line-height:1.7}}
     <textarea id="fi" placeholder="curl 'https://siaa.cruzeirodosul.edu.br/...' -H 'cookie: JSESSIONID=...'"></textarea>
   </label>
   <button type="submit">Semear</button>
+  <button type="button" id="testar">Testar (sem gravar)</button>
 </form>
 <div id="resultado"></div>
 {status_block}
@@ -254,38 +278,35 @@ ol{{margin:10px 0 16px 20px;padding:0;line-height:1.7}}
   tokEl.value = params.get('token') || localStorage.getItem('siaa_seed_token') || '';
 }})();
 
-document.getElementById('form').addEventListener('submit', async function(e) {{
-  e.preventDefault();
+async function _run(pathSuffix, emptyText, formatOk) {{
   const tok = document.getElementById('tok').value.trim();
   localStorage.setItem('siaa_seed_token', tok);
-
   const modules = [
     {{mod: 'academico',  el: document.getElementById('ac'),  label: 'Acadêmico'}},
     {{mod: 'financeiro', el: document.getElementById('fi'), label: 'Financeiro'}}
   ];
-
   const div = document.getElementById('resultado');
   div.innerHTML = '';
-
   for (const {{mod, el, label}} of modules) {{
     const cookie = el.value.trim();
     const line = document.createElement('div');
     if (!cookie) {{
       line.className = 'neu';
-      line.textContent = label + ': (vazio, não enviado)';
+      line.textContent = label + ': ' + emptyText;
       div.appendChild(line);
       continue;
     }}
     try {{
-      const r = await fetch('/session/' + mod + '?token=' + encodeURIComponent(tok), {{
+      const r = await fetch('/session/' + mod + pathSuffix + '?token=' + encodeURIComponent(tok), {{
         method: 'POST',
         headers: {{'Content-Type': 'application/json'}},
         body: JSON.stringify({{cookie}})
       }});
       const data = await r.json().catch(() => ({{}}));
       if (r.ok) {{
-        line.className = 'msg';
-        line.textContent = label + ': salvo (' + data.length + ' chars)';
+        const res = formatOk(data, label);
+        line.className = res.cls;
+        line.textContent = res.text;
       }} else {{
         line.className = 'err';
         line.textContent = label + ': erro: ' + (data.error || r.status);
@@ -296,6 +317,22 @@ document.getElementById('form').addEventListener('submit', async function(e) {{
     }}
     div.appendChild(line);
   }}
+}}
+
+document.getElementById('form').addEventListener('submit', async function(e) {{
+  e.preventDefault();
+  await _run('', '(vazio, não enviado)', function(data, label) {{
+    return {{cls: 'msg', text: label + ': salvo (' + data.length + ' chars)'}};
+  }});
+}});
+
+document.getElementById('testar').addEventListener('click', async function() {{
+  await _run('/test', '(vazio, não testado)', function(data, label) {{
+    return {{
+      cls: data.alive ? 'msg' : 'err',
+      text: label + ': ' + (data.alive ? 'VIVO' : 'MORTO') + ' (HTTP ' + data.status + ')'
+    }};
+  }});
 }});
 </script>
 </body>

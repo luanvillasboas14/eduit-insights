@@ -225,6 +225,36 @@ def keepalive_once(module: str) -> dict:
     }
 
 
+def probe_cookie(module: str, cookie_header: str) -> dict:
+    """Sonda a validade de um cookie SEM gravar nada. Retorna {module, alive, status}.
+
+    Reusa a mesma lógica de prova do keep-alive (GET leve + _is_dead), mas nunca
+    persiste cookies. Nunca loga valores de cookie.
+    """
+    url = _MODULE_URLS.get(module)
+    if url is None:
+        raise ValueError(f"Módulo desconhecido: {module!r}. Válidos: {list(_MODULE_URLS)}")
+
+    session = requests.Session()
+    session.headers.update(BROWSER_BASE_HEADERS)
+    _seed_jar(session, cookie_header)
+
+    try:
+        resp = session.get(
+            url,
+            headers={**GET_EXTRA_HEADERS},
+            timeout=60,
+            allow_redirects=False,
+        )
+    except requests.RequestException as exc:
+        log.error("[%s] Falha de rede na sonda de teste: %s", module, exc)
+        return {"module": module, "alive": False, "status": 0}
+
+    status = resp.status_code
+    dead = _is_dead(status, dict(resp.headers), resp.text)
+    return {"module": module, "alive": (not dead), "status": status}
+
+
 def _cookie_hash(module: str) -> str:
     """Retorna os 8 primeiros hexdigits do SHA-1 do conteúdo atual do cookie.
 
