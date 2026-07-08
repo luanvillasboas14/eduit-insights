@@ -199,6 +199,106 @@ Arquivos-chave:
 - Segurança: `session_service` deve ficar atrás de HTTPS (proxy reverso do painel
   próprio/Easypanel); o header Cookie é sensível e o token protege os endpoints.
 
+### 2026-07-07 — Deploy efetivo no Easypanel (compose + gatilho) e consumo por IP:porta
+
+- Modelo: Opus 4.8
+- Contexto: concretização do plano de 2026-07-06. O servidor de sessão foi
+  implantado no Easypanel do usuário (host `168.231.99.126:3000`) via serviço
+  do tipo **Compose**, buildando do repositório GitHub.
+- Acesso ao repo privado: o repositório foi **transferido** para a conta pessoal
+  (`luanvillasboas14/eduit-insights`); o usuário virou admin e cadastrou a
+  **deploy key** do Easypanel (SSH). Requisito descoberto: a URL do repositório no
+  Easypanel precisa estar em **formato SSH** (`git@github.com:...`) — com URL HTTPS
+  a deploy key é ignorada e o build falha com "Cannot access repository".
+  Ferramenta usada para diagnosticar/autenticar: **GitHub CLI (`gh`)**.
+- Deploy sob demanda: cada serviço Compose expõe um **Gatilho de Implantação**
+  (`http://<host>/api/compose/deploy/<token>`) — um `GET` dispara o rebuild. Essa
+  URL é guardada localmente em `.easypanel_deploy_url` (gitignored) e é o mecanismo
+  pelo qual o agente deploya após um `git push`. O Easypanel dessa versão **não**
+  expõe token de API global em Settings; o gatilho por serviço é o caminho.
+- Exposição da `session-api`: como o painel roda em **outro servidor**, ele precisa
+  alcançar a API pela internet. Sem domínio disponível, decidiu-se **publicar a porta
+  no host** (`ports: "5056:5056"`) e consumir via `SIAA_SESSION_URL=http://168.231.99.126:5056`.
+  - Alternativa preterida (por ora): `expose` + domínio com HTTPS pelo proxy do
+    Easypanel. É o alvo futuro (o token trafega em HTTP puro hoje). O aviso
+    "ports ... might cause conflicts" do Easypanel é só alerta; a porta 5056 estava livre.
+- Estado validado: `session-api` no ar (`/health` → `{"ok":true}`), token ativo
+  (401 sem token, 404 "não semeado" com token correto), cookies `academico` e
+  `financeiro` semeados via `POST /session/<modulo>`. Painel consome com
+  `SIAA_SESSION_URL` + `SIAA_SESSION_TOKEN`.
+
+### 2026-07-08 — Teto rígido de sessão do Entra (~8h) confirmado empiricamente
+
+- Modelo: Opus 4.8
+- Observação: com o keepalive rodando 24/7 no servidor (434 ciclos, sem falha de
+  processo), a sessão do SIAA **caiu mesmo assim** ~7h45min após a semeadura:
+  semeado 2026-07-07 16:29, primeira queda 2026-07-08 00:15, ambos os módulos
+  respondendo **HTTP 302 → login** ("MORTO / precisa re-login").
+- Conclusão: existe um **teto rígido de duração da sessão** imposto pelo
+  Microsoft Entra ID + F5 BIG-IP APM (não é expiração por inatividade). O
+  keepalive elimina a morte por inatividade (renovação deslizante dos TS01*/
+  f5_cspm), mas **não vence** esse teto absoluto — reautenticar exige **MFA
+  humano**, aceito só de dentro do RemoteApp (Conditional Access amarra o login
+  ao dispositivo/SSO da instituição).
+- Comportamento correto do worker validado: ao detectar 302 ele **não
+  sobrescreve** os arquivos de cookie (preserva o último bom), e sinaliza
+  "SESSÃO CAIU" no `keepalive_status.txt`.
+- Implicação operacional: é necessário **re-semear** quando a sessão cai (aqui,
+  ~a cada 8h). O objetivo "nunca mais tocar" não é alcançável só com este
+  ambiente — ver análise de mitigações abaixo.
+- Por que não dá para driblar por fora (resumo; análise completa entregue ao
+  usuário em 2026-07-08):
+  - Não há refresh token acessível ao cliente: o msal_web_app_auth_state/nonce
+    são CSRF/nonce, não token; a renovação OIDC ocorre server-side no app SIAA.
+  - Login programático (user/senha/MFA) esbarra em MFA + Conditional Access
+    (device compliance) — bloqueia login de servidor/datacenter.
+  - Renovação silenciosa (PRT) exigiria um dispositivo **persistente e
+    Entra-joined/compliant** sob nosso controle; o RemoteApp é efêmero e não
+    permite processo persistente.
+  - Caminho real para 24/7 de verdade: acesso institucional (conta de serviço /
+    API / sessão mais longa) — pedido político à Cruzeiro do Sul, não técnico.
+- Mitigações recomendadas (reduzir o atrito, já que eliminar é inviável):
+  1. **Alerta na queda** (reusar `disparador_whatsapp`/n8n do usuário) para
+     re-seed imediato.
+  2. **Re-seed em 1 passo** (página de semeadura já existe; JS puro não pega
+     cookies HttpOnly — mantém-se o copiar do header Cookie via DevTools).
+  3. **Medir a janela real** semeando logo após um login fresco (a queda em ~8h
+     pode ter sido encurtada por os cookies já estarem "no meio da vida").
+
+### 2026-07-08 — Coletor CDP no remoto (re-seed de baixo atrito) + histórico e teste na session-api
+
+- Modelo: Opus 4.8
+- Objetivo: reduzir ao máximo o trabalho de re-semear os cookies (necessário
+  ~a cada 8h pelo teto do Entra). Bookmarklet foi **descartado**: teste do
+  `document.cookie` confirmou que `JSESSIONID`/`INGRESSCOOKIE` são **HttpOnly**
+  (só apareceram `TS01*`, `rxVisitor`, `_ga`). Nenhum JS na página lê esses cookies.
+- Diagnóstico do ambiente remoto (RemoteApp, usuário `fabio.boas50`): **sem Python**,
+  **sem internet de saída** (TCP ao servidor falha → transporte de volta é só
+  clipboard), e o **Cookies DB do Edge existe/está fresco** mas fica **travado**
+  (não copiável sem admin/VSS).
+- Decisão: **coletor via CDP** em `remoto/coletar_siaa_cdp.ps1` (PowerShell puro,
+  sem Python). Fluxo: fecha o Edge da sessão (gracioso), **reabre com
+  `--remote-debugging-port` no mesmo perfil** abrindo acadêmico **e** tesouraria
+  (SSO ainda válido recria o `JSESSIONID` do financeiro — sem novo login), fala
+  CDP via `ClientWebSocket` e chama `Network.getCookies` por URL para cada módulo,
+  monta os dois headers e joga no **clipboard**. Validado: ambos `OK` com JSESSIONID.
+  - Por que não "copiar o perfil": o arquivo `Default/Network/Cookies` está com
+    lock exclusivo do Edge → `File.Open` dá sharing violation. Reiniciar o Edge
+    uma vez (cookies de sessão persistem no perfil) foi a saída.
+  - Risco aceito pelo usuário: abrir o browser com `--remote-debugging-port` é
+    técnica monitorada por EDR (pode gerar alerta). Funcionou nesta instituição.
+- session-api ganhou apoio ao fluxo (deploy no Easypanel):
+  - `GET /history` (token) + histórico TSV `cookies/keepalive_history.tsv` gravado
+    pelo keepalive a cada ciclo (ts UTC, status, VIVO/MORTO, rotacionados, hash
+    canônico) — para medir rotação/queda. Nunca grava valor de cookie.
+  - `extract_cookie_header()` na página/POST aceita **"Copiar como cURL"**, header
+    cru ou bloco de headers.
+  - Botão **Testar** + `POST /session/<mod>/test` (usa `probe_cookie` do keepalive,
+    sonda sem gravar) e campo **"colar os dois"** (`===ACADEMICO===`/`===FINANCEIRO===`)
+    que separa e semeia/testa ambos de uma vez.
+- Fluxo final de re-seed: rodar o `.ps1` no remoto → colar 1x na página
+  (`http://168.231.99.126:5056/?token=...`) → Testar → Semear.
+
 ## Convenções
 
 - Responder/registrar em português.
