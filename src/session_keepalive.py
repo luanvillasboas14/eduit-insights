@@ -14,11 +14,12 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import socket
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import requests
 
@@ -38,6 +39,10 @@ log = logging.getLogger("session_keepalive")
 
 # Arquivo de status legível: mostra se a sessão está viva e quando caiu.
 _STATUS_FILE = get_project_root() / "cookies" / "keepalive_status.txt"
+
+# Histórico TSV de checagens (uma linha por módulo por ciclo).
+_HISTORY_FILE = get_project_root() / "cookies" / "keepalive_history.tsv"
+_HISTORY_MAX_LINES = 5000  # linhas de dados (fora o cabeçalho)
 
 # Porta local usada só como trava de instância única (não abre serviço de rede).
 _LOCK_PORT = 53517
@@ -220,6 +225,81 @@ def keepalive_once(module: str) -> dict:
     }
 
 
+def _cookie_hash(module: str) -> str:
+    """Retorna os 8 primeiros hexdigits do SHA-1 do conteúdo atual do cookie.
+
+    Nunca loga o valor do cookie; apenas um hash curto para detectar rotação.
+    Retorna "" se o arquivo não existir, estiver vazio ou ocorrer qualquer erro.
+    """
+    try:
+        fp = session_store.COOKIE_FILES.get(module)
+        if fp is None or not fp.exists():
+            return ""
+        conteudo = fp.read_text(encoding="utf-8").strip()
+        if not conteudo:
+            return ""
+        return hashlib.sha1(conteudo.encode("utf-8")).hexdigest()[:8]
+    except Exception:
+        return ""
+
+
+_HISTORY_HEADER = "ts_utc\tmodule\tstatus\testado\trotated_count\trotated\thash"
+
+
+def _append_history(resultados: list[dict], *, ciclos: int = 0) -> None:
+    """Anexa uma linha TSV por módulo ao arquivo de histórico de checagens.
+
+    Nunca loga valores de cookie — apenas nomes rotacionados e um hash curto.
+    Falhas de I/O são silenciadas via log.debug para não derrubar o loop.
+    """
+    try:
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        novas_linhas: list[str] = []
+        for r in resultados:
+            estado = "VIVO" if r["alive"] else "MORTO"
+            rotated_names = r.get("rotated") or []
+            rotated_str = ",".join(rotated_names) if rotated_names else "-"
+            linha = "\t".join([
+                ts,
+                r["module"],
+                str(r["status"]),
+                estado,
+                str(len(rotated_names)),
+                rotated_str,
+                _cookie_hash(r["module"]),
+            ])
+            novas_linhas.append(linha)
+
+        _HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+
+        escrever_cabecalho = not _HISTORY_FILE.exists() or _HISTORY_FILE.stat().st_size == 0
+        with _HISTORY_FILE.open("a", encoding="utf-8") as fh:
+            if escrever_cabecalho:
+                fh.write(_HISTORY_HEADER + "\n")
+            for linha in novas_linhas:
+                fh.write(linha + "\n")
+
+        # Cap de tamanho: corta a cada 50 ciclos ou sempre que ultrapassar o limite.
+        if ciclos % 50 == 0:
+            try:
+                texto = _HISTORY_FILE.read_text(encoding="utf-8")
+                todas = texto.splitlines()
+                if not todas:
+                    return
+                cabecalho = todas[0]
+                dados = todas[1:]
+                if len(dados) > _HISTORY_MAX_LINES:
+                    dados = dados[-_HISTORY_MAX_LINES:]
+                    _HISTORY_FILE.write_text(
+                        cabecalho + "\n" + "\n".join(dados) + "\n",
+                        encoding="utf-8",
+                    )
+            except OSError as exc:
+                log.debug("Não foi possível cortar o histórico: %s", exc)
+    except OSError as exc:
+        log.debug("Não foi possível anexar ao histórico: %s", exc)
+
+
 def _write_status(
     resultados: list[dict],
     *,
@@ -312,6 +392,7 @@ def run_forever(interval_seconds: int = 300) -> None:
         _write_status(
             resultados, inicio=inicio, ciclos=ciclos, primeira_morte=primeira_morte,
         )
+        _append_history(resultados, ciclos=ciclos)
 
         time.sleep(interval_seconds)
 

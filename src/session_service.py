@@ -93,6 +93,60 @@ def session_post(module: str):
 
 
 # ---------------------------------------------------------------------------
+# Histórico de checagens do keep-alive
+# ---------------------------------------------------------------------------
+
+_HISTORY_FILE = session_store.COOKIES_DIR / "keepalive_history.tsv"
+_HISTORY_COLS = ("ts_utc", "module", "status", "estado", "rotated_count", "rotated", "hash")
+_HISTORY_KEYS = ("ts", "module", "status", "estado", "rotated_count", "rotated", "hash")
+_HISTORY_LIMIT_DEFAULT = 200
+_HISTORY_LIMIT_MAX = 5000
+
+
+@app.route("/history", methods=["GET"])
+def history():
+    err = _check_auth()
+    if err:
+        return err
+
+    if not _HISTORY_FILE.exists():
+        return jsonify({"rows": [], "count": 0})
+
+    try:
+        texto = _HISTORY_FILE.read_text(encoding="utf-8")
+        todas = texto.splitlines()
+        dados = todas[1:] if len(todas) > 1 else []
+
+        rows: list[dict] = []
+        for linha in dados:
+            partes = linha.split("\t")
+            if len(partes) < len(_HISTORY_KEYS):
+                continue
+            rows.append(dict(zip(_HISTORY_KEYS, partes)))
+
+        # Filtro por módulo
+        module_filter = (request.args.get("module") or "").strip()
+        if module_filter:
+            rows = [r for r in rows if r.get("module") == module_filter]
+
+        # Limite (últimas N linhas)
+        try:
+            limit = int(request.args.get("limit", _HISTORY_LIMIT_DEFAULT))
+            if limit < 1:
+                limit = _HISTORY_LIMIT_DEFAULT
+            if limit > _HISTORY_LIMIT_MAX:
+                limit = _HISTORY_LIMIT_MAX
+        except (ValueError, TypeError):
+            limit = _HISTORY_LIMIT_DEFAULT
+
+        rows = rows[-limit:]
+        return jsonify({"count": len(rows), "rows": rows})
+
+    except OSError as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+# ---------------------------------------------------------------------------
 # Página de semeadura manual
 # ---------------------------------------------------------------------------
 
