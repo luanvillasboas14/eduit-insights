@@ -238,7 +238,11 @@ def _cookie_hash(module: str) -> str:
         conteudo = fp.read_text(encoding="utf-8").strip()
         if not conteudo:
             return ""
-        return hashlib.sha1(conteudo.encode("utf-8")).hexdigest()[:8]
+        # Hash canônico: ordena os pares nome=valor para que a ordem de
+        # serialização do jar não gere hashes diferentes com os mesmos valores.
+        partes = sorted(p.strip() for p in conteudo.split(";") if p.strip())
+        canonico = ";".join(partes)
+        return hashlib.sha1(canonico.encode("utf-8")).hexdigest()[:8]
     except Exception:
         return ""
 
