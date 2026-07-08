@@ -144,8 +144,29 @@ def _page_context(**extra: Any) -> dict[str, Any]:
 def _corsify(response):
     response.headers["Access-Control-Allow-Origin"] = "*"
     response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-    response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
     return response
+
+
+def _check_api_auth():
+    """Se EDUIT_API_TOKEN estiver definido, exige Authorization: Bearer <token> ou ?token=.
+
+    Retorna None se autorizado (ou se a auth estiver desligada), ou uma resposta
+    401 já corsificada caso o token não bata.
+    """
+    expected = os.environ.get("EDUIT_API_TOKEN", "").strip()
+    if not expected:
+        return None  # auth desligada quando o token não está configurado
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        token = auth[7:].strip()
+    else:
+        token = (request.args.get("token") or "").strip()
+    if token == expected:
+        return None
+    resp = _corsify(jsonify({"ok": False, "error": "nao autorizado"}))
+    resp.status_code = 401
+    return resp
 
 
 def _load_online_request() -> Optional[dict]:
@@ -1896,6 +1917,10 @@ def index():
 def api_aluno(rgm):
     if request.method == "OPTIONS":
         return _corsify(jsonify({"ok": True}))
+
+    auth_err = _check_api_auth()
+    if auth_err:
+        return auth_err
 
     rgm_norm = _normalize_rgm(rgm)
     if not rgm_norm:

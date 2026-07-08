@@ -17,5 +17,19 @@ services:
     volumes:
       - cookies:/app/cookies
 
+  insights-api:
+    build: .
+    command: ["python", "run.py", "--serve"]
+    environment:
+      - EDUIT_INSIGHTS_PORT=5055
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_KEY=${SUPABASE_KEY:-}
+      - SIAA_SESSION_URL=http://session-api:5056
+      - SIAA_SESSION_TOKEN=${SIAA_SESSION_TOKEN:-}
+      - EDUIT_API_TOKEN=${EDUIT_API_TOKEN:-}
+    restart: unless-stopped
+    ports:
+      - "5057:5055"
+
 volumes:
   cookies:
