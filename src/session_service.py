@@ -13,6 +13,7 @@ Autenticação: header Authorization: Bearer <token>
 from __future__ import annotations
 
 import os
+import re
 
 from flask import Flask, jsonify, request
 
@@ -43,6 +44,57 @@ def _check_auth():
     if not session_store.check_token(_extract_token()):
         return jsonify({"error": "nao autorizado"}), 401
     return None
+
+
+def extract_cookie_header(raw: str) -> str:
+    """Extrai o valor do header Cookie de um blob de texto.
+
+    Aceita:
+    - Comando cURL com -H 'cookie: ...' ou --header 'cookie: ...' (aspas simples ou duplas)
+    - Comando cURL com -b '...' ou --cookie '...'
+    - Bloco de headers com linha 'Cookie: ...'
+    - Header Cookie cru já pronto (contém JSESSIONID=)
+
+    Retorna string vazia se não encontrar JSESSIONID.
+    """
+    val = ""
+
+    # 1. -H / --header 'cookie: ...'
+    m = re.search(r'(?:-H|--header)\s+([\'"])\s*[Cc]ookie:\s*(?P<val>.*?)\1', raw, re.DOTALL)
+    if m:
+        val = m.group("val")
+
+    # 2. -b / --cookie '...' (somente se o valor contém '=')
+    if not val:
+        m = re.search(r'(?:-b|--cookie)\s+([\'"])(?P<val>.*?)\1', raw, re.DOTALL)
+        if m and "=" in m.group("val"):
+            val = m.group("val")
+
+    # 3. Linha 'Cookie: ...' num bloco de headers
+    if not val:
+        m = re.search(r"^\s*[Cc]ookie:\s*(?P<val>.*)$", raw, re.MULTILINE)
+        if m:
+            val = m.group("val")
+
+    # 4. Fallback: raw inteiro se contiver JSESSIONID=
+    if not val and "JSESSIONID=" in raw:
+        val = raw
+
+    if not val:
+        return ""
+
+    # Normalização: strip, remove quebras de linha, colapsa espaços múltiplos
+    val = val.strip()
+    val = val.replace("\r", " ").replace("\n", " ")
+    val = re.sub(r"\s+", " ", val)
+    # Remove prefixo 'cookie:' residual e aspas nas pontas
+    val = re.sub(r"^[Cc]ookie:\s*", "", val)
+    val = val.strip("'\"")
+    val = val.strip()
+
+    if "JSESSIONID" not in val:
+        return ""
+    return val
 
 
 # ---------------------------------------------------------------------------
@@ -80,9 +132,10 @@ def session_post(module: str):
 
     data = request.get_json(silent=True) or {}
     cookie = (data.get("cookie") or request.form.get("cookie") or "").strip()
+    cookie = extract_cookie_header(cookie)
 
     if "JSESSIONID" not in cookie:
-        return jsonify({"error": "cookie deve conter JSESSIONID"}), 400
+        return jsonify({"error": 'cookie deve conter JSESSIONID (cole o header Cookie ou o "Copiar como cURL")'}), 400
 
     try:
         session_store.save_module_cookies(module, cookie)
@@ -157,56 +210,92 @@ _PAGE_HTML = """\
 <meta charset="UTF-8">
 <title>Semeadura de Sessão SIAA</title>
 <style>
-body{{font-family:sans-serif;max-width:580px;margin:40px auto;padding:0 16px}}
-label{{display:block;margin-top:12px;font-weight:bold}}
-input,select,textarea{{width:100%;box-sizing:border-box;padding:6px;margin-top:4px}}
-textarea{{height:90px;font-family:monospace;font-size:12px}}
-button{{margin-top:14px;padding:8px 22px;font-size:15px;cursor:pointer}}
+body{{font-family:sans-serif;max-width:640px;margin:40px auto;padding:0 16px}}
+label{{display:block;margin-top:14px;font-weight:bold}}
+input,textarea{{width:100%;box-sizing:border-box;padding:6px;margin-top:4px}}
+textarea{{height:110px;font-family:monospace;font-size:12px}}
+button{{margin-top:16px;padding:8px 26px;font-size:15px;cursor:pointer}}
 .warn{{color:#c0392b;font-weight:bold;margin:10px 0}}
-.msg{{color:#27ae60;font-weight:bold;margin:8px 0}}
-.err{{color:#c0392b;font-weight:bold;margin:8px 0}}
+.msg{{color:#27ae60;font-weight:bold;margin:6px 0}}
+.err{{color:#c0392b;font-weight:bold;margin:6px 0}}
+.neu{{color:#666;margin:6px 0}}
 .status{{margin-top:20px;padding:12px;background:#f5f5f5;white-space:pre-wrap;
          font-family:monospace;font-size:11px;border-radius:4px}}
+ol{{margin:10px 0 16px 20px;padding:0;line-height:1.7}}
 </style>
 </head>
 <body>
 <h2>Semeadura de Sessão SIAA</h2>
 {aviso_token}
+<ol>
+  <li>No SIAA, acesse a tela <strong>Acadêmico</strong> e a tela <strong>Tesouraria/Financeiro</strong>.</li>
+  <li>Em cada tela: pressione <kbd>F12</kbd> → aba <strong>Network</strong>.</li>
+  <li>Clique com o botão direito em qualquer requisição para <code>siaa.cruzeirodosul.edu.br</code>.</li>
+  <li>Escolha <strong>Copiar → Copiar como cURL (bash)</strong> e cole na caixa correspondente abaixo.</li>
+</ol>
 <form id="form">
   <label>Token de autenticação
     <input type="password" id="tok" placeholder="SIAA_SESSION_TOKEN">
   </label>
-  <label>Módulo
-    <select id="mod">
-      <option value="academico">academico</option>
-      <option value="financeiro">financeiro</option>
-    </select>
+  <label>Acadêmico — cole o "Copiar como cURL (bash)"
+    <textarea id="ac" placeholder="curl 'https://siaa.cruzeirodosul.edu.br/...' -H 'cookie: JSESSIONID=...'"></textarea>
   </label>
-  <label>Cookie header (cole o valor do cabeçalho Cookie)
-    <textarea id="cookie" placeholder="JSESSIONID=...; TS01abc=..."></textarea>
+  <label>Financeiro/Tesouraria — cole o "Copiar como cURL (bash)"
+    <textarea id="fi" placeholder="curl 'https://siaa.cruzeirodosul.edu.br/...' -H 'cookie: JSESSIONID=...'"></textarea>
   </label>
-  <button type="submit">Salvar sessão</button>
+  <button type="submit">Semear</button>
 </form>
 <div id="resultado"></div>
 {status_block}
 <script>
+(function() {{
+  const params = new URLSearchParams(location.search);
+  const tokEl = document.getElementById('tok');
+  tokEl.value = params.get('token') || localStorage.getItem('siaa_seed_token') || '';
+}})();
+
 document.getElementById('form').addEventListener('submit', async function(e) {{
   e.preventDefault();
-  const tok = document.getElementById('tok').value;
-  const mod = document.getElementById('mod').value;
-  const cookie = document.getElementById('cookie').value;
-  const url = '/session/' + mod + (tok ? '?token=' + encodeURIComponent(tok) : '');
-  const r = await fetch(url, {{
-    method: 'POST',
-    headers: {{'Content-Type': 'application/json'}},
-    body: JSON.stringify({{cookie}})
-  }});
-  const data = await r.json().catch(() => ({{}}));
+  const tok = document.getElementById('tok').value.trim();
+  localStorage.setItem('siaa_seed_token', tok);
+
+  const modules = [
+    {{mod: 'academico',  el: document.getElementById('ac'),  label: 'Acadêmico'}},
+    {{mod: 'financeiro', el: document.getElementById('fi'), label: 'Financeiro'}}
+  ];
+
   const div = document.getElementById('resultado');
-  div.className = r.ok ? 'msg' : 'err';
-  div.textContent = r.ok
-    ? ('Sessão salva com sucesso! (' + data.length + ' chars)')
-    : ('Erro: ' + (data.error || r.status));
+  div.innerHTML = '';
+
+  for (const {{mod, el, label}} of modules) {{
+    const cookie = el.value.trim();
+    const line = document.createElement('div');
+    if (!cookie) {{
+      line.className = 'neu';
+      line.textContent = label + ': (vazio, não enviado)';
+      div.appendChild(line);
+      continue;
+    }}
+    try {{
+      const r = await fetch('/session/' + mod + '?token=' + encodeURIComponent(tok), {{
+        method: 'POST',
+        headers: {{'Content-Type': 'application/json'}},
+        body: JSON.stringify({{cookie}})
+      }});
+      const data = await r.json().catch(() => ({{}}));
+      if (r.ok) {{
+        line.className = 'msg';
+        line.textContent = label + ': salvo (' + data.length + ' chars)';
+      }} else {{
+        line.className = 'err';
+        line.textContent = label + ': erro: ' + (data.error || r.status);
+      }}
+    }} catch (err) {{
+      line.className = 'err';
+      line.textContent = label + ': erro de rede: ' + err.message;
+    }}
+    div.appendChild(line);
+  }}
 }});
 </script>
 </body>
