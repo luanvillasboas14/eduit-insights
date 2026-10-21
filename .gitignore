@@ -9,6 +9,12 @@ venv/
 # Ambiente
 .env
 
+# URL de gatilho de deploy do Easypanel (segredo)
+.easypanel_deploy_url
+
+# Registro local de medições da sessão
+medicoes_sessao.md
+
 # Perfil persistente do navegador do coletor (contém sessão logada)
 .siaa_profile*
 
@@ -31,3 +37,8 @@ data/*.json
 logs/
 *.log
 app_output.log
+
+# Artefatos do PyInstaller (executável portátil)
+build/
+dist/
+*.spec
