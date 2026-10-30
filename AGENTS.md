@@ -23,6 +23,18 @@ Arquivos-chave:
 
 ## Decisões técnicas
 
+### 2026-10-30 — User-Agent do Edge 156 (WAF do SIAA barra o 147 com 403)
+
+- Modelo: Claude Opus 5.5
+- Problema: todo cURL novo aparecia como morto (HTTP 403) no Testar do
+  `session-api`. Com o mesmo cookie, o SIAA responde 200 para Chrome/Edge 150
+  e 156 e 403 para o 147, com a página "Opss, página não encontrada!" do WAF.
+  Cookie inválido com UA novo dá 302 para `access_denied.jsf`, não 403.
+- Decisão: `src/siaa_http_client.py` (usado pelo `session-api` e pelo
+  `keepalive`) e os apps locais em `SIAA/` mandam UA e `sec-ch-ua` do Edge 156.
+  O `dcz-crm-sync` usa os mesmos valores. Se o WAF subir o corte de novo,
+  trocar a versão nos dois projetos.
+
 ### 2026-06-30 — Carregamento robusto do `.env`
 
 - Modelo: Opus 4.7
