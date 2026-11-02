@@ -9,6 +9,7 @@ from canvas_remote.resource_connect import (
     ResourceSnapshot,
     classify_resource,
     etapa_linha,
+    follow_client,
     resource_action,
 )
 
@@ -28,6 +29,22 @@ def _snap(**kwargs) -> ResourceSnapshot:
 
 
 class ResourceConnectTest(unittest.TestCase):
+    def test_depois_do_mfa_abre_o_catalogo_uma_vez_e_acompanha_o_avd(self) -> None:
+        self.assertEqual(follow_client(["conexao_recurso"], False), "abrir")
+        self.assertEqual(follow_client(["conexao_recurso"], True), "catalogo")
+        self.assertEqual(
+            follow_client(["conexao_recurso", "sessao_avd"], False),
+            "acompanhar",
+        )
+        self.assertEqual(follow_client(["autenticacao_microsoft"], False), "aguardar")
+        import inspect
+
+        from canvas_remote.login_actions import settle_after_local
+
+        fonte = inspect.getsource(settle_after_local)
+        self.assertEqual(fonte.count(".goto("), 1)
+        self.assertIn("canvas_ready", fonte)
+
     def test_configuracoes_clicam_conectar_sem_mexer_nas_opcoes(self) -> None:
         snap = _snap(connect_visible=True)
         step = resource_action(snap)

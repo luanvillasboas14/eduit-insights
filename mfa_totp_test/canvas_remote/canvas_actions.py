@@ -102,10 +102,16 @@ def open_direct_link(cdp_url: str, target: str):
     if action == "ausente":
         pw.stop()
         raise RuntimeError("aba do windows app nao encontrada")
-    if action == "microsoft":
-        pw.stop()
-        raise RuntimeError("autenticacao do windows app local")
     from canvas_remote.login_gate import entry_match, page_layer
+
+    microsoft = [
+        page
+        for page, url in zip(pages, urls)
+        if page_layer(url) == "autenticacao_microsoft"
+    ]
+    if microsoft:
+        microsoft[0].bring_to_front()
+        return pw, microsoft[0], False
 
     chosen = None
     for page, url in zip(pages, urls):
@@ -121,6 +127,8 @@ def open_direct_link(cdp_url: str, target: str):
         pw.stop()
         raise RuntimeError("aba do windows app nao encontrada")
     chosen.bring_to_front()
+    if page_layer(chosen.url or "") == "sessao_avd" and canvas_ready(chosen):
+        return pw, chosen, False
     if page_layer(chosen.url or "") == "sessao_avd":
         chosen.goto(
             "https://windows.cloud.microsoft/",
@@ -162,6 +170,33 @@ def bounded_seconds(timeout: float, deadline: float | None, now: float) -> float
     if deadline is None:
         return timeout
     return max(0.0, min(timeout, deadline - now))
+
+
+def canvas_size(page) -> str:
+    """Maior canvas visível, ou ausente. Não captura imagem."""
+    locs = page.locator("canvas")
+    best = None
+    for index in range(locs.count()):
+        box = locs.nth(index).bounding_box()
+        if not box:
+            continue
+        area = box["width"] * box["height"]
+        if best is None or area > best[0]:
+            best = (area, box)
+    if best is None:
+        return "ausente"
+    box = best[1]
+    return f"{int(box['width'])}x{int(box['height'])}"
+
+
+def canvas_ready(page) -> bool:
+    """Canvas grande o bastante para o executor remoto."""
+    locs = page.locator("canvas")
+    for index in range(locs.count()):
+        box = locs.nth(index).bounding_box()
+        if box and box["width"] >= 400 and box["height"] >= 300:
+            return True
+    return False
 
 
 def refresh(page) -> View:

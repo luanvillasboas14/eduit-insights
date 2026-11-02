@@ -28,17 +28,19 @@ _CLICKS = {
     "entrar_office365": "entrar com office365",
     "escolha_conta": "conta institucional",
     "aprovar_entrada": "use sua senha",
+    "tempo_limite_push": "use sua senha",
     "aprovar_solicitacao": "nao consigo usar o authenticator",
     "verifique_identidade": "metodo de codigo",
 }
 _UNSUPPORTED = {
     "desafio_expirado": "desafio expirado",
+    "transacao_invalida": "transacao de autenticacao invalida",
     "solicitacao_negada": "solicitacao negada",
     "desconhecida": "estado nao suportado",
     "erro": "tela de erro",
     "canvas_ausente": "canvas remoto ausente",
 }
-_TERMINAL = frozenset({"desafio_expirado", "solicitacao_negada", "erro"})
+_TERMINAL = frozenset({"desafio_expirado", "transacao_invalida", "solicitacao_negada", "erro"})
 _OCR_NOISE = frozenset({"desconhecida", "canvas_ausente"})
 _SENHA_JA_ENVIADA = frozenset(
     {"aprovar_solicitacao", "verifique_identidade", "inserir_codigo"}
@@ -202,6 +204,7 @@ def drive(
     confirmed = False
     sent = set() if sent is None else sent
     actions = 0
+    reread = None
     if deadline is None:
         deadline = now() + 180.0
     obs = read()
@@ -210,6 +213,17 @@ def drive(
         step = decide(obs, frozenset(sent))
         if step.kind == "concluir":
             return Outcome("concluido", step.reason, actions)
+        if step.kind == "esperar":
+            if reread is None:
+                reread = now()
+            if now() - reread >= transition_sec or now() >= deadline:
+                return Outcome("parado", step.reason, actions)
+            if mark is not None:
+                mark(f"releitura {step.reason}")
+            sleep(min(0.8, transition_sec))
+            obs = read()
+            continue
+        reread = None
         if step.kind == "parar":
             return Outcome("parado", step.reason, actions)
         if actions >= max_actions:
@@ -277,6 +291,125 @@ def client_action(urls: list[str], configured: str) -> str:
     return "ausente"
 
 
+def _finish_local(page, expected: str, configured: str, deadline: float, mark) -> str:
+    """Conclui o DOM local. Um desafio expirado abre o link configurado uma vez."""
+    from canvas_remote.local_microsoft import complete_local, restart_after
+
+    result = complete_local(page, expected, deadline, mark=mark)
+    if not restart_after(result, False):
+        return result
+    mark("acao nova autenticacao apos desafio expirado")
+    page.goto(configured, wait_until="domcontentloaded", timeout=45000)
+    if page_layer(page.url or "") != "autenticacao_microsoft":
+        mark("observado retorno ao windows app")
+        return "ok"
+    return complete_local(page, expected, deadline, mark=mark)
+
+
+def _location(url: str) -> str:
+    """Host e caminho, sem query nem fragmento."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower()
+    path = parts.path or "/"
+    return f"{host}{path}"
+
+
+def settle_after_local(page, configured: str, expected: str, deadline: float, mark, *, link_opened: bool):
+    """Catálogo abre o link uma vez. AVD em conexão espera. Canvas segue ao remoto."""
+    from canvas_remote.canvas_actions import canvas_ready, canvas_size
+    from canvas_remote.local_microsoft import _during_navigation
+    from canvas_remote.login_gate import direct_entry
+    from canvas_remote.resource_connect import (
+        classify_resource,
+        follow_client,
+        read_resource_snapshot,
+    )
+
+    seen = ""
+    while time.monotonic() < deadline:
+        try:
+            pages = list(page.context.pages)
+            layers = [page_layer(item.url or "") for item in pages]
+        except Exception as exc:
+            if not _during_navigation(exc):
+                raise
+            time.sleep(0.8)
+            continue
+        choice = follow_client(layers, link_opened)
+        if choice == "abrir":
+            if not direct_entry(configured):
+                mark("parado link configurado invalido")
+                return None
+            catalog = pages[layers.index("conexao_recurso")]
+            catalog.bring_to_front()
+            mark(f"observado catalogo {_location(catalog.url)} canvas=ausente")
+            catalog.goto(configured, wait_until="domcontentloaded", timeout=45000)
+            link_opened = True
+            mark("acao abrir link direto")
+            page = catalog
+            time.sleep(0.8)
+            continue
+        if choice == "catalogo":
+            catalog = pages[layers.index("conexao_recurso")]
+            mark(
+                f"parado catalogo {_location(catalog.url)} canvas={_safe_size(catalog)} conectar=0"
+            )
+            return None
+        if choice == "acompanhar":
+            current = _prefer_avd(pages, layers)
+            try:
+                current.bring_to_front()
+                ready = canvas_ready(current)
+                size = canvas_size(current)
+            except Exception as exc:
+                if not _during_navigation(exc):
+                    raise
+                time.sleep(0.8)
+                continue
+            if ready:
+                mark(f"observado canvas {_location(current.url)} canvas={size}")
+                return current
+            snap = read_resource_snapshot(current, expected)
+            state = classify_resource(snap)
+            if state != "indefinida":
+                mark(
+                    f"observado {state} {_location(current.url)} canvas={size} conectar={int(snap.connect_visible)}"
+                )
+                return current
+            note = f"{_location(current.url)} canvas={size} conectar=0"
+            if note != seen:
+                mark(f"observado conectando {note}")
+                seen = note
+            page = current
+            time.sleep(0.8)
+            continue
+        if "autenticacao_microsoft" in layers and seen != "microsoft":
+            mark("observado autenticacao microsoft; autenticacao valida nao reiniciada")
+            seen = "microsoft"
+        time.sleep(0.8)
+    mark(f"parado tempo esgotado {seen}".rstrip())
+    return None
+
+
+def _prefer_avd(pages, layers):
+    avd = [item for item, layer in zip(pages, layers) if layer == "sessao_avd"]
+    return avd[-1]
+
+
+def _safe_size(page) -> str:
+    from canvas_remote.canvas_actions import canvas_size
+    from canvas_remote.local_microsoft import _during_navigation
+
+    try:
+        return canvas_size(page)
+    except Exception as exc:
+        if not _during_navigation(exc):
+            raise
+        return "ausente"
+
+
 def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
     """Uma passagem: link direto, recurso e login remoto. Não coleta."""
     from canvas_remote.canvas_actions import click_shot, open_direct_link, refresh
@@ -307,7 +440,21 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
 
     try:
         pw, page, opened = open_direct_link(cdp_url, configured)
-        mark("link direto aberto" if opened else "link direto ja aberto")
+        if page_layer(page.url or "") == "autenticacao_microsoft":
+            mark("autenticacao microsoft local")
+            if _finish_local(page, expected, configured, deadline, mark) != "ok":
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done))}")
+                return 1
+            link_opened = False
+        else:
+            mark("link direto aberto" if opened else "link direto ja aberto")
+            link_opened = opened
+        page = settle_after_local(
+            page, configured, expected, deadline, mark, link_opened=link_opened
+        )
+        if page is None:
+            mark(f"etapas {etapa_linha(resource_done, set(remote_done))}")
+            return 1
         try:
             refresh(page)
             canvas_up = True
@@ -358,6 +505,8 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                     point = None
             elif state.state_id in {
                 "insira_senha",
+                "aprovar_entrada",
+                "tempo_limite_push",
                 "aprovar_solicitacao",
                 "verifique_identidade",
                 "inserir_codigo",
@@ -374,13 +523,19 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                     point = assessed.field_xy
                 else:
                     point = None
+            ambiguous = state.ambiguous
+            if state.state_id in {"aprovar_entrada", "tempo_limite_push"}:
+                link_xy = locate_use_password_link(view, ocr)
+                if link_xy is not None:
+                    point = link_xy
+                    ambiguous = False
             return Observation(
                 url,
                 configured,
                 expected,
                 True,
                 state.state_id,
-                state.ambiguous,
+                ambiguous,
                 ocr.blob,
                 confirmed_in_run=holder["confirmed"],
                 point=point,
@@ -406,9 +561,9 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                     raise RuntimeError(
                         "leitura insuficiente"
                         if account_view == "insuficiente"
-                        else "conta divergente"
+                        else "outro endereco confirmado"
                         if account_view == "divergente"
-                        else "alvo nao localizado"
+                        else "nenhum endereco detectado"
                     )
                 point = (card_line.center_x, card_line.center_y)
             elif effective == "insira_senha" and step.kind == "entrar_preenchido":
@@ -425,6 +580,11 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 if assessed.fill != "vazio" or assessed.field_xy is None:
                     raise RuntimeError("preenchimento incerto")
                 point = assessed.field_xy
+            elif effective in {"aprovar_entrada", "tempo_limite_push"}:
+                link_xy = locate_use_password_link(view, ocr)
+                if link_xy is None:
+                    raise RuntimeError("estado ambiguo")
+                point = link_xy
             else:
                 status = account_status(ocr.blob, expected)
                 if effective in {
@@ -488,9 +648,36 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
         print(f"termino_execucao {datetime.now().isoformat(timespec='seconds')}", flush=True)
 
 
+_UNKNOWN_LIMIT = 20.0
+
+
+def unknown_should_stop(elapsed: float) -> bool:
+    """Estado desconhecido repetido não ocupa o prazo inteiro da prova."""
+    return elapsed >= _UNKNOWN_LIMIT
+
+
+def unknown_diagnosis(blob: str) -> str:
+    """Sinais da leitura, sem o texto da conta."""
+    from siaa_login_states import _match
+
+    def flag(name: str, *patterns: str) -> str:
+        return f"{name}={int(_match(blob, *patterns))}"
+
+    return " ".join(
+        (
+            flag("tempo_limite", r"solicitar tempo limite", r"nao recebemos sua aprovacao"),
+            flag("use_sua_senha", r"use sua senha", r"use your password"),
+            flag("avancar", r"toque em avancar", r"enviar outra solicitacao"),
+            flag("transacao_invalida", r"nao e mais valida", r"transacao de autenticacao"),
+            flag("aprovar_entrada", r"aprovar entrada"),
+        )
+    )
+
+
 def _wait_known_remote(read, deadline: float, mark) -> None:
     """Espera o Edge remoto classificar. Não clica."""
     last = None
+    unknown_since = None
     while time.monotonic() < deadline:
         obs = read()
         if obs.state_id != last:
@@ -500,10 +687,39 @@ def _wait_known_remote(read, deadline: float, mark) -> None:
                 f"canvas={'sim' if obs.canvas_present else 'nao'}"
             )
             last = obs.state_id
-        if obs.canvas_present and obs.state_id not in {"desconhecida", "canvas_ausente"}:
+        if obs.canvas_present and obs.state_id not in _OCR_NOISE:
             return
+        if obs.state_id in _OCR_NOISE:
+            if unknown_since is None:
+                unknown_since = time.monotonic()
+            elif unknown_should_stop(time.monotonic() - unknown_since):
+                detail = unknown_diagnosis(obs.blob)
+                mark(f"parado diagnostico {detail}")
+                raise RuntimeError(f"diagnostico {detail}")
+        else:
+            unknown_since = None
         time.sleep(1.0)
     mark("observado remoto estado indefinido ate o limite")
+
+
+def locate_use_password_link(view, page: OcrPage):
+    """Uma linha Use sua senha. A faixa inferior só entra se a página inteira não a viu."""
+    from canvas_remote.canvas_actions import read_region
+    from siaa_login_states import _lines_use_sua_senha, password_link_box
+
+    lines = _lines_use_sua_senha(page)
+    if len(lines) == 1:
+        return lines[0].center_x, lines[0].center_y
+    if len(lines) > 1:
+        return None
+    box = password_link_box(page)
+    if box is None:
+        return None
+    extra = read_region(view, box, psm=6)
+    found = _lines_use_sua_senha(OcrPage(tuple(extra), page.width, page.height))
+    if len(found) != 1:
+        return None
+    return found[0].center_x, found[0].center_y
 
 
 def remote_account_view(page: OcrPage, view, expected: str) -> str:
@@ -589,14 +805,30 @@ def _click_step(obs: Observation) -> Step:
         status = method_switch_account(obs.blob, obs.expected_account)
     if obs.state_id == "escolha_conta":
         if status == "divergente":
-            return Step("parar", "conta divergente", obs.state_id)
+            return Step("parar", "outro endereco confirmado", obs.state_id)
         if status == "insuficiente":
             return Step("parar", "leitura insuficiente", obs.state_id)
         if status != "confirmada":
-            return Step("parar", "conta nao visivel", obs.state_id)
+            return Step("esperar", "nenhum endereco detectado", obs.state_id)
         if obs.point is None:
             return Step("parar", "alvo nao localizado", obs.state_id)
         return Step("clicar", _CLICKS[obs.state_id], obs.state_id, True)
+    if obs.state_id in {"aprovar_entrada", "tempo_limite_push"}:
+        continuity = obs.confirmed_in_run and status in {"nao_visivel", "insuficiente"}
+        if status == "divergente":
+            return Step("parar", "outro endereco confirmado", obs.state_id)
+        if status == "insuficiente":
+            return Step("parar", "leitura insuficiente", obs.state_id)
+        if status != "confirmada" and not continuity:
+            return Step("parar", "nenhum endereco detectado", obs.state_id)
+        if obs.point is None:
+            return Step("parar", "alvo nao localizado", obs.state_id)
+        return Step(
+            "clicar",
+            _CLICKS[obs.state_id],
+            obs.state_id,
+            status == "confirmada" or continuity,
+        )
     if obs.state_id in {"aprovar_solicitacao", "verifique_identidade"} and status == "divergente":
         return Step("parar", "conta divergente", obs.state_id)
     if obs.point is None:
@@ -652,6 +884,7 @@ def _point_for(view, page: OcrPage, state_id: str, account: str, *, continuity: 
         "entrar_office365",
         "escolha_conta",
         "aprovar_entrada",
+        "tempo_limite_push",
         "aprovar_solicitacao",
         "verifique_identidade",
     }:

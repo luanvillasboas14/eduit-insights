@@ -395,7 +395,7 @@ def account_card_box(page: OcrPage) -> tuple[PixRect | None, str | None]:
     title = min(titles, key=lambda ln: ln.center_y)
     _, _, _, bottom = _line_rect(title)
     y0 = bottom + 8.0
-    y1 = min(float(page.height), y0 + 72.0)
+    y1 = min(float(page.height), y0 + 112.0)
     if y1 - y0 < 24:
         return None, "cartao estreito"
     return PixRect(x0=page.width * 0.15, y0=y0, x1=page.width * 0.85, y1=y1), None

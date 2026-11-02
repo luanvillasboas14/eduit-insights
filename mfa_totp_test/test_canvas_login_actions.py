@@ -51,10 +51,47 @@ def _line(text: str, x: float, y: float) -> OcrLine:
 
 
 class CanvasLoginActionsTest(unittest.TestCase):
+    def test_aprovar_ambiguo_nao_libera_o_clique(self) -> None:
+        passo = decide(_obs("aprovar_entrada", "aprovar entrada", ambiguous=True))
+        self.assertEqual(passo.reason, "estado ambiguo")
+        claro = decide(_obs("aprovar_entrada", f"aprovar entrada use sua senha {_CONTA}"))
+        self.assertEqual(claro.kind, "clicar")
+        self.assertEqual(claro.reason, "use sua senha")
+        sem_conta = decide(_obs("aprovar_entrada", "aprovar entrada use sua senha"))
+        self.assertEqual(sem_conta.reason, "nenhum endereco detectado")
+
+    def test_timeout_do_push_usa_a_senha_e_transacao_invalida_para(self) -> None:
+        from dataclasses import replace
+
+        from canvas_remote.login_actions import unknown_diagnosis, unknown_should_stop
+
+        prazo = decide(
+            replace(
+                _obs("tempo_limite_push", f"solicitar tempo limite use sua senha {_CONTA}"),
+                account_view="confirmada",
+            )
+        )
+        self.assertEqual(prazo.kind, "clicar")
+        self.assertEqual(prazo.reason, "use sua senha")
+        invalida = decide(
+            _obs("transacao_invalida", "a transacao de autenticacao nao e mais valida")
+        )
+        self.assertEqual(invalida.reason, "transacao de autenticacao invalida")
+        self.assertFalse(unknown_should_stop(19))
+        self.assertTrue(unknown_should_stop(20))
+        sinais = unknown_diagnosis(
+            "solicitar tempo limite use sua senha toque em avancar para enviar outra solicitacao"
+        )
+        self.assertIn("tempo_limite=1", sinais)
+        self.assertIn("use_sua_senha=1", sinais)
+        self.assertIn("avancar=1", sinais)
+        self.assertIn("transacao_invalida=0", sinais)
+        self.assertNotIn("@", sinais)
+
     def test_fluxo_pula_etapas_ausentes_e_confirma_o_siaa(self) -> None:
         telas = [
             _obs("entrar_office365", "entrar com office 365"),
-            _obs("aprovar_entrada", "aprovar entrada use sua senha"),
+            _obs("aprovar_entrada", f"aprovar entrada use sua senha {_CONTA}"),
             _obs("insira_senha", f"insira a senha {_CONTA}"),
             _obs("inserir_codigo", "inserir codigo"),
             _obs("siaa_autenticado", "novo siaa portal academico"),
@@ -293,6 +330,47 @@ class CanvasLoginActionsTest(unittest.TestCase):
         passo = decide(replace(_obs("escolha_conta", "outra@example.com"), account_view="insuficiente"))
         self.assertEqual(passo.kind, "parar")
         self.assertEqual(passo.reason, "leitura insuficiente")
+        vazio = decide(replace(_obs("escolha_conta", "escolha uma conta"), account_view="nao_visivel", point=None))
+        self.assertEqual(vazio.kind, "esperar")
+        self.assertEqual(vazio.reason, "nenhum endereco detectado")
+        outra = decide(replace(_obs("escolha_conta", "escolha uma conta"), account_view="divergente"))
+        self.assertEqual(outra.reason, "outro endereco confirmado")
+
+    def test_cartao_vazio_repete_a_leitura_e_depois_seleciona(self) -> None:
+        from dataclasses import replace
+
+        clock = {"t": 0.0}
+        telas = [
+            replace(_obs("escolha_conta", "escolha uma conta"), account_view="nao_visivel", point=None),
+            replace(
+                _obs("escolha_conta", f"escolha uma conta {_CONTA}"),
+                account_view="confirmada",
+            ),
+            _obs("siaa_autenticado", "novo siaa portal academico"),
+        ]
+        feitas: list[str] = []
+
+        fim = drive(
+            lambda: telas.pop(0),
+            lambda step, _o: feitas.append(step.kind),
+            now=lambda: clock["t"],
+            sleep=lambda seconds: clock.__setitem__("t", clock["t"] + seconds),
+        )
+        self.assertEqual(feitas, ["clicar"])
+        self.assertEqual(fim.status, "concluido")
+
+    def test_faixa_do_cartao_inclui_o_endereco_abaixo_de_72(self) -> None:
+        from escolha_conta_selection import account_card_box
+
+        title = _line("Escolha uma conta", 400, 200)
+        email = _line(_CONTA, 400, 292)
+        page = OcrPage((title, email), 1000, 800)
+        box, err = account_card_box(page)
+        self.assertIsNone(err)
+        self.assertIsNotNone(box)
+        assert box is not None
+        self.assertGreaterEqual(box.y1, email.center_y)
+        self.assertGreater(email.center_y, title.box_bottom + 8 + 72)
 
     def test_senha_mascarada_clica_entrar_sem_cofre(self) -> None:
         from dataclasses import replace

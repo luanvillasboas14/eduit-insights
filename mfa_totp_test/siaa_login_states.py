@@ -48,6 +48,44 @@ def _blob_has_entra(blob: str) -> bool:
 def classify_login_state(page: OcrPage) -> StateResult:
     blob = page.blob
 
+    if _match(
+        blob,
+        r"nao e mais valida",
+        r"no longer valid",
+        r"transacao de autenticacao",
+        r"authentication request is invalid",
+    ):
+        return StateResult(
+            "transacao_invalida",
+            "Transação inválida",
+            "A transação de autenticação não continua.",
+            False,
+            "transacao invalida",
+        )
+
+    has_use_sua_senha = _match(blob, r"use sua senha", r"use your password")
+    if _match(
+        blob,
+        r"solicitar tempo limite",
+        r"nao recebemos sua aprovacao",
+        r"request timed out",
+        r"didn t receive your approval",
+    ):
+        if has_use_sua_senha:
+            return StateResult(
+                "tempo_limite_push",
+                "Tempo limite do push",
+                "Clicar em Use sua senha. Não clicar em Avançar.",
+                False,
+            )
+        return StateResult(
+            "tempo_limite_push",
+            "Tempo limite do push",
+            "A aprovação não chegou e o link de senha não foi visto.",
+            True,
+            "link use sua senha ausente",
+        )
+
     # Ordem: telas mais específicas primeiro.
     if _match(
         blob,
@@ -259,7 +297,7 @@ def passo_click_target(
         hit, err, _sel = account_list_click_target(page, conta_hint, ctx, bgr=bgr)
         return hit, err
 
-    if state_id == "aprovar_entrada":
+    if state_id == "aprovar_entrada" or state_id == "tempo_limite_push":
         lines = _lines_use_sua_senha(page)
         return _unique(lines, "use_sua_senha", ctx)
 
@@ -280,6 +318,23 @@ def passo_click_target(
     return None, "nenhum clique automático para este estado"
 
 
+def password_link_box(page: OcrPage) -> tuple[int, int, int, int] | None:
+    """Faixa do link Use sua senha, fora do bloco usado para a conta."""
+    titles = find_lines_regex(page, r"aprovar entrada|approve sign in")
+    if titles:
+        title = min(titles, key=lambda ln: ln.center_y)
+        y0 = int(title.box_bottom + 160)
+        y1 = int(min(page.height - 2, title.box_bottom + 360))
+    else:
+        y0 = int(page.height * 0.58)
+        y1 = int(page.height * 0.82)
+    x0 = int(page.width * 0.2)
+    x1 = int(page.width * 0.8)
+    if y1 - y0 < 40 or x1 <= x0:
+        return None
+    return x0, y0, x1, y1
+
+
 def _lines_use_sua_senha(page: OcrPage) -> list[OcrLine]:
     """Linhas do link de navegação “Use sua senha” (não o título Insira a senha)."""
     out: list[OcrLine] = []
@@ -287,12 +342,16 @@ def _lines_use_sua_senha(page: OcrPage) -> list[OcrLine]:
         norm = line.normalized()
         if "insira" in norm and "senha" in norm:
             continue
+        if "avancar" in norm or "another request" in norm or "outra solicitacao" in norm:
+            continue
         if re.search(r"use\s+(sua\s+)?senha|use\s+your\s+password", norm):
             out.append(line)
     if not out:
         for line in page.lines:
             norm = line.normalized()
             if "insira" in norm:
+                continue
+            if "avancar" in norm or "outra solicitacao" in norm:
                 continue
             if "use" in norm and "senha" in norm:
                 out.append(line)

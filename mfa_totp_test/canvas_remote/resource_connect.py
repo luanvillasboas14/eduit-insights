@@ -25,6 +25,17 @@ class ResourceStep:
     state_id: str
 
 
+def follow_client(layers: list[str], link_opened: bool) -> str:
+    """Aba a acompanhar depois do MFA local. Não reabre um link já usado."""
+    if "sessao_avd" in layers:
+        return "acompanhar"
+    if "conexao_recurso" in layers and not link_opened:
+        return "abrir"
+    if "conexao_recurso" in layers:
+        return "catalogo"
+    return "aguardar"
+
+
 def classify_resource(snap: ResourceSnapshot) -> str:
     """O login do recurso prevalece para não clicar Conectar de novo."""
     if snap.sign_in_visible and snap.password_present:
