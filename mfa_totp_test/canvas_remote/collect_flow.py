@@ -39,10 +39,14 @@ from canvas_remote.context_menu import (
     plan_dismiss,
 )
 from canvas_remote.network_panel import (
+    devtools_note,
+    filter_confirmed,
+    filter_field_line,
     layout_of,
     list_target,
     nome_column,
     request_word,
+    sanitize_filter_text,
     selected_request,
     url_ocr_note,
 )
@@ -515,62 +519,87 @@ def _screen_module(view: View) -> str | None:
     return None
 
 
-def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> View:
-    ensure_deadline(deadline)
-    view = refresh(page)
-    facts = _facts(view)
-    expected = "academico" if "academico" in filtro.lower() else "financeiro"
-    if facts.identified not in (None, expected) or facts.highlight not in (None, expected):
-        raise RuntimeError("tela caf" if expected == "academico" else "tela academica")
+def _filter_stem(filtro: str) -> str:
+    return "consultaacademico" if "academico" in filtro.lower() else "consultatesouraria"
+
+
+def _read_filter(view: View, rede):
+    panel = _panel_box(view, rede)
+    lines = read_region(view, panel, psm=11)
+    layout = layout_of(panel, lines)
+    list_top = None if layout is None else layout.header_top
+    field = filter_field_line(lines, list_top=list_top)
+    return panel, lines, list_top, field
+
+
+def _filter_evidence(view: View, stem: str) -> tuple[bool, str]:
     rede = _rede(view)
     if rede is None:
-        _focus(view)
-        page.keyboard.press("F12")
-        _pause(0.9, deadline)
-        view = refresh(page)
-        rede = _rede(view)
-        if rede is None:
-            raise RuntimeError("rede ausente")
-    click_shot(view, rede.center_x, rede.center_y)
-    _pause(0.35, deadline)
-    view = refresh(page)
-    rede = _rede(view)
-    if rede is None:
-        raise RuntimeError("rede ausente")
-    view = _ensure_recording(page, view, rede, log, deadline)
-    rede = _rede(view)
-    field = _filter_line(view, rede)
+        lines = read_region(view, _full_box(view), psm=11)
+        return False, devtools_note(lines)
+    panel, _lines, list_top, field = _read_filter(view, rede)
+    panel_text = f"painel=({panel[0]},{panel[1]})-({panel[2]},{panel[3]})"
+    if field is None:
+        return False, f"{panel_text} campo=ausente {devtools_note(_lines)}"
+    text = sanitize_filter_text(field.text)
+    evidence = (
+        f"{panel_text} "
+        f"campo=({field.box_left:.0f},{field.box_top:.0f})-({field.box_right:.0f},{field.box_bottom:.0f}) "
+        f"clique=({field.center_x:.0f},{field.center_y:.0f}) texto={text}"
+    )
+    return filter_confirmed(field, stem, list_top=list_top), evidence
+
+
+def _replace_filter_text(page, view: View, field, filtro: str, deadline: float | None) -> None:
+    click_shot(view, field.center_x, field.center_y)
+    _pause(0.15, deadline)
+    page.keyboard.press("Control+A")
+    page.keyboard.type(filtro, delay=20)
+
+
+def _apply_network_filter(page, view: View, rede, filtro: str, log: RunLog, deadline: float | None) -> View:
+    """Preenche o campo e só segue com o texto confirmado nessa linha."""
+    stem = _filter_stem(filtro)
+    panel, _lines, list_top, field = _read_filter(view, rede)
     if field is None:
         point = _record_point(view, rede)
         if point is None:
+            note = f"painel=({panel[0]},{panel[1]})-({panel[2]},{panel[3]}) {devtools_note(_lines)}"
+            log.diagnostics.append(note)
+            print(f"filtro {note}", flush=True)
             raise RuntimeError("filtro da rede ausente")
-        # O funil fica dois ícones à direita do botão vermelho de gravação.
         click_shot(view, point[0] + 76, point[1])
         _pause(0.4, deadline)
         view = refresh(page)
         rede = _rede(view)
-        field = _filter_line(view, rede) if rede is not None else None
+        if rede is None:
+            note = devtools_note(read_region(view, _full_box(view), psm=11))
+            log.diagnostics.append(note)
+            print(f"filtro {note}", flush=True)
+            raise RuntimeError("rede ausente")
+        _panel, _lines, list_top, field = _read_filter(view, rede)
         if field is None:
+            note = f"campo=ausente {devtools_note(_lines)}"
+            log.diagnostics.append(note)
+            print(f"filtro {note}", flush=True)
             raise RuntimeError("filtro da rede ausente")
         log.recoveries.append("caixa de filtro aberta")
-    box = _toolbar_box(view, rede, 180)
-    click_line(view, field, box)
-    _pause(0.15, deadline)
-    page.keyboard.press("Control+A")
-    page.keyboard.type(filtro, delay=20)
+    _replace_filter_text(page, view, field, filtro, deadline)
     _pause(0.4, deadline)
     view = refresh(page)
-    rede = _rede(view)
-    if rede is None:
-        raise RuntimeError("rede ausente")
-    toolbar = ""
-    for mode in (11, 6):
-        toolbar += "".join(
-            normalize_text(line.text).replace(" ", "")
-            for line in read_region(view, _toolbar_box(view, rede, 180), psm=mode)
-        )
-    stem = "consultaacademico" if "academico" in filtro.lower() else "consultatesouraria"
-    if stem not in toolbar:
+    ok, evidence = _filter_evidence(view, stem)
+    if not ok:
+        rede = _rede(view)
+        field = None if rede is None else _read_filter(view, rede)[3]
+        if field is not None:
+            _replace_filter_text(page, view, field, filtro, deadline)
+            _pause(0.4, deadline)
+            view = refresh(page)
+            ok, evidence = _filter_evidence(view, stem)
+            log.recoveries.append("filtro reescrito uma vez")
+    print(f"filtro {evidence}", flush=True)
+    log.diagnostics.append(evidence)
+    if not ok:
         raise RuntimeError("filtro da rede nao recebeu o texto")
     form = "".join(
         normalize_text(line.text).replace(" ", "")
@@ -588,6 +617,46 @@ def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> 
     if stem in form:
         raise RuntimeError("filtro foi parar no formulario")
     return view
+
+
+def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> View:
+    ensure_deadline(deadline)
+    view = refresh(page)
+    facts = _facts(view)
+    expected = "academico" if "academico" in filtro.lower() else "financeiro"
+    if facts.identified not in (None, expected) or facts.highlight not in (None, expected):
+        raise RuntimeError("tela caf" if expected == "academico" else "tela academica")
+    rede = _rede(view)
+    if rede is None:
+        note = devtools_note(read_region(view, _full_box(view), psm=11))
+        log.diagnostics.append(note)
+        print(f"filtro {note}", flush=True)
+        if any(token in note for token in ("elemento=1", "console=1", "fonte=1", "mais_filtro=1")):
+            raise RuntimeError("rede ausente")
+        _focus(view)
+        page.keyboard.press("F12")
+        _pause(0.9, deadline)
+        view = refresh(page)
+        rede = _rede(view)
+        if rede is None:
+            note = devtools_note(read_region(view, _full_box(view), psm=11))
+            log.diagnostics.append(note)
+            print(f"filtro {note}", flush=True)
+            raise RuntimeError("rede ausente")
+    click_shot(view, rede.center_x, rede.center_y)
+    _pause(0.35, deadline)
+    view = refresh(page)
+    rede = _rede(view)
+    if rede is None:
+        raise RuntimeError("rede ausente")
+    view = _ensure_recording(page, view, rede, log, deadline)
+    rede = _rede(view)
+    if rede is None:
+        note = devtools_note(read_region(view, _full_box(view), psm=11))
+        log.diagnostics.append(note)
+        print(f"filtro {note}", flush=True)
+        raise RuntimeError("rede ausente")
+    return _apply_network_filter(page, view, rede, filtro, log, deadline)
 
 
 def _panel_box(view: View, rede):
@@ -1118,14 +1187,14 @@ def _coletar_modulo(page, spec: dict, log: RunLog, deadline: float) -> tuple[dic
     return item, header
 
 
-def run(cdp_url: str) -> int:
+def run(cdp_url: str, *, timeout_sec: float = 300) -> int:
     log = RunLog()
     validations: list[dict[str, str]] = []
     consultas: list[str] = []
     pw = None
     failed: str | None = None
     stop_stage: str | None = None
-    deadline = time.perf_counter() + 300
+    deadline = time.perf_counter() + timeout_sec
     try:
         pw, page = connect_avd(cdp_url)
         with log.stage("inicio"):

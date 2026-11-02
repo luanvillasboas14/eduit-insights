@@ -425,3 +425,89 @@ def url_ocr_note(items: list[OcrLine], layout: NetworkLayout, name_re: re.Patter
     if name_re.search(joined):
         return "ocr_url reconhecida" if per_line else "ocr_url quebrada_reconhecida_no_conjunto"
     return "ocr_url nao_reconhecida"
+
+
+def _more_filters(line: OcrLine) -> bool:
+    text = normalize_text(line.text)
+    return "mais filtro" in text or "more filter" in text
+
+
+def _filter_compact(line: OcrLine) -> str:
+    return normalize_text(line.text).replace(" ", "")
+
+
+def filter_field_line(lines: list[OcrLine], *, list_top: float | None = None) -> OcrLine | None:
+    """Campo da barra de filtro. Uma linha da lista não serve."""
+    pool = [line for line in lines if list_top is None or line.center_y < list_top - 8]
+    anchors = [line for line in pool if _more_filters(line)]
+    if not anchors:
+        if list_top is None:
+            return None
+        placeholders = [
+            line for line in pool if normalize_text(line.text) in {"filtro", "filter"}
+        ]
+        return placeholders[0] if len(placeholders) == 1 else None
+    anchor = min(anchors, key=lambda line: line.center_y)
+    row: list[OcrLine] = []
+    for line in pool:
+        if abs(line.center_y - anchor.center_y) > 18:
+            continue
+        if line.box_right > anchor.box_left - 12:
+            continue
+        text = normalize_text(line.text)
+        if "inverter" in text or text in {"invert", "invertido"}:
+            continue
+        row.append(line)
+    if not row:
+        return None
+
+    def rank(line: OcrLine) -> tuple[int, int, float]:
+        compact = _filter_compact(line)
+        valued = int(
+            any(token in compact for token in ("consultatesouraria", "consultaacademico", "jsf", "filtro"))
+        )
+        return (-valued, len(compact), line.center_x)
+
+    row.sort(key=rank)
+    return row[0]
+
+
+def filter_confirmed(line: OcrLine | None, stem: str, *, list_top: float | None = None) -> bool:
+    """O texto precisa estar na linha do campo, acima da lista."""
+    if line is None or _more_filters(line):
+        return False
+    if list_top is not None and line.center_y >= list_top - 4:
+        return False
+    compact = _filter_compact(line)
+    if "maisfiltro" in compact or "morefilter" in compact:
+        return False
+    return stem in compact
+
+
+def sanitize_filter_text(text: str) -> str:
+    folded = normalize_text(text)
+    if "@" in folded or "jsession" in folded or "cookie" in folded:
+        return "omitido"
+    compact = folded.replace(" ", "")
+    return compact[:40]
+
+
+def devtools_note(lines: list[OcrLine]) -> str:
+    """O que a captura mostrou. Não inclui o texto longo nem cookie."""
+    tokens = (
+        "rede",
+        "elemento",
+        "console",
+        "fonte",
+        "aplicativo",
+        "seguranca",
+        "mais filtro",
+        "inverter",
+    )
+    found = [
+        token.replace(" ", "_")
+        for token in tokens
+        if any(token in normalize_text(line.text) for line in lines)
+    ]
+    flags = " ".join(f"{token}=1" for token in found) or "nenhum"
+    return f"localizado {flags}"
