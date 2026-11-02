@@ -100,3 +100,11 @@ class ResourceConnectTest(unittest.TestCase):
         self.assertIn("totp=nao_alcancada", linha)
         self.assertNotIn("dispensada", linha)
         self.assertNotIn("@", linha)
+
+    def test_inicio_ja_autenticado_marca_etapas_nao_exercitadas(self) -> None:
+        linha = etapa_linha(set(), set(), omissao="nao_exercitada")
+        self.assertIn("conectar=nao_exercitada", linha)
+        self.assertIn("senha_siaa=nao_exercitada", linha)
+        self.assertIn("totp=nao_exercitada", linha)
+        self.assertNotIn("nao_alcancada", linha)
+        self.assertNotIn("dispensada", linha)

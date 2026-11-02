@@ -62,9 +62,11 @@ def resource_action(snap: ResourceSnapshot) -> ResourceStep:
     return ResourceStep("esperar", "recurso indefinido", state)
 
 
-def etapa_linha(resource_done: set[str], remote_done: set[str]) -> str:
+def etapa_linha(
+    resource_done: set[str], remote_done: set[str], *, omissao: str = "nao_alcancada"
+) -> str:
     def flag(name: str, done: bool) -> str:
-        return f"{name}={'executada' if done else 'nao_alcancada'}"
+        return f"{name}={'executada' if done else omissao}"
 
     remote = {
         "office365": "entrar com office365" in remote_done,

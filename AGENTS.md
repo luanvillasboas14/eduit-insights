@@ -299,6 +299,36 @@ Arquivos-chave:
 - Fluxo final de re-seed: rodar o `.ps1` no remoto → colar 1x na página
   (`http://168.231.99.126:5056/?token=...`) → Testar → Semear.
 
+### 2026-10-31 — Coleta no canvas com OCR por região
+
+- Modelo: Grok 4.7
+- Decisão: a coleta Acadêmico/Financeiro no Windows App Web fica em
+  `mfa_totp_test/canvas_remote/collect_flow.py`. Cada clique sai de um OCR
+  da região atual e passa uma vez por `shot_to_css`. A validação continua
+  no parser e no probe já comprovados (Edge 156, sem gravar cookies).
+- Contexto: a coleta acadêmica por cURL bash foi comprovada (200 JSF).
+  Consulta Financeira não abre em cima de abas de consulta deixadas pela
+  automação; a recuperação é fechar essas abas, abrir uma Consulta
+  Acadêmica nova, buscar e só então clicar o botão uma vez.
+- Alternativa descartada: repetir cliques com coordenadas fixas da captura
+  anterior.
+
+### 2026-11-01 — Coleta dos dois módulos sem aluno e sem Consulta Financeira
+
+- Modelo: Grok 4.7
+- Decisão: `collect_flow` abre cada módulo pelo menu (Consulta Acadêmica e
+  Consulta Alunos - Caf), abre o DevTools remoto só depois do formulário,
+  filtra a Rede e clica Buscar com o campo vazio. O cURL (bash) é o da
+  requisição `consultaAcademico.jsf` ou `consultaTesouraria.jsf`. O submenu
+  de Cópia é lido no lado em que aparecer. A validação segue o probe Edge 156,
+  sem gravar cookies e sem executar o cURL no shell.
+- Contexto: o desvio que acertava o cabeçalho Nome era a linha escolhida, não
+  um deslocamento global. O clique usa a caixa CSS da mesma captura
+  (`shot_to_css`) e a linha da requisição só vale se a caixa estiver abaixo
+  de Nome. O Tesseract recebe DPI fixo para não reescalar o recorte.
+- Alternativa descartada: deslocar todo clique 30 px, e o botão Consulta
+  Financeira da tela acadêmica.
+
 ### 2026-11-02 — Prova integrada acadêmico e financeiro
 
 - Modelo: Grok 4.7
@@ -313,6 +343,20 @@ Arquivos-chave:
 - Limite respeitado: a execução não grava cookies, não envia nada à
   session-api e não altera produção.
 - Próximo trabalho: login/MFA.
+
+### 2026-11-02 — Executor da sessão autenticada até as duas consultas
+
+- Modelo: Grok 4.7
+- Decisão: `prova_sessao` reconhece o SIAA já autenticado e chama
+  `collect_flow.run`. O filtro da Rede é o de `open_rede` /
+  `_apply_network_filter`, o mesmo da correção do campo. Etapas anteriores
+  ao ponto inicial ficam `nao_exercitada`.
+- Validação: uma execução a partir da sessão já aberta, em 123 s, limite de
+  300 s. Login não reiniciado (0 ações). Acadêmico found/loaded, HTTP 200,
+  4 iframes. Financeiro HTTP 200, 0 vencidos, 0 a vencer, 30 pagos. Os dois
+  probes: cookie sim, HTTP 200, `provavel_vivo_200_jsf`. Recuperação:
+  DevTools fechado no início. Sem gravar cookies e sem produção.
+- Pendente: a mesma orquestração desde o Chrome dedicado fechado.
 
 ## Convenções
 

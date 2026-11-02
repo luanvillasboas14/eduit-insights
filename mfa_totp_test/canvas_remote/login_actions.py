@@ -639,7 +639,14 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             mark(f"parado {exc}")
             mark(f"etapas {etapa_linha(resource_done, set(remote_done))}")
             return 1
-        mark(f"etapas {etapa_linha(resource_done, set(remote_done))}")
+        omissao = (
+            "nao_exercitada"
+            if outcome.status == "concluido" and outcome.actions == 0
+            else "nao_alcancada"
+        )
+        if omissao == "nao_exercitada":
+            mark("login nao reiniciado")
+        mark(f"etapas {etapa_linha(resource_done, set(remote_done), omissao=omissao)}")
         mark(f"{outcome.status} {outcome.reason} acoes {outcome.actions}")
         return 0 if outcome.status == "concluido" else 1
     finally:
