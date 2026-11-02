@@ -27,6 +27,7 @@ siaa_financeiro_cookies.txt
 
 # Dados capturados — sensíveis / volumosos
 capturas_siaa/
+compare/
 data/*.json
 *_response.xml
 *_combined.html
@@ -37,6 +38,7 @@ data/*.json
 logs/
 *.log
 app_output.log
+mfa_totp_test/canvas_remote/diagnostics/
 
 # Artefatos do PyInstaller (executável portátil)
 build/

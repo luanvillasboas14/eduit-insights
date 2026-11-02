@@ -1,0 +1,440 @@
+"""Ações no canvas do Windows App: uma captura, OCR da região, uma conversão."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import time
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+
+from canvas_remote.canvas_coords import shot_to_css
+from remoteapp_ocr import OcrLine, normalize_text, ocr_region_from_bgr_crop
+
+Box = tuple[int, int, int, int]
+
+
+@dataclass
+class View:
+    loc: object
+    css_w: float
+    css_h: float
+    shot_w: int
+    shot_h: int
+    bgr: np.ndarray
+    origin_x: float
+    origin_y: float
+    capture_id: int = 0
+    ocr_cache: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ShotTarget:
+    capture_id: int
+    region: Box
+    shot_x: float
+    shot_y: float
+    text: str
+
+
+_CAPTURES = 0
+
+
+@dataclass
+class RunLog:
+    stages: list[tuple[str, float, str]] = field(default_factory=list)
+    recoveries: list[str] = field(default_factory=list)
+    no_effect: list[str] = field(default_factory=list)
+    diagnostics: list[str] = field(default_factory=list)
+    held_cookie: str = ""
+
+    def stage(self, name: str):
+        log = self
+        started = time.perf_counter()
+
+        class _Stage:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                note = "ok" if exc_type is None else type(exc).__name__
+                log.stages.append((name, time.perf_counter() - started, note))
+                print(f"etapa {name} {time.perf_counter() - started:.1f}s {note}", flush=True)
+                return False
+
+        return _Stage()
+
+    def report(self) -> str:
+        lines = ["etapas"]
+        for name, seconds, note in self.stages:
+            lines.append(f"  {name} | {seconds:.1f}s | {note}")
+        lines.append("recuperacoes")
+        if self.recoveries:
+            lines.extend(f"  {item}" for item in self.recoveries)
+        else:
+            lines.append("  nenhuma")
+        lines.append("cliques_sem_efeito")
+        if self.no_effect:
+            lines.extend(f"  {item}" for item in self.no_effect)
+        else:
+            lines.append("  nenhum")
+        lines.append("diagnostico")
+        if self.diagnostics:
+            lines.extend(f"  {item}" for item in self.diagnostics)
+        else:
+            lines.append("  nenhum")
+        return "\n".join(lines)
+
+
+def connect_avd(cdp_url: str):
+    from playwright.sync_api import sync_playwright
+
+    pw = sync_playwright().start()
+    browser = pw.chromium.connect_over_cdp(cdp_url)
+    page = None
+    for ctx in browser.contexts:
+        for candidate in ctx.pages:
+            if "/webclient/avd/" in (candidate.url or ""):
+                page = candidate
+                break
+        if page:
+            break
+    if page is None:
+        pw.stop()
+        raise RuntimeError("aba AVD nao encontrada no CDP")
+    page.bring_to_front()
+    return pw, page
+
+
+def ensure_deadline(deadline: float | None) -> None:
+    if deadline is not None and time.perf_counter() > deadline:
+        raise RuntimeError("tempo esgotado")
+
+
+def bounded_seconds(timeout: float, deadline: float | None, now: float) -> float:
+    if deadline is None:
+        return timeout
+    return max(0.0, min(timeout, deadline - now))
+
+
+def refresh(page) -> View:
+    locs = page.locator("canvas")
+    chosen = None
+    for index in range(locs.count()):
+        box = locs.nth(index).bounding_box()
+        if box and box["width"] >= 400 and box["height"] >= 300:
+            if chosen is None or box["width"] * box["height"] > chosen[0]:
+                chosen = (box["width"] * box["height"], index, box)
+    if chosen is None:
+        raise RuntimeError("canvas remoto sem dimensao valida")
+    _, index, box = chosen
+    loc = locs.nth(index)
+    png = loc.screenshot(type="png", timeout=15000)
+    bgr = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    if bgr is None:
+        raise RuntimeError("captura do canvas invalida")
+    global _CAPTURES
+    _CAPTURES += 1
+    shot_h, shot_w = bgr.shape[:2]
+    return View(
+        loc,
+        float(box["width"]),
+        float(box["height"]),
+        shot_w,
+        shot_h,
+        bgr,
+        float(box["x"]),
+        float(box["y"]),
+        capture_id=_CAPTURES,
+    )
+
+
+def frac(view: View, x0: float, y0: float, x1: float, y1: float) -> Box:
+    return (
+        int(view.shot_w * x0),
+        int(view.shot_h * y0),
+        int(view.shot_w * x1),
+        int(view.shot_h * y1),
+    )
+
+
+def clamp_box(view: View, box: Box) -> Box:
+    x0, y0, x1, y1 = box
+    x0 = max(0, min(view.shot_w - 2, x0))
+    y0 = max(0, min(view.shot_h - 2, y0))
+    x1 = max(x0 + 1, min(view.shot_w, x1))
+    y1 = max(y0 + 1, min(view.shot_h, y1))
+    return x0, y0, x1, y1
+
+
+def read_ocr(view: View, box: Box, *, psm: int = 6) -> tuple[list[OcrLine], list[OcrLine]]:
+    key = (clamp_box(view, box), psm)
+    cached = view.ocr_cache.get(key)
+    if cached is None:
+        x0, y0, x1, y1 = key[0]
+        cached = ocr_region_from_bgr_crop(
+            view.bgr, x0, y0, x1, y1, view.shot_w, view.shot_h, psm=psm
+        )
+        view.ocr_cache[key] = cached
+    return cached
+
+
+def read_region(view: View, box: Box, *, psm: int = 6) -> list[OcrLine]:
+    lines, _words = read_ocr(view, box, psm=psm)
+    return lines
+
+
+def read_words(view: View, box: Box, *, psm: int = 6) -> list[OcrLine]:
+    _lines, words = read_ocr(view, box, psm=psm)
+    return words
+
+
+def matching(lines: list[OcrLine], pattern: re.Pattern[str]) -> list[OcrLine]:
+    found: list[OcrLine] = []
+    for line in lines:
+        norm = normalize_text(line.text)
+        if pattern.search(norm) or pattern.search(line.text):
+            found.append(line)
+    found.sort(key=lambda line: (line.center_y, line.center_x))
+    return found
+
+
+def pick_line(lines: list[OcrLine], pattern: re.Pattern[str]) -> OcrLine | None:
+    hits = matching(lines, pattern)
+    if not hits:
+        return None
+    exact = [line for line in hits if pattern.fullmatch(normalize_text(line.text))]
+    pool = exact or hits
+    pool.sort(key=lambda line: (len(normalize_text(line.text)), line.center_y))
+    return pool[0]
+
+
+def inside(line: OcrLine, box: Box) -> bool:
+    x0, y0, x1, y1 = box
+    return x0 <= line.center_x <= x1 and y0 <= line.center_y <= y1
+
+
+def _css_point(view: View, shot_x: float, shot_y: float):
+    return shot_to_css(
+        shot_x,
+        shot_y,
+        shot_width=view.shot_w,
+        shot_height=view.shot_h,
+        css_width=view.css_w,
+        css_height=view.css_h,
+    )
+
+
+def click_shot(view: View, shot_x: float, shot_y: float, *, button: str = "left") -> None:
+    point = _css_point(view, shot_x, shot_y)
+    if not (0 <= point.css_x <= view.css_w and 0 <= point.css_y <= view.css_h):
+        raise RuntimeError("clique fora do canvas")
+    view.loc.page.mouse.click(
+        view.origin_x + point.css_x,
+        view.origin_y + point.css_y,
+        button=button,
+    )
+
+
+def hover_shot(view: View, shot_x: float, shot_y: float) -> None:
+    point = _css_point(view, shot_x, shot_y)
+    if not (0 <= point.css_x <= view.css_w and 0 <= point.css_y <= view.css_h):
+        raise RuntimeError("clique fora do canvas")
+    view.loc.page.mouse.move(view.origin_x + point.css_x, view.origin_y + point.css_y)
+
+
+def drag_shot(view: View, x0: float, y0: float, x1: float, y1: float) -> None:
+    start = _css_point(view, x0, y0)
+    end = _css_point(view, x1, y1)
+    box = view.loc.bounding_box()
+    if not box:
+        raise RuntimeError("canvas sem caixa")
+    view.loc.page.mouse.move(box["x"] + start.css_x, box["y"] + start.css_y)
+    view.loc.page.mouse.down()
+    view.loc.page.mouse.move(box["x"] + end.css_x, box["y"] + end.css_y, steps=12)
+    view.loc.page.mouse.up()
+
+
+def click_target(view: View, target: ShotTarget, *, button: str = "left") -> None:
+    if target.capture_id != view.capture_id:
+        raise RuntimeError("alvo de outra captura")
+    x0, y0, x1, y1 = target.region
+    if not (x0 <= target.shot_x <= x1 and y0 <= target.shot_y <= y1):
+        raise RuntimeError("alvo fora da regiao da captura")
+    click_shot(view, target.shot_x, target.shot_y, button=button)
+
+
+def click_line(view: View, line: OcrLine, box: Box, *, button: str = "left") -> None:
+    if not inside(line, box):
+        raise RuntimeError("alvo de OCR fora da regiao lida")
+    click_shot(view, line.center_x, line.center_y, button=button)
+
+
+def find_in(view: View, pattern: re.Pattern[str], box: Box) -> OcrLine | None:
+    return pick_line(read_region(view, box), pattern)
+
+
+def blob(view: View, box: Box) -> str:
+    return normalize_text(" ".join(line.text for line in read_region(view, box)))
+
+
+def letterboxed(view: View) -> bool:
+    top = int(view.shot_h * 0.82)
+    bottom = view.bgr[top:, :, :]
+    if bottom.size == 0:
+        return False
+    black = np.all(bottom < 12, axis=2).mean()
+    return bool(black > 0.75)
+
+
+def restored_window(view: View) -> tuple[int, int, int, int] | None:
+    """Janela do Edge que não ocupa a largura da captura. None se já está maximizada."""
+    gray = cv2.cvtColor(view.bgr, cv2.COLOR_BGR2GRAY)
+    row_frac = (gray > 12).mean(axis=1)
+    rows = np.where((row_frac > 0.20) & (row_frac < 0.90))[0]
+    if len(rows) < 40:
+        return None
+    start = end = int(rows[0])
+    for y in rows[1:]:
+        if int(y) <= end + 8:
+            end = int(y)
+        else:
+            break
+    if end - start < 80:
+        return None
+    band = gray[start : end + 1]
+    cols = np.where((band > 12).mean(axis=0) > 0.25)[0]
+    if len(cols) < 80:
+        return None
+    return int(cols[0]), start, int(cols[-1]), end
+
+
+def maximize_glyph(view: View, rect: tuple[int, int, int, int]) -> tuple[float, float] | None:
+    """Centro do botão maximizar, o quadrado vazado entre minimizar e fechar."""
+    _x0, y0, x1, _y1 = rect
+    height = 36
+    left = max(0, x1 - 260)
+    strip = cv2.cvtColor(view.bgr[y0 : y0 + height, left:x1], cv2.COLOR_BGR2GRAY)
+    if strip.size == 0 or float(strip.mean()) < 160:
+        return None
+    mask = strip < 90
+    col = mask.sum(axis=0)
+    on = np.where(col > 2)[0]
+    if len(on) == 0:
+        return None
+    clusters: list[tuple[int, int]] = []
+    a = b = int(on[0])
+    for c in on[1:]:
+        if int(c) <= b + 6:
+            b = int(c)
+        else:
+            clusters.append((a, b))
+            a = b = int(c)
+    clusters.append((a, b))
+    hollow: list[tuple[float, float]] = []
+    for ca, cb in clusters:
+        ys = np.where(mask[:, ca : cb + 1].any(axis=1))[0]
+        if len(ys) == 0:
+            continue
+        glyph_top = int(ys.min())
+        glyph_bottom = int(ys.max())
+        if glyph_bottom - glyph_top < 8:
+            continue
+        cx = (ca + cb) / 2.0
+        cy = (glyph_top + glyph_bottom) / 2.0
+        sample = strip[int(cy), int(cx)]
+        if sample > 140:
+            hollow.append((left + cx, y0 + cy))
+    if not hollow:
+        return None
+    return hollow[0]
+
+
+def read_clipboard() -> str:
+    try:
+        raw = subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except subprocess.CalledProcessError:
+        return ""
+    return raw or ""
+
+
+def clear_clipboard() -> None:
+    subprocess.call(
+        ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value limpo"]
+    )
+
+
+def validate_curl(raw: str, module: str, needles: tuple[str, ...] = ()) -> dict[str, str]:
+    """Probe Edge 156 só depois da URL e do nome JSESSIONID. Não executa o cURL."""
+    import sys
+    import types
+
+    from canvas_remote.curl_guard import assess_curl
+
+    verdict = assess_curl(raw or "", module)
+    if not verdict.ok:
+        return {
+            "modulo": module,
+            "cookie": "sim" if verdict.cookie_name_ok else "nao",
+            "http": "-",
+            "classe": verdict.reason,
+            "autenticado": "nao",
+        }
+    if "flask" not in sys.modules:
+        flask = types.ModuleType("flask")
+
+        class _Flask:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def route(self, *args, **kwargs):
+                return lambda fn: fn
+
+        flask.Flask = _Flask
+        flask.jsonify = lambda *args, **kwargs: None
+        flask.request = types.SimpleNamespace(headers={}, args={})
+        sys.modules["flask"] = flask
+    from src.session_curl_diag import probe_readonly
+    from src.session_service import extract_cookie_header
+
+    cookie = extract_cookie_header(raw or "")
+    if not cookie:
+        return {
+            "modulo": module,
+            "cookie": "sim" if cookie else "nao",
+            "http": "-",
+            "classe": "curl_recusado",
+            "autenticado": "nao",
+        }
+    probed = probe_readonly(module, cookie, allow_redirects=False)
+    classe = str(probed.get("classification") or "")
+    status = probed.get("status")
+    autenticado = "sim" if classe == "provavel_vivo_200_jsf" else "nao"
+    return {
+        "modulo": module,
+        "cookie": "sim",
+        "http": str(status),
+        "classe": classe,
+        "autenticado": autenticado,
+    }
+
+
+def wait_refresh(page, predicate, timeout: float = 8.0, deadline: float | None = None) -> View:
+    end = time.perf_counter() + bounded_seconds(timeout, deadline, time.perf_counter())
+    view = refresh(page)
+    while time.perf_counter() < end:
+        if predicate(view):
+            return view
+        time.sleep(min(0.7, max(0.0, end - time.perf_counter())))
+        if time.perf_counter() >= end:
+            break
+        view = refresh(page)
+    ensure_deadline(deadline)
+    return view

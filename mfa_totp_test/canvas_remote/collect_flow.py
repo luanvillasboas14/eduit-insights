@@ -1,0 +1,1271 @@
+"""Coleta Acadêmico e Financeiro no canvas, sem aluno e sem Consulta Financeira.
+
+Ponto de partida: SIAA autenticado, aba Início, DevTools fechado.
+Cada módulo: menu → DevTools/Rede → Buscar vazio → cURL (bash) → probe Edge 156.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+import time
+from pathlib import Path
+
+from canvas_remote.canvas_actions import (
+    RunLog,
+    ShotTarget,
+    View,
+    clear_clipboard,
+    click_line,
+    click_shot,
+    click_target,
+    connect_avd,
+    ensure_deadline,
+    matching,
+    read_clipboard,
+    read_ocr,
+    read_region,
+    refresh,
+    validate_curl,
+    wait_refresh,
+)
+from canvas_remote.context_menu import (
+    arrow_point,
+    cluster_menu,
+    copia_line,
+    copy_step,
+    dismiss_outcome,
+    plan_dismiss,
+)
+from canvas_remote.network_panel import (
+    layout_of,
+    list_target,
+    nome_column,
+    request_word,
+    selected_request,
+    url_ocr_note,
+)
+from canvas_remote.screen_nav import (
+    ScreenFacts,
+    child_in_group,
+    consultas_in_group,
+    form_module_from_lines,
+    identified_from_tabs,
+    choose_active_tab,
+    confirmation_block,
+    module_confirmed,
+)
+from remoteapp_ocr import normalize_text
+
+_CONSULTAS = re.compile(r"\bconsultas\b")
+_BUSCAR = re.compile(r"\bbuscar\b")
+_LIMPAR = re.compile(r"\blimpar\b")
+_REDE = re.compile(r"\brede\b")
+_INICIO = re.compile(r"\binicio\b")
+_EXPIRADA = re.compile(r"access_denied|sessao expir|my.policy|faca o login")
+_DEVTOOLS_NEIGHBOR = ("elemento", "console", "fonte", "aplicativo", "seguranca")
+
+_MODULES = (
+    {
+        "modulo": "academico",
+        "menu": re.compile(r"\bacademico\b"),
+        "child": re.compile(r"consulta acad"),
+        "filtro": "consultaAcademico.jsf",
+        "nome": re.compile(r"consultaacademico"),
+        "needles": ("/siaa_academico/", "consultaacademico.jsf"),
+        "url_parts": ("siaa_academico", "consultaacademico"),
+    },
+    {
+        "modulo": "financeiro",
+        "menu": re.compile(r"\bfinanceiro\b"),
+        "child": re.compile(r"consulta alunos"),
+        "filtro": "consultaTesouraria.jsf",
+        "nome": re.compile(r"consultatesouraria"),
+        "needles": ("/siaa_financeiro/", "consultatesouraria.jsf"),
+        "url_parts": ("siaa_financeiro", "consultatesouraria"),
+    },
+)
+
+
+class SessionExpired(RuntimeError):
+    pass
+
+
+class FlowStopped(RuntimeError):
+    """Menu ou prazo sem estado conhecido. O módulo seguinte não começa."""
+
+
+def _blank(modulo: str, classe: str) -> dict[str, str]:
+    return {
+        "modulo": modulo,
+        "cookie": "nao",
+        "http": "-",
+        "classe": classe,
+        "autenticado": "nao",
+    }
+
+
+def _raise_if_expired(view: View) -> None:
+    lines = read_region(view, (int(view.shot_w * 0.15), int(view.shot_h * 0.08), view.shot_w - 2, int(view.shot_h * 0.7)))
+    text = normalize_text(" ".join(line.text for line in lines))
+    if _EXPIRADA.search(text):
+        raise SessionExpired("sessao expirada")
+
+
+def _rede(view: View):
+    lines = read_region(view, (0, int(view.shot_h * 0.02), view.shot_w - 2, int(view.shot_h * 0.96)), psm=11)
+    redes = [line for line in matching(lines, _REDE) if len(normalize_text(line.text)) <= 18]
+    top = [
+        line
+        for line in redes
+        if line.center_y < view.shot_h * 0.30 and line.center_x > view.shot_w * 0.40
+    ]
+    if top:
+        top.sort(key=lambda line: (len(normalize_text(line.text)), line.center_y))
+        return top[0]
+    neighbors = [
+        line
+        for line in lines
+        if len(normalize_text(line.text)) <= 22
+        and any(token in normalize_text(line.text) for token in _DEVTOOLS_NEIGHBOR)
+    ]
+    if not neighbors:
+        return None
+    redes.sort(key=lambda line: min(abs(line.center_y - other.center_y) for other in neighbors))
+    if redes and min(abs(redes[0].center_y - other.center_y) for other in neighbors) < 36:
+        return redes[0]
+    return None
+
+
+def _focus(view: View) -> None:
+    click_shot(view, view.shot_w * 0.42, view.shot_h * 0.55)
+
+
+def _menu(view: View):
+    box = (0, int(view.shot_h * 0.20), int(view.shot_w * 0.22), int(view.shot_h * 0.92))
+    lines = [
+        line
+        for line in read_region(view, box, psm=6)
+        if line.box_left < view.shot_w * 0.20 and len(normalize_text(line.text)) <= 42
+    ]
+    return box, lines
+
+
+def _closest(lines, pattern: re.Pattern[str], y0: float, y1: float):
+    hits = [line for line in matching(lines, pattern) if y0 <= line.center_y <= y1]
+    if not hits:
+        return None
+    hits.sort(key=lambda line: (len(normalize_text(line.text)), line.center_y))
+    return hits[0]
+
+
+def _content_box(view: View):
+    rede = _rede(view)
+    right = view.shot_w - 2
+    if rede and rede.center_x > view.shot_w * 0.55:
+        right = max(int(view.shot_w * 0.42), int(rede.box_left) - 24)
+    return (int(view.shot_w * 0.16), int(view.shot_h * 0.16), right, int(view.shot_h * 0.78))
+
+
+def _button(view: View, pattern: re.Pattern[str]):
+    box = _content_box(view)
+    hits = [
+        line
+        for line in matching(read_region(view, box, psm=11), pattern)
+        if len(normalize_text(line.text)) <= 36
+    ]
+    if not hits:
+        return None
+    hits.sort(key=lambda line: (len(normalize_text(line.text)), line.center_y))
+    return hits[0]
+
+
+def _form_ready(view: View) -> bool:
+    return _button(view, _BUSCAR) is not None or _button(view, _LIMPAR) is not None
+
+
+def _row_selected(view: View, line) -> bool:
+    y = int(line.center_y)
+    samples = (
+        int(line.box_left + 10),
+        int((line.box_left + line.box_right) / 2),
+        int(line.box_right - 10),
+    )
+    hits = 0
+    for x in samples:
+        if not (0 <= x < view.shot_w and 0 <= y < view.shot_h):
+            continue
+        blue, _green, red = (int(channel) for channel in view.bgr[y, x])
+        if blue > 230 and red < 215 and blue - red > 40:
+            hits += 1
+    return hits >= 1
+
+
+def _form_body_box(view: View):
+    x0, _y0, x1, y1 = _content_box(view)
+    y0 = int(view.shot_h * 0.40)
+    if y0 >= y1 - 8:
+        y0 = _y0
+    return x0, y0, x1, y1
+
+
+def _tab_fill(view: View, line) -> float | None:
+    """Clareza do miolo da aba, acima do texto. Não usa o destaque azul do menu."""
+    samples: list[float] = []
+    width = line.box_right - line.box_left
+    for dy in (2, 4, 6):
+        y = int(line.box_top) - dy
+        if y < 0 or y >= view.shot_h:
+            continue
+        for fraction in (0.35, 0.5, 0.65):
+            x = int(line.box_left + width * fraction)
+            if not (0 <= x < view.shot_w):
+                continue
+            blue, green, red = (int(channel) for channel in view.bgr[y, x])
+            if max(blue, green, red) - min(blue, green, red) > 12:
+                continue
+            if min(blue, green, red) < 220:
+                continue
+            samples.append((blue + green + red) / 3)
+    if len(samples) < 3:
+        return None
+    samples.sort()
+    return samples[len(samples) // 2]
+
+
+def _title_lines(tabs, patterns: dict[str, re.Pattern[str]]):
+    found = []
+    for name, pattern in patterns.items():
+        hits = [
+            line
+            for line in tabs
+            if pattern.search(normalize_text(line.text)) and len(normalize_text(line.text)) <= 40
+        ]
+        if not hits:
+            continue
+        hits.sort(key=lambda line: (len(normalize_text(line.text)), line.center_y))
+        found.append((name, hits[0]))
+    return found
+
+
+def _facts(view: View) -> ScreenFacts:
+    tab_box = (
+        int(view.shot_w * 0.14),
+        int(view.shot_h * 0.16),
+        int(view.shot_w * 0.78),
+        int(view.shot_h * 0.36),
+    )
+    patterns = {item["modulo"]: item["child"] for item in _MODULES}
+    tabs = read_region(view, tab_box, psm=11)
+    titles = _title_lines(tabs, patterns)
+    active = [line for line in tabs if _row_selected(view, line)]
+    if len(titles) >= 2:
+        scores = []
+        for name, line in titles:
+            fill = _tab_fill(view, line)
+            if fill is not None:
+                scores.append((name, fill, line))
+        chosen = choose_active_tab([(name, fill) for name, fill, _line in scores])
+        if chosen is not None:
+            active = [line for name, _fill, line in scores if name == chosen]
+    identified = identified_from_tabs(tabs, patterns, active)
+    form_module = form_module_from_lines(read_region(view, _form_body_box(view), psm=6), patterns)
+    return ScreenFacts(_form_ready(view), identified, _screen_module(view), form_module)
+
+
+def _form_matches(view: View, modulo: str) -> bool:
+    return module_confirmed(_facts(view), modulo)
+
+
+def _pause(seconds: float, deadline: float | None) -> None:
+    ensure_deadline(deadline)
+    if deadline is not None:
+        seconds = min(seconds, max(0.0, deadline - time.perf_counter()))
+    if seconds > 0:
+        time.sleep(seconds)
+    ensure_deadline(deadline)
+
+
+def _module_tab(view: View, spec: dict):
+    box = (
+        int(view.shot_w * 0.14),
+        int(view.shot_h * 0.16),
+        int(view.shot_w * 0.78),
+        int(view.shot_h * 0.36),
+    )
+    hits = [
+        line
+        for line in matching(read_region(view, box, psm=11), spec["child"])
+        if len(normalize_text(line.text)) <= 34
+    ]
+    if not hits:
+        return None
+    hits.sort(key=lambda line: (len(normalize_text(line.text)), line.center_y))
+    return hits[0]
+
+
+def _click_button(view: View, line) -> None:
+    text = normalize_text(line.text)
+    if "rgm" in text or "cpf" in text or "aluno" in text:
+        click_shot(view, line.box_right - 14, line.center_y)
+    else:
+        click_shot(view, line.center_x, line.center_y)
+
+
+def prepare_start(page, log: RunLog, deadline: float | None = None) -> None:
+    ensure_deadline(deadline)
+    view = refresh(page)
+    print(
+        f"canvas shot={view.shot_w}x{view.shot_h} css={view.css_w:.0f}x{view.css_h:.0f}",
+        flush=True,
+    )
+    _raise_if_expired(view)
+    if _rede(view) is not None:
+        _focus(view)
+        page.keyboard.press("F12")
+        _pause(0.8, deadline)
+        view = refresh(page)
+        if _rede(view) is not None:
+            raise RuntimeError("devtools continuou aberto")
+        log.recoveries.append("devtools fechado no inicio")
+    box, _lines = _menu(view)
+    inicio = _closest(read_region(view, (int(view.shot_w * 0.12), int(view.shot_h * 0.08), int(view.shot_w * 0.7), int(view.shot_h * 0.32)), psm=11), _INICIO, 0, view.shot_h)
+    if inicio is not None and (box[0] <= inicio.center_x <= int(view.shot_w * 0.7)):
+        click_shot(view, inicio.center_x, inicio.center_y)
+        _pause(0.4, deadline)
+
+
+def _refuse_screen(view: View, facts: ScreenFacts, modulo: str) -> None:
+    reason = confirmation_block(facts, modulo) or "modulo nao identificado"
+    tab_box = (
+        int(view.shot_w * 0.14),
+        int(view.shot_h * 0.16),
+        int(view.shot_w * 0.78),
+        int(view.shot_h * 0.36),
+    )
+    crop = view.bgr[tab_box[1]:tab_box[3], tab_box[0]:tab_box[2]]
+    path = Path(__file__).resolve().parent / "diagnostics" / f"captura-{view.capture_id}-transicao.png"
+    if crop.size and int(crop.max()) >= 8:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        import cv2
+
+        cv2.imwrite(str(path), crop)
+    print(
+        f"fatos captura {view.capture_id} "
+        f"formulario={'sim' if facts.form_present else 'nao'} "
+        f"aba={facts.identified or 'ausente'} "
+        f"destaque={facts.highlight or 'ausente'} "
+        f"corpo={facts.form_module or 'ausente'} "
+        f"motivo={reason.replace('_', ' ')}",
+        flush=True,
+    )
+    raise RuntimeError(reason.replace("_", " "))
+
+
+def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) -> None:
+    clicked_consultas = False
+    patterns = {item["modulo"]: item["menu"] for item in _MODULES}
+    for _ in range(4):
+        ensure_deadline(deadline)
+        view = refresh(page)
+        _raise_if_expired(view)
+        if _form_matches(view, spec["modulo"]):
+            return
+        _box, lines = _menu(view)
+        if child_in_group(lines, spec["modulo"], patterns, spec["child"], _CONSULTAS) is None and _rede(view) is not None:
+            box, lines = _menu(view)
+            if _closest(lines, spec["menu"], 0, view.shot_h) is None:
+                _focus(view)
+                page.keyboard.press("F12")
+                _pause(0.7, deadline)
+                log.recoveries.append(f"devtools fechado para o menu {spec['modulo']}")
+                view = refresh(page)
+        box, lines = _menu(view)
+        child = child_in_group(lines, spec["modulo"], patterns, spec["child"], _CONSULTAS)
+        if child is not None:
+            click_line(view, child, box)
+            view = wait_refresh(
+                page,
+                lambda current: _form_matches(current, spec["modulo"]),
+                timeout=8,
+                deadline=deadline,
+            )
+            if _form_matches(view, spec["modulo"]):
+                return
+            for _tab_try in range(2):
+                ensure_deadline(deadline)
+                _raise_if_expired(view)
+                if _form_matches(view, spec["modulo"]):
+                    return
+                tab = _module_tab(view, spec)
+                if tab is None:
+                    break
+                click_shot(view, tab.box_left + 28, tab.center_y)
+                _pause(0.9, deadline)
+                view = refresh(page)
+            if _form_matches(view, spec["modulo"]):
+                log.recoveries.append(f"aba do modulo selecionada {spec['modulo']}")
+                return
+            _refuse_screen(view, _facts(view), spec["modulo"])
+        module = _closest(lines, spec["menu"], 0, view.shot_h)
+        if module is None:
+            raise RuntimeError("menu do modulo ausente")
+        consultas = consultas_in_group(lines, spec["modulo"], patterns, _CONSULTAS)
+        if consultas is not None and not clicked_consultas:
+            click_line(view, consultas, box)
+            clicked_consultas = True
+            _pause(0.45, deadline)
+            continue
+        if not clicked_consultas:
+            click_line(view, module, box)
+            _pause(0.45, deadline)
+            continue
+        log.no_effect.append(f"item de consulta ausente {spec['modulo']}")
+        raise RuntimeError("item de consulta ausente")
+    raise RuntimeError("item de consulta ausente")
+
+
+def _toolbar_box(view: View, rede, height: int):
+    y0 = int(rede.box_bottom) + 2
+    y1 = min(view.shot_h - 2, y0 + height)
+    if rede.center_x > view.shot_w * 0.45:
+        x0 = int(view.shot_w * 0.38)
+        x1 = view.shot_w - 2
+    else:
+        x0 = 0
+        x1 = int(view.shot_w * 0.55)
+    return x0, y0, x1, y1
+
+
+def _recording(view: View, rede) -> bool:
+    x0, y0, x1, y1 = _toolbar_box(view, rede, 46)
+    band = view.bgr[y0:y1, x0:x1]
+    if band.size == 0:
+        return False
+    red = (band[:, :, 2] > 170) & (band[:, :, 1] < 100) & (band[:, :, 0] < 100)
+    return int(red.sum()) > 18
+
+
+def _ensure_recording(page, view: View, rede, log: RunLog, deadline: float | None = None) -> View:
+    if _recording(view, rede):
+        return view
+    import cv2
+
+    x0, y0, x1, y1 = _toolbar_box(view, rede, 46)
+    gray = cv2.cvtColor(view.bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+    circles = cv2.HoughCircles(
+        gray, cv2.HOUGH_GRADIENT, 1, 18, param1=80, param2=16, minRadius=5, maxRadius=14
+    )
+    if circles is None:
+        raise RuntimeError("rede sem gravacao")
+    left = min(circles[0], key=lambda circle: circle[0])
+    click_shot(view, x0 + float(left[0]), y0 + float(left[1]))
+    _pause(0.3, deadline)
+    view = refresh(page)
+    rede = _rede(view)
+    if rede is None or not _recording(view, rede):
+        raise RuntimeError("rede sem gravacao")
+    log.recoveries.append("gravacao da rede religada")
+    return view
+
+
+def _record_point(view: View, rede):
+    import numpy as np
+
+    x0, y0, x1, y1 = _toolbar_box(view, rede, 56)
+    band = view.bgr[y0:y1, x0:x1]
+    red = (band[:, :, 2] > 150) & (band[:, :, 1] < 120) & (band[:, :, 0] < 120)
+    ys, xs = np.where(red)
+    if len(xs) < 18:
+        return None
+    return float(x0 + xs.mean()), float(y0 + ys.mean())
+
+
+def _filter_line(view: View, rede):
+    box = _toolbar_box(view, rede, 180)
+    hits = []
+    for line in read_region(view, box, psm=11):
+        text = normalize_text(line.text)
+        if len(text) > 36:
+            continue
+        if (
+            text == "filtro"
+            or text.startswith("filtro")
+            or "consultaacademico" in text.replace(" ", "")
+            or "consultatesouraria" in text.replace(" ", "")
+        ):
+            hits.append(line)
+    if not hits:
+        return None
+    hits.sort(key=lambda line: (len(normalize_text(line.text)), line.center_y))
+    return hits[0]
+
+
+def _screen_module(view: View) -> str | None:
+    _box, lines = _menu(view)
+    selected = [
+        spec["modulo"]
+        for spec in _MODULES
+        if (line := _closest(lines, spec["child"], 0, view.shot_h)) is not None
+        and _row_selected(view, line)
+    ]
+    if len(selected) == 1:
+        return selected[0]
+    return None
+
+
+def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> View:
+    ensure_deadline(deadline)
+    view = refresh(page)
+    facts = _facts(view)
+    expected = "academico" if "academico" in filtro.lower() else "financeiro"
+    if facts.identified not in (None, expected) or facts.highlight not in (None, expected):
+        raise RuntimeError("tela caf" if expected == "academico" else "tela academica")
+    rede = _rede(view)
+    if rede is None:
+        _focus(view)
+        page.keyboard.press("F12")
+        _pause(0.9, deadline)
+        view = refresh(page)
+        rede = _rede(view)
+        if rede is None:
+            raise RuntimeError("rede ausente")
+    click_shot(view, rede.center_x, rede.center_y)
+    _pause(0.35, deadline)
+    view = refresh(page)
+    rede = _rede(view)
+    if rede is None:
+        raise RuntimeError("rede ausente")
+    view = _ensure_recording(page, view, rede, log, deadline)
+    rede = _rede(view)
+    field = _filter_line(view, rede)
+    if field is None:
+        point = _record_point(view, rede)
+        if point is None:
+            raise RuntimeError("filtro da rede ausente")
+        # O funil fica dois ícones à direita do botão vermelho de gravação.
+        click_shot(view, point[0] + 76, point[1])
+        _pause(0.4, deadline)
+        view = refresh(page)
+        rede = _rede(view)
+        field = _filter_line(view, rede) if rede is not None else None
+        if field is None:
+            raise RuntimeError("filtro da rede ausente")
+        log.recoveries.append("caixa de filtro aberta")
+    box = _toolbar_box(view, rede, 180)
+    click_line(view, field, box)
+    _pause(0.15, deadline)
+    page.keyboard.press("Control+A")
+    page.keyboard.type(filtro, delay=20)
+    _pause(0.4, deadline)
+    view = refresh(page)
+    rede = _rede(view)
+    if rede is None:
+        raise RuntimeError("rede ausente")
+    toolbar = ""
+    for mode in (11, 6):
+        toolbar += "".join(
+            normalize_text(line.text).replace(" ", "")
+            for line in read_region(view, _toolbar_box(view, rede, 180), psm=mode)
+        )
+    stem = "consultaacademico" if "academico" in filtro.lower() else "consultatesouraria"
+    if stem not in toolbar:
+        raise RuntimeError("filtro da rede nao recebeu o texto")
+    form = "".join(
+        normalize_text(line.text).replace(" ", "")
+        for line in read_region(
+            view,
+            (
+                int(view.shot_w * 0.18),
+                int(view.shot_h * 0.28),
+                int(view.shot_w * 0.58),
+                int(view.shot_h * 0.55),
+            ),
+            psm=11,
+        )
+    )
+    if stem in form:
+        raise RuntimeError("filtro foi parar no formulario")
+    return view
+
+
+def _panel_box(view: View, rede):
+    top = int(rede.box_bottom) + 4
+    if rede.center_x > view.shot_w * 0.5:
+        return (int(view.shot_w * 0.36), top, view.shot_w - 2, view.shot_h - 4)
+    return (2, top, int(view.shot_w * 0.64), view.shot_h - 4)
+
+
+def _full_box(view: View):
+    return (0, 0, view.shot_w - 2, view.shot_h - 2)
+
+
+def _locate_request(view: View, spec: dict) -> ShotTarget | None:
+    rede = _rede(view)
+    if rede is None:
+        return None
+    panel = _panel_box(view, rede)
+    lines, words = read_ocr(view, panel, psm=6)
+    layout = layout_of(panel, [*lines, *words])
+    if layout is None:
+        return None
+    word = request_word(words, layout, spec["nome"])
+    if word is None:
+        return None
+    return ShotTarget(view.capture_id, panel, word.center_x, word.center_y, word.text)
+
+
+def _locate_selected(view: View, spec: dict, log: RunLog) -> ShotTarget:
+    """Confirma, na captura atual, a linha já selecionada ou com detalhes abertos."""
+    rede = _rede(view)
+    if rede is None:
+        raise RuntimeError("rede ausente")
+    panel = _panel_box(view, rede)
+    lines, words = read_ocr(view, panel, psm=6)
+    items = [*lines, *words]
+    layout = layout_of(panel, items)
+    if layout is None:
+        raise RuntimeError("lista sem coluna nome")
+    found = selected_request(words, layout, spec["nome"], items)
+    if found.word is None:
+        _record_selection(view, layout, found, log)
+        raise RuntimeError(found.reason.replace("_", " "))
+    word = found.word
+    return ShotTarget(view.capture_id, panel, word.center_x, word.center_y, word.text)
+
+
+def _record_selection(view: View, layout, found, log: RunLog) -> None:
+    """Números da mesma captura. O recorte fica só na coluna Nome."""
+    boxes = " ".join(
+        f"({box[0]:.0f},{box[1]:.0f})-({box[2]:.0f},{box[3]:.0f})" for box in found.candidate_boxes
+    ) or "nenhum"
+    table = tuple(round(value) for value in layout.data)
+    details = None if found.details is None else tuple(round(value) for value in found.details)
+    menu = None if found.menu is None else tuple(round(value) for value in found.menu)
+    log.diagnostics.append(
+        f"captura {view.capture_id} motivo {found.reason} tabela {table} "
+        f"detalhes {details} menu {menu} candidatos {len(found.candidate_boxes)} {boxes} "
+        f"own {found.own} outros {found.others}"
+    )
+    _save_selection_crop(view, layout, found)
+
+
+def _save_selection_crop(view: View, layout, found) -> None:
+    span = nome_column(layout.columns)
+    if span is None or view.bgr.size == 0 or int(view.bgr.max()) < 8:
+        return
+    import cv2
+
+    boxes = found.candidate_boxes or ((span[0], layout.header_top, span[1], layout.header_bottom),)
+    x0 = max(0, int(span[0]) - 8)
+    x1 = min(view.shot_w, int(span[1]) + 8)
+    y0 = max(0, int(min(layout.header_top, *(box[1] for box in boxes))) - 8)
+    y1 = min(view.shot_h, int(max(layout.header_bottom, *(box[3] for box in boxes))) + 12)
+    if x1 <= x0 or y1 <= y0:
+        return
+    crop = view.bgr[y0:y1, x0:x1].copy()
+    for index, box in enumerate(found.candidate_boxes, start=1):
+        left = int(box[0] - x0)
+        top = int(box[1] - y0)
+        right = int(box[2] - x0)
+        bottom = int(box[3] - y0)
+        cv2.rectangle(crop, (left, top), (right, bottom), (0, 0, 255), 2)
+        cv2.putText(
+            crop,
+            str(index),
+            (left, max(12, top - 2)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (0, 0, 255),
+            1,
+            cv2.LINE_AA,
+        )
+    folder = Path(__file__).resolve().parent / "diagnostics"
+    folder.mkdir(exist_ok=True)
+    cv2.imwrite(str(folder / f"captura-{view.capture_id}-{found.reason}.png"), crop)
+
+
+def _menu_lines(view: View):
+    return read_region(view, _full_box(view), psm=11)
+
+
+def _canvas_focused(page) -> bool:
+    try:
+        tag = page.evaluate(
+            "() => (document.activeElement && document.activeElement.tagName) || ''"
+        )
+    except Exception:
+        return False
+    return str(tag).upper() == "CANVAS"
+
+
+def _dismiss_menu(page, deadline: float | None) -> None:
+    """Fecha o menu com Escape depois de confirmar o foco. Não clica fora dele."""
+    ensure_deadline(deadline)
+    view = refresh(page)
+    menu_open = cluster_menu(_menu_lines(view)) is not None
+    devtools_open = _rede(view) is not None
+    action = plan_dismiss(
+        menu_open=menu_open,
+        devtools_open=devtools_open,
+        canvas_focused=_canvas_focused(page),
+    )
+    if action == "ja_fechado":
+        return
+    if action == "devtools_ausente":
+        raise FlowStopped("devtools ausente ao dispensar o menu")
+    if action == "focar_canvas":
+        view.loc.focus()
+        _pause(0.15, deadline)
+        if not _canvas_focused(page):
+            raise FlowStopped("foco do canvas nao confirmado")
+    page.keyboard.press("Escape")
+    _pause(0.35, deadline)
+    view = refresh(page)
+    outcome = dismiss_outcome(
+        menu_open=cluster_menu(_menu_lines(view)) is not None,
+        devtools_open=_rede(view) is not None,
+    )
+    if outcome == "devtools_fechou":
+        raise FlowStopped("devtools fechou ao dispensar o menu")
+    if outcome == "menu_aberto":
+        raise FlowStopped("menu de contexto nao fechou")
+
+
+def _click_bash(view: View, bash) -> None:
+    click_target(
+        view,
+        ShotTarget(view.capture_id, _full_box(view), bash.center_x, bash.center_y, bash.text),
+    )
+
+
+def _locate_list(view: View, spec: dict, log: RunLog) -> ShotTarget:
+    """Alvo da cópia: a linha do módulo na lista desta captura."""
+    rede = _rede(view)
+    if rede is None:
+        raise RuntimeError("rede ausente")
+    panel = _panel_box(view, rede)
+    lines, words = read_ocr(view, panel, psm=6)
+    items = [*lines, *words]
+    layout = layout_of(panel, items)
+    if layout is None:
+        raise RuntimeError("lista sem coluna nome")
+    word, how = list_target(words, layout, spec["nome"])
+    note = url_ocr_note(items, layout, spec["nome"])
+    if word is None:
+        found = selected_request(words, layout, spec["nome"], items)
+        found = type(found)(
+            None,
+            how,
+            found.table,
+            found.details,
+            found.menu,
+            found.candidate_boxes,
+            found.own,
+            found.others,
+        )
+        _record_selection(view, layout, found, log)
+        log.diagnostics.append(f"captura {view.capture_id} {note}")
+        raise RuntimeError(how.replace("_", " "))
+    log.diagnostics.append(
+        f"captura {view.capture_id} linha {how} "
+        f"caixa ({word.box_left:.0f},{word.box_top:.0f})-({word.box_right:.0f},{word.box_bottom:.0f}) {note}"
+    )
+    return ShotTarget(view.capture_id, panel, word.center_x, word.center_y, word.text)
+
+
+def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> dict[str, str]:
+    """Clica com o direito na linha da lista e copia só cURL (bash)."""
+    ensure_deadline(deadline)
+    view = refresh(page)
+    target = _locate_list(view, spec, log)
+    click_target(view, target, button="right")
+    _pause(0.45, deadline)
+    view = refresh(page)
+    lines = _menu_lines(view)
+    kind, chosen = copy_step(lines)
+    if kind == "clicar_bash":
+        log.recoveries.append(f"submenu bash ja aberto {spec['modulo']}")
+    if kind == "abrir_copia" and chosen is not None:
+        cluster = cluster_menu(lines)
+        copia = copia_line(cluster) if cluster else None
+        if copia is not None:
+            point = arrow_point(cluster, copia)
+        else:
+            point = (chosen.box_right - 4, chosen.center_y)
+        click_shot(view, point[0], point[1])
+        _pause(0.45, deadline)
+        view = refresh(page)
+        lines = _menu_lines(view)
+        kind, chosen = copy_step(lines)
+    if kind != "clicar_bash" or chosen is None:
+        if any("classificar" in normalize_text(line.text) and "copia" not in normalize_text(line.text) for line in lines):
+            if not any(_line_is_copia(line) for line in lines):
+                raise RuntimeError("clique no cabecalho nome")
+        raise RuntimeError("submenu bash ausente" if kind != "ausente" else "menu copia ausente")
+    clear_clipboard()
+    before = read_clipboard()
+    _click_bash(view, chosen)
+    _pause(0.7, deadline)
+    after = read_clipboard()
+    if not after or after == before or after.strip() == "limpo":
+        clear_clipboard()
+        raise RuntimeError("clipboard nao mudou")
+    item = validate_curl(after, spec["modulo"], spec["needles"])
+    from src.session_service import extract_cookie_header
+
+    log.held_cookie = extract_cookie_header(after) or ""
+    clear_clipboard()
+    return item
+
+
+def _line_is_copia(line) -> bool:
+    return bool(re.search(r"^copia\b", normalize_text(line.text)))
+
+
+def copy_listed_request(
+    page,
+    spec: dict,
+    log: RunLog,
+    *,
+    attempts: int = 2,
+    deadline: float | None = None,
+) -> dict[str, str]:
+    """Copia uma requisição 200 já visível. Não navega e não clica em Buscar."""
+    if deadline is None:
+        deadline = time.perf_counter() + 300
+    last = "linha_200_ausente"
+    for attempt in range(1, attempts + 1):
+        ensure_deadline(deadline)
+        view = refresh(page)
+        if _rede(view) is None:
+            return _blank(spec["modulo"], "rede_ausente")
+        try:
+            return copy_request_bash(page, spec, log, deadline)
+        except FlowStopped:
+            raise
+        except RuntimeError as exc:
+            if "tempo esgotado" in str(exc):
+                raise
+            last = str(exc).replace(" ", "_")
+            log.no_effect.append(f"copia {attempt} {last}")
+            _dismiss_menu(page, deadline)
+    return _blank(spec["modulo"], last)
+
+
+def _listed_word(view: View, spec: dict):
+    """Primeira requisição do módulo na lista. O OCR da URL não entra na escolha."""
+    rede = _rede(view)
+    if rede is None:
+        return None
+    panel = _panel_box(view, rede)
+    lines, words = read_ocr(view, panel, psm=6)
+    layout = layout_of(panel, [*lines, *words])
+    if layout is None:
+        return None
+    word, _how = list_target(words, layout, spec["nome"])
+    return word
+
+
+def _finished_word(view: View, spec: dict):
+    """Linha do módulo com status 200 na mesma captura. Não escolhe o clique da cópia."""
+    rede = _rede(view)
+    if rede is None:
+        return None
+    panel = _panel_box(view, rede)
+    lines, words = read_ocr(view, panel, psm=6)
+    layout = layout_of(panel, [*lines, *words])
+    if layout is None:
+        return None
+    return request_word(words, layout, spec["nome"])
+
+
+def _gerar_consulta_200(page, spec: dict, log: RunLog, deadline: float | None = None) -> None:
+    """Um Buscar vazio e espera o 200. Não abre menu e não copia."""
+    ensure_deadline(deadline)
+    view = refresh(page)
+    if _finished_word(view, spec) is not None:
+        log.recoveries.append(f"requisicao 200 ja visivel {spec['modulo']}")
+        return
+    buscar = _button(view, _BUSCAR)
+    if buscar is None:
+        raise RuntimeError("buscar ausente")
+    _click_button(view, buscar)
+    while True:
+        ensure_deadline(deadline)
+        view = refresh(page)
+        if _finished_word(view, spec) is not None:
+            return
+        if deadline is not None and time.perf_counter() + 0.5 >= deadline:
+            break
+        _pause(0.5, deadline)
+    raise RuntimeError("requisicao 200 ausente")
+
+
+def link_open_academic(cdp_url: str, timeout: float) -> int:
+    """Consulta Acadêmica já aberta → Rede → um Buscar → cópia validada."""
+    spec = next(item for item in _MODULES if item["modulo"] == "academico")
+    log = RunLog()
+    deadline = time.perf_counter() + timeout
+    pw = None
+    item = None
+    failed_stage = None
+    failed_reason = None
+    try:
+        pw, page = connect_avd(cdp_url)
+        try:
+            with log.stage("confirmacao"):
+                view = refresh(page)
+                print(
+                    f"canvas shot={view.shot_w}x{view.shot_h} css={view.css_w:.0f}x{view.css_h:.0f}",
+                    flush=True,
+                )
+                facts = _facts(view)
+                print(
+                    "confirmacao "
+                    f"formulario={'sim' if facts.form_present else 'nao'} "
+                    f"aba={facts.identified or 'ausente'} "
+                    f"destaque={facts.highlight or 'ausente'} "
+                    f"corpo={facts.form_module or 'ausente'}",
+                    flush=True,
+                )
+                if not module_confirmed(facts, spec["modulo"]):
+                    _refuse_screen(view, facts, spec["modulo"])
+            with log.stage("rede"):
+                open_rede(page, spec["filtro"], log, deadline)
+            with log.stage("busca"):
+                _gerar_consulta_200(page, spec, log, deadline)
+            with log.stage("copia"):
+                item = copy_request_bash(page, spec, log, deadline)
+        except FlowStopped as exc:
+            failed_stage = log.stages[-1][0] if log.stages else "inicio"
+            failed_reason = _safe_failure(exc)
+        except RuntimeError as exc:
+            failed_stage = log.stages[-1][0] if log.stages else "inicio"
+            failed_reason = _safe_failure(exc)
+    except Exception as exc:
+        failed_stage = failed_stage or "conexao"
+        failed_reason = _safe_failure(exc)
+    finally:
+        clear_clipboard()
+        if pw is not None:
+            pw.stop()
+    print(log.report(), flush=True)
+    print("diagnostico " + ("; ".join(log.diagnostics) or "nenhum"), flush=True)
+    if item is None:
+        print(f"etapa_interrompida {failed_stage} {failed_reason}", flush=True)
+        return 1
+    print(
+        f"cookie={item['cookie']} | http={item['http']} | {item['classe']} | autenticado={item['autenticado']}",
+        flush=True,
+    )
+    return 0 if item["autenticado"] == "sim" else 1
+
+
+def _buscar_uma_vez(page, spec: dict, log: RunLog, deadline: float | None = None) -> None:
+    ensure_deadline(deadline)
+    view = refresh(page)
+    if _listed_word(view, spec) is not None:
+        log.recoveries.append(f"requisicao reutilizada {spec['modulo']}")
+        return
+    buscar = _button(view, _BUSCAR)
+    if buscar is None:
+        raise RuntimeError("buscar ausente")
+    _click_button(view, buscar)
+    end = time.perf_counter() + 8
+    if deadline is not None:
+        end = min(end, deadline)
+    while time.perf_counter() < end:
+        view = refresh(page)
+        if _listed_word(view, spec) is not None:
+            return
+        _pause(0.5, deadline)
+    ensure_deadline(deadline)
+    raise RuntimeError("requisicao ausente")
+
+
+def _rgm_autorizado() -> str:
+    import os
+
+    from src.env_loader import load_project_env
+
+    load_project_env()
+    value = os.environ.get("SIAA_TEST_RGM", "").strip()
+    if value:
+        return value
+    return "39982564"
+
+
+def _pagina_de_login(html: str) -> bool:
+    lower = (html or "").lower()
+    return any(
+        marker in lower
+        for marker in (
+            "j_username",
+            "j_password",
+            "my.policy",
+            "access_denied",
+            "faca o login",
+            "realizar o logoff",
+        )
+    )
+
+
+def _tela_titulos(html: str) -> bool:
+    if not html or _pagina_de_login(html):
+        return False
+    folded = normalize_text(html)
+    compact = folded.replace(" ", "")
+    return "vencimento" in folded or "tipotitulo" in compact or "valorpago" in compact
+
+
+def _linhas_tabela(html: str) -> int:
+    if not html or _pagina_de_login(html):
+        return 0
+    return len(re.findall(r'data-ri="\d+"', html))
+
+
+def _consulta_funcional(modulo: str, header: str) -> str:
+    """Consulta de leitura com o cookie em memória. Não grava arquivo nem produção."""
+    import logging
+
+    if "JSESSIONID=" not in (header or ""):
+        raise RuntimeError("cookie em memoria ausente")
+    logging.getLogger("siaa_http").disabled = True
+    rgm = _rgm_autorizado()
+    try:
+        if modulo == "academico":
+            from src.siaa_http_client import buscar_aluno
+
+            result = buscar_aluno(
+                rgm,
+                cookie_header=header,
+                incluir_financeiro=False,
+                gravar=False,
+            )
+            html = f"{result.get('search_html') or ''}{result.get('load_html') or ''}"
+            if _pagina_de_login(html):
+                raise RuntimeError("pagina de login")
+            if result.get("status_code") != 200 or not result.get("found"):
+                raise RuntimeError("aluno nao encontrado")
+            if not result.get("loaded"):
+                raise RuntimeError("detalhe nao carregado")
+            return (
+                "consulta buscar_aluno found=sim loaded=sim "
+                f"http={result.get('status_code')} login=nao "
+                f"iframes={len(result.get('iframes') or [])}"
+            )
+        import requests
+
+        from src.siaa_http_client import DEFAULT_HEADERS, buscar_financeiro_aluno
+
+        session = requests.Session()
+        session.headers.update(DEFAULT_HEADERS)
+        financeiro = buscar_financeiro_aluno(session, rgm, cookie_header=header).get("financeiro") or {}
+    finally:
+        logging.getLogger("siaa_http").disabled = False
+    if financeiro.get("error"):
+        erro = str(financeiro.get("error")).lower()
+        if "acesso negado" in erro or "access_denied" in erro:
+            raise RuntimeError("acesso negado")
+        raise RuntimeError("erro da consulta")
+    telas = (
+        ("vencidos", financeiro.get("vencidos_status"), financeiro.get("vencidos_html")),
+        ("a_vencer", financeiro.get("avencer_status"), financeiro.get("avencer_html")),
+        ("pagos", financeiro.get("pagos_status"), financeiro.get("pagos_html")),
+    )
+    if financeiro.get("consulta_status") != 200:
+        raise RuntimeError("consulta financeira sem a tela")
+    partes = []
+    for nome, status, html in telas:
+        if status != 200 or not _tela_titulos(str(html or "")):
+            raise RuntimeError(f"tela de titulos ausente {nome}")
+        partes.append(f"{nome}={_linhas_tabela(str(html or ''))}")
+    return "consulta buscar_financeiro_aluno http=200 login=nao " + " ".join(partes)
+
+
+def _confirmar_modulo(page, modulo: str) -> None:
+    view = refresh(page)
+    facts = _facts(view)
+    print(
+        "confirmacao "
+        f"modulo={modulo} "
+        f"formulario={'sim' if facts.form_present else 'nao'} "
+        f"aba={facts.identified or 'ausente'} "
+        f"destaque={facts.highlight or 'ausente'} "
+        f"corpo={facts.form_module or 'ausente'}",
+        flush=True,
+    )
+    if not module_confirmed(facts, modulo):
+        _refuse_screen(view, facts, modulo)
+
+
+def _coletar_modulo(page, spec: dict, log: RunLog, deadline: float) -> tuple[dict[str, str], str]:
+    modulo = spec["modulo"]
+    with log.stage(f"{modulo}_menu"):
+        open_consulta(page, spec, log, deadline)
+    with log.stage(f"{modulo}_confirmacao"):
+        _confirmar_modulo(page, modulo)
+    with log.stage(f"{modulo}_rede"):
+        open_rede(page, spec["filtro"], log, deadline)
+    with log.stage(f"{modulo}_busca"):
+        _gerar_consulta_200(page, spec, log, deadline)
+    with log.stage(f"{modulo}_copia"):
+        item = copy_request_bash(page, spec, log, deadline)
+    header = log.held_cookie
+    log.held_cookie = ""
+    return item, header
+
+
+def run(cdp_url: str) -> int:
+    log = RunLog()
+    validations: list[dict[str, str]] = []
+    consultas: list[str] = []
+    pw = None
+    failed: str | None = None
+    stop_stage: str | None = None
+    deadline = time.perf_counter() + 300
+    try:
+        pw, page = connect_avd(cdp_url)
+        with log.stage("inicio"):
+            prepare_start(page, log, deadline)
+        for spec in _MODULES:
+            modulo = spec["modulo"]
+            started = time.perf_counter()
+            if started > deadline:
+                validations.append(_blank(modulo, "tempo_esgotado"))
+                stop_stage = modulo
+                print(f"{modulo} | 0.0s | tempo_esgotado", flush=True)
+                break
+            header = ""
+            try:
+                item, header = _coletar_modulo(page, spec, log, deadline)
+                validations.append(item)
+                elapsed = time.perf_counter() - started
+                print(
+                    f"{modulo} coleta {elapsed:.1f}s | cookie={item['cookie']} | "
+                    f"http={item['http']} | {item['classe']} | autenticado={item['autenticado']}",
+                    flush=True,
+                )
+                if item["autenticado"] != "sim":
+                    stop_stage = f"{modulo}_copia"
+                    failed = "probe nao autenticado"
+                    break
+                with log.stage(f"{modulo}_consulta"):
+                    ensure_deadline(deadline)
+                    evidencia = _consulta_funcional(modulo, header)
+                consultas.append(f"{modulo} {evidencia}")
+                print(f"{modulo} {evidencia}", flush=True)
+                header = ""
+            except SessionExpired:
+                raise
+            except FlowStopped as exc:
+                validations.append(_blank(modulo, str(exc).replace(" ", "_")))
+                stop_stage = log.stages[-1][0] if log.stages else modulo
+                failed = _safe_failure(exc)
+                break
+            except RuntimeError as exc:
+                if not validations or validations[-1]["modulo"] != modulo:
+                    validations.append(_blank(modulo, str(exc).replace(" ", "_")))
+                stop_stage = log.stages[-1][0] if log.stages else modulo
+                failed = _safe_failure(exc)
+                break
+            finally:
+                header = ""
+                log.held_cookie = ""
+    except SessionExpired:
+        failed = "sessao expirada"
+        stop_stage = stop_stage or "inicio"
+    except RuntimeError as exc:
+        failed = _safe_failure(exc)
+        stop_stage = stop_stage or "inicio"
+    except Exception as exc:
+        failed = _safe_failure(exc)
+        stop_stage = stop_stage or "conexao"
+    finally:
+        clear_clipboard()
+        if pw is not None:
+            pw.stop()
+    print(log.report(), flush=True)
+    print("diagnostico " + ("; ".join(log.diagnostics) or "nenhum"), flush=True)
+    print("intervencao_externa nenhuma", flush=True)
+    if failed == "sessao expirada":
+        print("diagnostico sessao expirada", flush=True)
+    elif failed is not None:
+        print(f"etapa_interrompida {stop_stage} {failed}", flush=True)
+    print("validacao", flush=True)
+    for item in validations:
+        print(
+            f"  {item['modulo']} | cookie={item['cookie']} | http={item['http']} | "
+            f"{item['classe']} | autenticado={item['autenticado']}",
+            flush=True,
+        )
+    for line in consultas:
+        print(f"  {line}", flush=True)
+    ok = (
+        failed is None
+        and len(validations) == 2
+        and all(item["autenticado"] == "sim" for item in validations)
+        and len(consultas) == 2
+    )
+    return 0 if ok else 1
+
+
+def _safe_failure(exc: BaseException) -> str:
+    text = str(exc).lower()
+    if any(token in text for token in ("curl", "jsession", "set-cookie", "authorization")):
+        return type(exc).__name__
+    return f"{type(exc).__name__} {str(exc).replace(chr(10), ' ')[:120]}"
+
+
+def copy_listed(cdp_url: str, module: str, timeout: float) -> int:
+    """Copia uma requisição já listada. Não navega e não clica em Buscar."""
+    spec = next(item for item in _MODULES if item["modulo"] == module)
+    log = RunLog()
+    pw = None
+    started = time.perf_counter()
+    item = None
+    failed = None
+    try:
+        pw, page = connect_avd(cdp_url)
+        item = copy_request_bash(page, spec, log, started + timeout)
+    except Exception as exc:
+        failed = _safe_failure(exc)
+    finally:
+        clear_clipboard()
+        if pw is not None:
+            pw.stop()
+    print(f"duracao {time.perf_counter() - started:.1f}s", flush=True)
+    print("recuperacoes " + ("; ".join(log.recoveries) or "nenhuma"), flush=True)
+    print("diagnostico " + ("; ".join(log.diagnostics) or "nenhum"), flush=True)
+    if item is None:
+        print(f"falha {failed}", flush=True)
+        return 1
+    print(
+        f"cookie={item['cookie']} | http={item['http']} | {item['classe']} | autenticado={item['autenticado']}",
+        flush=True,
+    )
+    return 0 if item["autenticado"] == "sim" else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Coleta SIAA no canvas AVD, sem RGM.")
+    parser.add_argument("--cdp", default="http://127.0.0.1:9222")
+    parser.add_argument("--module", choices=("academico", "financeiro"))
+    parser.add_argument("--link", choices=("academico",))
+    parser.add_argument("--timeout", type=float, default=90)
+    args = parser.parse_args(argv)
+    if args.link:
+        return link_open_academic(args.cdp.rstrip("/"), args.timeout)
+    if args.module:
+        return copy_listed(args.cdp.rstrip("/"), args.module, args.timeout)
+    try:
+        return run(args.cdp.rstrip("/"))
+    except RuntimeError as exc:
+        print(f"etapa_interrompida {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

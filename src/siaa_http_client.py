@@ -70,13 +70,13 @@ VIEWSTATE_INPUT_RE_ALT = re.compile(
 
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36 Edg/147.0.0.0"
+    "(KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0"
 )
 
 BROWSER_BASE_HEADERS = {
     "User-Agent": UA,
     "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6",
-    "sec-ch-ua": '"Microsoft Edge";v="147", "Not.A/Brand";v="8", "Chromium";v="147"',
+    "sec-ch-ua": '"Not:A-Brand";v="8", "Chromium";v="156", "Microsoft Edge";v="156"',
     "sec-ch-ua-mobile": "?0",
     "sec-ch-ua-platform": '"Windows"',
 }
@@ -599,6 +599,7 @@ def carregar_aluno(
     view_state: str,
     *,
     debug: bool = False,
+    gravar: bool = True,
 ) -> dict[str, Any]:
     """
     Segundo POST: simula clique em "Carregar Aluno" (alunoProva) na tabela de resultados.
@@ -631,9 +632,10 @@ def carregar_aluno(
     log.debug("POST carregar status=%d xml_len=%d", resp.status_code, len(raw_xml))
 
     if resp.status_code != 200:
-        CAPTURAS_DIR.mkdir(parents=True, exist_ok=True)
-        err_path = CAPTURAS_DIR / f"{rgm}_load_error.html"
-        err_path.write_text(raw_xml, encoding="utf-8", errors="replace")
+        if gravar:
+            CAPTURAS_DIR.mkdir(parents=True, exist_ok=True)
+            err_path = CAPTURAS_DIR / f"{rgm}_load_error.html"
+            err_path.write_text(raw_xml, encoding="utf-8", errors="replace")
         msg = f"POST carregar retornou HTTP {resp.status_code}"
         log.error(msg)
         return {
@@ -659,7 +661,8 @@ def carregar_aluno(
         if "ViewState" not in uid
     ])
 
-    _save_debug(f"{rgm}_load", raw_xml, load_html)
+    if gravar:
+        _save_debug(f"{rgm}_load", raw_xml, load_html)
 
     return {
         "load_html": load_html,
@@ -678,6 +681,7 @@ def buscar_iframes_aluno(
     *,
     base_url: str = IFRAME_BASE_URL,
     debug: bool = False,
+    gravar: bool = True,
 ) -> dict[str, Any]:
     """
     Etapa 4: coleta iframes do aluno carregado.
@@ -692,7 +696,8 @@ def buscar_iframes_aluno(
     Retorna:
       {"iframes": [...], "iframe_html_combined": "...", "view_state": view_state}
     """
-    CAPTURAS_DIR.mkdir(parents=True, exist_ok=True)
+    if gravar:
+        CAPTURAS_DIR.mkdir(parents=True, exist_ok=True)
 
     # --- Passo A: iframes do load_html ---
     seen_srcs: set[str] = set()
@@ -735,13 +740,11 @@ def buscar_iframes_aluno(
             iframe_html = ""
             status = 0
 
-        # Salva debug
-        safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", src)[:60]
-        debug_path = CAPTURAS_DIR / f"{rgm}_iframe_{safe_name}.html"
-        debug_path.write_text(iframe_html, encoding="utf-8", errors="replace")
-        log.info(
-            "Debug iframe salvo: %s (%d chars)", debug_path, len(iframe_html)
-        )
+        if gravar:
+            safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", src)[:60]
+            debug_path = CAPTURAS_DIR / f"{rgm}_iframe_{safe_name}.html"
+            debug_path.write_text(iframe_html, encoding="utf-8", errors="replace")
+            log.info("Debug iframe salvo: %s (%d chars)", debug_path, len(iframe_html))
 
         entry: dict[str, Any] = {
             "id": frame_id,
@@ -794,6 +797,7 @@ def buscar_financeiro_aluno(
     cod_empr: str = FIN_COD_EMPR_DEFAULT,
     cod_inst: Optional[str] = None,
     debug: bool = False,
+    cookie_header: Optional[str] = None,
 ) -> dict[str, Any]:
     """
     Acessa o módulo financeiro do SIAA para buscar títulos vencidos, a vencer e pagos.
@@ -843,7 +847,8 @@ def buscar_financeiro_aluno(
         "Sec-Fetch-User": "?1",
     }
 
-    CAPTURAS_DIR.mkdir(parents=True, exist_ok=True)
+    if debug or not cookie_header:
+        CAPTURAS_DIR.mkdir(parents=True, exist_ok=True)
     error: Optional[str] = None
     consulta_status = 0
     vencidos_status = 0
@@ -857,12 +862,16 @@ def buscar_financeiro_aluno(
     # ── Aplicar cookies do módulo financeiro ────────────────────────────────
     # siaa_financeiro é um WAR separado com JSESSIONID próprio.
     # Tenta carregar cookies/financeiro.txt (ou fallback geral).
-    try:
-        fin_cookie_header = _load_cookie_header(module="financeiro")
-        _apply_cookies(session, fin_cookie_header)
-        log.info("[OK] Cookies financeiros carregados (%d chars)", len(fin_cookie_header))
-    except ValueError as exc:
-        log.warning("[AVISO] Cookies financeiros não encontrados — %s", exc)
+    if cookie_header:
+        _apply_cookies(session, cookie_header)
+        log.info("[OK] Cookies financeiros recebidos em memoria (%d chars)", len(cookie_header))
+    else:
+        try:
+            fin_cookie_header = _load_cookie_header(module="financeiro")
+            _apply_cookies(session, fin_cookie_header)
+            log.info("[OK] Cookies financeiros carregados (%d chars)", len(fin_cookie_header))
+        except ValueError as exc:
+            log.warning("[AVISO] Cookies financeiros não encontrados — %s", exc)
 
     # ── Etapa 0: inicializar sessão do módulo financeiro ─────────────────────
     fin_base_init = FIN_BASE + "index.jsf"
@@ -999,7 +1008,14 @@ def buscar_financeiro_aluno(
     }}
 
 
-def buscar_aluno(rgm: str, *, debug: bool = False) -> dict[str, Any]:
+def buscar_aluno(
+    rgm: str,
+    *,
+    debug: bool = False,
+    cookie_header: Optional[str] = None,
+    incluir_financeiro: bool = True,
+    gravar: Optional[bool] = None,
+) -> dict[str, Any]:
     """
     Fluxo completo: GET → POST busca → POST carregar aluno → GET iframes.
 
@@ -1018,12 +1034,18 @@ def buscar_aluno(rgm: str, *, debug: bool = False) -> dict[str, Any]:
         )
 
     rgm = str(rgm).strip()
+    if gravar is None:
+        gravar = cookie_header is None
     session = requests.Session()
     session.headers.update(DEFAULT_HEADERS)
 
-    cookie_header = _load_cookie_header(module="academico")
-    _apply_cookies(session, cookie_header)
-    log.info("[OK] Cookies acadêmicos carregados (%d chars)", len(cookie_header))
+    if cookie_header:
+        _apply_cookies(session, cookie_header)
+        log.info("[OK] Cookies acadêmicos recebidos em memoria (%d chars)", len(cookie_header))
+    else:
+        loaded_header = _load_cookie_header(module="academico")
+        _apply_cookies(session, loaded_header)
+        log.info("[OK] Cookies acadêmicos carregados (%d chars)", len(loaded_header))
 
     # ------------------------------------------------------------------
     # Etapa 1 — GET inicial
@@ -1036,16 +1058,17 @@ def buscar_aluno(rgm: str, *, debug: bool = False) -> dict[str, Any]:
     )
 
     if get_resp.status_code != 200:
-        CAPTURAS_DIR.mkdir(parents=True, exist_ok=True)
-        err_path = CAPTURAS_DIR / "debug_get_error.html"
-        err_path.write_text(get_resp.text, encoding="utf-8", errors="replace")
-        log.error("GET inicial falhou — status %d", get_resp.status_code)
-        log.error("Response headers: %s", dict(get_resp.headers))
-        log.error("Primeiros 500 chars: %s", get_resp.text[:500])
-        print(f"[GET ERRO] status_code={get_resp.status_code}", file=sys.stderr)
-        print(f"[GET ERRO] headers={dict(get_resp.headers)}", file=sys.stderr)
-        print(f"[GET ERRO] body[:500]={get_resp.text[:500]}", file=sys.stderr)
-        print(f"[GET ERRO] debug salvo em {err_path}", file=sys.stderr)
+        if gravar:
+            CAPTURAS_DIR.mkdir(parents=True, exist_ok=True)
+            err_path = CAPTURAS_DIR / "debug_get_error.html"
+            err_path.write_text(get_resp.text, encoding="utf-8", errors="replace")
+            log.error("GET inicial falhou — status %d", get_resp.status_code)
+            log.error("Response headers: %s", dict(get_resp.headers))
+            log.error("Primeiros 500 chars: %s", get_resp.text[:500])
+            print(f"[GET ERRO] status_code={get_resp.status_code}", file=sys.stderr)
+            print(f"[GET ERRO] headers={dict(get_resp.headers)}", file=sys.stderr)
+            print(f"[GET ERRO] body[:500]={get_resp.text[:500]}", file=sys.stderr)
+            print(f"[GET ERRO] debug salvo em {err_path}", file=sys.stderr)
         raise RuntimeError(f"GET inicial retornou {get_resp.status_code}")
 
     initial_html = get_resp.text
@@ -1086,7 +1109,8 @@ def buscar_aluno(rgm: str, *, debug: bool = False) -> dict[str, Any]:
     found = _detect_found(rgm, search_html)
     log.info("Busca: found=%s status=%d", found, search_resp.status_code)
 
-    _save_debug(f"{rgm}", search_xml, search_html)
+    if gravar:
+        _save_debug(f"{rgm}", search_xml, search_html)
 
     # ------------------------------------------------------------------
     # Etapa 3 — POST carregar aluno (somente se found=True)
@@ -1098,7 +1122,7 @@ def buscar_aluno(rgm: str, *, debug: bool = False) -> dict[str, Any]:
         "error": "Aluno não encontrado na busca — POST carregar pulado",
     }
     if found:
-        load_result = carregar_aluno(session, rgm, view_state, debug=debug)
+        load_result = carregar_aluno(session, rgm, view_state, debug=debug, gravar=gravar)
         view_state = load_result.get("view_state") or view_state
     else:
         log.warning("RGM=%s não encontrado — segundo POST ignorado", rgm)
@@ -1116,7 +1140,7 @@ def buscar_aluno(rgm: str, *, debug: bool = False) -> dict[str, Any]:
     if load_result.get("loaded") and load_html:
         log.info("Iniciando busca de iframes para RGM=%s", rgm)
         iframe_result = buscar_iframes_aluno(
-            session, rgm, load_html, view_state, debug=debug
+            session, rgm, load_html, view_state, debug=debug, gravar=gravar
         )
         view_state = iframe_result.get("view_state") or view_state
     else:
@@ -1127,12 +1151,15 @@ def buscar_aluno(rgm: str, *, debug: bool = False) -> dict[str, Any]:
     # ------------------------------------------------------------------
     # Etapa 5 — Módulo financeiro: tela de vencidos
     # ------------------------------------------------------------------
-    fin_result = buscar_financeiro_aluno(
-        session, rgm,
-        load_html=load_html,
-        debug=debug,
-    )
-    financeiro = fin_result.get("financeiro", {})
+    if incluir_financeiro:
+        fin_result = buscar_financeiro_aluno(
+            session, rgm,
+            load_html=load_html,
+            debug=debug,
+        )
+        financeiro = fin_result.get("financeiro", {})
+    else:
+        financeiro = {}
     vencidos_html = financeiro.get("vencidos_html", "") if financeiro else ""
 
     # HTML combinado final = busca + detalhe + iframes + vencidos
