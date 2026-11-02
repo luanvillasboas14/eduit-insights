@@ -88,6 +88,51 @@ class RunLog:
         return "\n".join(lines)
 
 
+def open_direct_link(cdp_url: str, target: str):
+    """Abre o link direto na aba do catálogo. Não faz logout e não cria perfil."""
+    from playwright.sync_api import sync_playwright
+
+    from canvas_remote.login_actions import client_action
+
+    pw = sync_playwright().start()
+    browser = pw.chromium.connect_over_cdp(cdp_url)
+    pages = [page for ctx in browser.contexts for page in ctx.pages]
+    urls = [page.url or "" for page in pages]
+    action = client_action(urls, target)
+    if action == "ausente":
+        pw.stop()
+        raise RuntimeError("aba do windows app nao encontrada")
+    if action == "microsoft":
+        pw.stop()
+        raise RuntimeError("autenticacao do windows app local")
+    from canvas_remote.login_gate import entry_match, page_layer
+
+    chosen = None
+    for page, url in zip(pages, urls):
+        if page_layer(url) == "conexao_recurso":
+            chosen = page
+            break
+    if chosen is None:
+        for page, url in zip(pages, urls):
+            if entry_match(url, target) == "reutilizada":
+                chosen = page
+                break
+    if chosen is None:
+        pw.stop()
+        raise RuntimeError("aba do windows app nao encontrada")
+    chosen.bring_to_front()
+    if page_layer(chosen.url or "") == "sessao_avd":
+        chosen.goto(
+            "https://windows.cloud.microsoft/",
+            wait_until="domcontentloaded",
+            timeout=45000,
+        )
+    opened = entry_match(chosen.url or "", target) != "reutilizada"
+    if opened:
+        chosen.goto(target, wait_until="domcontentloaded", timeout=45000)
+    return pw, chosen, opened
+
+
 def connect_avd(cdp_url: str):
     from playwright.sync_api import sync_playwright
 

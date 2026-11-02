@@ -1,0 +1,309 @@
+"""Classificação de telas do login SIAA / Entra (OCR, sem credenciais)."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from remoteapp_ocr import (
+    OcrLine,
+    OcrPage,
+    find_lines_matching,
+    find_lines_regex,
+    line_to_hit,
+    normalize_text,
+)
+from remoteapp_dpi import CaptureContext
+from remoteapp_window import RelativeHit
+
+
+@dataclass(frozen=True)
+class StateResult:
+    state_id: str
+    title: str
+    next_action: str
+    ambiguous: bool
+    detail: str = ""
+
+
+_ENTRA_MARKERS = (
+    "microsoft",
+    "entrar",
+    "senha",
+    "password",
+    "aprovar",
+    "verifique",
+    "authenticator",
+    "office 365",
+    "office365",
+    "conta",
+    "sign in",
+)
+
+
+def _blob_has_entra(blob: str) -> bool:
+    return any(m in blob for m in _ENTRA_MARKERS)
+
+
+def classify_login_state(page: OcrPage) -> StateResult:
+    blob = page.blob
+
+    # Ordem: telas mais específicas primeiro.
+    if _match(
+        blob,
+        r"sessao expirou",
+        r"solicitacao expirou",
+        r"codigo expirou",
+        r"session has expired",
+        r"request has expired",
+        r"code has expired",
+    ):
+        return StateResult(
+            "desafio_expirado",
+            "Desafio expirado",
+            "O desafio expirou; não abrir outro automaticamente.",
+            False,
+        )
+
+    if _match(blob, r"solicitacao negada", r"request denied", r"denied the request"):
+        return StateResult(
+            "solicitacao_negada",
+            "Solicitação negada",
+            "A solicitação foi negada; não enviar outra notificação.",
+            False,
+        )
+
+    if _match(blob, r"inserir.*codigo", r"enter.*code", r"verification code"):
+        return StateResult(
+            "inserir_codigo",
+            "Inserir código",
+            "Digite o código manualmente (TOTP não é preenchido por este utilitário).",
+            False,
+        )
+
+    if _match(blob, r"verifique sua identidade", r"verify your identity"):
+        if _match(blob, r"codigo de verificacao", r"verification code", r"usar um codigo"):
+            return StateResult(
+                "verifique_identidade",
+                "Verifique sua identidade",
+                "Opcional: clicar em “Usar um código de verificação” (--passo).",
+                False,
+            )
+        return StateResult(
+            "verifique_identidade",
+            "Verifique sua identidade",
+            "Revisar opções na tela (OCR não viu o link de código claramente).",
+            True,
+            "link de código ambíguo",
+        )
+
+    if _match(blob, r"aprovar solicitacao", r"approve sign in", r"approve request"):
+        if _match(
+            blob,
+            r"nao consigo usar",
+            r"authenticator",
+            r"can t use",
+            r"different verification",
+        ):
+            return StateResult(
+                "aprovar_solicitacao",
+                "Aprovar solicitação",
+                "Opcional: clicar em “Não consigo usar meu aplicativo Microsoft Authenticator agora” (--passo).",
+                False,
+            )
+        return StateResult(
+            "aprovar_solicitacao",
+            "Aprovar solicitação",
+            "Aguardar aprovação no Authenticator ou procurar link alternativo manualmente.",
+            True,
+            "link alternativo ambíguo",
+        )
+
+    has_aprovar_entrada = _match(blob, r"aprovar entrada", r"approve sign in")
+    has_use_sua_senha = _match(blob, r"use sua senha", r"use your password")
+    has_insira_titulo = _match(blob, r"insira a senha", r"enter your password")
+
+    if has_insira_titulo and has_aprovar_entrada:
+        return StateResult(
+            "desconhecida",
+            "Tela desconhecida",
+            "Evidências conflitantes (Insira a senha × Aprovar entrada).",
+            True,
+            "estados conflitantes",
+        )
+
+    if has_aprovar_entrada:
+        if has_use_sua_senha:
+            return StateResult(
+                "aprovar_entrada",
+                "Aprovar entrada",
+                "Opcional: clicar em “Use sua senha” (--passo).",
+                False,
+            )
+        return StateResult(
+            "aprovar_entrada",
+            "Aprovar entrada",
+            "Link “Use sua senha” não visto claramente no OCR.",
+            True,
+            "link use sua senha ausente",
+        )
+
+    if has_insira_titulo and not has_use_sua_senha:
+        return StateResult(
+            "insira_senha",
+            "Insira a senha",
+            "Digite a senha manualmente ou use --enviar-senha (senha em DPAPI, com --conta).",
+            False,
+        )
+
+    if _match(blob, r"escolha uma conta", r"pick an account", r"choose an account"):
+        return StateResult(
+            "escolha_conta",
+            "Escolha uma conta",
+            "Selecionar a conta configurada (--conta) com --passo; não escolhe outra conta.",
+            False,
+        )
+
+    if _match(blob, r"office\s*365", r"office365") and _match(blob, r"entrar"):
+        return StateResult(
+            "entrar_office365",
+            "Entrar com Office365",
+            "Opcional: clicar no botão “Entrar com Office365” (--passo).",
+            False,
+        )
+
+    if _is_siaa_authenticated(blob):
+        return StateResult(
+            "siaa_autenticado",
+            "SIAA autenticado",
+            "Portal SIAA visível; nenhuma ação de login necessária.",
+            False,
+        )
+
+    if _match(
+        blob,
+        r"access denied",
+        r"access_denied",
+        r"nao foi possivel",
+        r"couldn t sign",
+        r"erro",
+        r"something went wrong",
+    ):
+        return StateResult(
+            "erro",
+            "Erro",
+            "Revisar mensagem na tela; não automatizar.",
+            True,
+            "tela de erro",
+        )
+
+    return StateResult(
+        "desconhecida",
+        "Tela desconhecida",
+        "Revisar manualmente; OCR não classificou com segurança.",
+        True,
+    )
+
+
+def _match(blob: str, *patterns: str) -> bool:
+    for p in patterns:
+        if re.search(p, blob, re.IGNORECASE):
+            return True
+    return False
+
+
+def _is_siaa_authenticated(blob: str) -> bool:
+    """Endereço do SIAA, controle da sessão e um módulo. Um termo isolado não basta."""
+    if _match(
+        blob,
+        r"verifique sua identidade",
+        r"entrar com office",
+        r"escolha uma conta",
+        r"insira a senha",
+        r"inserir codigo",
+        r"aprovar solicitacao",
+        r"solicitacao negada",
+    ):
+        return False
+    has_address = _match(blob, r"siaa", r"cruzeirodosul")
+    has_session = _match(blob, r"\bportal\b", r"\binicio\b", r"\bsair\b", r"\bmenu\b", r"\bhome\b")
+    has_modules = _match(
+        blob,
+        r"academico",
+        r"financeiro",
+        r"tesouraria",
+        r"consulta academica",
+        r"modulo",
+    )
+    return has_address and has_session and has_modules
+
+
+def passo_click_target(
+    state_id: str,
+    page: OcrPage,
+    conta_hint: str,
+    ctx: CaptureContext | None = None,
+    *,
+    bgr=None,
+) -> tuple[RelativeHit | None, str | None]:
+    """Um único clique de navegação seguro para o estado atual."""
+    if state_id == "entrar_office365":
+        lines = find_lines_matching(page, "entrar", "office")
+        if not lines:
+            lines = find_lines_regex(page, r"entrar.*office|office.*entrar")
+        return _unique(lines, "entrar_office365", ctx)
+
+    if state_id == "escolha_conta":
+        from escolha_conta_selection import account_list_click_target
+
+        hit, err, _sel = account_list_click_target(page, conta_hint, ctx, bgr=bgr)
+        return hit, err
+
+    if state_id == "aprovar_entrada":
+        lines = _lines_use_sua_senha(page)
+        return _unique(lines, "use_sua_senha", ctx)
+
+    if state_id == "aprovar_solicitacao":
+        lines = find_lines_regex(
+            page,
+            r"nao consigo usar|can t use.*authenticator|different verification",
+        )
+        return _unique(lines, "nao_authenticator", ctx)
+
+    if state_id == "verifique_identidade":
+        lines = find_lines_regex(
+            page,
+            r"usar um codigo|verification code|codigo de verificacao",
+        )
+        return _unique(lines, "usar_codigo_verificacao", ctx)
+
+    return None, "nenhum clique automático para este estado"
+
+
+def _lines_use_sua_senha(page: OcrPage) -> list[OcrLine]:
+    """Linhas do link de navegação “Use sua senha” (não o título Insira a senha)."""
+    out: list[OcrLine] = []
+    for line in page.lines:
+        norm = line.normalized()
+        if "insira" in norm and "senha" in norm:
+            continue
+        if re.search(r"use\s+(sua\s+)?senha|use\s+your\s+password", norm):
+            out.append(line)
+    if not out:
+        for line in page.lines:
+            norm = line.normalized()
+            if "insira" in norm:
+                continue
+            if "use" in norm and "senha" in norm:
+                out.append(line)
+    return out
+
+
+def _unique(
+    lines: list[OcrLine], label: str, ctx: CaptureContext | None
+) -> tuple[RelativeHit | None, str | None]:
+    if not lines:
+        return None, "alvo de clique não encontrado"
+    if len(lines) > 1:
+        return None, "clique ambíguo (várias linhas correspondem)"
+    return line_to_hit(lines[0], label=label, ctx=ctx), None
