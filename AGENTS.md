@@ -299,6 +299,21 @@ Arquivos-chave:
 - Fluxo final de re-seed: rodar o `.ps1` no remoto → colar 1x na página
   (`http://168.231.99.126:5056/?token=...`) → Testar → Semear.
 
+### 2026-11-02 — Prova integrada acadêmico e financeiro
+
+- Modelo: Grok 4.7
+- Validação: uma execução de `python -m canvas_remote.collect_flow` a partir
+  do Início, em 123 s, sem intervenção externa. A coleta acadêmica levou
+  58,3 s e a financeira 51,8 s. Os dois probes retornaram cookie sim, HTTP 200
+  e `provavel_vivo_200_jsf`. Os consumidores em memória confirmaram a consulta:
+  acadêmico encontrado e carregado, com 4 iframes; financeiro sem página de
+  login, com 0 vencidos, 0 a vencer e 30 pagos.
+- Transição: com as duas abas abertas, a aba mais clara confirma o módulo. O
+  financeiro foi aberto pelo menu e a Rede recebeu o filtro correspondente.
+- Limite respeitado: a execução não grava cookies, não envia nada à
+  session-api e não altera produção.
+- Próximo trabalho: login/MFA.
+
 ## Convenções
 
 - Responder/registrar em português.
