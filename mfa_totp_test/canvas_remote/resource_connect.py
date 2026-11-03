@@ -36,6 +36,13 @@ def follow_client(layers: list[str], link_opened: bool) -> str:
     return "aguardar"
 
 
+def handoff_after_link(choice: str, layers: list[str]) -> str:
+    """Link já aberto não navega de novo. O login Microsoft visível segue o tratamento local."""
+    if choice == "aguardar" and "autenticacao_microsoft" in layers:
+        return "autenticar_local"
+    return choice
+
+
 def classify_resource(snap: ResourceSnapshot) -> str:
     """O login do recurso prevalece para não clicar Conectar de novo."""
     if snap.sign_in_visible and snap.password_present:

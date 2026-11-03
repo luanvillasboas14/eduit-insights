@@ -44,6 +44,27 @@ class ResourceConnectTest(unittest.TestCase):
         fonte = inspect.getsource(settle_after_local)
         self.assertEqual(fonte.count(".goto("), 1)
         self.assertIn("canvas_ready", fonte)
+        self.assertIn("_finish_local", fonte)
+        self.assertNotIn("nao reiniciada", fonte)
+
+    def test_link_aberto_entrega_escolha_de_conta_ao_tratamento_local(self) -> None:
+        from canvas_remote.local_microsoft import LocalView, local_action
+        from canvas_remote.resource_connect import handoff_after_link
+
+        self.assertEqual(follow_client(["conexao_recurso"], False), "abrir")
+        aberto = True
+        self.assertEqual(follow_client(["conexao_recurso"], aberto), "catalogo")
+        self.assertEqual(
+            handoff_after_link("catalogo", ["conexao_recurso"]),
+            "catalogo",
+        )
+        self.assertEqual(follow_client(["sessao_avd"], aberto), "acompanhar")
+        layers = ["autenticacao_microsoft"]
+        choice = follow_client(layers, aberto)
+        self.assertEqual(choice, "aguardar")
+        self.assertEqual(handoff_after_link(choice, layers), "autenticar_local")
+        step = local_action(LocalView("escolha_conta", "confirmada"), frozenset())
+        self.assertEqual((step.kind, step.reason), ("conta", "conta institucional"))
 
     def test_configuracoes_clicam_conectar_sem_mexer_nas_opcoes(self) -> None:
         snap = _snap(connect_visible=True)

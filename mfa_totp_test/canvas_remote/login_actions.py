@@ -324,6 +324,7 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
     from canvas_remote.resource_connect import (
         classify_resource,
         follow_client,
+        handoff_after_link,
         read_resource_snapshot,
     )
 
@@ -337,7 +338,7 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
                 raise
             time.sleep(0.8)
             continue
-        choice = follow_client(layers, link_opened)
+        choice = handoff_after_link(follow_client(layers, link_opened), layers)
         if choice == "abrir":
             if not direct_entry(configured):
                 mark("parado link configurado invalido")
@@ -361,33 +362,45 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
             current = _prefer_avd(pages, layers)
             try:
                 current.bring_to_front()
-                ready = canvas_ready(current)
-                size = canvas_size(current)
+                if page_layer(current.url or "") == "autenticacao_microsoft":
+                    choice = "autenticar_local"
+                    page = current
+                else:
+                    ready = canvas_ready(current)
+                    size = canvas_size(current)
             except Exception as exc:
                 if not _during_navigation(exc):
                     raise
                 time.sleep(0.8)
                 continue
-            if ready:
+            if choice == "autenticar_local":
+                pass
+            elif ready:
                 mark(f"observado canvas {_location(current.url)} canvas={size}")
                 return current
-            snap = read_resource_snapshot(current, expected)
-            state = classify_resource(snap)
-            if state != "indefinida":
-                mark(
-                    f"observado {state} {_location(current.url)} canvas={size} conectar={int(snap.connect_visible)}"
-                )
-                return current
-            note = f"{_location(current.url)} canvas={size} conectar=0"
-            if note != seen:
-                mark(f"observado conectando {note}")
-                seen = note
-            page = current
-            time.sleep(0.8)
+            else:
+                snap = read_resource_snapshot(current, expected)
+                state = classify_resource(snap)
+                if state != "indefinida":
+                    mark(
+                        f"observado {state} {_location(current.url)} canvas={size} conectar={int(snap.connect_visible)}"
+                    )
+                    return current
+                note = f"{_location(current.url)} canvas={size} conectar=0"
+                if note != seen:
+                    mark(f"observado conectando {note}")
+                    seen = note
+                page = current
+                time.sleep(0.8)
+                continue
+        if choice == "autenticar_local":
+            if page_layer(page.url or "") != "autenticacao_microsoft":
+                page = pages[layers.index("autenticacao_microsoft")]
+            page.bring_to_front()
+            mark(f"observado autenticacao microsoft {_location(page.url)}")
+            if _finish_local(page, expected, configured, deadline, mark) != "ok":
+                return None
             continue
-        if "autenticacao_microsoft" in layers and seen != "microsoft":
-            mark("observado autenticacao microsoft; autenticacao valida nao reiniciada")
-            seen = "microsoft"
         time.sleep(0.8)
     mark(f"parado tempo esgotado {seen}".rstrip())
     return None
