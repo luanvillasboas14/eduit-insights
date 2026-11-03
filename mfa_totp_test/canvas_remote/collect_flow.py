@@ -39,15 +39,19 @@ from canvas_remote.context_menu import (
     plan_dismiss,
 )
 from canvas_remote.network_panel import (
+    banner_targets,
+    compact_mark,
     devtools_note,
     filter_confirmed,
     filter_field_line,
     layout_of,
     list_target,
+    network_panel_open,
     nome_column,
     request_word,
     sanitize_filter_text,
     selected_request,
+    should_press_f12,
     url_ocr_note,
 )
 from canvas_remote.screen_nav import (
@@ -60,7 +64,7 @@ from canvas_remote.screen_nav import (
     confirmation_block,
     module_confirmed,
 )
-from remoteapp_ocr import normalize_text
+from remoteapp_ocr import OcrLine, normalize_text
 
 _CONSULTAS = re.compile(r"\bconsultas\b")
 _BUSCAR = re.compile(r"\bbuscar\b")
@@ -317,6 +321,92 @@ def _click_button(view: View, line) -> None:
         click_shot(view, line.center_x, line.center_y)
 
 
+def _notice_lines(view: View):
+    return read_region(
+        view,
+        (int(view.shot_w * 0.40), 0, view.shot_w - 2, int(view.shot_h * 0.46)),
+        psm=11,
+    )
+
+
+def _hits_banner_text(lines, x: float, y: float) -> bool:
+    for line in lines:
+        if line.box_right <= line.box_left:
+            continue
+        if not (
+            line.box_left - 4 <= x <= line.box_right + 4
+            and line.box_top - 4 <= y <= line.box_bottom + 4
+        ):
+            continue
+        text = normalize_text(line.text)
+        if any(token in text for token in ("restaurar", "permiss", "atualizar", "localizacao", "restore")):
+            return True
+    return False
+
+
+def _mark_beside(view: View, warning) -> tuple[float, float] | None:
+    y0 = max(0, int(warning.box_top) - 10)
+    y1 = min(view.shot_h, int(max(warning.box_bottom, warning.center_y + 8)) + 14)
+    x0 = min(view.shot_w - 2, int(max(warning.box_right, warning.center_x + 8)) + 6)
+    x1 = view.shot_w - 2
+    if x1 - x0 < 12 or y1 - y0 < 8:
+        return None
+    local = compact_mark(view.bgr[y0:y1, x0:x1])
+    if local is None:
+        return None
+    return x0 + local[0], y0 + local[1]
+
+
+def dismiss_edge_banners(page, log: RunLog, deadline: float | None = None):
+    """Fecha os avisos do Edge pelo X. Não clica em Restaurar nem em permissões."""
+    view = refresh(page)
+    for _ in range(2):
+        ensure_deadline(deadline)
+        lines = _notice_lines(view)
+        found = banner_targets(lines)
+        if not found:
+            return view
+        kind, warning, mark = found[0]
+        point = (mark.center_x, mark.center_y) if mark is not None else _mark_beside(view, warning)
+        if point is None or _hits_banner_text(lines, point[0], point[1]):
+            log.diagnostics.append(f"aviso {kind} sem alvo")
+            print(f"aviso {kind} sem alvo", flush=True)
+            raise RuntimeError(f"aviso sem alvo {kind}")
+        click_shot(view, point[0], point[1])
+        _pause(0.45, deadline)
+        view = refresh(page)
+        if any(item[0] == kind for item in banner_targets(_notice_lines(view))):
+            log.diagnostics.append(f"aviso {kind} permaneceu")
+            print(f"aviso {kind} permaneceu", flush=True)
+            raise RuntimeError(f"aviso permaneceu {kind}")
+        log.recoveries.append(f"aviso fechado {kind}")
+        print(f"aviso fechado {kind} clique=({point[0]:.0f},{point[1]:.0f})", flush=True)
+    return view
+
+
+def _control_anchor(lines) -> OcrLine | None:
+    picked = [
+        line
+        for line in lines
+        if any(token in normalize_text(line.text) for token in ("jsf", "mais filtro", "tudo", "fetch"))
+    ]
+    if not picked:
+        return None
+    top = min(picked, key=lambda line: line.box_top or line.center_y)
+    bottom = (top.box_top or top.center_y) - 2
+    return OcrLine(
+        "rede",
+        top.center_x,
+        bottom - 8,
+        40,
+        16,
+        top.center_x - 30,
+        bottom - 16,
+        top.center_x + 30,
+        bottom,
+    )
+
+
 def prepare_start(page, log: RunLog, deadline: float | None = None) -> None:
     ensure_deadline(deadline)
     view = refresh(page)
@@ -325,14 +415,8 @@ def prepare_start(page, log: RunLog, deadline: float | None = None) -> None:
         flush=True,
     )
     _raise_if_expired(view)
-    if _rede(view) is not None:
-        _focus(view)
-        page.keyboard.press("F12")
-        _pause(0.8, deadline)
-        view = refresh(page)
-        if _rede(view) is not None:
-            raise RuntimeError("devtools continuou aberto")
-        log.recoveries.append("devtools fechado no inicio")
+    dismiss_edge_banners(page, log, deadline)
+    view = refresh(page)
     box, _lines = _menu(view)
     inicio = _closest(read_region(view, (int(view.shot_w * 0.12), int(view.shot_h * 0.08), int(view.shot_w * 0.7), int(view.shot_h * 0.32)), psm=11), _INICIO, 0, view.shot_h)
     if inicio is not None and (box[0] <= inicio.center_x <= int(view.shot_w * 0.7)):
@@ -376,15 +460,6 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
         _raise_if_expired(view)
         if _form_matches(view, spec["modulo"]):
             return
-        _box, lines = _menu(view)
-        if child_in_group(lines, spec["modulo"], patterns, spec["child"], _CONSULTAS) is None and _rede(view) is not None:
-            box, lines = _menu(view)
-            if _closest(lines, spec["menu"], 0, view.shot_h) is None:
-                _focus(view)
-                page.keyboard.press("F12")
-                _pause(0.7, deadline)
-                log.recoveries.append(f"devtools fechado para o menu {spec['modulo']}")
-                view = refresh(page)
         box, lines = _menu(view)
         child = child_in_group(lines, spec["modulo"], patterns, spec["child"], _CONSULTAS)
         if child is not None:
@@ -621,28 +696,39 @@ def _apply_network_filter(page, view: View, rede, filtro: str, log: RunLog, dead
 
 def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> View:
     ensure_deadline(deadline)
+    dismiss_edge_banners(page, log, deadline)
     view = refresh(page)
     facts = _facts(view)
     expected = "academico" if "academico" in filtro.lower() else "financeiro"
     if facts.identified not in (None, expected) or facts.highlight not in (None, expected):
         raise RuntimeError("tela caf" if expected == "academico" else "tela academica")
+    page_lines = read_region(view, _full_box(view), psm=11)
     rede = _rede(view)
-    if rede is None:
-        note = devtools_note(read_region(view, _full_box(view), psm=11))
+    panel_open = network_panel_open(page_lines)
+    if should_press_f12(panel_open=panel_open, tab_found=rede is not None):
+        note = devtools_note(page_lines)
         log.diagnostics.append(note)
         print(f"filtro {note}", flush=True)
-        if any(token in note for token in ("elemento=1", "console=1", "fonte=1", "mais_filtro=1")):
+        if any(token in note for token in ("elemento=1", "console=1", "mais_filtro=1")):
             raise RuntimeError("rede ausente")
         _focus(view)
         page.keyboard.press("F12")
         _pause(0.9, deadline)
         view = refresh(page)
+        page_lines = read_region(view, _full_box(view), psm=11)
         rede = _rede(view)
-        if rede is None:
-            note = devtools_note(read_region(view, _full_box(view), psm=11))
+        panel_open = network_panel_open(page_lines)
+        if rede is None and not panel_open:
+            note = devtools_note(page_lines)
             log.diagnostics.append(note)
             print(f"filtro {note}", flush=True)
             raise RuntimeError("rede ausente")
+    if rede is None and panel_open:
+        rede = _control_anchor(page_lines)
+        if rede is None:
+            raise RuntimeError("rede ausente")
+        log.recoveries.append("rede reconhecida pelos controles")
+        return _apply_network_filter(page, view, rede, filtro, log, deadline)
     click_shot(view, rede.center_x, rede.center_y)
     _pause(0.35, deadline)
     view = refresh(page)

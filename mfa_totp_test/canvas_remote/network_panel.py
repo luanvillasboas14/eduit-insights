@@ -498,7 +498,6 @@ def devtools_note(lines: list[OcrLine]) -> str:
         "rede",
         "elemento",
         "console",
-        "fonte",
         "aplicativo",
         "seguranca",
         "mais filtro",
@@ -511,3 +510,86 @@ def devtools_note(lines: list[OcrLine]) -> str:
     ]
     flags = " ".join(f"{token}=1" for token in found) or "nenhum"
     return f"localizado {flags}"
+
+
+_CHIPS = ("tudo", "fetch", "xhr", "css", "js", "fonte", "img", "midia", "manifesto", "socket", "wasm")
+_BANNERS = (
+    ("localizacao", ("nao e possivel atualizar", "cant update your location")),
+    ("restaurar", ("restaurar paginas", "restore pages")),
+)
+
+
+def network_panel_open(lines: list[OcrLine]) -> bool:
+    """Controles e grade da Rede. A palavra Fonte, sozinha, é um tipo de recurso."""
+    folded = [
+        normalize_text(line.text)
+        for line in lines
+        if len(normalize_text(line.text)) <= 48
+    ]
+    hits = [
+        token
+        for token in _CHIPS
+        if any(re.search(rf"\b{token}\b", text) for text in folded)
+    ]
+    grid = any(
+        re.search(r"\bnome\b|\bstatus\b|mais filtro|\bjsf\b", text) for text in folded
+    )
+    return len(hits) >= 3 and grid
+
+
+def should_press_f12(*, panel_open: bool, tab_found: bool) -> bool:
+    """DevTools já aberto não recebe F12."""
+    return not panel_open and not tab_found
+
+
+def _close_mark(line: OcrLine) -> bool:
+    text = normalize_text(line.text).replace(" ", "")
+    return text in {"x", "xx", "xxx"} and (line.box_right - line.box_left) <= 48
+
+
+def banner_targets(lines: list[OcrLine]) -> list[tuple[str, OcrLine, OcrLine | None]]:
+    """Avisos visíveis e o X à direita. Não devolve o texto Restaurar."""
+    found: list[tuple[str, OcrLine, OcrLine | None]] = []
+    for kind, phrases in _BANNERS:
+        warnings = [
+            line
+            for line in lines
+            if any(phrase in normalize_text(line.text) for phrase in phrases)
+        ]
+        if not warnings:
+            continue
+        warning = min(warnings, key=lambda line: line.center_y)
+        marks = [
+            line
+            for line in lines
+            if _close_mark(line)
+            and line.center_x > warning.box_right - 8
+            and abs(line.center_y - warning.center_y) <= 28
+        ]
+        mark = max(marks, key=lambda line: line.center_x) if marks else None
+        found.append((kind, warning, mark))
+    found.sort(key=lambda item: item[1].center_y)
+    return found
+
+
+def compact_mark(gray) -> tuple[float, float] | None:
+    """Centro de um X pequeno numa faixa. Uma barra escura inteira não serve."""
+    import numpy as np
+
+    dark = np.asarray(gray)
+    if dark.ndim == 3:
+        dark = dark.max(axis=2)
+    if dark.dtype != bool:
+        dark = dark < 90
+    height, width = dark.shape[:2]
+    if height < 8 or width < 12 or float(dark.mean()) > 0.45:
+        return None
+    best = None
+    for y in range(0, height - 8, 4):
+        for x in range(0, width - 8, 4):
+            count = int(dark[y : y + 12, x : x + 12].sum())
+            if 6 <= count <= 36 and (best is None or x > best[0]):
+                best = (x, count, y)
+    if best is None:
+        return None
+    return float(best[0] + 6), float(best[2] + 6)
