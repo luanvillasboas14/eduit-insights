@@ -145,6 +145,71 @@ class SiaaLoginStatesTest(unittest.TestCase):
         assert box is not None
         self.assertGreater(box[1], conta.box_bottom)
 
+    def test_forma_de_entrar_clica_usar_minha_senha(self) -> None:
+        page = _page(
+            "Escolha uma forma de entrar",
+            "Aprovar uma solicitacao em meu aplicativo Microsoft Authenticator",
+            "Usar minha senha",
+        )
+        st = classify_login_state(page)
+        self.assertEqual(st.state_id, "forma_de_entrar")
+        self.assertFalse(st.ambiguous)
+        self.assertNotEqual(st.state_id, "aprovar_solicitacao")
+        self.assertNotEqual(st.state_id, "aprovar_entrada")
+        hit, err = passo_click_target("forma_de_entrar", page, "")
+        self.assertIsNone(err)
+        assert hit is not None
+        self.assertEqual(hit.label, "usar_minha_senha")
+        self.assertNotIn("authenticator", hit.label)
+        self.assertGreater(hit.center_y, 40)
+        sem_opcao = classify_login_state(_page("Escolha uma forma de entrar", "Aprovar uma solicitacao"))
+        self.assertTrue(sem_opcao.ambiguous)
+        senha = classify_login_state(
+            _page("Escolha uma forma de entrar", "Usar minha senha", "Insira a senha")
+        )
+        self.assertEqual(senha.state_id, "insira_senha")
+
+    def test_cobertura_remoto_e_local_sem_misturar_o_clique(self) -> None:
+        from canvas_remote.local_microsoft import classify_local
+
+        remoto = {
+            "escolha de conta": classify_login_state(_page("Escolha uma conta")).state_id,
+            "escolha de metodo": classify_login_state(
+                _page("Escolha uma forma de entrar", "Usar minha senha")
+            ).state_id,
+            "aprovacao com senha": classify_login_state(
+                _page("Aprovar entrada", "Use sua senha")
+            ).state_id,
+            "senha": classify_login_state(_page("Insira a senha")).state_id,
+            "timeout do push": classify_login_state(
+                _page("Solicitar tempo limite", "nao recebemos sua aprovacao", "Use sua senha")
+            ).state_id,
+            "metodo de codigo": classify_login_state(
+                _page("Verifique sua identidade", "codigo de verificacao")
+            ).state_id,
+            "totp": classify_login_state(_page("Inserir codigo")).state_id,
+            "sucesso": classify_login_state(_page("novo siaa portal academico")).state_id,
+        }
+        self.assertEqual(
+            list(remoto.values()),
+            [
+                "escolha_conta",
+                "forma_de_entrar",
+                "aprovar_entrada",
+                "insira_senha",
+                "tempo_limite_push",
+                "verifique_identidade",
+                "inserir_codigo",
+                "siaa_autenticado",
+            ],
+        )
+        self.assertEqual(
+            classify_local({"use_my_password": True, "approve": True}),
+            "use_senha",
+        )
+        self.assertEqual(classify_local({"pick": True}), "escolha_conta")
+        self.assertEqual(classify_local({"code": True}), "codigo")
+
 
 if __name__ == "__main__":
     unittest.main()

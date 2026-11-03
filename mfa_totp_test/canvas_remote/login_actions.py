@@ -29,6 +29,7 @@ _CLICKS = {
     "escolha_conta": "conta institucional",
     "aprovar_entrada": "use sua senha",
     "tempo_limite_push": "use sua senha",
+    "forma_de_entrar": "usar minha senha",
     "aprovar_solicitacao": "nao consigo usar o authenticator",
     "verifique_identidade": "metodo de codigo",
 }
@@ -854,6 +855,17 @@ def _click_step(obs: Observation) -> Step:
             obs.state_id,
             status == "confirmada" or continuity,
         )
+    if obs.state_id == "forma_de_entrar":
+        continuity = obs.confirmed_in_run and status in {"nao_visivel", "insuficiente"}
+        if status == "divergente":
+            return Step("parar", "outro endereco confirmado", obs.state_id)
+        if status == "insuficiente" and not continuity:
+            return Step("parar", "leitura insuficiente", obs.state_id)
+        if status not in {"confirmada", "nao_visivel"} and not continuity:
+            return Step("parar", "nenhum endereco detectado", obs.state_id)
+        if obs.point is None:
+            return Step("parar", "alvo nao localizado", obs.state_id)
+        return Step("clicar", _CLICKS[obs.state_id], obs.state_id, True)
     if obs.state_id in {"aprovar_solicitacao", "verifique_identidade"} and status == "divergente":
         return Step("parar", "conta divergente", obs.state_id)
     if obs.point is None:
@@ -910,6 +922,7 @@ def _point_for(view, page: OcrPage, state_id: str, account: str, *, continuity: 
         "escolha_conta",
         "aprovar_entrada",
         "tempo_limite_push",
+        "forma_de_entrar",
         "aprovar_solicitacao",
         "verifique_identidade",
     }:

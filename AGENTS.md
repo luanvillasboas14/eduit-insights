@@ -358,6 +358,27 @@ Arquivos-chave:
   DevTools fechado no início. Sem gravar cookies e sem produção.
 - Pendente: a mesma orquestração desde o Chrome dedicado fechado.
 
+### 2026-11-03 — Prova desde o Chrome dedicado fechado
+
+- Modelo: Grok 4.7
+- Decisão: o link direto que cai no login Microsoft local chama o tratamento
+  local já existente, sem abrir o endereço de novo. A escolha de conta remota
+  confirma o endereço no cartão e, se ele não aparecer, na lista da mesma
+  captura. “Escolha uma forma de entrar” com “Usar minha senha” é método, não
+  aprovação pendente.
+- Validação: `python -m canvas_remote.prova_sessao 360` desde o Chrome
+  dedicado fechado, das 11:41:39 às 11:45:09, 209 s, código 0. Local: conta,
+  “Use sua senha”, senha já preenchida, método alternativo, código e um TOTP.
+  Recurso: Conectar e Entrar. Remoto: Office 365, conta institucional, “Usar
+  minha senha”, senha já preenchida, método de código e um TOTP. SIAA
+  autenticado em 6 ações remotas. A conta remota foi confirmada na primeira
+  leitura do cartão, sem releitura vazia. Coleta: avisos de localização e
+  restaurar fechados; acadêmico cookie sim, HTTP 200, 4 iframes; financeiro
+  cookie sim, HTTP 200, 0 vencidos, 0 a vencer, 30 pagos. Sem gravar cookies
+  e sem produção.
+- Etapas remotas não exibidas nessa execução: “Use sua senha” e o método
+  alternativo do Authenticator.
+
 ## Convenções
 
 - Responder/registrar em português.

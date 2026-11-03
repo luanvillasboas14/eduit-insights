@@ -135,6 +135,23 @@ def classify_login_state(page: OcrPage) -> StateResult:
             "link de código ambíguo",
         )
 
+    has_insira_titulo = _match(blob, r"insira a senha", r"enter your password")
+    if _match(blob, r"escolha uma forma de entrar", r"choose a way to sign in") and not has_insira_titulo:
+        if _match(blob, r"usar minha senha", r"use my password"):
+            return StateResult(
+                "forma_de_entrar",
+                "Forma de entrar",
+                "Clicar em Usar minha senha. Não escolher a notificação.",
+                False,
+            )
+        return StateResult(
+            "forma_de_entrar",
+            "Forma de entrar",
+            "A opção Usar minha senha não foi vista.",
+            True,
+            "usar minha senha ausente",
+        )
+
     if _match(blob, r"aprovar solicitacao", r"approve sign in", r"approve request"):
         if _match(
             blob,
@@ -159,7 +176,6 @@ def classify_login_state(page: OcrPage) -> StateResult:
 
     has_aprovar_entrada = _match(blob, r"aprovar entrada", r"approve sign in")
     has_use_sua_senha = _match(blob, r"use sua senha", r"use your password")
-    has_insira_titulo = _match(blob, r"insira a senha", r"enter your password")
 
     if has_insira_titulo and has_aprovar_entrada:
         return StateResult(
@@ -301,6 +317,9 @@ def passo_click_target(
         lines = _lines_use_sua_senha(page)
         return _unique(lines, "use_sua_senha", ctx)
 
+    if state_id == "forma_de_entrar":
+        return _unique(_lines_usar_minha_senha(page), "usar_minha_senha", ctx)
+
     if state_id == "aprovar_solicitacao":
         lines = find_lines_regex(
             page,
@@ -333,6 +352,18 @@ def password_link_box(page: OcrPage) -> tuple[int, int, int, int] | None:
     if y1 - y0 < 40 or x1 <= x0:
         return None
     return x0, y0, x1, y1
+
+
+def _lines_usar_minha_senha(page: OcrPage) -> list[OcrLine]:
+    """A opção de senha na escolha de método. Não é a notificação."""
+    out: list[OcrLine] = []
+    for line in page.lines:
+        norm = line.normalized()
+        if any(token in norm for token in ("solicitacao", "authenticator", "aplicativo", "aprov")):
+            continue
+        if re.search(r"usar\s+minha\s+senha|use\s+my\s+password", norm):
+            out.append(line)
+    return out
 
 
 def _lines_use_sua_senha(page: OcrPage) -> list[OcrLine]:

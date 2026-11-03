@@ -28,6 +28,7 @@ _OFFICE_STATES = frozenset(
         "insira_senha",
         "aprovar_entrada",
         "tempo_limite_push",
+        "forma_de_entrar",
         "aprovar_solicitacao",
         "verifique_identidade",
         "inserir_codigo",
