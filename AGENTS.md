@@ -379,6 +379,23 @@ Arquivos-chave:
 - Etapas remotas não exibidas nessa execução: “Use sua senha” e o método
   alternativo do Authenticator.
 
+### 2026-11-03 — Repetibilidade de f357751
+
+- Modelo: Grok 4.7
+- Conferência às 11:54:02: HEAD `f357751`, executor sem diferença local,
+  link=sim, conta=sim, cofre senha=sim, totp=sim. Há alterações locais fora
+  do executor; nada foi descartado.
+- Prova 1, 11:54:15–11:57:37, 200,9 s, código 0. Mesmo caminho da referência:
+  login local completo, Conectar, Entrar, Office 365, conta, “Usar minha
+  senha”, senha preenchida, código e TOTP. Avisos de localização e restaurar
+  fechados. Acadêmico e financeiro: cookie sim, HTTP 200; 4 iframes; 0
+  vencidos, 0 a vencer, 30 pagos.
+- Prova 2, 11:57:39–11:59:47, 127,4 s, código 0. Sessão já válida: Conectar,
+  Entrar e SIAA autenticado, com o login remoto `nao_exercitada`. Só o aviso
+  de localização foi fechado. Os dois consumidores repetiram o mesmo
+  resultado.
+- Referência anterior: 209 s, em 11:41:39.
+
 ## Convenções
 
 - Responder/registrar em português.
