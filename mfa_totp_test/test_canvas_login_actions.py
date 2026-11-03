@@ -88,6 +88,25 @@ class CanvasLoginActionsTest(unittest.TestCase):
         self.assertIn("transacao_invalida=0", sinais)
         self.assertNotIn("@", sinais)
 
+    def test_forma_de_entrar_preserva_a_conta_sem_endereco(self) -> None:
+        from dataclasses import replace
+
+        sem_endereco = decide(_obs("forma_de_entrar", "escolha uma forma de entrar usar minha senha"))
+        self.assertEqual(sem_endereco.kind, "clicar")
+        self.assertEqual(sem_endereco.reason, "usar minha senha")
+        self.assertTrue(sem_endereco.confirms_account)
+        seguida = decide(
+            replace(
+                _obs("forma_de_entrar", "escolha uma forma de entrar usar minha senha"),
+                confirmed_in_run=True,
+            )
+        )
+        self.assertEqual(seguida.kind, "clicar")
+        outra = decide(
+            _obs("forma_de_entrar", "escolha uma forma de entrar usar minha senha outra@example.com")
+        )
+        self.assertEqual(outra.reason, "outro endereco confirmado")
+
     def test_fluxo_pula_etapas_ausentes_e_confirma_o_siaa(self) -> None:
         telas = [
             _obs("entrar_office365", "entrar com office 365"),
@@ -358,6 +377,56 @@ class CanvasLoginActionsTest(unittest.TestCase):
         )
         self.assertEqual(feitas, ["clicar"])
         self.assertEqual(fim.status, "concluido")
+
+    def test_escolha_sem_endereco_nao_repete_o_recorte_por_30s(self) -> None:
+        from dataclasses import replace
+
+        clock = {"t": 0.0}
+        vazia = replace(_obs("escolha_conta", "escolha uma conta"), account_view="nao_visivel", point=None)
+        telas = [vazia, vazia, replace(_obs("escolha_conta", f"escolha uma conta {_CONTA}"), account_view="confirmada")]
+        feitas: list[str] = []
+
+        fim = drive(
+            lambda: telas.pop(0),
+            lambda step, _o: feitas.append(step.kind),
+            now=lambda: clock["t"],
+            sleep=lambda seconds: clock.__setitem__("t", clock["t"] + seconds),
+        )
+        self.assertEqual(feitas, [])
+        self.assertEqual(fim.reason, "conta nao selecionada")
+        self.assertLess(clock["t"], 30)
+
+    def test_endereco_fora_do_cartao_estreito_segue_o_executor(self) -> None:
+        from dataclasses import replace
+
+        from escolha_conta_selection import read_account_card
+
+        title = _line("Escolha uma conta", 500, 80)
+        abaixo = title.box_bottom + 8 + 112 + 24
+        email = _line(_CONTA, 500, abaixo)
+        page = OcrPage((title, email), 1000, 800)
+        status, line = read_account_card(page, _CONTA)
+        self.assertEqual(status, "confirmada")
+        self.assertIsNotNone(line)
+        assert line is not None
+        self.assertGreater(line.center_y, title.box_bottom + 8 + 112)
+        passo = decide(
+            replace(
+                _obs("escolha_conta", "escolha uma conta"),
+                account_view=status,
+                point=(line.center_x, line.center_y),
+            )
+        )
+        self.assertEqual(passo.kind, "clicar")
+        self.assertEqual(passo.reason, "conta institucional")
+        dominio = OcrPage((title, _line("example.com", 500, abaixo)), 1000, 800)
+        self.assertEqual(read_account_card(dominio, _CONTA)[0], "nao_visivel")
+        self.assertNotEqual(
+            decide(
+                replace(_obs("escolha_conta", "escolha uma conta"), account_view="nao_visivel", point=None)
+            ).kind,
+            "clicar",
+        )
 
     def test_faixa_do_cartao_inclui_o_endereco_abaixo_de_72(self) -> None:
         from escolha_conta_selection import account_card_box

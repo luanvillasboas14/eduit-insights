@@ -411,41 +411,52 @@ def _tokens_in(lines: list[OcrLine]) -> list[str]:
 
 
 def read_account_card(page: OcrPage, expected: str, bgr=None) -> tuple[str, OcrLine | None]:
-    """Lê o cartão. Não confirma domínio nem aproximação."""
+    """Lê o cartão e, sem endereço, a lista na mesma captura. Não confirma domínio."""
     from senha_field_account import account_emails_equal
 
     box, _err = account_card_box(page)
     if box is None:
         return "insuficiente", None
-    page_lines = [line for line in page.lines if _line_in_roi(line, box)]
-    passes = [_tokens_in(page_lines)]
-    crop_lines: list[OcrLine] = []
+    groups = [[line for line in page.lines if _line_in_roi(line, box)]]
     if bgr is not None:
-        from remoteapp_ocr import ocr_lines_from_bgr_crop
-
-        crop_lines = ocr_lines_from_bgr_crop(
-            bgr,
-            int(box.x0),
-            int(box.y0),
-            int(box.x1),
-            int(box.y1),
-            page.width,
-            page.height,
-            psm=7,
-        )
-        passes.append(_tokens_in(crop_lines))
-    status = verdict_from_passes(expected, passes)
+        groups.append(_crop_lines(bgr, box, page, 7))
+        if verdict_from_passes(expected, [_tokens_in(group) for group in groups]) == "nao_visivel":
+            groups.append(_crop_lines(bgr, box, page, 6))
+    if verdict_from_passes(expected, [_tokens_in(group) for group in groups]) == "nao_visivel":
+        wide, _wide_err = account_picker_list_roi(page)
+        if wide is not None:
+            groups.append([line for line in page.lines if _line_in_roi(line, wide)])
+            if bgr is not None:
+                groups.append(_crop_lines(bgr, wide, page, 6))
+    status = verdict_from_passes(expected, [_tokens_in(group) for group in groups])
     if status != "confirmada":
         return status, None
     matches = [
         line
-        for line in [*page_lines, *crop_lines]
-        if any(account_emails_equal(expected, token) for token in extract_email_addresses_from_ocr(line.text))
+        for group in groups
+        for line in group
+        if any(
+            account_emails_equal(expected, token)
+            for token in extract_email_addresses_from_ocr(line.text)
+        )
     ]
     unique = dedupe_lines_by_box_overlap(matches)
     if len(unique) != 1:
         return "insuficiente", None
     return "confirmada", unique[0]
+
+
+def _crop_lines(bgr, box: PixRect, page: OcrPage, psm: int) -> list[OcrLine]:
+    return ocr_lines_from_bgr_crop(
+        bgr,
+        int(box.x0),
+        int(box.y0),
+        int(box.x1),
+        int(box.y1),
+        page.width,
+        page.height,
+        psm=psm,
+    )
 
 
 def account_list_click_target(

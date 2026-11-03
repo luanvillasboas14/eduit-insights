@@ -122,6 +122,13 @@ class ResourceConnectTest(unittest.TestCase):
         self.assertNotIn("dispensada", linha)
         self.assertNotIn("@", linha)
 
+    def test_tela_observada_nao_fica_como_nao_alcancada(self) -> None:
+        linha = etapa_linha(set(), {"entrar com office365"}, observed={"escolha_conta"})
+        self.assertIn("office365=executada", linha)
+        self.assertIn("escolha_conta=alcancada", linha)
+        self.assertNotIn("escolha_conta=nao_alcancada", linha)
+        self.assertIn("senha_siaa=nao_alcancada", linha)
+
     def test_inicio_ja_autenticado_marca_etapas_nao_exercitadas(self) -> None:
         linha = etapa_linha(set(), set(), omissao="nao_exercitada")
         self.assertIn("conectar=nao_exercitada", linha)

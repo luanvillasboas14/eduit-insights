@@ -214,6 +214,8 @@ def drive(
         if step.kind == "concluir":
             return Outcome("concluido", step.reason, actions)
         if step.kind == "esperar":
+            if step.reason == "nenhum endereco detectado" and reread is not None:
+                return Outcome("parado", "conta nao selecionada", actions)
             if reread is None:
                 reread = now()
             if now() - reread >= transition_sec or now() >= deadline:
@@ -435,6 +437,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
     holder = {"confirmed": False, "acted": False}
     remote_done: list[str] = []
     resource_done: set[str] = set()
+    vistos: set[str] = set()
     started = time.perf_counter()
     deadline = time.monotonic() + timeout_sec
     pw = None
@@ -456,7 +459,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
         if page_layer(page.url or "") == "autenticacao_microsoft":
             mark("autenticacao microsoft local")
             if _finish_local(page, expected, configured, deadline, mark) != "ok":
-                mark(f"etapas {etapa_linha(resource_done, set(remote_done))}")
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
                 return 1
             link_opened = False
         else:
@@ -466,7 +469,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             page, configured, expected, deadline, mark, link_opened=link_opened
         )
         if page is None:
-            mark(f"etapas {etapa_linha(resource_done, set(remote_done))}")
+            mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
             return 1
         try:
             refresh(page)
@@ -482,11 +485,11 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             )
         holder["confirmed"] = confirmed
         if status != "canvas":
-            mark(f"etapas {etapa_linha(resource_done, set(remote_done))}")
+            mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
             return 1
         if time.monotonic() >= deadline:
             mark("parado tempo esgotado")
-            mark(f"etapas {etapa_linha(resource_done, set(remote_done))}")
+            mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
             return 1
 
         def read() -> Observation:
@@ -501,6 +504,8 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 )
             ocr = _ocr_page(view)
             state = classify_login_state(ocr)
+            if state.state_id not in _LOADING:
+                vistos.add(state.state_id)
             status = account_status(ocr.blob, expected)
             continuity = holder["confirmed"] and status == "nao_visivel"
             point = _point_for(
@@ -650,7 +655,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             )
         except RuntimeError as exc:
             mark(f"parado {exc}")
-            mark(f"etapas {etapa_linha(resource_done, set(remote_done))}")
+            mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
             return 1
         omissao = (
             "nao_exercitada"
@@ -659,7 +664,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
         )
         if omissao == "nao_exercitada":
             mark("login nao reiniciado")
-        mark(f"etapas {etapa_linha(resource_done, set(remote_done), omissao=omissao)}")
+        mark(f"etapas {etapa_linha(resource_done, set(remote_done), omissao=omissao, observed=vistos)}")
         mark(f"{outcome.status} {outcome.reason} acoes {outcome.actions}")
         return 0 if outcome.status == "concluido" else 1
     finally:

@@ -70,25 +70,41 @@ def resource_action(snap: ResourceSnapshot) -> ResourceStep:
 
 
 def etapa_linha(
-    resource_done: set[str], remote_done: set[str], *, omissao: str = "nao_alcancada"
+    resource_done: set[str],
+    remote_done: set[str],
+    *,
+    omissao: str = "nao_alcancada",
+    observed: set[str] | None = None,
 ) -> str:
+    vistos = observed or set()
+
     def flag(name: str, done: bool) -> str:
         return f"{name}={'executada' if done else omissao}"
 
+    def remoto(name: str, done: bool, keys: tuple[str, ...]) -> str:
+        if done:
+            return f"{name}=executada"
+        if any(key in vistos for key in keys):
+            return f"{name}=alcancada"
+        return f"{name}={omissao}"
+
     remote = {
-        "office365": "entrar com office365" in remote_done,
-        "escolha_conta": "conta institucional" in remote_done,
-        "use_sua_senha": "use sua senha" in remote_done,
-        "senha_siaa": "senha" in remote_done,
-        "metodo_alternativo": "nao consigo usar o authenticator" in remote_done,
-        "metodo_codigo": "metodo de codigo" in remote_done,
-        "totp": "totp" in remote_done,
+        "office365": ("entrar com office365" in remote_done, ("entrar_office365",)),
+        "escolha_conta": ("conta institucional" in remote_done, ("escolha_conta",)),
+        "use_sua_senha": ("use sua senha" in remote_done, ("aprovar_entrada", "tempo_limite_push")),
+        "senha_siaa": ("senha" in remote_done, ("insira_senha",)),
+        "metodo_alternativo": (
+            "nao consigo usar o authenticator" in remote_done,
+            ("aprovar_solicitacao",),
+        ),
+        "metodo_codigo": ("metodo de codigo" in remote_done, ("verifique_identidade",)),
+        "totp": ("totp" in remote_done, ("inserir_codigo",)),
     }
     parts = [
         flag("conectar", "configuracoes_sessao" in resource_done),
         flag("entrar_recurso", "login_recurso" in resource_done),
     ]
-    parts.extend(flag(name, done) for name, done in remote.items())
+    parts.extend(remoto(name, done, keys) for name, (done, keys) in remote.items())
     return " ".join(parts)
 
 
