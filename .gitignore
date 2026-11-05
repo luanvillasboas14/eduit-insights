@@ -12,6 +12,9 @@ venv/
 # URL de gatilho de deploy do Easypanel (segredo)
 .easypanel_deploy_url
 
+# Token exclusivo do laboratório HTTPS
+lab/session/https/.env
+
 # Registro local de medições da sessão
 medicoes_sessao.md
 
