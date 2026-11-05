@@ -1,0 +1,53 @@
+name: siaa-session-lab
+
+services:
+  mock-siaa:
+    build:
+      context: ../..
+      dockerfile: lab/session/Dockerfile
+    command: ["python", "lab/session/mock_siaa.py"]
+    environment:
+      PORT: "8080"
+    networks:
+      - lab
+
+  session-api:
+    build:
+      context: ../..
+      dockerfile: lab/session/Dockerfile
+    command: ["python", "-m", "src.session_service"]
+    environment:
+      SIAA_SESSION_TOKEN: laboratorio-token
+      HOST: 0.0.0.0
+      PORT: "5056"
+    ports:
+      - "127.0.0.1:15056:5056"
+    volumes:
+      - lab-cookies:/app/cookies
+    networks:
+      - lab
+    depends_on:
+      - mock-siaa
+
+  keepalive:
+    build:
+      context: ../..
+      dockerfile: lab/session/Dockerfile
+    command: ["python", "-m", "src.session_keepalive", "--interval", "3600"]
+    environment:
+      SIAA_SESSION_TOKEN: laboratorio-token
+      SIAA_PROBE_ORIGIN: http://mock-siaa:8080
+    volumes:
+      - lab-cookies:/app/cookies
+    networks:
+      - lab
+    depends_on:
+      - mock-siaa
+
+networks:
+  lab:
+    name: siaa-session-lab
+
+volumes:
+  lab-cookies:
+    name: siaa-session-lab-cookies

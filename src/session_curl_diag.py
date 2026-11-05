@@ -162,7 +162,42 @@ def classify_probe_response(
     if status == 0:
         return "falha_rede"
 
+    if 500 <= status <= 599:
+        return "indisponivel_siaa"
+
     return f"http_{status}_outro"
+
+
+_LOGIN_EXPLICITO = ("j_username", "j_password", "my.policy", "faca o login", "sessao expir")
+_MANUTENCAO = ("em manutenção", "em manutencao", "under maintenance", "manutenção programada")
+_SESSAO_CONFIRMADA = {"provavel_vivo_200_jsf", "provavel_vivo_404_jsf"}
+
+
+def situacao_operacional(
+    status: int,
+    headers: dict[str, str] | None,
+    body: str,
+    *,
+    module: str = "academico",
+) -> str:
+    """Sessão confirmada exige JSF. HTTP recebido sem essa prova fica inconclusivo."""
+    if status == 0:
+        return "indisponivel_siaa"
+    classe = classify_probe_response(status, headers or {}, body or "", module=module)
+    if classe in {"falha_rede", "indisponivel_siaa"} or classe.startswith("http_5"):
+        return "indisponivel_siaa"
+    if status == 403 or classe.startswith("http_403"):
+        return "http_403"
+    texto = f"{(headers or {}).get('Location', '')} {(headers or {}).get('location', '')} {body or ''}".lower()
+    if any(marca in texto for marca in _LOGIN_EXPLICITO):
+        return "sessao_expirada"
+    if "access_denied" in texto or "access denied" in texto:
+        return "http_403"
+    if any(marca in texto for marca in _MANUTENCAO):
+        return "inconclusivo"
+    if classe in _SESSAO_CONFIRMADA:
+        return "disponivel"
+    return "inconclusivo"
 
 
 def _sanitize_location(location: str) -> str:
