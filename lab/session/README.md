@@ -1,6 +1,7 @@
 # Laboratório isolado da sessão
 
 A revisão do executor permanece `43f80655addc46d2e2a56732c18f1dfe6e9447a7`.
+A revisão destes componentes é `9d9645d90717348407f1a2fd87f7a45e2bbe76d6`.
 Este diretório não altera o Compose de produção, o painel nem o processo manual.
 
 O projeto Compose é `siaa-session-lab`. O volume é `siaa-session-lab-cookies`.
