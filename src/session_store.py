@@ -38,6 +38,15 @@ def is_valid_module(module: str) -> bool:
     return module in COOKIE_FILES
 
 
+def jsessionid_value(cookie_header: str) -> str:
+    """Valor de um par cujo nome é exatamente JSESSIONID. Vazio se ausente."""
+    for part in (cookie_header or "").split(";"):
+        name, sep, value = part.strip().partition("=")
+        if sep and name.strip() == "JSESSIONID" and value.strip():
+            return value.strip()
+    return ""
+
+
 def save_module_cookies(module: str, cookie_header: str) -> Path:
     """Grava o header Cookie do modulo no arquivo correspondente.
 
