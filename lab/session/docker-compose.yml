@@ -18,6 +18,7 @@ services:
     command: ["python", "-m", "src.session_service"]
     environment:
       SIAA_SESSION_TOKEN: laboratorio-token
+      SIAA_PROBE_ORIGIN: http://mock-siaa:8080
       HOST: 0.0.0.0
       PORT: "5056"
     ports:

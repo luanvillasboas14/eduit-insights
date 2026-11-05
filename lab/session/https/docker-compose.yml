@@ -1,0 +1,56 @@
+# Laboratório HTTPS separado. Não usar o projeto, o volume, a porta nem o
+# token de siaa-session-lab ou do serviço publicado.
+name: siaa-session-https-lab
+
+services:
+  mock-siaa:
+    build:
+      context: ../../..
+      dockerfile: lab/session/Dockerfile
+    command: ["python", "lab/session/mock_siaa.py"]
+    environment:
+      PORT: "8080"
+    networks:
+      - https-lab
+
+  session-api:
+    build:
+      context: ../../..
+      dockerfile: lab/session/Dockerfile
+    command: ["python", "-m", "src.session_service"]
+    environment:
+      SIAA_SESSION_TOKEN: laboratorio-https-token
+      SIAA_PROBE_ORIGIN: http://mock-siaa:8080
+      HOST: 0.0.0.0
+      PORT: "5056"
+    expose:
+      - "5056"
+    volumes:
+      - https-lab-cookies:/app/cookies
+    networks:
+      - https-lab
+    depends_on:
+      - mock-siaa
+
+  keepalive:
+    build:
+      context: ../../..
+      dockerfile: lab/session/Dockerfile
+    command: ["python", "-m", "src.session_keepalive", "--interval", "3600"]
+    environment:
+      SIAA_SESSION_TOKEN: laboratorio-https-token
+      SIAA_PROBE_ORIGIN: http://mock-siaa:8080
+    volumes:
+      - https-lab-cookies:/app/cookies
+    networks:
+      - https-lab
+    depends_on:
+      - mock-siaa
+
+networks:
+  https-lab:
+    name: siaa-session-https-lab
+
+volumes:
+  https-lab-cookies:
+    name: siaa-session-https-lab-cookies
