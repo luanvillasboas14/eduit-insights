@@ -94,18 +94,89 @@ def run_proof(
     return code
 
 
+def _entrada_do_processo() -> tuple[str, str]:
+    """Lê o processo. O arquivo só completa o que o processo não trouxe."""
+    import os
+
+    link = os.environ.get("SIAA_AVD_URL", "").strip()
+    conta = os.environ.get("SIAA_LOGIN_ACCOUNT", "").strip()
+    if link and conta:
+        return link, conta
+    try:
+        from src.env_loader import load_project_env
+
+        load_project_env()
+    except Exception:
+        pass
+    return (
+        os.environ.get("SIAA_AVD_URL", "").strip(),
+        os.environ.get("SIAA_LOGIN_ACCOUNT", "").strip(),
+    )
+
+
+def _preparacao_recusada() -> str:
+    """Motivo para não abrir o navegador. Vazio quando a preparação está aceita."""
+    from canvas_remote.login_gate import direct_entry
+    from canvas_remote.session_publish import effective_publish_flag
+    from login_password_store import has_stored_password
+    from protected_store import has_stored_secret
+
+    if effective_publish_flag() != "0":
+        return "publicacao diferente de 0"
+    link, conta = _entrada_do_processo()
+    if not link:
+        return "link ausente"
+    if not direct_entry(link):
+        return "link invalido"
+    if "@" not in conta:
+        return "conta ausente"
+    if not has_stored_password():
+        return "cofre senha ausente"
+    if not has_stored_secret():
+        return "cofre totp ausente"
+    return ""
+
+
 def main(argv: list[str] | None = None) -> int:
     import subprocess
 
+    from canvas_remote.session_publish import capture_publish_config
+
+    config = capture_publish_config()
     from canvas_remote.collect_flow import run as collect_run
     from canvas_remote.login_actions import execute
 
-    args = list(argv or [])
+    import sys
+
+    args = sys.argv[1:] if argv is None else list(argv)
     timeout_sec = float(args[0]) if args else 360.0
     started = time.perf_counter()
 
     def mark(message: str) -> None:
         print(f"t={time.perf_counter() - started:.1f}s {message}", flush=True)
+
+    recusa = _preparacao_recusada()
+    if recusa:
+        mark(f"parado {recusa}")
+        return 1
+
+    if config.erro:
+        mark(f"parado {config.erro}")
+        return 1
+
+    if config.url and config.token:
+        from canvas_remote.availability import consultar_availability
+
+        situacao = consultar_availability(config.url, config.token)
+        estado = str(situacao.get("estado") or "")
+        motivo = str(situacao.get("motivo") or "")
+        if estado == "desconhecido":
+            mark("parado disponibilidade desconhecida")
+            return 1
+        if estado == "pausa":
+            texto = "parado pausa do siaa" if motivo == "indisponivel_siaa" else "parado pausa controlada"
+            mark(texto)
+            return 1
 
     def launch() -> None:
         mark("abrindo chrome dedicado")
@@ -129,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def collect(timeout_sec: float) -> int:
         mark("coleta e consultas")
-        return collect_run(CDP_URL, timeout_sec=timeout_sec)
+        return collect_run(CDP_URL, timeout_sec=timeout_sec, publish_config=config)
 
     try:
         return run_proof(

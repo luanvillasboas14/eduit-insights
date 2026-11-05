@@ -111,6 +111,49 @@ def classify_login_state(page: OcrPage) -> StateResult:
             False,
         )
 
+    if _match(blob, r"\bdesconectado\b", r"\bdisconnected\b"):
+        return StateResult(
+            "desconectado",
+            "Windows App desconectado",
+            "A sessão remota caiu. Não preencher código nem senha.",
+            False,
+        )
+
+    if _match(
+        blob,
+        r"codigo incorreto",
+        r"codigo esta incorreto",
+        r"code is incorrect",
+        r"nao reconhecemos esse codigo",
+        r"didn.?t recognize that code",
+    ):
+        return StateResult(
+            "codigo_rejeitado",
+            "Código rejeitado",
+            "O código foi recusado. Não gerar outro automaticamente.",
+            False,
+        )
+
+    if _match(blob, r"inserir.*codigo", r"\benter code\b", r"enter your code"):
+        return StateResult(
+            "inserir_codigo",
+            "Inserir código",
+            "A tela de código prevalece sobre o aviso de verificação já exibido.",
+            False,
+        )
+
+    if _match(
+        blob,
+        r"problema ao verificar sua conta",
+        r"problem verifying your account",
+    ):
+        return StateResult(
+            "falha_verificacao_conta",
+            "Falha ao verificar a conta",
+            "Aviso da Microsoft. Não é conta divergente nem código rejeitado.",
+            False,
+        )
+
     if _match(blob, r"inserir.*codigo", r"enter.*code", r"verification code"):
         return StateResult(
             "inserir_codigo",
@@ -327,7 +370,7 @@ def passo_click_target(
         )
         return _unique(lines, "nao_authenticator", ctx)
 
-    if state_id == "verifique_identidade":
+    if state_id in {"verifique_identidade", "falha_verificacao_conta"}:
         lines = find_lines_regex(
             page,
             r"usar um codigo|verification code|codigo de verificacao",

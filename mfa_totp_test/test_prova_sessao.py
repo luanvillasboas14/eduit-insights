@@ -3,9 +3,21 @@
 from __future__ import annotations
 
 import inspect
+import os
+import sys
 import unittest
+from unittest.mock import patch
 
-from canvas_remote.prova_sessao import cdp_available, ensure_browser, run_proof
+from canvas_remote.prova_sessao import cdp_available, ensure_browser, main, run_proof
+from canvas_remote.session_publish import PublishConfig
+
+_LINK = "https://windows.cloud.microsoft/webclient/avd/arm/subscriptions"
+_CONTA = "aluno@example.com"
+_PREPARO = {
+    "SIAA_SESSION_PUBLISH": "0",
+    "SIAA_AVD_URL": _LINK,
+    "SIAA_LOGIN_ACCOUNT": _CONTA,
+}
 
 
 class ProvaSessaoTest(unittest.TestCase):
@@ -118,3 +130,96 @@ class ProvaSessaoTest(unittest.TestCase):
 
         self.assertIn("_apply_network_filter", inspect.getsource(open_rede))
         self.assertIn("collect_run", inspect.getsource(main))
+        fonte = inspect.getsource(main)
+        self.assertLess(fonte.index("capture_publish_config"), fonte.index("run_proof"))
+        self.assertLess(fonte.index("config.erro"), fonte.index("def launch"))
+
+    def test_limite_informado_chega_ao_executor(self) -> None:
+        visto: dict[str, float] = {}
+
+        def executar(_url: str, timeout_sec: float = 0) -> int:
+            visto["login"] = timeout_sec
+            return 0
+
+        def coletar(_url: str, timeout_sec: float = 300, publish_config=None) -> int:
+            visto["coleta"] = timeout_sec
+            return 0
+
+        config = PublishConfig(enabled=False, url="", token="")
+        with (
+            patch.dict(os.environ, _PREPARO, clear=False),
+            patch("login_password_store.has_stored_password", return_value=True),
+            patch("protected_store.has_stored_secret", return_value=True),
+            patch("canvas_remote.session_publish.capture_publish_config", return_value=config),
+            patch("canvas_remote.prova_sessao.cdp_available", return_value=True),
+            patch("canvas_remote.login_actions.execute", executar),
+            patch("canvas_remote.collect_flow.run", coletar),
+            patch.object(sys, "argv", ["prova_sessao", "90"]),
+        ):
+            self.assertEqual(main(), 0)
+            self.assertAlmostEqual(visto["login"], 90.0, delta=1)
+            self.assertAlmostEqual(visto["coleta"], 90.0, delta=1)
+            visto.clear()
+            self.assertEqual(main(["90"]), 0)
+            self.assertAlmostEqual(visto["login"], 90.0, delta=1)
+            visto.clear()
+            self.assertEqual(main([]), 0)
+            self.assertAlmostEqual(visto["login"], 180.0, delta=1)
+
+    def test_configuracao_ausente_nao_abre_o_navegador(self) -> None:
+        ambiente = {
+            "SIAA_SESSION_PUBLISH": "0",
+            "SIAA_AVD_URL": "",
+            "SIAA_LOGIN_ACCOUNT": "",
+        }
+        with (
+            patch.dict(os.environ, ambiente, clear=False),
+            patch("canvas_remote.prova_sessao.cdp_available") as cdp,
+            patch("canvas_remote.login_actions.execute") as login,
+            patch("login_password_store.has_stored_password", return_value=True),
+            patch("protected_store.has_stored_secret", return_value=True),
+        ):
+            self.assertEqual(main(["30"]), 1)
+        cdp.assert_not_called()
+        login.assert_not_called()
+
+    def test_url_invalida_nao_abre_o_navegador(self) -> None:
+        ambiente = {
+            "SIAA_SESSION_PUBLISH": "0",
+            "SIAA_AVD_URL": "https://example.com/nao",
+            "SIAA_LOGIN_ACCOUNT": _CONTA,
+        }
+        with (
+            patch.dict(os.environ, ambiente, clear=False),
+            patch("canvas_remote.prova_sessao.cdp_available") as cdp,
+            patch("canvas_remote.login_actions.execute") as login,
+            patch("login_password_store.has_stored_password", return_value=True),
+            patch("protected_store.has_stored_secret", return_value=True),
+        ):
+            self.assertEqual(main(["30"]), 1)
+        cdp.assert_not_called()
+        login.assert_not_called()
+
+    def test_configuracao_valida_chega_ao_executor(self) -> None:
+        visto: dict[str, bool] = {}
+
+        def executar(_url: str, timeout_sec: float = 0) -> int:
+            from canvas_remote.login_gate import configured_account, configured_entry, direct_entry
+
+            visto["link"] = direct_entry(configured_entry())
+            visto["conta"] = "@" in configured_account()
+            visto["chegou"] = timeout_sec > 0
+            return 0
+
+        with (
+            patch.dict(os.environ, _PREPARO, clear=False),
+            patch("login_password_store.has_stored_password", return_value=True),
+            patch("protected_store.has_stored_secret", return_value=True),
+            patch("canvas_remote.prova_sessao.cdp_available", return_value=True),
+            patch("canvas_remote.login_actions.execute", executar),
+            patch("canvas_remote.collect_flow.run", return_value=0),
+        ):
+            self.assertEqual(main(["60"]), 0)
+        self.assertTrue(visto["link"])
+        self.assertTrue(visto["conta"])
+        self.assertTrue(visto["chegou"])

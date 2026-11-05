@@ -25,6 +25,20 @@ class ResourceStep:
     state_id: str
 
 
+def retorno_em_transicao(url: str) -> bool:
+    """Callback do Windows App. Ainda não é o catálogo estável nem o recurso."""
+    from urllib.parse import urlsplit
+
+    path = (urlsplit((url or "").strip()).path or "").lower()
+    return "/spa-signin-oidc" in path
+
+
+def em_transicao_de_retorno(urls: list[str], layers: list[str]) -> bool:
+    """Verdadeiro só quando toda aba do cliente ainda é o callback."""
+    recursos = [url for url, layer in zip(urls, layers) if layer == "conexao_recurso"]
+    return bool(recursos) and all(retorno_em_transicao(url) for url in recursos)
+
+
 def follow_client(layers: list[str], link_opened: bool) -> str:
     """Aba a acompanhar depois do MFA local. Não reabre um link já usado."""
     if "sessao_avd" in layers:

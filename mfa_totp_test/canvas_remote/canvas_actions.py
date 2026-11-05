@@ -130,6 +130,11 @@ def open_direct_link(cdp_url: str, target: str):
     if page_layer(chosen.url or "") == "sessao_avd" and canvas_ready(chosen):
         return pw, chosen, False
     if page_layer(chosen.url or "") == "sessao_avd":
+        from canvas_remote.login_gate import configured_account
+        from canvas_remote.resource_connect import classify_resource, read_resource_snapshot
+
+        if classify_resource(read_resource_snapshot(chosen, configured_account())) != "indefinida":
+            return pw, chosen, False
         chosen.goto(
             "https://windows.cloud.microsoft/",
             wait_until="domcontentloaded",

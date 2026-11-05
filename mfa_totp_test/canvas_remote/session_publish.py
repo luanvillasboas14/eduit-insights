@@ -1,0 +1,230 @@
+"""Entrega cookies já validados à session-api. Desligada por padrão.
+
+O contrato é o de src/session_service.py: POST /session/<modulo>,
+Authorization: Bearer e JSON {"cookie": header}. Não grava arquivo local.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Mapping
+from urllib.parse import urlsplit
+
+from src.env_loader import get_env_file
+from src.session_store import jsessionid_value
+
+_TIMEOUT = 6.0
+_KEYS = ("SIAA_SESSION_PUBLISH", "SIAA_SESSION_URL", "SIAA_SESSION_TOKEN")
+_PROCESSO: dict[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class PublishConfig:
+    enabled: bool
+    url: str
+    token: str
+    erro: str = ""
+
+
+@dataclass(frozen=True)
+class PublishResult:
+    module: str
+    status: str
+    http: int | None = None
+
+
+def effective_publish_flag() -> str:
+    """Valor efetivo da publicação. A variável do processo vence o arquivo."""
+    processo = {key: os.environ[key] for key in _KEYS if key in os.environ}
+    return _merge(processo, _arquivo_env())["SIAA_SESSION_PUBLISH"].strip()
+
+
+def capture_publish_config(
+    env: Mapping[str, str] | None = None,
+    *,
+    file_values: Mapping[str, str] | None = None,
+) -> PublishConfig:
+    """Configuração efetiva. Variável explícita do processo vence o arquivo."""
+    if env is not None and file_values is None:
+        resolved = {key: str(env.get(key, "") or "") for key in _KEYS}
+    else:
+        resolved = _merge(
+            _processo_explicito() if env is None else env,
+            _arquivo_env() if file_values is None else file_values,
+        )
+    enabled = resolved["SIAA_SESSION_PUBLISH"].strip() == "1"
+    url = resolved["SIAA_SESSION_URL"].strip()
+    token = resolved["SIAA_SESSION_TOKEN"].strip()
+    erro = ""
+    if enabled and (urlsplit(url).scheme.lower() != "https" or not token):
+        erro = "configuracao de publicacao recusada"
+    return PublishConfig(enabled=enabled, url=url, token=token, erro=erro)
+
+
+def cookie_para_publicar(item: dict, header: str) -> str:
+    """Só o header de um módulo com probe e cookie aceitos. Senão, vazio."""
+    if item.get("autenticado") != "sim" or item.get("cookie") != "sim":
+        return ""
+    if not jsessionid_value(header):
+        return ""
+    return header.strip()
+
+
+def candidatos_publicaveis(aceitos: dict[str, str], motivo: str | None) -> dict[str, str]:
+    """Expiração da sessão compartilhada invalida candidatos já coletados."""
+    if motivo == "sessao expirada":
+        return {}
+    return dict(aceitos)
+
+
+def publish_validated(
+    cookies: dict[str, str],
+    *,
+    config: PublishConfig | None = None,
+    env: dict | None = None,
+    post=None,
+    get=None,
+    timeout: float = _TIMEOUT,
+) -> list[PublishResult]:
+    """Um POST por módulo, com a configuração já capturada. Sem novo login."""
+    efetiva = config or capture_publish_config(env)
+    results: list[PublishResult] = []
+    for module, header in cookies.items():
+        if module not in {"academico", "financeiro"} or not jsessionid_value(header):
+            results.append(PublishResult(module, "recusado"))
+            continue
+        if efetiva.erro or not efetiva.enabled or not efetiva.token:
+            results.append(PublishResult(module, "recusado"))
+            continue
+        results.append(
+            _post_one(efetiva.url, module, header.strip(), efetiva.token, post, get, timeout)
+        )
+    return results
+
+
+def _processo_explicito() -> dict[str, str]:
+    global _PROCESSO
+    if _PROCESSO is None:
+        _PROCESSO = {key: os.environ[key] for key in _KEYS if key in os.environ}
+    return _PROCESSO
+
+
+def _arquivo_env() -> dict[str, str]:
+    path = get_env_file()
+    found: dict[str, str] = {}
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return found
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        if key in _KEYS:
+            found[key] = value.strip().strip('"').strip("'")
+    return found
+
+
+def _merge(processo: Mapping[str, str], arquivo: Mapping[str, str]) -> dict[str, str]:
+    resolved = {key: str(arquivo.get(key, "") or "") for key in _KEYS}
+    for key in _KEYS:
+        if key in processo and processo[key] is not None:
+            resolved[key] = str(processo[key])
+    return resolved
+
+
+def _post_one(base, module, header, token, post, get, timeout) -> PublishResult:
+    import requests
+
+    sender = post or requests.post
+    url = base.rstrip("/") + f"/session/{module}"
+    try:
+        response = sender(
+            url,
+            json={"cookie": header},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=timeout,
+            verify=True,
+            allow_redirects=False,
+        )
+    except (requests.Timeout, TimeoutError):
+        return _apos_timeout(base, module, header, token, get, timeout)
+    except requests.RequestException:
+        return PublishResult(module, "falha")
+    return _interpretar(response, module, header)
+
+
+def _apos_timeout(base, module, header, token, get, timeout) -> PublishResult:
+    """A resposta pode ter se perdido depois da gravação. Não reenvia."""
+    confirmacao = _confirmar(base, module, header, token, get, timeout)
+    if confirmacao == "igual":
+        return PublishResult(module, "ok")
+    if confirmacao == "ausente":
+        return PublishResult(module, "falha")
+    return PublishResult(module, "incerto")
+
+
+def _confirmar(base, module, header, token, get, timeout) -> str:
+    import requests
+
+    sender = get or requests.get
+    url = base.rstrip("/") + f"/session/{module}"
+    try:
+        response = sender(
+            url,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=timeout,
+            verify=True,
+            allow_redirects=False,
+        )
+    except (requests.RequestException, TimeoutError, OSError):
+        return "indeterminado"
+    code = int(getattr(response, "status_code", 0) or 0)
+    if code == 404:
+        return "ausente"
+    if code != 200:
+        return "indeterminado"
+    body = _json_de(response)
+    if body is None:
+        return "indeterminado"
+    stored = body.get("cookie")
+    if not isinstance(stored, str) or body.get("module") != module:
+        return "indeterminado"
+    if stored.strip() == header:
+        return "igual"
+    return "divergente"
+
+
+def _interpretar(response, module: str, header: str) -> PublishResult:
+    code = int(getattr(response, "status_code", 0) or 0)
+    if code == 401:
+        return PublishResult(module, "nao_autorizado", code)
+    if code != 200:
+        return PublishResult(module, "falha", code or None)
+    body = _json_de(response)
+    if (
+        body is None
+        or body.get("ok") is not True
+        or body.get("module") != module
+        or body.get("length") != len(header)
+    ):
+        return PublishResult(module, "incompativel", code)
+    return PublishResult(module, "ok", code)
+
+
+def _json_de(response) -> dict | None:
+    if hasattr(response, "get_data"):
+        text = response.get_data(as_text=True)
+    else:
+        text = getattr(response, "text", "") or ""
+    if not text or text.lstrip().startswith("<"):
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None

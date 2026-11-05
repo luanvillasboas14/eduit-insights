@@ -401,6 +401,9 @@ def account_card_box(page: OcrPage) -> tuple[PixRect | None, str | None]:
     return PixRect(x0=page.width * 0.15, y0=y0, x1=page.width * 0.85, y1=y1), None
 
 
+_SEGUIR = frozenset({"nao_visivel", "insuficiente"})
+
+
 def _tokens_in(lines: list[OcrLine]) -> list[str]:
     found: list[str] = []
     for line in lines:
@@ -410,24 +413,63 @@ def _tokens_in(lines: list[OcrLine]) -> list[str]:
     return found
 
 
-def read_account_card(page: OcrPage, expected: str, bgr=None) -> tuple[str, OcrLine | None]:
-    """Lê o cartão e, sem endereço, a lista na mesma captura. Não confirma domínio."""
+def _resultado_variante(tokens: list[str], expected: str) -> str:
+    """Resultado da passagem, sem devolver o endereço."""
+    from senha_field_account import account_emails_equal, normalize_account_compare
+
+    chaves: list[str] = []
+    for token in tokens:
+        chave = normalize_account_compare(token)
+        if not chave or "@" not in chave or chave in chaves:
+            continue
+        chaves.append(chave)
+    if not chaves:
+        return "vazio"
+    if any(account_emails_equal(expected, chave) for chave in chaves):
+        return "exato"
+    if len(chaves) == 1:
+        return "outro"
+    return "misto"
+
+
+def formato_variantes(trace: list[tuple[str, str]]) -> str:
+    return " ".join(f"{nome}={resultado}" for nome, resultado in trace)
+
+
+def _anotar(trace: list[tuple[str, str]] | None, nome: str, tokens: list[str], expected: str) -> None:
+    if trace is not None:
+        trace.append((nome, _resultado_variante(tokens, expected)))
+
+
+def read_account_card(
+    page: OcrPage,
+    expected: str,
+    bgr=None,
+    trace: list[tuple[str, str]] | None = None,
+) -> tuple[str, OcrLine | None]:
+    """Lê o cartão. Incerteza consulta o complemento na mesma captura."""
     from senha_field_account import account_emails_equal
 
     box, _err = account_card_box(page)
     if box is None:
+        _anotar(trace, "cartao", [], expected)
         return "insuficiente", None
     groups = [[line for line in page.lines if _line_in_roi(line, box)]]
+    _anotar(trace, "pagina_psm6", _tokens_in(groups[0]), expected)
     if bgr is not None:
         groups.append(_crop_lines(bgr, box, page, 7))
-        if verdict_from_passes(expected, [_tokens_in(group) for group in groups]) == "nao_visivel":
+        _anotar(trace, "recorte_psm7", _tokens_in(groups[-1]), expected)
+        if verdict_from_passes(expected, [_tokens_in(group) for group in groups]) in _SEGUIR:
             groups.append(_crop_lines(bgr, box, page, 6))
-    if verdict_from_passes(expected, [_tokens_in(group) for group in groups]) == "nao_visivel":
+            _anotar(trace, "recorte_psm6", _tokens_in(groups[-1]), expected)
+    if verdict_from_passes(expected, [_tokens_in(group) for group in groups]) in _SEGUIR:
         wide, _wide_err = account_picker_list_roi(page)
         if wide is not None:
             groups.append([line for line in page.lines if _line_in_roi(line, wide)])
+            _anotar(trace, "lista_pagina_psm6", _tokens_in(groups[-1]), expected)
             if bgr is not None:
                 groups.append(_crop_lines(bgr, wide, page, 6))
+                _anotar(trace, "lista_recorte_psm6", _tokens_in(groups[-1]), expected)
     status = verdict_from_passes(expected, [_tokens_in(group) for group in groups])
     if status != "confirmada":
         return status, None
@@ -442,7 +484,9 @@ def read_account_card(page: OcrPage, expected: str, bgr=None) -> tuple[str, OcrL
     ]
     unique = dedupe_lines_by_box_overlap(matches)
     if len(unique) != 1:
-        return "insuficiente", None
+        if trace is not None:
+            trace.append(("alvos", "varios" if len(unique) > 1 else "nenhum"))
+        return ("ambiguo" if len(unique) > 1 else "insuficiente"), None
     return "confirmada", unique[0]
 
 

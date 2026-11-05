@@ -347,8 +347,8 @@ class CanvasLoginActionsTest(unittest.TestCase):
         from dataclasses import replace
 
         passo = decide(replace(_obs("escolha_conta", "outra@example.com"), account_view="insuficiente"))
-        self.assertEqual(passo.kind, "parar")
-        self.assertEqual(passo.reason, "leitura insuficiente")
+        self.assertEqual(passo.kind, "esperar")
+        self.assertEqual(passo.reason, "leituras conflitantes")
         vazio = decide(replace(_obs("escolha_conta", "escolha uma conta"), account_view="nao_visivel", point=None))
         self.assertEqual(vazio.kind, "esperar")
         self.assertEqual(vazio.reason, "nenhum endereco detectado")
@@ -492,6 +492,7 @@ class CanvasLoginActionsTest(unittest.TestCase):
         segredo = b"12345678901234567890"
         self.assertEqual(one_time_code(segredo, 100), totp_at(segredo, 100))
         self.assertEqual(one_time_code(segredo, 59), totp_at(segredo, 60))
+        self.assertEqual(one_time_code(segredo, 20), totp_at(segredo, 30))
 
     def test_executor_nao_coleta_nem_carrega_segredo_na_decisao(self) -> None:
         from canvas_remote import login_actions
@@ -500,3 +501,742 @@ class CanvasLoginActionsTest(unittest.TestCase):
         self.assertNotIn("collect_flow", fonte)
         self.assertNotIn(_CONTA, fonte)
         self.assertNotIn("load_password_utf8", inspect.getsource(decide))
+
+
+_ESPERADA = "aluno50@example.com"
+_CONFUSA = "alunoSO@example.com"
+_MESMO_DOMINIO = "aluno@example.com"
+_OUTRA = "aluna@example.com"
+
+
+def _imagem_sanitizada(linhas: list[str]) -> object:
+    import cv2
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+
+    imagem = Image.new("RGB", (1400, 24 + 72 * len(linhas)), "white")
+    desenho = ImageDraw.Draw(imagem)
+    fonte = ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf", 48)
+    y = 12
+    for linha in linhas:
+        desenho.text((24, y), linha, fill=(0, 0, 0), font=fonte)
+        y += 72
+    return cv2.cvtColor(np.array(imagem), cv2.COLOR_RGB2BGR)
+
+
+def _pagina_no_recorte(texto: str, imagem) -> OcrPage:
+    altura, largura = imagem.shape[:2]
+    return OcrPage(
+        (
+            OcrLine(
+                texto,
+                largura / 2,
+                48,
+                largura,
+                altura,
+                4,
+                4,
+                largura - 4,
+                altura - 4,
+            ),
+        ),
+        largura,
+        altura,
+    )
+
+
+class ContaEAvisoSanitizadosTest(unittest.TestCase):
+    def test_leitura_simples_recupera_igualdade_exata(self) -> None:
+        from unittest.mock import patch
+
+        from canvas_remote.canvas_actions import View
+        from canvas_remote.login_actions import remote_account_view
+        from remoteapp_ocr import ocr_account_line_plain
+        from senha_field_account import extract_email_addresses_from_ocr
+
+        imagem = _imagem_sanitizada([_ESPERADA])
+        altura, largura = imagem.shape[:2]
+        simples = ocr_account_line_plain(imagem, 4, 4, largura - 4, altura - 4, largura, altura)
+        lidos = extract_email_addresses_from_ocr(" ".join(linha.text for linha in simples))
+        self.assertEqual(list(lidos), [_ESPERADA])
+        vista = View(None, float(largura), float(altura), largura, altura, imagem, 0, 0)
+        with patch(
+            "canvas_remote.canvas_actions.read_region",
+            return_value=[OcrLine(_CONFUSA, 100, 40, 400, 30, 16, 8, 500, 80)],
+        ):
+            status = remote_account_view(_pagina_no_recorte(_CONFUSA, imagem), vista, _ESPERADA)
+        self.assertEqual(status, "confirmada")
+
+    def test_leituras_conflitantes_ficam_insuficientes(self) -> None:
+        from unittest.mock import patch
+
+        from canvas_remote.canvas_actions import View
+        from canvas_remote.login_actions import remote_account_view, veredito_das_leituras
+
+        imagem = _imagem_sanitizada([_MESMO_DOMINIO])
+        altura, largura = imagem.shape[:2]
+        vista = View(None, float(largura), float(altura), largura, altura, imagem, 0, 0)
+        with patch(
+            "remoteapp_ocr.ocr_account_line_plain",
+            return_value=[OcrLine(_OUTRA, 100, 40, 400, 30, 16, 8, 500, 80)],
+        ):
+            status = remote_account_view(
+                _pagina_no_recorte(_MESMO_DOMINIO, imagem), vista, _ESPERADA
+            )
+        self.assertEqual(status, "insuficiente")
+        self.assertEqual(
+            veredito_das_leituras(_ESPERADA, [[_MESMO_DOMINIO], [_OUTRA]]),
+            "insuficiente",
+        )
+
+    def test_outra_conta_do_mesmo_dominio_continua_bloqueada(self) -> None:
+        from canvas_remote.canvas_actions import View
+        from canvas_remote.login_actions import remote_account_view
+
+        imagem = _imagem_sanitizada([_MESMO_DOMINIO])
+        altura, largura = imagem.shape[:2]
+        vista = View(None, float(largura), float(altura), largura, altura, imagem, 0, 0)
+        status = remote_account_view(
+            _pagina_no_recorte(_MESMO_DOMINIO, imagem), vista, _ESPERADA
+        )
+        self.assertEqual(status, "divergente")
+
+    def test_aviso_de_verificacao_nao_e_divergencia_nem_totp(self) -> None:
+        from canvas_remote.login_gate import _ocr_page
+        from canvas_remote.canvas_actions import View
+        from siaa_login_states import classify_login_state
+
+        imagem = _imagem_sanitizada(
+            [
+                "Verifique sua identidade",
+                "Usar um código de verificação",
+                "Problema ao verificar sua conta. Tente novamente.",
+            ]
+        )
+        altura, largura = imagem.shape[:2]
+        vista = View(None, float(largura), float(altura), largura, altura, imagem, 0, 0)
+        estado = classify_login_state(_ocr_page(vista))
+        self.assertEqual(estado.state_id, "falha_verificacao_conta")
+        passo = decide(
+            _obs(
+                estado.state_id,
+                "problema ao verificar sua conta tente novamente",
+                confirmed=True,
+            )
+        )
+        self.assertEqual(passo.kind, "clicar")
+        self.assertEqual(passo.reason, "metodo de codigo")
+        self.assertNotEqual(passo.kind, "totp")
+        sem_campo = decide(
+            _obs("inserir_codigo", f"inserir codigo {_CONTA}", confirmed=True, point=None)
+        )
+        self.assertNotEqual(sem_campo.kind, "totp")
+        sem_aviso = classify_login_state(
+            OcrPage(
+                (OcrLine("Verifique sua identidade", 40, 40, 200, 20, 10, 20, 300, 50),),
+                400,
+                200,
+            )
+        )
+        self.assertEqual(sem_aviso.state_id, "verifique_identidade")
+
+
+class AvisoVerificacaoCodigoTest(unittest.TestCase):
+    def test_aviso_antigo_nao_esconde_a_tela_de_codigo(self) -> None:
+        from siaa_login_states import classify_login_state
+
+        aviso = classify_login_state(
+            OcrPage(
+                (
+                    OcrLine("Problema ao verificar sua conta", 40, 40, 200, 20, 10, 20, 400, 50),
+                    OcrLine("Usar um codigo de verificacao", 40, 80, 200, 20, 10, 70, 400, 100),
+                ),
+                800,
+                600,
+            )
+        )
+        self.assertEqual(aviso.state_id, "falha_verificacao_conta")
+        codigo = classify_login_state(
+            OcrPage(
+                (
+                    OcrLine("Error code 500121", 40, 40, 200, 20, 10, 20, 300, 50),
+                    OcrLine("Problema ao verificar sua conta", 40, 80, 200, 20, 10, 70, 400, 100),
+                    OcrLine("Inserir codigo", 40, 140, 200, 20, 10, 130, 300, 160),
+                ),
+                800,
+                600,
+            )
+        )
+        self.assertEqual(codigo.state_id, "inserir_codigo")
+
+    def test_aviso_segue_para_o_codigo_e_so_entao_envia_totp(self) -> None:
+        telas = [
+            _obs(
+                "falha_verificacao_conta",
+                "problema ao verificar sua conta usar um codigo de verificacao",
+                confirmed=True,
+            ),
+            _obs("inserir_codigo", f"inserir codigo {_CONTA}", confirmed=True),
+            _obs("siaa_autenticado", "novo siaa portal academico"),
+        ]
+        feitas: list[str] = []
+
+        def perform(step, obs) -> None:
+            feitas.append(step.kind)
+            if step.kind == "totp":
+                self.assertEqual(obs.state_id, "inserir_codigo")
+
+        fim = drive(
+            lambda: telas.pop(0),
+            perform,
+            sent={"senha"},
+            sleep=lambda _segundos: None,
+        )
+        self.assertEqual(feitas, ["clicar", "totp"])
+        self.assertEqual(fim.reason, "siaa autenticado")
+
+    def test_aviso_sem_transicao_nao_repete_o_clique(self) -> None:
+        clock = {"t": 0.0}
+        feitas: list[str] = []
+        aviso = _obs(
+            "falha_verificacao_conta",
+            "problema ao verificar sua conta usar um codigo de verificacao",
+            confirmed=True,
+        )
+        fim = drive(
+            lambda: aviso,
+            lambda step, _obs_atual: feitas.append(step.kind),
+            deadline=1.6,
+            transition_sec=1.6,
+            now=lambda: clock["t"],
+            sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+            sent={"senha"},
+        )
+        self.assertEqual(feitas, ["clicar"])
+        self.assertEqual(fim.reason, "transicao nao ocorreu")
+        self.assertGreaterEqual(clock["t"], 1.6)
+
+    def test_outra_conta_no_aviso_nao_seleciona_o_codigo(self) -> None:
+        from dataclasses import replace
+
+        clock = {"t": 0.0}
+        feitas: list[str] = []
+        fim = drive(
+            lambda: replace(
+                _obs("falha_verificacao_conta", "problema ao verificar sua conta"),
+                account_view="divergente",
+                confirmed_in_run=True,
+            ),
+            lambda step, _obs_atual: feitas.append(step.kind),
+            deadline=30.0,
+            now=lambda: clock["t"],
+            sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+        )
+        self.assertEqual(feitas, [])
+        self.assertEqual(fim.reason, "conta divergente")
+        self.assertEqual(clock["t"], 0.0)
+
+
+def _cartao_sanitizado(linhas: list[str]) -> object:
+    import cv2
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+
+    fonte = ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf", 72)
+    imagem = Image.new("RGB", (1600, 40 + 110 * len(linhas)), "white")
+    desenho = ImageDraw.Draw(imagem)
+    y = 20
+    for linha in linhas:
+        desenho.text((40, y), linha, fill=(0, 0, 0), font=fonte)
+        y += 110
+    return cv2.cvtColor(np.array(imagem), cv2.COLOR_RGB2BGR)
+
+
+class EscolhaContaIncertaTest(unittest.TestCase):
+    def test_captura_sanitizada_confirma_so_o_endereco_inteiro(self) -> None:
+        from dataclasses import replace
+
+        from canvas_remote.canvas_actions import View
+        from canvas_remote.login_gate import _ocr_page
+        from escolha_conta_selection import read_account_card
+
+        imagem = _cartao_sanitizado(["Escolha uma conta", _ESPERADA])
+        altura, largura = imagem.shape[:2]
+        pagina = _ocr_page(View(None, float(largura), float(altura), largura, altura, imagem, 0, 0))
+        status, linha = read_account_card(pagina, _ESPERADA, imagem)
+        self.assertEqual(status, "confirmada")
+        self.assertIsNotNone(linha)
+        outra = _cartao_sanitizado(["Escolha uma conta", _MESMO_DOMINIO])
+        altura, largura = outra.shape[:2]
+        pagina_outra = _ocr_page(View(None, float(largura), float(altura), largura, altura, outra, 0, 0))
+        self.assertNotEqual(read_account_card(pagina_outra, _ESPERADA, outra)[0], "confirmada")
+        passo = decide(replace(_obs("escolha_conta", "escolha uma conta"), account_view="confirmada"))
+        self.assertEqual(passo.kind, "clicar")
+
+    def test_leituras_conflitantes_releem_e_depois_confirmam(self) -> None:
+        from dataclasses import replace
+
+        from escolha_conta_selection import verdict_from_passes
+
+        self.assertEqual(
+            verdict_from_passes(_ESPERADA, [[_OUTRA], [_MESMO_DOMINIO]]),
+            "insuficiente",
+        )
+        clock = {"t": 0.0}
+        telas = [
+            replace(_obs("escolha_conta", "escolha uma conta"), account_view="insuficiente"),
+            replace(_obs("escolha_conta", f"escolha uma conta {_ESPERADA}"), account_view="confirmada"),
+            _obs("siaa_autenticado", "novo siaa portal academico"),
+        ]
+        feitas: list[str] = []
+        fim = drive(
+            lambda: telas.pop(0),
+            lambda step, _o: feitas.append(step.kind),
+            deadline=30.0,
+            now=lambda: clock["t"],
+            sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+        )
+        self.assertEqual(feitas, ["clicar"])
+        self.assertEqual(fim.status, "concluido")
+        self.assertGreater(clock["t"], 0)
+
+    def test_outra_conta_confirmada_bloqueia_sem_releitura(self) -> None:
+        from dataclasses import replace
+
+        clock = {"t": 0.0}
+        feitas: list[str] = []
+        fim = drive(
+            lambda: replace(_obs("escolha_conta", "escolha uma conta"), account_view="divergente"),
+            lambda step, _o: feitas.append(step.kind),
+            deadline=30.0,
+            now=lambda: clock["t"],
+            sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+        )
+        self.assertEqual(feitas, [])
+        self.assertEqual(fim.reason, "outro endereco confirmado")
+        self.assertEqual(clock["t"], 0.0)
+
+    def test_leitura_incerta_espera_ate_o_prazo(self) -> None:
+        from dataclasses import replace
+
+        clock = {"t": 0.0}
+        feitas: list[str] = []
+        fim = drive(
+            lambda: replace(_obs("escolha_conta", "escolha uma conta"), account_view="insuficiente"),
+            lambda step, _o: feitas.append(step.kind),
+            deadline=1.6,
+            now=lambda: clock["t"],
+            sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+        )
+        self.assertEqual(feitas, [])
+        self.assertEqual(fim.reason, "leituras conflitantes")
+        self.assertGreaterEqual(clock["t"], 1.6)
+
+
+class EsperaAposContaConfirmadaTest(unittest.TestCase):
+    def test_divergencia_na_mesma_tela_segue_ate_a_escolha_de_metodo(self) -> None:
+        from dataclasses import replace
+
+        clock = {"t": 0.0}
+        marcas: list[str] = []
+        telas = [
+            replace(_obs("escolha_conta", "escolha uma conta"), account_view="confirmada", capture_id=1),
+            replace(_obs("escolha_conta", "escolha uma conta"), account_view="divergente", capture_id=2),
+            replace(
+                _obs("forma_de_entrar", "escolha uma forma de entrar"),
+                account_view="insuficiente",
+                capture_id=3,
+            ),
+            _obs("siaa_autenticado", "novo siaa portal academico"),
+        ]
+        feitas: list[str] = []
+        fim = drive(
+            lambda: telas.pop(0),
+            lambda step, _obs_atual: feitas.append(step.kind),
+            deadline=30.0,
+            now=lambda: clock["t"],
+            sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+            mark=marcas.append,
+        )
+        self.assertEqual(feitas, ["clicar", "clicar"])
+        self.assertEqual(fim.status, "concluido")
+        self.assertIn("divergencia na espera conta confirmada preservada", marcas)
+        self.assertNotIn("senha", feitas)
+        self.assertNotIn("totp", feitas)
+        self.assertFalse(any("@" in marca for marca in marcas))
+
+    def test_divergencia_persistente_nao_clica_de_novo(self) -> None:
+        from dataclasses import replace
+
+        from canvas_remote.login_actions import diagnostico_da_parada
+
+        clock = {"t": 0.0}
+        caixas = (("cartao", 10, 20, 30, 40), ("lista", 5, 20, 90, 80))
+        lidas: list[Observation] = []
+        primeira = replace(
+            _obs("escolha_conta", "escolha uma conta"),
+            account_view="confirmada",
+            capture_id=1,
+        )
+        proximo = {"n": 2}
+
+        def ler() -> Observation:
+            if not lidas:
+                lidas.append(primeira)
+                return primeira
+            atual = replace(
+                _obs("escolha_conta", "escolha uma conta"),
+                account_view="divergente",
+                capture_id=proximo["n"],
+                caixas=caixas,
+            )
+            proximo["n"] += 1
+            lidas.append(atual)
+            return atual
+
+        feitas: list[str] = []
+        fim = drive(
+            ler,
+            lambda step, _obs_atual: feitas.append(step.kind),
+            deadline=30.0,
+            transition_sec=1.6,
+            now=lambda: clock["t"],
+            sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+        )
+        self.assertEqual(feitas, ["clicar"])
+        self.assertEqual(fim.reason, "outro endereco confirmado")
+        self.assertGreaterEqual(clock["t"], 1.6)
+        self.assertEqual(fim.capture_id, lidas[-1].capture_id)
+        self.assertEqual(fim.caixas, lidas[-1].caixas)
+        texto = diagnostico_da_parada(fim.reason, fim.capture_id, fim.caixas)
+        self.assertIn(f"captura={lidas[-1].capture_id}", texto)
+        self.assertIn("cartao=10,20,30,40", texto)
+        self.assertNotIn("@", texto)
+
+    def test_proxima_tela_com_outra_conta_nao_envia_credencial(self) -> None:
+        from dataclasses import replace
+
+        telas = [
+            replace(_obs("escolha_conta", "escolha uma conta"), account_view="confirmada"),
+            replace(_obs("insira_senha", "insira a senha"), account_view="divergente"),
+        ]
+        feitas: list[str] = []
+        fim = drive(
+            lambda: telas.pop(0),
+            lambda step, _obs_atual: feitas.append(step.kind),
+            sleep=lambda _segundos: None,
+        )
+        self.assertEqual(feitas, ["clicar"])
+        self.assertEqual(fim.reason, "conta divergente")
+        self.assertNotIn("senha", feitas)
+        self.assertNotIn("totp", feitas)
+
+    def test_divergencia_antes_do_clique_continua_bloqueada(self) -> None:
+        from dataclasses import replace
+
+        from canvas_remote.login_actions import diagnostico_da_parada
+
+        clock = {"t": 0.0}
+        caixas = (("cartao", 1, 2, 3, 4),)
+        lidas: list[Observation] = []
+        tela = replace(
+            _obs("escolha_conta", "escolha uma conta"),
+            account_view="divergente",
+            capture_id=9,
+            caixas=caixas,
+        )
+
+        def ler() -> Observation:
+            lidas.append(tela)
+            return tela
+
+        feitas: list[str] = []
+        fim = drive(
+            ler,
+            lambda step, _obs_atual: feitas.append(step.kind),
+            deadline=30.0,
+            now=lambda: clock["t"],
+            sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+        )
+        self.assertEqual(feitas, [])
+        self.assertEqual(len(lidas), 1)
+        self.assertEqual(fim.reason, "outro endereco confirmado")
+        self.assertEqual(fim.capture_id, 9)
+        self.assertEqual(fim.caixas, caixas)
+        self.assertEqual(clock["t"], 0.0)
+        self.assertNotIn("@", diagnostico_da_parada(fim.reason, fim.capture_id, fim.caixas))
+
+
+class TelaRestauradaTest(unittest.TestCase):
+    def test_primeira_tela_de_codigo_nao_e_sequencia_nova(self) -> None:
+        from canvas_remote.login_actions import tela_de_codigo_restaurada
+
+        self.assertTrue(tela_de_codigo_restaurada("inserir_codigo"))
+        self.assertFalse(tela_de_codigo_restaurada("entrar_office365"))
+        self.assertFalse(tela_de_codigo_restaurada("insira_senha"))
+
+
+class SubmissaoCodigoTest(unittest.TestCase):
+    def test_botao_sai_do_texto_e_nao_de_outro_rotulo(self) -> None:
+        from canvas_remote.login_actions import botao_verificar
+
+        pagina = OcrPage(
+            (_line("Inserir codigo", 80, 40), _line("Verificar", 80, 90)),
+            400,
+            200,
+        )
+        self.assertEqual(botao_verificar(pagina), (80, 90))
+        self.assertIsNone(
+            botao_verificar(OcrPage((_line("Continuar", 80, 90),), 400, 200))
+        )
+        self.assertIsNone(
+            botao_verificar(
+                OcrPage(
+                    (_line("Verificar", 80, 90), _line("Verificar", 80, 140)),
+                    400,
+                    200,
+                )
+            )
+        )
+
+    def test_frase_nao_substitui_o_botao(self) -> None:
+        from canvas_remote.login_actions import escolher_botao_verificar
+
+        frase = _line("Problema ao verificar sua conta", 80, 90)
+        ponto, variante = escolher_botao_verificar((frase,), (frase,))
+        self.assertIsNone(ponto)
+        self.assertEqual(variante, "pagina=ausente recorte=ausente")
+
+    def test_recorte_recupera_o_rotulo_que_a_pagina_nao_leu(self) -> None:
+        from canvas_remote.login_actions import escolher_botao_verificar
+
+        botao = _line("Verificar", 300, 180)
+        ponto, variante = escolher_botao_verificar((), (botao,))
+        self.assertEqual(ponto, (300, 180))
+        self.assertEqual(variante, "pagina=ausente recorte=exato")
+
+    def test_escala_diferente_usa_o_centro_da_propria_captura(self) -> None:
+        from canvas_remote.canvas_coords import shot_to_css
+        from canvas_remote.login_actions import escolher_botao_verificar, regiao_do_botao
+
+        def linha(texto: str, x: float, y: float, w: float, h: float, pw: int, ph: int) -> OcrLine:
+            return OcrLine(texto, x, y, pw, ph, x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+
+        pequena = OcrPage((linha("Inserir codigo", 200, 100, 80, 20, 800, 400),), 800, 400)
+        grande = OcrPage((linha("Inserir codigo", 400, 200, 160, 40, 1600, 800),), 1600, 800)
+        regiao_pequena = regiao_do_botao(pequena)
+        regiao_grande = regiao_do_botao(grande)
+        self.assertIsNotNone(regiao_pequena)
+        self.assertIsNotNone(regiao_grande)
+        self.assertEqual(regiao_grande[1], regiao_pequena[1] * 2)
+        self.assertNotEqual(regiao_grande[1] - regiao_pequena[1], 30)
+
+        baixo = linha("Verificar", 300, 180, 40, 16, 800, 400)
+        alto = linha("Verificar", 600, 360, 80, 32, 1600, 800)
+        ponto_baixo, _ = escolher_botao_verificar((), (baixo,))
+        ponto_alto, _ = escolher_botao_verificar((), (alto,))
+        self.assertEqual(ponto_baixo, (300, 180))
+        self.assertEqual(ponto_alto, (600, 360))
+        css_baixo = shot_to_css(300, 180, shot_width=800, shot_height=400, css_width=640, css_height=320)
+        css_alto = shot_to_css(600, 360, shot_width=1600, shot_height=800, css_width=1600, css_height=800)
+        self.assertAlmostEqual(css_baixo.css_x, 240)
+        self.assertAlmostEqual(css_alto.css_x, 600)
+        self.assertNotAlmostEqual(css_baixo.css_x - 300, css_alto.css_x - 600)
+
+    def test_botao_visivel_nao_espera_e_so_gera_com_os_dois_alvos(self) -> None:
+        from canvas_remote.login_actions import AlvoCodigo, aguardar_codigo, submeter_codigo
+
+        clock = {"t": 0.0}
+        gerado = []
+        localizar = lambda: aguardar_codigo(
+            lambda: AlvoCodigo("inserir_codigo", (10, 20), (30, 40)),
+            prazo=8.0,
+            now=lambda: clock["t"],
+            sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+        )
+        resultado = submeter_codigo(
+            localizar,
+            lambda: gerado.append("000000") or "000000",
+            lambda *_args: None,
+            lambda *_args: None,
+        )
+        self.assertEqual(resultado, "enviado")
+        self.assertEqual(gerado, ["000000"])
+        self.assertEqual(clock["t"], 0.0)
+
+    def test_botao_atrasado_espera_antes_de_gerar(self) -> None:
+        from canvas_remote.login_actions import AlvoCodigo, aguardar_codigo, submeter_codigo
+
+        clock = {"t": 0.0}
+        gerado = []
+        leituras = [
+            AlvoCodigo("inserir_codigo", (10, 20), None),
+            AlvoCodigo("inserir_codigo", (10, 20), None),
+            AlvoCodigo("inserir_codigo", (12, 22), (50, 60)),
+        ]
+        ultimo = leituras[-1]
+
+        def ler():
+            nonlocal ultimo
+            if leituras:
+                ultimo = leituras.pop(0)
+            return ultimo
+
+        def localizar():
+            return aguardar_codigo(
+                ler,
+                prazo=8.0,
+                now=lambda: clock["t"],
+                sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+            )
+
+        resultado = submeter_codigo(
+            localizar,
+            lambda: gerado.append("000000") or "000000",
+            lambda *_args: None,
+            lambda botao: self.assertEqual(botao, (50, 60)),
+        )
+        self.assertEqual(resultado, "enviado")
+        self.assertEqual(gerado, ["000000"])
+        self.assertGreater(clock["t"], 0.0)
+        self.assertLess(clock["t"], 8.0)
+
+    def test_botao_ausente_nao_gera_codigo(self) -> None:
+        from canvas_remote.login_actions import AlvoCodigo, submeter_codigo
+
+        gerado = []
+        cliques = []
+        resultado = submeter_codigo(
+            lambda: AlvoCodigo("inserir_codigo", (10, 20), None),
+            lambda: gerado.append("000000") or "000000",
+            lambda *_args: None,
+            lambda botao: cliques.append(botao),
+        )
+        self.assertEqual(resultado, "botao verificar ausente")
+        self.assertEqual(gerado, [])
+        self.assertEqual(cliques, [])
+
+    def test_ausencia_persistente_espera_o_prazo_sem_gerar(self) -> None:
+        from canvas_remote.login_actions import AlvoCodigo, aguardar_codigo, submeter_codigo
+
+        clock = {"t": 0.0}
+        gerado = []
+
+        def localizar():
+            return aguardar_codigo(
+                lambda: AlvoCodigo("inserir_codigo", (10, 20), None),
+                prazo=1.6,
+                now=lambda: clock["t"],
+                sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+            )
+
+        resultado = submeter_codigo(
+            localizar,
+            lambda: gerado.append("000000") or "000000",
+            lambda *_args: None,
+            lambda *_args: None,
+        )
+        self.assertEqual(resultado, "botao verificar ausente")
+        self.assertEqual(gerado, [])
+        self.assertGreaterEqual(clock["t"], 1.6)
+
+    def test_desconexao_entre_preenchimento_e_envio(self) -> None:
+        from canvas_remote.login_actions import AlvoCodigo, submeter_codigo
+
+        chamadas = {"n": 0}
+        gerado = []
+        preenchido = []
+        cliques = []
+
+        def localizar():
+            chamadas["n"] += 1
+            if chamadas["n"] == 1:
+                return AlvoCodigo("inserir_codigo", (10, 20), (30, 40))
+            return AlvoCodigo("desconectado", None, None)
+
+        resultado = submeter_codigo(
+            localizar,
+            lambda: gerado.append(1) or "000000",
+            lambda _codigo, campo: preenchido.append(campo),
+            lambda botao: cliques.append(botao),
+        )
+        self.assertEqual(resultado, "desconectado")
+        self.assertEqual(gerado, [1])
+        self.assertEqual(preenchido, [(10, 20)])
+        self.assertEqual(cliques, [])
+
+    def test_envio_clica_o_botao_da_captura_atual(self) -> None:
+        from canvas_remote.login_actions import AlvoCodigo, submeter_codigo
+
+        chamadas = {"n": 0}
+        cliques = []
+
+        def localizar():
+            chamadas["n"] += 1
+            botao = (30, 40) if chamadas["n"] == 1 else (50, 60)
+            return AlvoCodigo("inserir_codigo", (10, 20), botao)
+
+        resultado = submeter_codigo(
+            localizar,
+            lambda: "000000",
+            lambda *_args: None,
+            lambda botao: cliques.append(botao),
+        )
+        self.assertEqual(resultado, "enviado")
+        self.assertEqual(cliques, [(50, 60)])
+
+    def test_telas_ficticias_separam_rejeicao_e_desconexao(self) -> None:
+        from siaa_login_states import classify_login_state
+
+        def pagina(*textos: str) -> OcrPage:
+            return OcrPage(
+                tuple(_line(texto, 40, 20 + 30 * indice) for indice, texto in enumerate(textos)),
+                400,
+                240,
+            )
+
+        self.assertEqual(
+            classify_login_state(pagina("Inserir codigo", "Verificar")).state_id,
+            "inserir_codigo",
+        )
+        self.assertEqual(
+            classify_login_state(pagina("Inserir codigo", "Error code 500121")).state_id,
+            "inserir_codigo",
+        )
+        self.assertEqual(
+            classify_login_state(pagina("Inserir codigo", "O codigo esta incorreto")).state_id,
+            "codigo_rejeitado",
+        )
+        self.assertEqual(
+            classify_login_state(pagina("Desconectado", "Reconectar", "Inserir codigo")).state_id,
+            "desconectado",
+        )
+
+    def test_ausencia_erro_e_desconexao_nao_repetem_o_codigo(self) -> None:
+        clock = {"t": 0.0}
+        codigo = _obs("inserir_codigo", f"inserir codigo {_CONTA}", confirmed=True)
+
+        def parada(proxima: Observation) -> str:
+            telas = [codigo, proxima]
+            feitas: list[str] = []
+            fim = drive(
+                lambda: telas.pop(0) if telas else proxima,
+                lambda step, _obs_atual: feitas.append(step.kind),
+                deadline=1.6,
+                transition_sec=1.6,
+                now=lambda: clock["t"],
+                sleep=lambda segundos: clock.__setitem__("t", clock["t"] + segundos),
+            )
+            clock["t"] = 0.0
+            self.assertEqual(feitas, ["totp"])
+            return fim.reason
+
+        self.assertEqual(parada(codigo), "ausencia de resposta")
+        self.assertEqual(
+            parada(_obs("codigo_rejeitado", "o codigo esta incorreto")),
+            "erro de codigo",
+        )
+        self.assertEqual(
+            parada(_obs("desconectado", "desconectado reconectar")),
+            "desconectado",
+        )

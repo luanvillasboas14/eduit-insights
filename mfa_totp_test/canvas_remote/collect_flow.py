@@ -10,6 +10,8 @@ import argparse
 import re
 import sys
 import time
+
+import requests
 from pathlib import Path
 
 from canvas_remote.canvas_actions import (
@@ -63,6 +65,13 @@ from canvas_remote.screen_nav import (
     choose_active_tab,
     confirmation_block,
     module_confirmed,
+)
+from canvas_remote.session_publish import (
+    PublishConfig,
+    candidatos_publicaveis,
+    capture_publish_config,
+    cookie_para_publicar,
+    publish_validated,
 )
 from remoteapp_ocr import OcrLine, normalize_text
 
@@ -1152,6 +1161,20 @@ def _rgm_autorizado() -> str:
     return "39982564"
 
 
+def _sessao_expirada_na_resposta(html: str) -> bool:
+    """Login confirmado no corpo HTTP. Não inclui 403 nem access_denied isolado."""
+    lower = (html or "").lower()
+    return any(
+        marker in lower
+        for marker in ("j_username", "j_password", "my.policy", "faca o login", "sessao expir")
+    )
+
+
+def _recusar_sessao_http(html: str) -> None:
+    if _sessao_expirada_na_resposta(html):
+        raise SessionExpired("sessao expirada")
+
+
 def _pagina_de_login(html: str) -> bool:
     lower = (html or "").lower()
     return any(
@@ -1185,7 +1208,9 @@ def _consulta_funcional(modulo: str, header: str) -> str:
     """Consulta de leitura com o cookie em memória. Não grava arquivo nem produção."""
     import logging
 
-    if "JSESSIONID=" not in (header or ""):
+    from src.session_store import jsessionid_value
+
+    if not jsessionid_value(header):
         raise RuntimeError("cookie em memoria ausente")
     logging.getLogger("siaa_http").disabled = True
     rgm = _rgm_autorizado()
@@ -1200,6 +1225,7 @@ def _consulta_funcional(modulo: str, header: str) -> str:
                 gravar=False,
             )
             html = f"{result.get('search_html') or ''}{result.get('load_html') or ''}"
+            _recusar_sessao_http(html)
             if _pagina_de_login(html):
                 raise RuntimeError("pagina de login")
             if result.get("status_code") != 200 or not result.get("found"):
@@ -1220,6 +1246,8 @@ def _consulta_funcional(modulo: str, header: str) -> str:
         financeiro = buscar_financeiro_aluno(session, rgm, cookie_header=header).get("financeiro") or {}
     finally:
         logging.getLogger("siaa_http").disabled = False
+    for campo in ("consulta_html", "vencidos_html", "avencer_html", "pagos_html"):
+        _recusar_sessao_http(str(financeiro.get(campo) or ""))
     if financeiro.get("error"):
         erro = str(financeiro.get("error")).lower()
         if "acesso negado" in erro or "access_denied" in erro:
@@ -1273,10 +1301,20 @@ def _coletar_modulo(page, spec: dict, log: RunLog, deadline: float) -> tuple[dic
     return item, header
 
 
-def run(cdp_url: str, *, timeout_sec: float = 300) -> int:
+def run(
+    cdp_url: str,
+    *,
+    timeout_sec: float = 300,
+    publish_config: PublishConfig | None = None,
+) -> int:
+    config = publish_config or capture_publish_config()
+    if config.erro:
+        print(f"parado {config.erro}", flush=True)
+        return 1
     log = RunLog()
     validations: list[dict[str, str]] = []
     consultas: list[str] = []
+    aceitos: dict[str, str] = {}
     pw = None
     failed: str | None = None
     stop_stage: str | None = None
@@ -1312,15 +1350,30 @@ def run(cdp_url: str, *, timeout_sec: float = 300) -> int:
                     evidencia = _consulta_funcional(modulo, header)
                 consultas.append(f"{modulo} {evidencia}")
                 print(f"{modulo} {evidencia}", flush=True)
+                guardado = cookie_para_publicar(item, header)
+                if guardado:
+                    aceitos[modulo] = guardado
                 header = ""
             except SessionExpired:
                 raise
+            except requests.RequestException as exc:
+                if not validations or validations[-1]["modulo"] != modulo:
+                    validations.append(_blank(modulo, "indisponivel_siaa"))
+                stop_stage = log.stages[-1][0] if log.stages else modulo
+                failed = "indisponivel_siaa"
+                break
             except FlowStopped as exc:
                 validations.append(_blank(modulo, str(exc).replace(" ", "_")))
                 stop_stage = log.stages[-1][0] if log.stages else modulo
                 failed = _safe_failure(exc)
                 break
             except RuntimeError as exc:
+                if _eh_indisponibilidade_siaa(exc):
+                    if not validations or validations[-1]["modulo"] != modulo:
+                        validations.append(_blank(modulo, "indisponivel_siaa"))
+                    stop_stage = log.stages[-1][0] if log.stages else modulo
+                    failed = "indisponivel_siaa"
+                    break
                 if not validations or validations[-1]["modulo"] != modulo:
                     validations.append(_blank(modulo, str(exc).replace(" ", "_")))
                 stop_stage = log.stages[-1][0] if log.stages else modulo
@@ -1330,13 +1383,14 @@ def run(cdp_url: str, *, timeout_sec: float = 300) -> int:
                 header = ""
                 log.held_cookie = ""
     except SessionExpired:
+        aceitos.clear()
         failed = "sessao expirada"
         stop_stage = stop_stage or "inicio"
     except RuntimeError as exc:
         failed = _safe_failure(exc)
         stop_stage = stop_stage or "inicio"
     except Exception as exc:
-        failed = _safe_failure(exc)
+        failed = "indisponivel_siaa" if _eh_indisponibilidade_siaa(exc) else _safe_failure(exc)
         stop_stage = stop_stage or "conexao"
     finally:
         clear_clipboard()
@@ -1347,6 +1401,8 @@ def run(cdp_url: str, *, timeout_sec: float = 300) -> int:
     print("intervencao_externa nenhuma", flush=True)
     if failed == "sessao expirada":
         print("diagnostico sessao expirada", flush=True)
+    elif failed == "indisponivel_siaa":
+        print("diagnostico indisponivel_siaa", flush=True)
     elif failed is not None:
         print(f"etapa_interrompida {stop_stage} {failed}", flush=True)
     print("validacao", flush=True)
@@ -1358,13 +1414,34 @@ def run(cdp_url: str, *, timeout_sec: float = 300) -> int:
         )
     for line in consultas:
         print(f"  {line}", flush=True)
+    publish_ok = True
+    if config.enabled and failed != "sessao expirada":
+        publicar = candidatos_publicaveis(aceitos, failed)
+        try:
+            for result in publish_validated(publicar, config=config):
+                http = "-" if result.http is None else str(result.http)
+                print(f"publicacao {result.module} {result.status} http={http}", flush=True)
+                publish_ok = publish_ok and result.status == "ok"
+            if failed is None and len(publicar) != 2:
+                publish_ok = False
+        finally:
+            aceitos.clear()
+            publicar.clear()
     ok = (
         failed is None
         and len(validations) == 2
         and all(item["autenticado"] == "sim" for item in validations)
         and len(consultas) == 2
+        and publish_ok
     )
     return 0 if ok else 1
+
+
+def _eh_indisponibilidade_siaa(exc: BaseException) -> bool:
+    nome = type(exc).__name__
+    if nome in {"RequestException", "Timeout", "ConnectionError", "ConnectTimeout", "ReadTimeout"}:
+        return True
+    return re.search(r"\b5\d\d\b", str(exc)) is not None
 
 
 def _safe_failure(exc: BaseException) -> str:

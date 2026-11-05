@@ -218,6 +218,57 @@ def ocr_lines_from_bgr_crop(
     return lines
 
 
+def ocr_account_line_plain(
+    bgr,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    page_width: int,
+    page_height: int,
+    *,
+    scale: float = 3.0,
+) -> list[OcrLine]:
+    """Recorte da conta em cinza, ampliado, PSM 13, sem CLAHE nem contraste.
+
+    O texto sai direto do PSM 13. O filtro de confiança das outras leituras
+    descartava esta linha.
+    """
+    import cv2
+    import pytesseract
+
+    from tesseract_paths import configure_pytesseract
+
+    configure_pytesseract()
+    x0 = max(0, min(x0, page_width - 1))
+    y0 = max(0, min(y0, page_height - 1))
+    x1 = max(x0 + 1, min(x1, page_width))
+    y1 = max(y0 + 1, min(y1, page_height))
+    crop = bgr[y0:y1, x0:x1]
+    if crop.size == 0:
+        return []
+    enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY)
+    text = pytesseract.image_to_string(
+        gray, config="--psm 13 -c user_defined_dpi=300"
+    ).strip()
+    if not text:
+        return []
+    return [
+        OcrLine(
+            text=text,
+            center_x=(x0 + x1) / 2.0,
+            center_y=(y0 + y1) / 2.0,
+            width=page_width,
+            height=page_height,
+            box_left=float(x0),
+            box_top=float(y0),
+            box_right=float(x1),
+            box_bottom=float(y1),
+        )
+    ]
+
+
 def ocr_region_from_bgr_crop(
     bgr,
     x0: int,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from canvas_remote.resource_connect import (
     CONNECT_SELECTOR,
@@ -136,3 +137,185 @@ class ResourceConnectTest(unittest.TestCase):
         self.assertIn("totp=nao_exercitada", linha)
         self.assertNotIn("nao_alcancada", linha)
         self.assertNotIn("dispensada", linha)
+
+
+_CALLBACK = "https://windows.cloud.microsoft/spa-signin-oidc"
+_CATALOGO = "https://windows.cloud.microsoft/webclient/feed"
+_RECURSO = "https://windows.cloud.microsoft/webclient/avd/arm/subscriptions"
+
+
+class _Abas:
+    def __init__(self, itens: list) -> None:
+        self._itens = itens
+
+    @property
+    def pages(self):
+        return list(self._itens)
+
+
+class _Pagina:
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.context = self
+        self.falhas = 0
+        self.gotos: list[str] = []
+
+    @property
+    def pages(self):
+        if self.falhas:
+            self.falhas -= 1
+            raise RuntimeError("Execution context was destroyed")
+        return [self]
+
+    def bring_to_front(self) -> None:
+        return None
+
+    def goto(self, url: str, **_kwargs) -> None:
+        self.gotos.append(url)
+        self.url = url
+
+
+class RetornoLocalTest(unittest.TestCase):
+    def _rodar(self, pagina: _Pagina, *, link_aberto: bool, prazo: float, roteiro=None):
+        from canvas_remote import login_actions
+        from canvas_remote.resource_connect import ResourceSnapshot
+
+        relogio = {"t": 0.0}
+        marcas: list[str] = []
+
+        def dormir(segundos: float) -> None:
+            relogio["t"] += segundos
+            if roteiro and "/spa-signin-oidc" in pagina.url:
+                pagina.url = roteiro.pop(0)
+            gancho = getattr(pagina, "apos_espera", None)
+            if gancho is not None:
+                gancho(relogio["t"])
+
+        def agora() -> float:
+            return relogio["t"]
+
+        def pronto(alvo) -> bool:
+            return "/webclient/avd/" in (alvo.url or "") and getattr(alvo, "canvas", False)
+
+        def tamanho(_alvo) -> str:
+            return "sim" if getattr(_alvo, "canvas", False) else "ausente"
+
+        def leitura(alvo, _esperado) -> ResourceSnapshot:
+            visivel = bool(getattr(alvo, "connect", False))
+            if (
+                not visivel
+                and "/webclient/avd/" in (alvo.url or "")
+                and not getattr(alvo, "canvas", False)
+            ):
+                visivel = True
+            return ResourceSnapshot(visivel, False, False, False, "nao_visivel")
+
+        with (
+            patch.object(login_actions.time, "monotonic", agora),
+            patch.object(login_actions.time, "sleep", dormir),
+            patch("canvas_remote.canvas_actions.canvas_ready", pronto),
+            patch("canvas_remote.canvas_actions.canvas_size", tamanho),
+            patch("canvas_remote.resource_connect.read_resource_snapshot", leitura),
+            patch("canvas_remote.login_actions._guardar_parada"),
+            patch("canvas_remote.login_actions._observar_sem_acao"),
+        ):
+            pagina_final = login_actions.settle_after_local(
+                pagina,
+                _RECURSO,
+                _CONTA,
+                prazo,
+                marcas.append,
+                link_opened=link_aberto,
+            )
+        return pagina_final, marcas
+
+    def test_callback_chega_ao_recurso_sem_novo_goto(self) -> None:
+        pagina = _Pagina(_CALLBACK)
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=5, roteiro=[_RECURSO])
+        self.assertIs(final, pagina)
+        self.assertEqual(pagina.gotos, [])
+        self.assertTrue(any(linha.startswith("observado transicao") for linha in marcas))
+        self.assertTrue(any("configuracoes_sessao" in linha for linha in marcas))
+        self.assertFalse(any(linha.startswith("parado") for linha in marcas))
+        self.assertNotIn("totp", " ".join(marcas))
+
+    def test_callback_depois_catalogo_estavel_abre_o_recurso_uma_vez(self) -> None:
+        pagina = _Pagina(_CALLBACK)
+        final, marcas = self._rodar(pagina, link_aberto=False, prazo=5, roteiro=[_CATALOGO])
+        self.assertIs(final, pagina)
+        self.assertEqual(pagina.gotos, [_RECURSO])
+        self.assertEqual(sum(1 for linha in marcas if linha == "acao abrir link direto"), 1)
+        self.assertNotIn("totp", " ".join(marcas))
+
+    def test_callback_chega_ao_canvas(self) -> None:
+        pagina = _Pagina(_CALLBACK)
+        pagina.canvas = True
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=5, roteiro=[_RECURSO])
+        self.assertIs(final, pagina)
+        self.assertEqual(pagina.gotos, [])
+        self.assertTrue(any(linha.startswith("observado canvas") for linha in marcas))
+
+    def test_callback_persistente_espera_ate_o_prazo(self) -> None:
+        pagina = _Pagina(_CALLBACK)
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=1.6, roteiro=[])
+        self.assertIsNone(final)
+        self.assertEqual(pagina.gotos, [])
+        self.assertTrue(any(linha.startswith("parado tempo esgotado") for linha in marcas))
+        self.assertFalse(any(linha.startswith("parado catalogo") for linha in marcas))
+
+    def test_contexto_destruido_na_navegacao_nao_encerra(self) -> None:
+        pagina = _Pagina(_RECURSO)
+        pagina.falhas = 1
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=5, roteiro=[])
+        self.assertIs(final, pagina)
+        self.assertEqual(pagina.gotos, [])
+        self.assertFalse(any(linha.startswith("parado") for linha in marcas))
+
+    def test_callback_mostra_conectar_antes_de_trocar_a_url(self) -> None:
+        pagina = _Pagina(_CALLBACK)
+
+        def aparecer(instante: float) -> None:
+            if instante >= 0.8:
+                pagina.connect = True
+
+        pagina.apos_espera = aparecer
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=5, roteiro=[])
+        self.assertIs(final, pagina)
+        self.assertEqual(pagina.gotos, [])
+        self.assertTrue(any("configuracoes_sessao" in linha for linha in marcas))
+        self.assertFalse(any(linha.startswith("parado") for linha in marcas))
+        self.assertNotIn("recurso pronto no limite", marcas)
+
+    def test_duas_abas_priorizam_o_recurso_pronto(self) -> None:
+        callback = _Pagina(_CALLBACK)
+        recurso = _Pagina(_RECURSO)
+        recurso.connect = True
+        abas = _Abas([callback, recurso])
+        callback.context = abas
+        recurso.context = abas
+        final, marcas = self._rodar(callback, link_aberto=True, prazo=5, roteiro=[])
+        self.assertIs(final, recurso)
+        self.assertEqual(callback.gotos, [])
+        self.assertTrue(any("configuracoes_sessao" in linha for linha in marcas))
+        self.assertFalse(any(linha.startswith("observado transicao") for linha in marcas))
+
+    def test_recurso_no_limite_nao_recebe_acao(self) -> None:
+        pagina = _Pagina(_CALLBACK)
+
+        def aparecer(instante: float) -> None:
+            if instante >= 1.6:
+                pagina.connect = True
+
+        pagina.apos_espera = aparecer
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=1.6, roteiro=[])
+        self.assertIsNone(final)
+        self.assertEqual(pagina.gotos, [])
+        self.assertIn("recurso pronto no limite", marcas)
+        self.assertTrue(any(linha.startswith("parado tempo esgotado") for linha in marcas))
+
+    def test_catalogo_estavel_continua_encerrando_sem_outro_goto(self) -> None:
+        pagina = _Pagina(_CATALOGO)
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=5, roteiro=[])
+        self.assertIsNone(final)
+        self.assertEqual(pagina.gotos, [])
+        self.assertTrue(any(linha.startswith("parado catalogo") for linha in marcas))

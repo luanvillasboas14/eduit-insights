@@ -1,0 +1,434 @@
+"""Cliente da publicação contra a session-api real e respostas injetadas.
+
+Cookies e token são fictícios. Não há navegador nem envio externo.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import requests
+
+from canvas_remote.collect_flow import (
+    FlowStopped,
+    SessionExpired,
+    _consulta_funcional,
+    run as collect_run,
+)
+from canvas_remote.session_publish import (
+    PublishConfig,
+    candidatos_publicaveis,
+    capture_publish_config,
+    cookie_para_publicar,
+    publish_validated,
+)
+from src import session_store
+from src.session_service import app
+
+
+_TOKEN = "segredo-teste"
+_NOVO = "JSESSIONID=novo-modulo"
+_ANTIGO = "JSESSIONID=sessao-anterior"
+_FIN = "JSESSIONID=fin-novo"
+
+
+class _Resposta:
+    def __init__(self, status: int, text: str) -> None:
+        self.status_code = status
+        self.text = text
+
+
+def _de_flask(resp) -> _Resposta:
+    return _Resposta(resp.status_code, resp.get_data(as_text=True))
+
+
+class SessionPublishTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self._old_files = dict(session_store.COOKIE_FILES)
+        self._old_dir = session_store.COOKIES_DIR
+        session_store.COOKIES_DIR = root
+        session_store.COOKIE_FILES = {
+            "academico": root / "academico.txt",
+            "financeiro": root / "financeiro.txt",
+        }
+        for path in session_store.COOKIE_FILES.values():
+            path.write_text(_ANTIGO, encoding="utf-8")
+        self._token = os.environ.get("SIAA_SESSION_TOKEN")
+        self._aberto = os.environ.get("SIAA_SESSION_ALLOW_UNAUTHENTICATED")
+        os.environ["SIAA_SESSION_TOKEN"] = _TOKEN
+        os.environ.pop("SIAA_SESSION_ALLOW_UNAUTHENTICATED", None)
+        self.client = app.test_client()
+        self._env = {
+            "SIAA_SESSION_URL": "https://session.test",
+            "SIAA_SESSION_TOKEN": _TOKEN,
+            "SIAA_SESSION_PUBLISH": "1",
+        }
+        self.config = capture_publish_config(self._env)
+        self.posts = 0
+
+    def tearDown(self) -> None:
+        session_store.COOKIE_FILES = self._old_files
+        session_store.COOKIES_DIR = self._old_dir
+        self._restore("SIAA_SESSION_TOKEN", self._token)
+        self._restore("SIAA_SESSION_ALLOW_UNAUTHENTICATED", self._aberto)
+        self._tmp.cleanup()
+
+    def _restore(self, key: str, value: str | None) -> None:
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
+    def _post_real(self, url, json, headers, timeout, verify, allow_redirects):
+        self.posts += 1
+        self.assertTrue(verify)
+        self.assertFalse(allow_redirects)
+        self.assertEqual(timeout, 6)
+        path = "/" + url.split("://", 1)[1].split("/", 1)[1]
+        return _de_flask(self.client.post(path, json=json, headers=headers))
+
+    def _get_real(self, url, headers, timeout, verify, allow_redirects):
+        self.assertTrue(verify)
+        self.assertFalse(allow_redirects)
+        path = "/" + url.split("://", 1)[1].split("/", 1)[1]
+        return _de_flask(self.client.get(path, headers=headers))
+
+    def _armazenado(self, module: str) -> str:
+        return session_store.COOKIE_FILES[module].read_text(encoding="utf-8")
+
+    def test_post_real_grava_o_modulo_validado(self) -> None:
+        results = publish_validated(
+            {"academico": _NOVO},
+            config=self.config,
+            post=self._post_real,
+        )
+        self.assertEqual(
+            [(item.module, item.status, item.http) for item in results],
+            [("academico", "ok", 200)],
+        )
+        self.assertEqual(self._armazenado("academico"), _NOVO)
+        self.assertEqual(self._armazenado("financeiro"), _ANTIGO)
+        self.assertEqual(self.posts, 1)
+
+    def test_rejeicao_de_autenticacao_preserva_a_sessao(self) -> None:
+        config = capture_publish_config(dict(self._env, SIAA_SESSION_TOKEN="token-errado"))
+        results = publish_validated(
+            {"academico": _NOVO},
+            config=config,
+            post=self._post_real,
+        )
+        self.assertEqual(results[0].status, "nao_autorizado")
+        self.assertEqual(results[0].http, 401)
+        self.assertEqual(self._armazenado("academico"), _ANTIGO)
+
+    def test_html_e_corpo_incompativel_nao_sao_sucesso(self) -> None:
+        def html(*_args, **_kwargs):
+            self.posts += 1
+            return _Resposta(200, "<html>ok</html>")
+
+        results = publish_validated({"academico": _NOVO}, config=self.config, post=html)
+        self.assertEqual(results[0].status, "incompativel")
+        self.assertEqual(self._armazenado("academico"), _ANTIGO)
+
+        def torto(*_args, **_kwargs):
+            return _Resposta(200, '{"ok": true, "module": "financeiro", "length": 99}')
+
+        results = publish_validated({"academico": _NOVO}, config=self.config, post=torto)
+        self.assertEqual(results[0].status, "incompativel")
+
+    def test_timeout_com_gravacao_confirma_sem_reenviar(self) -> None:
+        def post(url, json, headers, timeout, verify, allow_redirects):
+            self._post_real(url, json, headers, timeout, verify, allow_redirects)
+            raise requests.Timeout()
+
+        results = publish_validated(
+            {"academico": _NOVO},
+            config=self.config,
+            post=post,
+            get=self._get_real,
+        )
+        self.assertEqual(results[0].status, "ok")
+        self.assertEqual(self.posts, 1)
+        self.assertEqual(self._armazenado("academico"), _NOVO)
+
+    def test_divergencia_depois_do_timeout_nao_reenvia(self) -> None:
+        def post(url, json, headers, timeout, verify, allow_redirects):
+            self._post_real(url, json, headers, timeout, verify, allow_redirects)
+            session_store.save_module_cookies("academico", "JSESSIONID=outro-valor")
+            raise requests.Timeout()
+
+        results = publish_validated(
+            {"academico": _NOVO},
+            config=self.config,
+            post=post,
+            get=self._get_real,
+        )
+        self.assertEqual(results[0].status, "incerto")
+        self.assertEqual(self.posts, 1)
+        self.assertEqual(self._armazenado("academico"), "JSESSIONID=outro-valor")
+
+    def test_rotacao_do_mesmo_jsessionid_confirma_sem_reenviar(self) -> None:
+        def post(url, json, headers, timeout, verify, allow_redirects):
+            self._post_real(url, json, headers, timeout, verify, allow_redirects)
+            session_store.save_module_cookies("academico", _NOVO + "; TS01=rotacionado")
+            raise requests.Timeout()
+
+        results = publish_validated(
+            {"academico": _NOVO},
+            config=self.config,
+            post=post,
+            get=self._get_real,
+        )
+        self.assertEqual(results[0].status, "incerto")
+        self.assertEqual(self.posts, 1)
+
+    def test_timeout_sem_gravacao_e_jsessionid_igual_fica_incerto(self) -> None:
+        antigo = _NOVO + "; TS01=antigo"
+        session_store.COOKIE_FILES["academico"].write_text(antigo, encoding="utf-8")
+
+        def post(*_args, **_kwargs):
+            self.posts += 1
+            raise requests.Timeout()
+
+        results = publish_validated(
+            {"academico": _NOVO},
+            config=self.config,
+            post=post,
+            get=self._get_real,
+        )
+        self.assertEqual(results[0].status, "incerto")
+        self.assertEqual(self.posts, 1)
+        self.assertEqual(self._armazenado("academico"), antigo)
+
+    def test_falha_de_um_modulo_entrega_o_outro(self) -> None:
+        def post(url, json, headers, timeout, verify, allow_redirects):
+            if url.rstrip("/").endswith("/financeiro"):
+                self.posts += 1
+                return _Resposta(500, "")
+            return self._post_real(url, json, headers, timeout, verify, allow_redirects)
+
+        results = publish_validated(
+            {"academico": _NOVO, "financeiro": _FIN},
+            config=self.config,
+            post=post,
+        )
+        self.assertEqual(
+            {item.module: item.status for item in results},
+            {"academico": "ok", "financeiro": "falha"},
+        )
+        self.assertEqual(self._armazenado("academico"), _NOVO)
+        self.assertEqual(self._armazenado("financeiro"), _ANTIGO)
+
+    def test_configuracao_do_processo_vence_o_arquivo_e_fica_congelada(self) -> None:
+        config = capture_publish_config(
+            {
+                "SIAA_SESSION_PUBLISH": "0",
+                "SIAA_SESSION_URL": "https://processo.test",
+                "SIAA_SESSION_TOKEN": "token-processo",
+            },
+            file_values={
+                "SIAA_SESSION_PUBLISH": "1",
+                "SIAA_SESSION_URL": "http://arquivo.test",
+                "SIAA_SESSION_TOKEN": "token-arquivo",
+            },
+        )
+        self.assertFalse(config.enabled)
+        self.assertEqual(config.url, "https://processo.test")
+        self.assertFalse(config.erro)
+        recusada = capture_publish_config(
+            {
+                "SIAA_SESSION_PUBLISH": "1",
+                "SIAA_SESSION_URL": "http://arquivo.test",
+                "SIAA_SESSION_TOKEN": "",
+            },
+            file_values={
+                "SIAA_SESSION_URL": "https://arquivo.test",
+                "SIAA_SESSION_TOKEN": "token-arquivo",
+            },
+        )
+        self.assertEqual(recusada.erro, "configuracao de publicacao recusada")
+        self.assertEqual(recusada.token, "")
+
+    def test_http_e_cookie_inexato_nao_chamam_o_servidor(self) -> None:
+        def post(*_args, **_kwargs):
+            self.posts += 1
+            raise AssertionError("nao deveria enviar")
+
+        http = capture_publish_config(dict(self._env, SIAA_SESSION_URL="http://session.test"))
+        results = publish_validated({"academico": _NOVO}, config=http, post=post)
+        self.assertEqual(results[0].status, "recusado")
+        self.assertEqual(cookie_para_publicar({"autenticado": "sim", "cookie": "sim"}, "NOTJSESSIONID=abc"), "")
+        self.assertEqual(cookie_para_publicar({"autenticado": "sim", "cookie": "sim"}, "JSESSIONID="), "")
+        self.assertEqual(cookie_para_publicar({"autenticado": "nao", "cookie": "sim"}, _NOVO), "")
+        self.assertEqual(self.posts, 0)
+        self.assertEqual(self._armazenado("academico"), _ANTIGO)
+
+    def test_expiracao_descarta_candidato_e_falha_de_interface_nao(self) -> None:
+        aceitos = {"academico": _NOVO}
+        self.assertEqual(candidatos_publicaveis(aceitos, "sessao expirada"), {})
+        self.assertEqual(candidatos_publicaveis(aceitos, "RuntimeError tela"), aceitos)
+        self.assertEqual(aceitos, {"academico": _NOVO})
+
+    def test_configuracao_recusada_nao_conecta(self) -> None:
+        config = PublishConfig(
+            enabled=True,
+            url="http://session.test",
+            token=_TOKEN,
+            erro="configuracao de publicacao recusada",
+        )
+        self.assertEqual(collect_run("http://127.0.0.1:9", publish_config=config), 1)
+
+
+class _Pw:
+    def stop(self) -> None:
+        return
+
+
+def _item(modulo: str) -> dict[str, str]:
+    return {
+        "modulo": modulo,
+        "cookie": "sim",
+        "http": "200",
+        "classe": "provavel_vivo_200_jsf",
+        "autenticado": "sim",
+    }
+
+
+def _aluno_ok() -> dict:
+    return {
+        "status_code": 200,
+        "found": True,
+        "loaded": True,
+        "search_html": "<div>ficha</div>",
+        "load_html": "",
+        "iframes": [],
+    }
+
+
+class ExpiracaoHttpTest(unittest.TestCase):
+    def test_login_http_descarta_o_candidato_no_run(self) -> None:
+        enviados: list[dict[str, str]] = []
+
+        def coletar(_page, spec, _log, _deadline):
+            return _item(spec["modulo"]), _NOVO
+
+        def financeiro(*_args, **_kwargs):
+            return {
+                "financeiro": {
+                    "consulta_status": 200,
+                    "consulta_html": "",
+                    "vencidos_status": 200,
+                    "vencidos_html": "<form>j_username</form>",
+                    "avencer_status": 200,
+                    "avencer_html": "",
+                    "pagos_status": 200,
+                    "pagos_html": "",
+                }
+            }
+
+        def publicar(cookies, **_kwargs):
+            enviados.append(dict(cookies))
+            return []
+
+        config = PublishConfig(enabled=True, url="https://session.test", token=_TOKEN)
+        with (
+            patch("canvas_remote.collect_flow.connect_avd", return_value=(_Pw(), object())),
+            patch("canvas_remote.collect_flow.prepare_start"),
+            patch("canvas_remote.collect_flow.clear_clipboard"),
+            patch("canvas_remote.collect_flow._coletar_modulo", coletar),
+            patch("canvas_remote.collect_flow.publish_validated", publicar),
+            patch("src.siaa_http_client.buscar_aluno", return_value=_aluno_ok()),
+            patch("src.siaa_http_client.buscar_financeiro_aluno", financeiro),
+        ):
+            codigo = collect_run("http://127.0.0.1:9", publish_config=config)
+        self.assertEqual(codigo, 1)
+        self.assertEqual(enviados, [])
+
+    def test_403_e_interface_publicam_o_modulo_anterior(self) -> None:
+        enviados: list[dict[str, str]] = []
+
+        def publicar(cookies, **_kwargs):
+            enviados.append(dict(cookies))
+            return []
+
+        def coletar_403(_page, spec, _log, _deadline):
+            return _item(spec["modulo"]), _NOVO
+
+        def financeiro_403(*_args, **_kwargs):
+            return {
+                "financeiro": {
+                    "error": "vencidos.xhtml: acesso negado",
+                    "consulta_status": 403,
+                    "consulta_html": "HTTP 403",
+                    "vencidos_status": 403,
+                    "vencidos_html": "",
+                    "avencer_status": 0,
+                    "avencer_html": "",
+                    "pagos_status": 0,
+                    "pagos_html": "",
+                }
+            }
+
+        config = PublishConfig(enabled=True, url="https://session.test", token=_TOKEN)
+        with (
+            patch("canvas_remote.collect_flow.connect_avd", return_value=(_Pw(), object())),
+            patch("canvas_remote.collect_flow.prepare_start"),
+            patch("canvas_remote.collect_flow.clear_clipboard"),
+            patch("canvas_remote.collect_flow._coletar_modulo", coletar_403),
+            patch("canvas_remote.collect_flow.publish_validated", publicar),
+            patch("src.siaa_http_client.buscar_aluno", return_value=_aluno_ok()),
+            patch("src.siaa_http_client.buscar_financeiro_aluno", financeiro_403),
+        ):
+            self.assertEqual(collect_run("http://127.0.0.1:9", publish_config=config), 1)
+        self.assertEqual(enviados, [{"academico": _NOVO}])
+
+        def coletar_menu(_page, spec, _log, _deadline):
+            if spec["modulo"] == "financeiro":
+                raise FlowStopped("menu ausente")
+            return _item(spec["modulo"]), _NOVO
+
+        enviados.clear()
+        with (
+            patch("canvas_remote.collect_flow.connect_avd", return_value=(_Pw(), object())),
+            patch("canvas_remote.collect_flow.prepare_start"),
+            patch("canvas_remote.collect_flow.clear_clipboard"),
+            patch("canvas_remote.collect_flow._coletar_modulo", coletar_menu),
+            patch("canvas_remote.collect_flow.publish_validated", publicar),
+            patch("src.siaa_http_client.buscar_aluno", return_value=_aluno_ok()),
+        ):
+            self.assertEqual(collect_run("http://127.0.0.1:9", publish_config=config), 1)
+        self.assertEqual(enviados, [{"academico": _NOVO}])
+
+    def test_aluno_ausente_e_403_isolado_nao_sao_expiracao(self) -> None:
+        ausente = dict(_aluno_ok(), found=False, status_code=200)
+        with patch("src.siaa_http_client.buscar_aluno", return_value=ausente):
+            with self.assertRaises(RuntimeError) as erro:
+                _consulta_funcional("academico", _NOVO)
+        self.assertNotIsInstance(erro.exception, SessionExpired)
+
+        negado = dict(_aluno_ok(), status_code=403, found=False, search_html="HTTP 403")
+        with patch("src.siaa_http_client.buscar_aluno", return_value=negado):
+            with self.assertRaises(RuntimeError) as erro:
+                _consulta_funcional("academico", _NOVO)
+        self.assertNotIsInstance(erro.exception, SessionExpired)
+
+        acesso = dict(_aluno_ok(), search_html="access_denied", found=False)
+        with patch("src.siaa_http_client.buscar_aluno", return_value=acesso):
+            with self.assertRaises(RuntimeError) as erro:
+                _consulta_funcional("academico", _NOVO)
+        self.assertNotIsInstance(erro.exception, SessionExpired)
+
+        login = dict(_aluno_ok(), search_html="<form>j_username</form>")
+        with patch("src.siaa_http_client.buscar_aluno", return_value=login):
+            with self.assertRaises(SessionExpired):
+                _consulta_funcional("academico", _NOVO)
+
+
+if __name__ == "__main__":
+    unittest.main()

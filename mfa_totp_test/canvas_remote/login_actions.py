@@ -8,6 +8,7 @@ canvas do link direto e com a conta esperada confirmada nesta execução.
 from __future__ import annotations
 
 import argparse
+import re
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -32,6 +33,7 @@ _CLICKS = {
     "forma_de_entrar": "usar minha senha",
     "aprovar_solicitacao": "nao consigo usar o authenticator",
     "verifique_identidade": "metodo de codigo",
+    "falha_verificacao_conta": "metodo de codigo",
 }
 _UNSUPPORTED = {
     "desafio_expirado": "desafio expirado",
@@ -40,11 +42,22 @@ _UNSUPPORTED = {
     "desconhecida": "estado nao suportado",
     "erro": "tela de erro",
     "canvas_ausente": "canvas remoto ausente",
+    "desconectado": "desconectado",
+    "codigo_rejeitado": "erro de codigo",
 }
-_TERMINAL = frozenset({"desafio_expirado", "transacao_invalida", "solicitacao_negada", "erro"})
+_TERMINAL = frozenset(
+    {
+        "desafio_expirado",
+        "transacao_invalida",
+        "solicitacao_negada",
+        "erro",
+        "desconectado",
+        "codigo_rejeitado",
+    }
+)
 _OCR_NOISE = frozenset({"desconhecida", "canvas_ausente"})
 _SENHA_JA_ENVIADA = frozenset(
-    {"aprovar_solicitacao", "verifique_identidade", "inserir_codigo"}
+    {"aprovar_solicitacao", "verifique_identidade", "falha_verificacao_conta", "inserir_codigo"}
 )
 
 
@@ -61,6 +74,8 @@ class Observation:
     point: tuple[float, float] | None = None
     account_view: str = ""
     fill_view: str = ""
+    capture_id: int = 0
+    caixas: tuple[tuple[str, int, int, int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -76,12 +91,17 @@ class Outcome:
     status: str
     reason: str
     actions: int
+    capture_id: int = 0
+    caixas: tuple[tuple[str, int, int, int, int], ...] = ()
+
+
+_MARGEM_CODIGO = 15
 
 
 def one_time_code(secret: bytes, unix_time: int) -> str:
-    """Código de 6 dígitos. Não registra o valor."""
+    """Código de 6 dígitos. Espera a janela seguinte se faltam 15s ou menos."""
     wait = seconds_remaining(unix_time)
-    if wait <= 5:
+    if wait <= _MARGEM_CODIGO:
         unix_time += wait
     return totp_at(secret, unix_time)
 
@@ -149,7 +169,12 @@ def transition_kind(obs: Observation, previous: str) -> str:
     """proximo, bloqueio ou espera. Carregamento e a tela anterior continuam em espera."""
     if page_layer(obs.url) == "autenticacao_microsoft" or obs.state_id in _TERMINAL:
         return "bloqueio"
-    if obs.state_id in _ACCOUNT_STATES and observed_account(obs) == "divergente":
+    mesma_escolha = previous == "escolha_conta" and obs.state_id == "escolha_conta"
+    if (
+        obs.state_id in _ACCOUNT_STATES
+        and observed_account(obs) == "divergente"
+        and not mesma_escolha
+    ):
         return "bloqueio"
     if (
         obs.canvas_present
@@ -183,6 +208,13 @@ def wait_for_next_state(
                 f"canvas={'sim' if latest.canvas_present else 'nao'}"
             )
             seen = latest.state_id
+        if (
+            mark is not None
+            and previous == "escolha_conta"
+            and latest.state_id == "escolha_conta"
+            and observed_account(latest) == "divergente"
+        ):
+            mark("divergencia na espera conta confirmada preservada")
         kind = transition_kind(latest, previous)
         if kind in {"proximo", "bloqueio"} or now() >= end:
             return latest, kind if kind in {"proximo", "bloqueio"} else "expirada"
@@ -228,7 +260,13 @@ def drive(
             continue
         reread = None
         if step.kind == "parar":
-            return Outcome("parado", step.reason, actions)
+            return Outcome(
+                "parado",
+                step.reason,
+                actions,
+                capture_id=obs.capture_id,
+                caixas=obs.caixas,
+            )
         if actions >= max_actions:
             return Outcome("parado", "limite de acoes", actions)
         if now() >= deadline:
@@ -251,7 +289,22 @@ def drive(
             mark=mark,
         )
         if kind == "expirada":
-            return Outcome("parado", "transicao nao ocorreu", actions)
+            motivo = "transicao nao ocorreu"
+            if step.kind == "totp" and after.state_id == "inserir_codigo":
+                motivo = "ausencia de resposta"
+            elif (
+                obs.state_id == "escolha_conta"
+                and after.state_id == "escolha_conta"
+                and observed_account(after) == "divergente"
+            ):
+                motivo = "outro endereco confirmado"
+            return Outcome(
+                "parado",
+                motivo,
+                actions,
+                capture_id=after.capture_id,
+                caixas=after.caixas,
+            )
         obs = after
 
 
@@ -309,6 +362,127 @@ def _finish_local(page, expected: str, configured: str, deadline: float, mark) -
     return complete_local(page, expected, deadline, mark=mark)
 
 
+def _camada_legivel(layer: str) -> str:
+    return {
+        "autenticacao_microsoft": "Microsoft local",
+        "conexao_recurso": "Windows App",
+        "sessao_avd": "recurso ou canvas",
+        "fora_do_cliente": "fora do cliente",
+    }.get(layer, layer)
+
+
+def _ocultar_captura(png: bytes) -> bytes:
+    """Apaga da imagem trechos que parecem conta ou identificador. Não altera a página."""
+    import cv2
+    import numpy as np
+    import pytesseract
+    from pytesseract import Output
+
+    from tesseract_paths import configure_pytesseract
+
+    configure_pytesseract()
+    imagem = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if imagem is None:
+        return png
+    dados = pytesseract.image_to_data(imagem, output_type=Output.DICT)
+    for indice, texto in enumerate(dados.get("text") or []):
+        bruto = texto or ""
+        if "@" not in bruto and len(bruto) < 24 and not re.fullmatch(r"\d{6}", bruto.strip()):
+            continue
+        x = int(dados["left"][indice])
+        y = int(dados["top"][indice])
+        largura = int(dados["width"][indice])
+        altura = int(dados["height"][indice])
+        if largura <= 0 or altura <= 0:
+            continue
+        cv2.rectangle(imagem, (x, y), (x + largura, y + altura), (0, 0, 0), thickness=-1)
+    ok, codificada = cv2.imencode(".png", imagem)
+    if not ok:
+        return png
+    return codificada.tobytes()
+
+
+def tela_de_codigo_restaurada(state_id: str) -> bool:
+    """A primeira leitura remota já é a tela de código. Fechar o Chrome não a renova."""
+    return state_id == "inserir_codigo"
+
+
+def diagnostico_da_parada(
+    motivo: str,
+    capture_id: int,
+    caixas: tuple[tuple[str, int, int, int, int], ...],
+) -> str:
+    """Texto da decisão. Caixas e captura, sem endereço nem segredo."""
+    linhas = [f"motivo={motivo}", f"captura={capture_id}"]
+    linhas.extend(
+        f"{nome}={x0},{y0},{x1},{y1}" for nome, x0, y0, x1, y1 in caixas
+    )
+    return "\n".join(linhas) + "\n"
+
+
+def caixas_da_escolha(page: OcrPage) -> tuple[tuple[str, int, int, int, int], ...]:
+    """Regiões do cartão e da lista nesta captura. Sem o texto lido."""
+    from escolha_conta_selection import account_card_box, account_picker_list_roi
+
+    saida: list[tuple[str, int, int, int, int]] = []
+    for nome, leitor in (("cartao", account_card_box), ("lista", account_picker_list_roi)):
+        caixa, _erro = leitor(page)
+        if caixa is None:
+            continue
+        saida.append(
+            (nome, int(caixa.x0), int(caixa.y0), int(caixa.x1), int(caixa.y1))
+        )
+    return tuple(saida)
+
+
+def _guardar_diagnostico(outcome: Outcome) -> None:
+    from pathlib import Path
+
+    pasta = Path(__file__).resolve().parent / "diagnostics"
+    pasta.mkdir(parents=True, exist_ok=True)
+    texto = diagnostico_da_parada(outcome.reason, outcome.capture_id, outcome.caixas)
+    (pasta / "parada-decisao.txt").write_text(texto, encoding="utf-8")
+
+
+def _registrar_parada(page, mark, motivo: str) -> None:
+    from pathlib import Path
+
+    pasta = Path(__file__).resolve().parent / "diagnostics"
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / "parada-decisao.txt").write_text(motivo.strip() + "\n", encoding="utf-8")
+    try:
+        _guardar_parada(page, "parada-decisao.png")
+        mark("captura sanitizada parada-decisao")
+    except Exception:
+        mark("captura sanitizada indisponivel")
+
+
+def _guardar_parada(page, nome: str) -> None:
+    from pathlib import Path
+
+    destino = Path(__file__).resolve().parent / "diagnostics" / nome
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    png = page.screenshot(type="png", timeout=15000)
+    destino.write_bytes(_ocultar_captura(png))
+
+
+def _observar_sem_acao(page, mark, segundos: float = 20.0) -> None:
+    """Depois da decisão de parar. Só lê a URL; não clica e não navega."""
+    ultimo = ""
+    limite = time.monotonic() + segundos
+    while time.monotonic() < limite:
+        try:
+            url = page.url or ""
+            nota = f"{_camada_legivel(page_layer(url))} {_location(url)}"
+        except Exception:
+            nota = "navegando"
+        if nota != ultimo:
+            mark(f"observacao sem acao {nota}")
+            ultimo = nota
+        time.sleep(1)
+    mark(f"observacao encerrada {ultimo or 'sem leitura'}")
+
+
 def _location(url: str) -> str:
     """Host e caminho, sem query nem fragmento."""
     from urllib.parse import urlsplit
@@ -326,12 +500,14 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
     from canvas_remote.login_gate import direct_entry
     from canvas_remote.resource_connect import (
         classify_resource,
+        em_transicao_de_retorno,
         follow_client,
         handoff_after_link,
         read_resource_snapshot,
     )
 
     seen = ""
+    seen_diag = None
     while time.monotonic() < deadline:
         try:
             pages = list(page.context.pages)
@@ -341,7 +517,37 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
                 raise
             time.sleep(0.8)
             continue
-        choice = handoff_after_link(follow_client(layers, link_opened), layers)
+        bruto = follow_client(layers, link_opened)
+        choice = handoff_after_link(bruto, layers)
+        assinatura = (
+            choice,
+            link_opened,
+            tuple(layers),
+            tuple(_location(item.url or "") for item in pages),
+        )
+        if assinatura != seen_diag:
+            enderecos = ",".join(assinatura[3]) or "sem aba"
+            mark(
+                "diag "
+                f"camada={_camada_legivel(layers[0] if layers else '')} "
+                f"url={enderecos} "
+                f"estado={choice} "
+                f"motivo=follow={bruto} link_aberto={'sim' if link_opened else 'nao'} "
+                f"acao=nenhuma esperado=proxima decisao {choice}"
+            )
+            seen_diag = assinatura
+        if choice in {"abrir", "catalogo"} and em_transicao_de_retorno(
+            [item.url or "" for item in pages],
+            layers,
+        ):
+            if seen != "transicao":
+                mark(f"observado transicao {_location(pages[layers.index('conexao_recurso')].url)}")
+                seen = "transicao"
+            pronto = _aba_de_recurso(pages, expected)
+            if pronto is not None:
+                return _seguir_recurso(pronto, mark)
+            time.sleep(0.8)
+            continue
         if choice == "abrir":
             if not direct_entry(configured):
                 mark("parado link configurado invalido")
@@ -358,8 +564,21 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
         if choice == "catalogo":
             catalog = pages[layers.index("conexao_recurso")]
             mark(
+                "diag "
+                f"camada=Windows App url={_location(catalog.url)} "
+                "estado=catalogo "
+                "motivo=link ja aberto e nenhuma aba em /webclient/avd/ "
+                "acao=parar esperado=nao ha botao conectar nesta decisao"
+            )
+            mark(
                 f"parado catalogo {_location(catalog.url)} canvas={_safe_size(catalog)} conectar=0"
             )
+            try:
+                _guardar_parada(catalog, "diag-parada.png")
+                mark("captura diag-parada.png")
+            except Exception as exc:
+                mark(f"captura indisponivel {type(exc).__name__}")
+            _observar_sem_acao(catalog, mark)
             return None
         if choice == "acompanhar":
             current = _prefer_avd(pages, layers)
@@ -405,8 +624,55 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
                 return None
             continue
         time.sleep(0.8)
+    try:
+        pages = list(page.context.pages)
+    except Exception as exc:
+        if not _during_navigation(exc):
+            raise
+        pages = []
+    if _aba_de_recurso(pages, expected) is not None:
+        mark("recurso pronto no limite")
     mark(f"parado tempo esgotado {seen}".rstrip())
     return None
+
+
+def _aba_de_recurso(pages, expected):
+    """Canvas pronto ou recurso já classificado. O callback restante fica para depois."""
+    from canvas_remote.canvas_actions import canvas_ready
+    from canvas_remote.local_microsoft import _during_navigation
+    from canvas_remote.resource_connect import classify_resource, read_resource_snapshot
+
+    classificado = None
+    for item in pages:
+        try:
+            if canvas_ready(item):
+                return item, "canvas", None
+            snap = read_resource_snapshot(item, expected)
+            state = classify_resource(snap)
+        except Exception as exc:
+            if not _during_navigation(exc):
+                raise
+            continue
+        if state != "indefinida" and classificado is None:
+            classificado = (item, state, snap)
+    return classificado
+
+
+def _seguir_recurso(pronto, mark):
+    """Devolve a aba ao fluxo que já trata Conectar, Entrar e canvas."""
+    item, state, snap = pronto
+    try:
+        item.bring_to_front()
+    except Exception:
+        pass
+    if state == "canvas":
+        mark(f"observado canvas {_location(item.url)} canvas={_safe_size(item)}")
+    else:
+        mark(
+            f"observado {state} {_location(item.url)} "
+            f"canvas={_safe_size(item)} conectar={int(snap.connect_visible)}"
+        )
+    return item
 
 
 def _prefer_avd(pages, layers):
@@ -450,13 +716,23 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 f"primeira_acao {datetime.now().isoformat(timespec='seconds')}",
                 flush=True,
             )
-        print(f"t={time.perf_counter() - started:.1f}s {message}", flush=True)
+        print(
+            f"{datetime.now().isoformat(timespec='seconds')} "
+            f"t={time.perf_counter() - started:.1f}s {message}",
+            flush=True,
+        )
 
     print(f"inicio_execucao {datetime.now().isoformat(timespec='seconds')}", flush=True)
     print(readiness_line(), flush=True)
 
     try:
         pw, page, opened = open_direct_link(cdp_url, configured)
+        mark(
+            "diag "
+            f"camada={_camada_legivel(page_layer(page.url or ''))} "
+            f"url={_location(page.url or '')} "
+            "estado=entrada motivo=aba escolhida acao=nenhuma esperado=classificar a camada"
+        )
         if page_layer(page.url or "") == "autenticacao_microsoft":
             mark("autenticacao microsoft local")
             if _finish_local(page, expected, configured, deadline, mark) != "ok":
@@ -505,6 +781,8 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 )
             ocr = _ocr_page(view)
             state = classify_login_state(ocr)
+            captura = view.capture_id
+            caixas = caixas_da_escolha(ocr) if state.state_id == "escolha_conta" else ()
             if state.state_id not in _LOADING:
                 vistos.add(state.state_id)
             status = account_status(ocr.blob, expected)
@@ -515,9 +793,14 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             account_view = ""
             fill_view = ""
             if state.state_id == "escolha_conta":
-                from escolha_conta_selection import read_account_card
+                from escolha_conta_selection import formato_variantes, read_account_card
 
-                account_view, card_line = read_account_card(ocr, expected, view.bgr)
+                trilha: list[tuple[str, str]] = []
+                account_view, card_line = read_account_card(
+                    ocr, expected, view.bgr, trace=trilha
+                )
+                if trilha:
+                    mark(f"variantes {formato_variantes(trilha)}")
                 if card_line is not None:
                     point = (card_line.center_x, card_line.center_y)
                 else:
@@ -528,6 +811,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 "tempo_limite_push",
                 "aprovar_solicitacao",
                 "verifique_identidade",
+                "falha_verificacao_conta",
                 "inserir_codigo",
             }:
                 account_view = remote_account_view(ocr, view, expected)
@@ -560,6 +844,8 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 point=point,
                 account_view=account_view,
                 fill_view=fill_view,
+                capture_id=captura,
+                caixas=caixas,
             )
 
         def perform(step: Step, obs: Observation) -> None:
@@ -573,16 +859,21 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 raise RuntimeError("estado mudou antes da acao")
             effective = obs.state_id
             if effective == "escolha_conta":
-                from escolha_conta_selection import read_account_card
+                from escolha_conta_selection import formato_variantes, read_account_card
 
-                account_view, card_line = read_account_card(ocr, expected, view.bgr)
+                trilha: list[tuple[str, str]] = []
+                account_view, card_line = read_account_card(
+                    ocr, expected, view.bgr, trace=trilha
+                )
+                if trilha:
+                    mark(f"variantes {formato_variantes(trilha)}")
                 if account_view != "confirmada" or card_line is None:
                     raise RuntimeError(
-                        "leitura insuficiente"
-                        if account_view == "insuficiente"
-                        else "outro endereco confirmado"
-                        if account_view == "divergente"
-                        else "nenhum endereco detectado"
+                        {
+                            "insuficiente": "leituras conflitantes",
+                            "divergente": "outro endereco confirmado",
+                            "ambiguo": "endereco em varios alvos",
+                        }.get(account_view, "nenhum endereco detectado")
                     )
                 point = (card_line.center_x, card_line.center_y)
             elif effective == "insira_senha" and step.kind == "entrar_preenchido":
@@ -610,9 +901,12 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                     "insira_senha",
                     "aprovar_solicitacao",
                     "verifique_identidade",
+                    "falha_verificacao_conta",
                     "inserir_codigo",
                 }:
                     status = remote_account_view(ocr, view, expected)
+                if effective == "falha_verificacao_conta" and status == "divergente":
+                    raise RuntimeError("conta divergente")
                 continuity = holder["confirmed"] and status in {"nao_visivel", "insuficiente"}
                 secret = step.kind in {"senha", "totp", "entrar_preenchido"}
                 if status == "divergente" and effective in {
@@ -631,13 +925,16 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 point = _point_for(
                     view, ocr, effective, expected, continuity=continuity
                 )
-            if point is None:
-                raise RuntimeError("alvo nao localizado")
-            click_shot(view, point[0], point[1])
-            if step.kind == "senha":
-                _type_secret(page, _load_password())
-            elif step.kind == "totp":
-                _type_secret(page, _load_code())
+            if step.kind == "totp":
+                resultado = _enviar_totp(page, mark)
+                if resultado != "enviado":
+                    raise RuntimeError(resultado)
+            else:
+                if point is None:
+                    raise RuntimeError("alvo nao localizado")
+                click_shot(view, point[0], point[1])
+                if step.kind == "senha":
+                    _type_secret(page, _load_password())
             if step.confirms_account:
                 holder["confirmed"] = True
             remote_done.append(
@@ -648,6 +945,11 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
         try:
             _wait_known_remote(read, deadline, mark)
             opening = read()
+            if tela_de_codigo_restaurada(opening.state_id):
+                mark("parado tela antiga de inserir codigo")
+                _registrar_parada(page, mark, "tela antiga de inserir codigo")
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                return 1
             already = {"senha"} if opening.state_id in _SENHA_JA_ENVIADA else set()
             if already:
                 mark("senha desta sessao nao sera repetida")
@@ -656,6 +958,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             )
         except RuntimeError as exc:
             mark(f"parado {exc}")
+            _registrar_parada(page, mark, str(exc))
             mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
             return 1
         omissao = (
@@ -667,6 +970,23 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             mark("login nao reiniciado")
         mark(f"etapas {etapa_linha(resource_done, set(remote_done), omissao=omissao, observed=vistos)}")
         mark(f"{outcome.status} {outcome.reason} acoes {outcome.actions}")
+        if outcome.status != "concluido":
+            if outcome.capture_id:
+                _guardar_diagnostico(outcome)
+                mark(
+                    f"diagnostico captura={outcome.capture_id} "
+                    f"caixas={len(outcome.caixas)}"
+                )
+            else:
+                _registrar_parada(page, mark, outcome.reason)
+        if outcome.reason == "falha ao verificar a conta":
+            anterior = remote_done[-1] if remote_done else "nenhuma"
+            mark(f"etapa anterior {anterior}")
+            try:
+                _guardar_parada(page, "falha-verificacao.png")
+                mark("captura sanitizada falha-verificacao")
+            except Exception:
+                mark("captura sanitizada indisponivel")
         return 0 if outcome.status == "concluido" else 1
     finally:
         if pw is not None:
@@ -748,14 +1068,45 @@ def locate_use_password_link(view, page: OcrPage):
     return found[0].center_x, found[0].center_y
 
 
+def veredito_das_leituras(expected: str, passes: list[list[str]]) -> str:
+    """Igualdade exata. Leituras diferentes não confirmam nem viram outra conta.
+
+    Outra conta exige que todas as leituras com endereço completo tragam o
+    mesmo endereço, diferente do esperado. Um endereço só do mesmo domínio
+    não confirma. Uma leitura que recupera o endereço inteiro confirma.
+    """
+    from senha_field_account import account_emails_equal, normalize_account_compare
+
+    groups: list[list[str]] = []
+    for tokens in passes:
+        found: list[str] = []
+        for token in tokens:
+            key = normalize_account_compare(token)
+            if not key or "@" not in key or key in found:
+                continue
+            found.append(key)
+        groups.append(found)
+    if any(account_emails_equal(expected, token) for group in groups for token in group):
+        return "confirmada"
+    present = [group for group in groups if group]
+    if not present:
+        return "nao_visivel"
+    if any(len(group) != 1 for group in present) or len({tuple(group) for group in present}) != 1:
+        return "insuficiente"
+    if len(present) == 1 and len(groups) > 1:
+        return "insuficiente"
+    return "divergente"
+
+
 def remote_account_view(page: OcrPage, view, expected: str) -> str:
-    """Duas leituras do cartão. Discordância é insuficiente, não outra conta."""
-    from canvas_remote.canvas_actions import read_region
-    from escolha_conta_selection import verdict_from_passes
+    """Leituras do cartão, mais o recorte em cinza ampliado sem contraste."""
+    from canvas_remote.canvas_actions import read_region, read_words
+    from remoteapp_ocr import ocr_account_line_plain
     from senha_field_account import extract_email_addresses_from_ocr
 
     first = list(extract_email_addresses_from_ocr(page.blob))
     second: list[str] = []
+    plain: list[str] = []
     saw_mark = False
     for line in page.lines:
         if "@" not in line.text or not line.has_box():
@@ -771,10 +1122,37 @@ def remote_account_view(page: OcrPage, view, expected: str) -> str:
             continue
         again = read_region(view, box, psm=7)
         second.extend(extract_email_addresses_from_ocr(" ".join(item.text for item in again)))
+        if box[2] - box[0] > 800 and not extract_email_addresses_from_ocr(line.text):
+            continue
+        simple = ocr_account_line_plain(
+            view.bgr, box[0], box[1], box[2], box[3], view.shot_w, view.shot_h
+        )
+        plain.extend(extract_email_addresses_from_ocr(" ".join(item.text for item in simple)))
+        word_box = (
+            max(0, int(line.box_left) - 4),
+            max(0, int(line.box_top) - 4),
+            min(view.shot_w - 2, int(line.box_right) + 4),
+            min(view.shot_h - 2, int(line.box_bottom) + 4),
+        )
+        for word in read_words(view, word_box, psm=7):
+            if "@" not in word.text or not word.has_box():
+                continue
+            tight = (
+                max(0, int(word.box_left) - 12),
+                max(0, int(word.box_top) - 8),
+                min(view.shot_w - 1, int(word.box_right) + 12),
+                min(view.shot_h - 1, int(word.box_bottom) + 8),
+            )
+            if tight[2] - tight[0] >= word_box[2] - word_box[0] or tight[2] <= tight[0] or tight[3] <= tight[1]:
+                continue
+            focused = ocr_account_line_plain(
+                view.bgr, tight[0], tight[1], tight[2], tight[3], view.shot_w, view.shot_h
+            )
+            plain.extend(extract_email_addresses_from_ocr(" ".join(item.text for item in focused)))
     passes = [first]
     if saw_mark:
-        passes.append(second)
-    return verdict_from_passes(expected, passes)
+        passes.extend((second, plain))
+    return veredito_das_leituras(expected, passes)
 
 
 def method_switch_account(blob: str, expected: str) -> str:
@@ -832,13 +1210,28 @@ def _click_step(obs: Observation) -> Step:
     if obs.state_id == "escolha_conta":
         if status == "divergente":
             return Step("parar", "outro endereco confirmado", obs.state_id)
+        if status == "ambiguo":
+            return Step("parar", "endereco em varios alvos", obs.state_id)
         if status == "insuficiente":
-            return Step("parar", "leitura insuficiente", obs.state_id)
+            return Step("esperar", "leituras conflitantes", obs.state_id)
         if status != "confirmada":
             return Step("esperar", "nenhum endereco detectado", obs.state_id)
         if obs.point is None:
             return Step("parar", "alvo nao localizado", obs.state_id)
         return Step("clicar", _CLICKS[obs.state_id], obs.state_id, True)
+    if obs.state_id == "falha_verificacao_conta":
+        if status == "divergente":
+            return Step("parar", "conta divergente", obs.state_id)
+        continuity = obs.confirmed_in_run and status in {"nao_visivel", "insuficiente"}
+        if status != "confirmada" and not continuity:
+            return Step(
+                "parar",
+                "leitura insuficiente" if status == "insuficiente" else "conta nao visivel",
+                obs.state_id,
+            )
+        if obs.point is None:
+            return Step("parar", "metodo de codigo ausente", obs.state_id)
+        return Step("clicar", _CLICKS[obs.state_id], obs.state_id, False)
     if obs.state_id in {"aprovar_entrada", "tempo_limite_push"}:
         continuity = obs.confirmed_in_run and status in {"nao_visivel", "insuficiente"}
         if status == "divergente":
@@ -884,6 +1277,8 @@ def _secret_step(obs: Observation, sent: frozenset[str], kind: str, repeat: str)
     if status == "divergente":
         return Step("parar", "conta divergente", obs.state_id)
     continuity = obs.confirmed_in_run and status in {"nao_visivel", "insuficiente"}
+    if status == "insuficiente" and kind == "totp" and obs.state_id == "inserir_codigo" and not continuity:
+        return Step("esperar", "leitura insuficiente", obs.state_id)
     if status == "insuficiente" and kind in {"senha", "totp"} and not continuity:
         return Step("parar", "leitura insuficiente", obs.state_id)
     if kind in sent:
@@ -925,6 +1320,7 @@ def _point_for(view, page: OcrPage, state_id: str, account: str, *, continuity: 
         "forma_de_entrar",
         "aprovar_solicitacao",
         "verifique_identidade",
+        "falha_verificacao_conta",
     }:
         return navigation_center(page, state_id, account)
     if state_id == "insira_senha":
@@ -991,7 +1387,7 @@ def _load_code() -> str:
 
     now = int(time.time())
     wait = seconds_remaining(now)
-    if wait <= 5:
+    if wait <= _MARGEM_CODIGO:
         time.sleep(wait)
         now = int(time.time())
     secret = load_secret_bytes()
@@ -1001,14 +1397,181 @@ def _load_code() -> str:
         del secret
 
 
-def _type_secret(page, secret: str) -> None:
+def _type_secret(page, secret: str, *, confirmar: bool = True) -> None:
     try:
         page.keyboard.press("Control+A")
         page.keyboard.press("Backspace")
         page.keyboard.type(secret, delay=20)
-        page.keyboard.press("Enter")
+        if confirmar:
+            page.keyboard.press("Enter")
     finally:
         del secret
+
+
+@dataclass(frozen=True)
+class AlvoCodigo:
+    state_id: str
+    campo: tuple[float, float] | None
+    botao: tuple[float, float] | None
+
+
+_ESPERA_BOTAO = 8.0
+_ROTULOS_BOTAO = frozenset({"verificar", "verify"})
+
+
+def botao_verificar(page: OcrPage) -> tuple[float, float] | None:
+    """Centro do único Verificar lido na captura. A cor do botão não entra."""
+    ponto, _variante = escolher_botao_verificar(page.lines, None)
+    return ponto
+
+
+def _rotulos_exatos(lines) -> list:
+    return [
+        line
+        for line in lines
+        if line.normalized() in _ROTULOS_BOTAO and line.has_box()
+    ]
+
+
+def regiao_do_botao(page: OcrPage) -> tuple[int, int, int, int] | None:
+    """Faixa abaixo do título, em fração desta captura. Sem deslocamento fixo."""
+    from remoteapp_ocr import find_lines_regex
+
+    titulos = find_lines_regex(page, r"inserir.*codigo|enter.*code|verification code")
+    if len(titulos) != 1 or not titulos[0].has_box():
+        return None
+    titulo = titulos[0]
+    y0 = int(titulo.box_bottom)
+    y1 = min(page.height - 1, int(titulo.box_bottom + 0.35 * page.height))
+    x0 = max(0, int(titulo.box_left - 0.08 * page.width))
+    x1 = min(page.width, int(titulo.box_left + 0.55 * page.width))
+    if y1 - y0 < 24 or x1 - x0 < 24:
+        return None
+    return x0, y0, x1, y1
+
+
+def escolher_botao_verificar(linhas_pagina, linhas_recorte):
+    """Um rótulo exato. Frase que só contém a palavra não é o botão."""
+    pagina = _rotulos_exatos(linhas_pagina)
+    if len(pagina) == 1:
+        linha = pagina[0]
+        return (linha.center_x, linha.center_y), "pagina=exato recorte=nao_executado"
+    if len(pagina) > 1:
+        return None, "pagina=varios recorte=nao_executado"
+    if linhas_recorte is None:
+        return None, "pagina=ausente recorte=nao_executado"
+    recorte = _rotulos_exatos(linhas_recorte)
+    if len(recorte) == 1:
+        linha = recorte[0]
+        return (linha.center_x, linha.center_y), "pagina=ausente recorte=exato"
+    if len(recorte) > 1:
+        return None, "pagina=ausente recorte=varios"
+    return None, "pagina=ausente recorte=ausente"
+
+
+def aguardar_codigo(ler, *, prazo: float, now, sleep) -> AlvoCodigo:
+    """Relê enquanto a tela de código ainda não mostra campo e botão."""
+    limite = now() + prazo
+    atual = ler()
+    while (
+        atual.state_id == "inserir_codigo"
+        and (atual.campo is None or atual.botao is None)
+        and now() < limite
+    ):
+        restante = limite - now()
+        if restante <= 0:
+            break
+        sleep(min(0.8, restante))
+        atual = ler()
+    return atual
+
+
+def submeter_codigo(localizar, gerar, preencher, clicar) -> str:
+    """Gera o código só com campo e botão vistos. O clique usa a captura seguinte."""
+    antes = localizar()
+    if antes.state_id == "desconectado":
+        return "desconectado"
+    if antes.state_id == "codigo_rejeitado":
+        return "erro de codigo"
+    if antes.state_id != "inserir_codigo":
+        return "estado mudou antes da acao"
+    if antes.campo is None:
+        return "alvo nao localizado"
+    if antes.botao is None:
+        return "botao verificar ausente"
+    codigo = gerar()
+    try:
+        preencher(codigo, antes.campo)
+    finally:
+        del codigo
+    atual = localizar()
+    if atual.state_id == "desconectado":
+        return "desconectado"
+    if atual.state_id == "codigo_rejeitado":
+        return "erro de codigo"
+    if atual.state_id != "inserir_codigo":
+        return "estado mudou antes da acao"
+    if atual.campo is None:
+        return "alvo nao localizado"
+    if atual.botao is None:
+        return "botao verificar ausente"
+    clicar(atual.botao)
+    return "enviado"
+
+
+def _enviar_totp(page, mark=None) -> str:
+    from canvas_remote.canvas_actions import click_shot, refresh
+    from canvas_remote.login_gate import _ocr_page
+    from remoteapp_ocr import ocr_lines_from_bgr_crop
+    from siaa_login_states import classify_login_state
+
+    captura: dict = {}
+
+    def ler() -> AlvoCodigo:
+        view = refresh(page)
+        captura["view"] = view
+        ocr = _ocr_page(view)
+        state = classify_login_state(ocr)
+        if state.state_id != "inserir_codigo":
+            return AlvoCodigo(state.state_id, None, None)
+        linhas_recorte = None
+        if len(_rotulos_exatos(ocr.lines)) == 0:
+            regiao = regiao_do_botao(ocr)
+            if regiao is not None:
+                x0, y0, x1, y1 = regiao
+                linhas_recorte = ocr_lines_from_bgr_crop(
+                    view.bgr, x0, y0, x1, y1, view.shot_w, view.shot_h, scale=3.0, psm=6
+                )
+        campo = _code_point(view, ocr)
+        botao, variante = escolher_botao_verificar(ocr.lines, linhas_recorte)
+        if mark is not None:
+            mark("campo " + ("localizado" if campo else "ausente"))
+            mark(f"variantes botao {variante}")
+        return AlvoCodigo(state.state_id, campo, botao)
+
+    def localizar() -> AlvoCodigo:
+        return aguardar_codigo(
+            ler, prazo=_ESPERA_BOTAO, now=time.monotonic, sleep=time.sleep
+        )
+
+    def gerar() -> str:
+        codigo = _load_code()
+        if mark is not None:
+            mark("totp gerado")
+        return codigo
+
+    def preencher(codigo: str, campo: tuple[float, float]) -> None:
+        if mark is not None:
+            mark("campo preenchido")
+        click_shot(captura["view"], campo[0], campo[1])
+        _type_secret(page, codigo, confirmar=False)
+
+    def clicar(botao: tuple[float, float]) -> None:
+        if mark is not None:
+            mark("clique verificar")
+        click_shot(captura["view"], botao[0], botao[1])
+
+    return submeter_codigo(localizar, gerar, preencher, clicar)
 
 
 def main(argv: list[str] | None = None) -> int:
