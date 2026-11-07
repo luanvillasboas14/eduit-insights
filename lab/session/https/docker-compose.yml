@@ -30,6 +30,7 @@ services:
       - https-lab-cookies:/app/cookies
     networks:
       - https-lab
+      - easypanel
     depends_on:
       - mock-siaa
 
@@ -51,6 +52,9 @@ services:
 networks:
   https-lab:
     name: siaa-session-https-lab
+  easypanel:
+    external: true
+    name: easypanel
 
 volumes:
   https-lab-cookies:
