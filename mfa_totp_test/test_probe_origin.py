@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import threading
 import unittest
+from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from src.session_keepalive import _HOST_SIAA, probe_cookie, probe_url
+from src import session_store
+from src.session_keepalive import _HOST_SIAA, keepalive_once, probe_cookie, probe_url
 
 import importlib.util
 
@@ -62,6 +65,43 @@ class ProbeOriginTest(unittest.TestCase):
                 self.assertNotEqual(urlsplit(probe_url(modulo)).hostname, _HOST_SIAA)
         finally:
             servidor.shutdown()
+
+    def test_rotacao_repetida_nao_duplica_ts01(self) -> None:
+        servidor = _mock.ThreadingHTTPServer(("127.0.0.1", 0), _mock._Handler)
+        thread = threading.Thread(target=servidor.serve_forever, daemon=True)
+        thread.start()
+        porta = servidor.server_address[1]
+        os.environ["SIAA_PROBE_ORIGIN"] = f"http://127.0.0.1:{porta}"
+        original = "JSESSIONID=abc; TS01=laboratorio; OUTRO=um"
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        antigo_dir = session_store.COOKIES_DIR
+        antigos = dict(session_store.COOKIE_FILES)
+        session_store.COOKIES_DIR = root
+        session_store.COOKIE_FILES = {
+            "academico": root / "academico.txt",
+            "financeiro": root / "financeiro.txt",
+        }
+        session_store.COOKIE_FILES["academico"].write_text(original, encoding="utf-8")
+        try:
+            for _ in range(2):
+                keepalive_once("academico")
+            header = session_store.read_module_cookies("academico")
+            nomes = [
+                parte.split("=", 1)[0].strip()
+                for parte in header.split(";")
+                if "=" in parte
+            ]
+            self.assertEqual(Counter(nomes)["TS01"], 1)
+            self.assertEqual(Counter(nomes)["JSESSIONID"], 1)
+            self.assertEqual(Counter(nomes)["OUTRO"], 1)
+            self.assertIn("JSESSIONID=abc", header)
+            self.assertIn("OUTRO=um", header)
+        finally:
+            servidor.shutdown()
+            session_store.COOKIES_DIR = antigo_dir
+            session_store.COOKIE_FILES = antigos
+            tmp.cleanup()
 
 
 if __name__ == "__main__":

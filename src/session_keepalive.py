@@ -119,6 +119,30 @@ def _seed_jar(session: requests.Session, header: str) -> None:
             session.cookies.set(name, value, domain=".cruzeirodosul.edu.br")
 
 
+def _header_do_jar(session: requests.Session, host: str) -> str:
+    """Um nome por cookie. O valor do host da resposta prevalece sobre a semente."""
+    host = (host or "").lower()
+    ordem: list[str] = []
+    valores: dict[str, str] = {}
+    nota: dict[str, int] = {}
+    for cookie in session.cookies:
+        dominio = (cookie.domain or "").lstrip(".").lower()
+        if dominio == host:
+            peso = 2
+        elif dominio and host.endswith("." + dominio):
+            peso = 1
+        else:
+            peso = 0
+        if cookie.name not in valores:
+            ordem.append(cookie.name)
+            valores[cookie.name] = cookie.value
+            nota[cookie.name] = peso
+        elif peso >= nota[cookie.name]:
+            valores[cookie.name] = cookie.value
+            nota[cookie.name] = peso
+    return "; ".join(f"{nome}={valores[nome]}" for nome in ordem)
+
+
 def _is_dead(status: int, headers: dict, body: str) -> bool:
     """Retorna True se a resposta indica sessão expirada / redirect de autenticação."""
     if status in _ALIVE_STATUSES:
@@ -278,15 +302,19 @@ def keepalive_once(
             geracao,
         )
 
-    # --- Sessão VIVA: serializa o jar atualizado e detecta rotações ---
-    new_header = "; ".join(
-        f"{c.name}={c.value}" for c in session.cookies
-    )
-
-    rotated: list[str] = []
-    for c in session.cookies:
-        if c.name in original_values and c.value != original_values[c.name]:
-            rotated.append(c.name)
+    # --- Sessão VIVA: um nome por cookie; o host da resposta vence a semente ---
+    new_header = _header_do_jar(session, urlsplit(url).hostname or "")
+    gravados = {
+        nome.strip(): valor.strip()
+        for parte in new_header.split(";")
+        if "=" in parte
+        for nome, _, valor in [parte.partition("=")]
+    }
+    rotated = [
+        nome
+        for nome, valor in gravados.items()
+        if nome in original_values and valor != original_values[nome]
+    ]
 
     if not _pausa_confirmada(reserva, agora, jitter_minutos, "disponivel", geracao):
         log.warning("[%s] Sonda descartada: o estado de disponibilidade mudou", module)
