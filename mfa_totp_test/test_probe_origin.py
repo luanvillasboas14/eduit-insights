@@ -8,10 +8,13 @@ import threading
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import requests
+
 from src import session_store
-from src.session_keepalive import _HOST_SIAA, keepalive_once, probe_cookie, probe_url
+from src.session_keepalive import _HOST_SIAA, keepalive_once, main, probe_cookie, probe_url
 
 import importlib.util
 
@@ -24,13 +27,19 @@ _spec.loader.exec_module(_mock)
 class ProbeOriginTest(unittest.TestCase):
     def setUp(self) -> None:
         self._anterior = os.environ.get("SIAA_PROBE_ORIGIN")
+        self._keepalive = os.environ.get("SIAA_KEEPALIVE")
         os.environ.pop("SIAA_PROBE_ORIGIN", None)
+        os.environ.pop("SIAA_KEEPALIVE", None)
 
     def tearDown(self) -> None:
         if self._anterior is None:
             os.environ.pop("SIAA_PROBE_ORIGIN", None)
         else:
             os.environ["SIAA_PROBE_ORIGIN"] = self._anterior
+        if self._keepalive is None:
+            os.environ.pop("SIAA_KEEPALIVE", None)
+        else:
+            os.environ["SIAA_KEEPALIVE"] = self._keepalive
 
     def test_sem_origem_permanece_no_destino_atual(self) -> None:
         for modulo in ("academico", "financeiro"):
@@ -102,6 +111,47 @@ class ProbeOriginTest(unittest.TestCase):
             session_store.COOKIES_DIR = antigo_dir
             session_store.COOKIE_FILES = antigos
             tmp.cleanup()
+
+    def test_sem_variavel_a_sonda_chama_o_transporte(self) -> None:
+        self.assertNotIn("SIAA_KEEPALIVE", os.environ)
+        chamadas: list[str] = []
+
+        def transport(url: str):
+            chamadas.append(url)
+            raise requests.RequestException("corte")
+
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        antigo_dir = session_store.COOKIES_DIR
+        antigos = dict(session_store.COOKIE_FILES)
+        session_store.COOKIES_DIR = root
+        session_store.COOKIE_FILES = {
+            "academico": root / "academico.txt",
+            "financeiro": root / "financeiro.txt",
+        }
+        session_store.COOKIE_FILES["academico"].write_text("JSESSIONID=abc", encoding="utf-8")
+        try:
+            keepalive_once("academico", transport=transport)
+        finally:
+            session_store.COOKIES_DIR = antigo_dir
+            session_store.COOKIE_FILES = antigos
+            tmp.cleanup()
+        self.assertEqual(len(chamadas), 1)
+        self.assertEqual(urlsplit(chamadas[0]).hostname, _HOST_SIAA)
+
+    def test_zero_nao_abre_conexao_mesmo_sem_origem(self) -> None:
+        os.environ["SIAA_KEEPALIVE"] = "0"
+
+        def transport(_url: str):
+            raise AssertionError("http")
+
+        resultado = keepalive_once("academico", transport=transport)
+        self.assertEqual(resultado["classe"], "desligado")
+        self.assertFalse(resultado["persisted"])
+        with patch("src.session_keepalive.requests.Session.get", transport):
+            sonda = probe_cookie("academico", "JSESSIONID=ficticio")
+        self.assertEqual(sonda["classe"], "desligado")
+        self.assertEqual(main(["--once"]), 0)
 
 
 if __name__ == "__main__":

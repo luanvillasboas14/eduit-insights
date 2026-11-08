@@ -42,6 +42,7 @@ services:
     environment:
       SIAA_SESSION_TOKEN: ${SIAA_HTTPS_LAB_TOKEN}
       SIAA_PROBE_ORIGIN: http://mock-siaa:8080
+      SIAA_KEEPALIVE: "0"
     volumes:
       - https-lab-cookies:/app/cookies
     networks:

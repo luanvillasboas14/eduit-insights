@@ -8,7 +8,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from canvas_remote.prova_sessao import cdp_available, ensure_browser, main, run_proof
+from canvas_remote import session_publish
+from canvas_remote.prova_sessao import _LAB_PUBLISH_URL, cdp_available, ensure_browser, main, run_proof
 from canvas_remote.session_publish import PublishConfig
 
 _LINK = "https://windows.cloud.microsoft/webclient/avd/arm/subscriptions"
@@ -223,3 +224,69 @@ class ProvaSessaoTest(unittest.TestCase):
         self.assertTrue(visto["link"])
         self.assertTrue(visto["conta"])
         self.assertTrue(visto["chegou"])
+
+    def _publicacao(self, url: str, token: str, flag: str = "1") -> dict[str, str]:
+        session_publish._PROCESSO = None
+        return {
+            "SIAA_SESSION_PUBLISH": flag,
+            "SIAA_SESSION_URL": url,
+            "SIAA_SESSION_TOKEN": token,
+            "SIAA_AVD_URL": _LINK,
+            "SIAA_LOGIN_ACCOUNT": _CONTA,
+        }
+
+    def test_publicacao_zero_continua_ate_o_executor(self) -> None:
+        with (
+            patch.dict(os.environ, self._publicacao("", "", "0"), clear=False),
+            patch("login_password_store.has_stored_password", return_value=True),
+            patch("protected_store.has_stored_secret", return_value=True),
+            patch("canvas_remote.prova_sessao.cdp_available", return_value=True),
+            patch("canvas_remote.login_actions.execute", return_value=0),
+            patch("canvas_remote.collect_flow.run", return_value=0),
+        ):
+            self.assertEqual(main(["30"]), 0)
+
+    def test_somente_a_url_do_laboratorio_abre_a_prova(self) -> None:
+        visto: dict[str, object] = {}
+
+        def coletar(_url: str, timeout_sec: float = 300, publish_config=None) -> int:
+            visto["url"] = publish_config.url
+            visto["enabled"] = publish_config.enabled
+            visto["token"] = bool(publish_config.token)
+            return 0
+
+        with (
+            patch.dict(os.environ, self._publicacao(_LAB_PUBLISH_URL, "token-de-teste"), clear=False),
+            patch("login_password_store.has_stored_password", return_value=True),
+            patch("protected_store.has_stored_secret", return_value=True),
+            patch("canvas_remote.availability.consultar_availability", return_value={"estado": "ok", "motivo": ""}),
+            patch("canvas_remote.prova_sessao.cdp_available", return_value=True) as cdp,
+            patch("canvas_remote.login_actions.execute", return_value=0) as login,
+            patch("canvas_remote.collect_flow.run", coletar),
+        ):
+            self.assertEqual(main(["30"]), 0)
+        cdp.assert_called()
+        login.assert_called()
+        self.assertEqual(visto["url"], _LAB_PUBLISH_URL)
+        self.assertTrue(visto["enabled"])
+        self.assertTrue(visto["token"])
+
+    def test_outro_destino_nao_abre_o_navegador(self) -> None:
+        destinos = (
+            ("https://example.com", "token-de-teste", "1"),
+            ("http://banco-siaa-session-https-lab.6tqx2r.easypanel.host", "token-de-teste", "1"),
+            (_LAB_PUBLISH_URL + "/", "token-de-teste", "1"),
+            (_LAB_PUBLISH_URL, "", "1"),
+            (_LAB_PUBLISH_URL, "token-de-teste", "2"),
+        )
+        for url, token, flag in destinos:
+            with (
+                patch.dict(os.environ, self._publicacao(url, token, flag), clear=False),
+                patch("canvas_remote.prova_sessao.cdp_available") as cdp,
+                patch("canvas_remote.login_actions.execute") as login,
+                patch("login_password_store.has_stored_password", return_value=True),
+                patch("protected_store.has_stored_secret", return_value=True),
+            ):
+                self.assertEqual(main(["30"]), 1, url)
+            cdp.assert_not_called()
+            login.assert_not_called()

@@ -114,15 +114,26 @@ def _entrada_do_processo() -> tuple[str, str]:
     )
 
 
+_LAB_PUBLISH_URL = "https://banco-siaa-session-https-lab.6tqx2r.easypanel.host"
+
+
 def _preparacao_recusada() -> str:
     """Motivo para não abrir o navegador. Vazio quando a preparação está aceita."""
     from canvas_remote.login_gate import direct_entry
-    from canvas_remote.session_publish import effective_publish_flag
+    from canvas_remote.session_publish import capture_publish_config, effective_publish_flag
     from login_password_store import has_stored_password
     from protected_store import has_stored_secret
 
-    if effective_publish_flag() != "0":
-        return "publicacao diferente de 0"
+    flag = effective_publish_flag()
+    if flag != "0":
+        config = capture_publish_config()
+        if (
+            flag != "1"
+            or config.erro
+            or not config.token
+            or config.url != _LAB_PUBLISH_URL
+        ):
+            return "publicacao diferente de 0"
     link, conta = _entrada_do_processo()
     if not link:
         return "link ausente"

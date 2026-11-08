@@ -184,6 +184,22 @@ def _resolver_jitter(jitter, jitter_minutos: float | None) -> float:
     return max(0.0, float(jitter_padrao()))
 
 
+def _keepalive_ligado() -> bool:
+    """Ausente, o worker sonda. Zero desliga antes de qualquer conexão."""
+    return os.environ.get("SIAA_KEEPALIVE", "").strip() != "0"
+
+
+def _desligado(module: str) -> dict:
+    return {
+        "module": module,
+        "alive": False,
+        "status": None,
+        "rotated": [],
+        "classe": "desligado",
+        "persisted": False,
+    }
+
+
 def keepalive_once(
     module: str,
     *,
@@ -209,6 +225,8 @@ def keepalive_once(
 
     Nunca loga valores de cookie — apenas nomes e contagens.
     """
+    if not _keepalive_ligado():
+        return _desligado(module)
     url = probe_url(module)
 
     agora = int(time.time() * 1000) if agora_ms is None else int(agora_ms)
@@ -411,6 +429,8 @@ def probe_cookie(module: str, cookie_header: str) -> dict:
     Reusa a mesma lógica de prova do keep-alive (GET leve + _is_dead), mas nunca
     persiste cookies. Nunca loga valores de cookie.
     """
+    if not _keepalive_ligado():
+        return _desligado(module)
     url = probe_url(module)
 
     session = requests.Session()
@@ -623,6 +643,9 @@ def run_forever(interval_seconds: int = 300) -> None:
     de rede não derrubam o loop.
     """
     inicio = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if not _keepalive_ligado():
+        log.info("Keep-alive desligado")
+        return
     log.info(
         "Keep-alive iniciado (intervalo=%ds, módulos=%s)",
         interval_seconds,
@@ -688,6 +711,10 @@ def main(argv: list[str] | None = None) -> int:
         help="Executa um único ciclo para todos os módulos e sai.",
     )
     args = parser.parse_args(argv)
+
+    if not _keepalive_ligado():
+        print("keepalive desligado", flush=True)
+        return 0
 
     if args.once:
         resultados: list[dict] = []
