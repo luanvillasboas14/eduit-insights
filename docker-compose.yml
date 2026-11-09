@@ -17,8 +17,10 @@ services:
     volumes:
       - cookies:/app/cookies
     networks:
-      - default
-      - easypanel
+      default: {}
+      easypanel:
+        aliases:
+          - banco_eduit_insights_session-api
 
   insights-api:
     build: .
