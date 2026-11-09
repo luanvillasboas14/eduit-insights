@@ -8,9 +8,11 @@ from unittest.mock import patch
 from canvas_remote.resource_connect import (
     CONNECT_SELECTOR,
     ResourceSnapshot,
+    _linhas_decisao,
     classify_resource,
     etapa_linha,
     follow_client,
+    open_resource,
     resource_action,
 )
 
@@ -319,3 +321,149 @@ class RetornoLocalTest(unittest.TestCase):
         self.assertIsNone(final)
         self.assertEqual(pagina.gotos, [])
         self.assertTrue(any(linha.startswith("parado catalogo") for linha in marcas))
+
+
+class _TelaRecurso:
+    def __init__(self) -> None:
+        self.url = _RECURSO
+        self.frames: list = []
+
+
+class EsperaSenhaRecursoTest(unittest.TestCase):
+    def _rodar(self, leituras: list[ResourceSnapshot], *, prazo: float, desconectado: bool = False):
+        from canvas_remote import resource_connect
+
+        relogio = {"t": 0.0}
+        fila = list(leituras)
+        marcas: list[str] = []
+        cliques: list[str] = []
+        decisoes: list[str] = []
+
+        def agora() -> float:
+            return relogio["t"]
+
+        def dormir(segundos: float) -> None:
+            relogio["t"] += segundos
+
+        def ler(_pagina, _esperado) -> ResourceSnapshot:
+            if len(fila) > 1:
+                return fila.pop(0)
+            return fila[0]
+
+        def clicar(_pagina, passo) -> None:
+            cliques.append(passo.reason)
+
+        def registrar(_pagina, snap, motivo, _mark) -> None:
+            decisoes.append(_linhas_decisao(snap, motivo))
+
+        tela = _TelaRecurso()
+        with (
+            patch.object(resource_connect.time, "monotonic", agora),
+            patch.object(resource_connect.time, "sleep", dormir),
+            patch.object(resource_connect, "read_resource_snapshot", ler),
+            patch.object(resource_connect, "_desconectado", return_value=desconectado),
+            patch.object(resource_connect, "click_resource", clicar),
+            patch.object(resource_connect, "_registrar_decisao_recurso", registrar),
+            patch("canvas_remote.canvas_actions.refresh", return_value=object()),
+        ):
+            status, _done, _confirmed = open_resource(
+                tela, _CONTA, prazo, mark=marcas.append
+            )
+        return status, marcas, cliques, decisoes, relogio["t"]
+
+    def _login(self, *, filled: bool, account: str = "confirmada") -> ResourceSnapshot:
+        return _snap(
+            sign_in_visible=True,
+            password_present=True,
+            password_filled=filled,
+            account=account,
+            frame_id="painel",
+        )
+
+    def test_preenchimento_atrasado_clica_entrar_uma_vez(self) -> None:
+        status, marcas, cliques, _decisoes, instante = self._rodar(
+            [self._login(filled=False), self._login(filled=False), self._login(filled=True), _snap()],
+            prazo=30,
+        )
+        texto = "\n".join(marcas)
+        self.assertEqual(status, "canvas")
+        self.assertEqual(cliques, ["entrar no recurso"])
+        self.assertIn("frame=painel senha=vazia", texto)
+        self.assertIn("frame=painel senha=preenchida", texto)
+        self.assertLess(instante, 10)
+        self.assertNotIn("segredo-teste", texto)
+        self.assertNotRegex(texto, r"senha=\d")
+
+    def test_vazio_persistente_para_sem_clicar(self) -> None:
+        status, marcas, cliques, decisoes, instante = self._rodar(
+            [self._login(filled=False)],
+            prazo=30,
+        )
+        texto = "\n".join(marcas + decisoes)
+        self.assertEqual(status, "parado")
+        self.assertEqual(cliques, [])
+        self.assertTrue(any(item.startswith("parado senha do recurso vazia") for item in marcas))
+        self.assertGreaterEqual(instante, 10)
+        self.assertLess(instante, 11)
+        self.assertIn("senha=vazia", texto)
+        self.assertNotIn("segredo-teste", texto)
+        self.assertNotIn("@", texto)
+
+    def test_vazio_respeita_o_prazo_global(self) -> None:
+        _status, marcas, cliques, _decisoes, instante = self._rodar(
+            [self._login(filled=False)],
+            prazo=4,
+        )
+        self.assertEqual(cliques, [])
+        self.assertTrue(any(item.startswith("parado senha do recurso vazia") for item in marcas))
+        self.assertLess(instante, 10)
+        self.assertGreaterEqual(instante, 4)
+
+    def test_preenchido_desde_o_inicio_clica_uma_vez(self) -> None:
+        status, marcas, cliques, _decisoes, instante = self._rodar(
+            [self._login(filled=True), _snap()],
+            prazo=30,
+        )
+        self.assertEqual(status, "canvas")
+        self.assertEqual(cliques, ["entrar no recurso"])
+        self.assertIn("senha=preenchida", "\n".join(marcas))
+        self.assertLess(instante, 2)
+        self.assertFalse(any(item.startswith("parado senha") for item in marcas))
+
+    def test_conta_divergente_para_sem_clique(self) -> None:
+        status, marcas, cliques, decisoes, instante = self._rodar(
+            [self._login(filled=True, account="divergente")],
+            prazo=30,
+        )
+        texto = "\n".join(marcas + decisoes)
+        self.assertEqual(status, "parado")
+        self.assertEqual(cliques, [])
+        self.assertEqual(instante, 0)
+        self.assertTrue(any(item.startswith("parado conta divergente") for item in marcas))
+        self.assertIn("conta=divergente", texto)
+        self.assertNotIn(_CONTA, texto)
+
+    def test_desconexao_para_sem_clique(self) -> None:
+        status, marcas, cliques, decisoes, instante = self._rodar(
+            [self._login(filled=True)],
+            prazo=30,
+            desconectado=True,
+        )
+        texto = "\n".join(marcas + decisoes)
+        self.assertEqual(status, "parado")
+        self.assertEqual(cliques, [])
+        self.assertEqual(instante, 0)
+        self.assertTrue(any(item.startswith("parado desconectado") for item in marcas))
+        self.assertIn("motivo=desconectado", texto)
+        self.assertNotIn("entrar no recurso", texto)
+
+    def test_diagnostico_final_nao_expoe_segredo(self) -> None:
+        snap = self._login(filled=False)
+        texto = _linhas_decisao(snap, "senha do recurso vazia")
+        self.assertIn("motivo=senha do recurso vazia", texto)
+        self.assertIn("frame=painel", texto)
+        self.assertIn("senha=vazia", texto)
+        self.assertIn("campo=visivel", texto)
+        self.assertIn("entrar=visivel", texto)
+        self.assertNotIn(_CONTA, texto)
+        self.assertNotRegex(texto, r"senha=\d")

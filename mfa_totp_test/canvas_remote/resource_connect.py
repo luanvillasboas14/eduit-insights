@@ -9,6 +9,9 @@ CONNECT_SELECTOR = "#resources-connect"
 SIGN_IN_NAME = "Entrar"
 
 
+_ESPERA_SENHA = 10.0
+
+
 @dataclass(frozen=True)
 class ResourceSnapshot:
     connect_visible: bool
@@ -16,6 +19,7 @@ class ResourceSnapshot:
     password_present: bool
     password_filled: bool
     account: str
+    frame_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -128,8 +132,9 @@ def read_resource_snapshot(page, expected: str) -> ResourceSnapshot:
     sign_in = False
     password_present = False
     password_filled = False
+    frame_id = ""
     statuses: list[str] = []
-    for frame in page.frames:
+    for index, frame in enumerate(page.frames):
         try:
             button = frame.locator(CONNECT_SELECTOR)
             if button.count() and button.first.is_visible():
@@ -138,13 +143,16 @@ def read_resource_snapshot(page, expected: str) -> ResourceSnapshot:
             if entrar.count() and entrar.first.is_visible():
                 sign_in = True
             fields = frame.locator("input[type='password']")
-            for index in range(fields.count()):
-                field = fields.nth(index)
+            ident = _id_do_frame(frame, index)
+            for campo in range(fields.count()):
+                field = fields.nth(campo)
                 if not field.is_visible():
                     continue
                 password_present = True
-                filled = field.evaluate("element => (element.value || '').length > 0")
-                password_filled = password_filled or bool(filled)
+                filled = bool(field.evaluate("element => (element.value || '').length > 0"))
+                if filled or not frame_id:
+                    frame_id = ident
+                password_filled = password_filled or filled
             statuses.append(_account_in_frame(frame, expected))
         except Exception:
             continue
@@ -154,6 +162,7 @@ def read_resource_snapshot(page, expected: str) -> ResourceSnapshot:
         password_present,
         password_filled,
         _merge_account(statuses),
+        frame_id,
     )
 
 
@@ -176,7 +185,27 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
     confirmed = False
     last = None
     changed = time.monotonic()
-    while time.monotonic() < deadline:
+    espera_senha: float | None = None
+    while True:
+        agora = time.monotonic()
+        if agora >= deadline:
+            if espera_senha is None:
+                mark("parado tempo esgotado")
+                return "parado", done, confirmed
+            snap = read_resource_snapshot(page, expected)
+            if _desconectado(page):
+                _registrar_decisao_recurso(page, snap, "desconectado", mark)
+                mark("parado desconectado")
+                return "parado", done, confirmed
+            action = resource_action(snap)
+            if action.reason == "senha do recurso vazia":
+                _encerrar_senha_vazia(page, snap, mark)
+            elif action.kind == "parar":
+                _registrar_decisao_recurso(page, snap, action.reason, mark)
+                mark(f"parado {action.reason}")
+            else:
+                mark("parado tempo esgotado")
+            return "parado", done, confirmed
         try:
             from canvas_remote.login_gate import page_layer
 
@@ -186,10 +215,20 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
         except Exception:
             pass
         snap = read_resource_snapshot(page, expected)
+        if _desconectado(page):
+            _registrar_decisao_recurso(page, snap, "desconectado", mark)
+            mark("parado desconectado")
+            return "parado", done, confirmed
         if _expired_challenge(page):
             mark("parado desafio expirado")
             return "parado", done, confirmed
         state = classify_resource(snap)
+        if state == "login_recurso":
+            if espera_senha is None:
+                espera_senha = agora
+            _marcar_leitura(mark, snap, espera_senha)
+        else:
+            espera_senha = None
         if state != last:
             filled = "sim" if snap.password_filled else "nao"
             mark(
@@ -198,7 +237,15 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
             last = state
             changed = time.monotonic()
         action = resource_action(snap)
+        if action.reason == "senha do recurso vazia":
+            limite = min(deadline, espera_senha + _ESPERA_SENHA)
+            if time.monotonic() >= limite:
+                _encerrar_senha_vazia(page, snap, mark)
+                return "parado", done, confirmed
+            time.sleep(min(0.8, max(0.0, limite - time.monotonic())))
+            continue
         if action.kind == "parar":
+            _registrar_decisao_recurso(page, snap, action.reason, mark)
             mark(f"parado {action.reason}")
             return "parado", done, confirmed
         if action.kind == "clicar":
@@ -229,8 +276,117 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                     mark("parado tela de recurso nao suportada")
                     return "parado", done, confirmed
         time.sleep(0.8)
-    mark("parado tempo esgotado")
-    return "parado", done, confirmed
+
+
+def _id_do_frame(frame, index: int) -> str:
+    nome = str(getattr(frame, "name", "") or "").strip()
+    if nome and "@" not in nome and "http" not in nome.lower() and len(nome) <= 40:
+        return nome
+    return f"frame-{index}"
+
+
+def _marcar_leitura(mark, snap: ResourceSnapshot, inicio: float) -> None:
+    estado = "preenchida" if snap.password_filled else "vazia"
+    espera = max(0.0, time.monotonic() - inicio)
+    mark(
+        f"leitura recurso espera={espera:.1f}s "
+        f"frame={snap.frame_id or 'ausente'} senha={estado}"
+    )
+
+
+def _encerrar_senha_vazia(page, snap: ResourceSnapshot, mark) -> None:
+    _registrar_decisao_recurso(page, snap, "senha do recurso vazia", mark)
+    mark("parado senha do recurso vazia")
+
+
+def _linhas_decisao(snap: ResourceSnapshot, motivo: str) -> str:
+    if not snap.password_present:
+        senha = "ausente"
+    elif snap.password_filled:
+        senha = "preenchida"
+    else:
+        senha = "vazia"
+    return "\n".join(
+        [
+            f"motivo={motivo}",
+            f"frame={snap.frame_id or 'ausente'}",
+            f"senha={senha}",
+            f"campo={'visivel' if snap.password_present else 'ausente'}",
+            f"entrar={'visivel' if snap.sign_in_visible else 'ausente'}",
+            f"conta={snap.account}",
+        ]
+    )
+
+
+def _registrar_decisao_recurso(page, snap: ResourceSnapshot, motivo: str, mark) -> None:
+    """Texto e captura da decisão. Sem valor, comprimento ou conta."""
+    from pathlib import Path
+
+    pasta = Path(__file__).resolve().parent / "diagnostics"
+    pasta.mkdir(parents=True, exist_ok=True)
+    texto = _linhas_decisao(snap, motivo)
+    (pasta / "parada-decisao.txt").write_text(texto + "\n", encoding="utf-8")
+    try:
+        from canvas_remote.login_actions import _ocultar_captura
+
+        png = page.screenshot(type="png", timeout=15000)
+        png = _ocultar_captura(_cobrir_campos_senha(png, page))
+        destino = pasta / "parada-decisao.png"
+        destino.write_bytes(png)
+        mark("captura sanitizada parada-decisao")
+    except Exception:
+        mark("captura sanitizada indisponivel")
+
+
+def _cobrir_campos_senha(png: bytes, page) -> bytes:
+    """Apaga a área dos campos de senha. Não lê o valor."""
+    import cv2
+    import numpy as np
+
+    imagem = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if imagem is None:
+        return png
+    for frame in getattr(page, "frames", []):
+        try:
+            campos = frame.locator("input[type='password']")
+            total = campos.count()
+        except Exception:
+            continue
+        for indice in range(total):
+            campo = campos.nth(indice)
+            try:
+                if not campo.is_visible():
+                    continue
+                caixa = campo.bounding_box()
+            except Exception:
+                continue
+            if not caixa:
+                continue
+            x0 = max(0, int(caixa.get("x", 0)))
+            y0 = max(0, int(caixa.get("y", 0)))
+            x1 = x0 + max(0, int(caixa.get("width", 0)))
+            y1 = y0 + max(0, int(caixa.get("height", 0)))
+            cv2.rectangle(imagem, (x0, y0), (x1, y1), (0, 0, 0), thickness=-1)
+    ok, codificada = cv2.imencode(".png", imagem)
+    if not ok:
+        return png
+    return codificada.tobytes()
+
+
+def _desconectado(page) -> bool:
+    for frame in getattr(page, "frames", []):
+        try:
+            aviso = frame.evaluate(
+                """() => {
+                    const text = (document.body && document.body.innerText || '').toLowerCase();
+                    return text.includes('desconectado') || text.includes('disconnected');
+                }"""
+            )
+        except Exception:
+            continue
+        if aviso:
+            return True
+    return False
 
 
 def _expired_challenge(page) -> bool:
