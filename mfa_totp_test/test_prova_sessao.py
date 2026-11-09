@@ -5,10 +5,13 @@ from __future__ import annotations
 import inspect
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from canvas_remote import session_publish
+from canvas_remote.login_gate import resolver_entrada
 from canvas_remote.prova_sessao import _LAB_PUBLISH_URL, cdp_available, ensure_browser, main, run_proof
 from canvas_remote.session_publish import PublishConfig
 
@@ -19,6 +22,14 @@ _PREPARO = {
     "SIAA_AVD_URL": _LINK,
     "SIAA_LOGIN_ACCOUNT": _CONTA,
 }
+
+
+def _arquivo_ficticio(caso: unittest.TestCase, conteudo: str) -> Path:
+    pasta = tempfile.TemporaryDirectory()
+    caso.addCleanup(pasta.cleanup)
+    path = Path(pasta.name) / "ficticio.env"
+    path.write_text(conteudo, encoding="utf-8")
+    return path
 
 
 class ProvaSessaoTest(unittest.TestCase):
@@ -166,6 +177,40 @@ class ProvaSessaoTest(unittest.TestCase):
             visto.clear()
             self.assertEqual(main([]), 0)
             self.assertAlmostEqual(visto["login"], 180.0, delta=1)
+
+    def test_processo_preenchido_prevalece_sobre_arquivo(self) -> None:
+        arquivo = _arquivo_ficticio(self, 
+            "SIAA_AVD_URL=https://arquivo.example/webclient/avd/arm/outro\n"
+            "SIAA_LOGIN_ACCOUNT=arquivo@example.com\n"
+        )
+        processo = {
+            "SIAA_AVD_URL": _LINK,
+            "SIAA_LOGIN_ACCOUNT": _CONTA,
+        }
+        self.assertEqual(resolver_entrada(processo, arquivo), (_LINK, _CONTA))
+
+    def test_processo_vazio_nao_usa_arquivo(self) -> None:
+        arquivo = _arquivo_ficticio(self, 
+            "SIAA_AVD_URL=https://arquivo.example/webclient/avd/arm/outro\n"
+            "SIAA_LOGIN_ACCOUNT=arquivo@example.com\n"
+        )
+        processo = {"SIAA_AVD_URL": "", "SIAA_LOGIN_ACCOUNT": ""}
+        self.assertEqual(resolver_entrada(processo, arquivo), ("", ""))
+        with (
+            patch.dict(os.environ, processo, clear=False),
+            patch("src.env_loader.get_env_file", return_value=arquivo),
+        ):
+            from canvas_remote.prova_sessao import _entrada_do_processo
+
+            self.assertEqual(_entrada_do_processo(), ("", ""))
+
+    def test_chave_ausente_usa_arquivo(self) -> None:
+        link = "https://arquivo.example/webclient/avd/arm/subscriptions"
+        conta = "arquivo@example.com"
+        arquivo = _arquivo_ficticio(self, 
+            f"SIAA_AVD_URL={link}\nSIAA_LOGIN_ACCOUNT={conta}\nOUTRA=ignorada\n"
+        )
+        self.assertEqual(resolver_entrada({}, arquivo), (link, conta))
 
     def test_configuracao_ausente_nao_abre_o_navegador(self) -> None:
         ambiente = {

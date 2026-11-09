@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import os
+from pathlib import Path
+from typing import Mapping
 from urllib.parse import urlsplit
 
 from remoteapp_ocr import OcrPage
@@ -90,24 +92,55 @@ def entry_match(open_url: str, configured: str) -> str:
     return "aba_diferente"
 
 
-def configured_entry() -> str:
-    try:
-        from src.env_loader import load_project_env
+_CHAVES_ENTRADA = ("SIAA_AVD_URL", "SIAA_LOGIN_ACCOUNT")
 
-        load_project_env()
-    except Exception:
-        pass
-    return os.environ.get("SIAA_AVD_URL", "").strip()
+
+def _chaves_do_arquivo(path: Path) -> dict[str, str]:
+    found: dict[str, str] = {}
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return found
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        if key in _CHAVES_ENTRADA:
+            found[key] = value.strip().strip('"').strip("'")
+    return found
+
+
+def resolver_entrada(
+    ambiente: Mapping[str, str] | None = None,
+    arquivo: Path | None = None,
+) -> tuple[str, str]:
+    """Chave presente no processo prevalece, mesmo vazia. Ausente vem do arquivo."""
+    origem = os.environ if ambiente is None else ambiente
+    if arquivo is None:
+        from src.env_loader import get_env_file
+
+        arquivo = get_env_file()
+    lidos: dict[str, str] | None = None
+
+    def valor(key: str) -> str:
+        nonlocal lidos
+        if key in origem:
+            return str(origem.get(key) or "").strip()
+        if lidos is None:
+            lidos = _chaves_do_arquivo(Path(arquivo))
+        return str(lidos.get(key, "") or "").strip()
+
+    return valor("SIAA_AVD_URL"), valor("SIAA_LOGIN_ACCOUNT")
+
+
+def configured_entry() -> str:
+    return resolver_entrada()[0]
 
 
 def configured_account() -> str:
-    try:
-        from src.env_loader import load_project_env
-
-        load_project_env()
-    except Exception:
-        pass
-    return os.environ.get("SIAA_LOGIN_ACCOUNT", "").strip()
+    return resolver_entrada()[1]
 
 
 def account_status(blob: str, expected: str) -> str:

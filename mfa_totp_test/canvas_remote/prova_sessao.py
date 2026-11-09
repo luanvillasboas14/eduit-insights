@@ -95,23 +95,10 @@ def run_proof(
 
 
 def _entrada_do_processo() -> tuple[str, str]:
-    """Lê o processo. O arquivo só completa o que o processo não trouxe."""
-    import os
+    """Chave presente no processo prevalece, mesmo vazia. Ausente vem do arquivo."""
+    from canvas_remote.login_gate import resolver_entrada
 
-    link = os.environ.get("SIAA_AVD_URL", "").strip()
-    conta = os.environ.get("SIAA_LOGIN_ACCOUNT", "").strip()
-    if link and conta:
-        return link, conta
-    try:
-        from src.env_loader import load_project_env
-
-        load_project_env()
-    except Exception:
-        pass
-    return (
-        os.environ.get("SIAA_AVD_URL", "").strip(),
-        os.environ.get("SIAA_LOGIN_ACCOUNT", "").strip(),
-    )
+    return resolver_entrada()
 
 
 _LAB_PUBLISH_URL = "https://banco-siaa-session-https-lab.6tqx2r.easypanel.host"
