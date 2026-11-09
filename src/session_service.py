@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 
 from flask import Flask, jsonify, request
 
@@ -76,8 +77,8 @@ def extract_cookie_header(raw: str) -> str:
         if m:
             val = m.group("val")
 
-    # 4. Fallback: raw inteiro se contiver JSESSIONID=
-    if not val and "JSESSIONID=" in raw:
+    # 4. Fallback: header cru com o nome exato JSESSIONID
+    if not val and session_store.jsessionid_value(raw):
         val = raw
 
     if not val:
@@ -92,7 +93,7 @@ def extract_cookie_header(raw: str) -> str:
     val = val.strip("'\"")
     val = val.strip()
 
-    if "JSESSIONID" not in val:
+    if not session_store.jsessionid_value(val):
         return ""
     return val
 
@@ -104,6 +105,14 @@ def extract_cookie_header(raw: str) -> str:
 @app.route("/health")
 def health():
     return jsonify({"ok": True})
+
+
+@app.route("/availability", methods=["GET"])
+def availability():
+    err = _check_auth()
+    if err:
+        return err
+    return jsonify(session_store.disponibilidade_publica(int(time.time() * 1000)))
 
 
 @app.route("/session/<module>", methods=["GET"])
@@ -134,7 +143,7 @@ def session_post(module: str):
     cookie = (data.get("cookie") or request.form.get("cookie") or "").strip()
     cookie = extract_cookie_header(cookie)
 
-    if "JSESSIONID" not in cookie:
+    if not session_store.jsessionid_value(cookie):
         return jsonify({"error": 'cookie deve conter JSESSIONID (cole o header Cookie ou o "Copiar como cURL")'}), 400
 
     try:
@@ -152,12 +161,16 @@ def session_test(module: str):
         return err
     if not session_store.is_valid_module(module):
         return jsonify({"error": f"modulo invalido: {module!r}"}), 400
+    if session_store.bloqueia_acao_automatica():
+        corpo = session_store.disponibilidade_publica()
+        corpo["sonda"] = False
+        return jsonify(corpo)
 
     data = request.get_json(silent=True) or {}
     cookie = (data.get("cookie") or request.form.get("cookie") or "").strip()
     cookie = extract_cookie_header(cookie)
 
-    if "JSESSIONID" not in cookie:
+    if not session_store.jsessionid_value(cookie):
         return jsonify({"error": 'cookie deve conter JSESSIONID (cole o header Cookie ou o "Copiar como cURL")'}), 400
 
     from src.session_keepalive import probe_cookie  # import tardio p/ evitar acoplamento no import
@@ -458,6 +471,7 @@ def index():
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    session_store.require_session_auth()
     host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "5056"))
     app.run(host=host, port=port)
