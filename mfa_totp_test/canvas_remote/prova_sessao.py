@@ -102,14 +102,27 @@ def _entrada_do_processo() -> tuple[str, str]:
 
 
 _LAB_PUBLISH_URL = "https://banco-siaa-session-https-lab.6tqx2r.easypanel.host"
-_URL_PRODUCAO_PUBLICACAO = ""
+_URL_PRODUCAO_PUBLICACAO = "https://siaa-session-prod.6tqx2r.easypanel.host"
+
+
+def _destino_https_exato(url: str) -> bool:
+    from urllib.parse import urlsplit
+
+    partes = urlsplit(url)
+    if partes.scheme != "https" or not partes.hostname:
+        return False
+    if partes.username or partes.password or partes.query or partes.fragment or partes.path not in ("", "/"):
+        return False
+    return url == f"https://{partes.hostname}"
 
 
 def urls_de_publicacao_permitidas() -> tuple[str, ...]:
-    """Produção permanece fora enquanto o hostname confirmado estiver vazio."""
-    if _URL_PRODUCAO_PUBLICACAO:
-        return (_LAB_PUBLISH_URL, _URL_PRODUCAO_PUBLICACAO)
-    return (_LAB_PUBLISH_URL,)
+    """Somente o laboratório e a API de produção, ambos em HTTPS e sem redirecionar o texto."""
+    return tuple(
+        url
+        for url in (_LAB_PUBLISH_URL, _URL_PRODUCAO_PUBLICACAO)
+        if _destino_https_exato(url)
+    )
 
 
 def _preparacao_recusada() -> str:

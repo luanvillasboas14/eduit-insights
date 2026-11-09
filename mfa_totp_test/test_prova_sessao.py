@@ -316,16 +316,81 @@ class ProvaSessaoTest(unittest.TestCase):
         self.assertTrue(visto["enabled"])
         self.assertTrue(visto["token"])
 
-    def test_producao_permanece_desligada(self) -> None:
+    def test_producao_exata_e_laboratorio_seguem_autorizados(self) -> None:
         from canvas_remote.prova_sessao import _URL_PRODUCAO_PUBLICACAO, urls_de_publicacao_permitidas
 
-        self.assertEqual(_URL_PRODUCAO_PUBLICACAO, "")
-        self.assertEqual(urls_de_publicacao_permitidas(), (_LAB_PUBLISH_URL,))
-        self.assertNotIn("https://producao.example", urls_de_publicacao_permitidas())
+        producao = "https://siaa-session-prod.6tqx2r.easypanel.host"
+        self.assertEqual(_URL_PRODUCAO_PUBLICACAO, producao)
+        self.assertEqual(urls_de_publicacao_permitidas(), (_LAB_PUBLISH_URL, producao))
+        recusados = (
+            "http://siaa-session-prod.6tqx2r.easypanel.host",
+            producao + "/",
+            producao + "/session",
+            "https://siaa-session-prod.6tqx2r.easypanel.host.evil",
+            "https://producao.example",
+        )
+        permitidas = urls_de_publicacao_permitidas()
+        for url in recusados:
+            self.assertNotIn(url, permitidas)
+
+        visto: dict[str, object] = {}
+
+        def coletar(_url: str, timeout_sec: float = 300, publish_config=None) -> int:
+            visto["url"] = publish_config.url
+            return 0
+
+        with (
+            patch.dict(os.environ, self._publicacao(producao, "token-de-teste"), clear=False),
+            patch("login_password_store.has_stored_password", return_value=True),
+            patch("protected_store.has_stored_secret", return_value=True),
+            patch("canvas_remote.availability.consultar_availability", return_value={"estado": "ok", "motivo": ""}),
+            patch("canvas_remote.prova_sessao.cdp_available", return_value=True),
+            patch("canvas_remote.login_actions.execute", return_value=0),
+            patch("canvas_remote.collect_flow.run", coletar),
+        ):
+            self.assertEqual(main(["30"]), 0)
+        self.assertEqual(visto["url"], producao)
+
+    def test_redirecionamento_nao_publica(self) -> None:
+        from canvas_remote.session_publish import PublishConfig, publish_validated
+
+        vistos: dict[str, object] = {}
+
+        class _Redirecionamento:
+            status_code = 302
+            headers = {"Location": "https://outro.example"}
+            text = ""
+
+            def json(self):
+                raise ValueError("redirect")
+
+        def post(url, json, headers, timeout, verify, allow_redirects):
+            vistos["url"] = url
+            vistos["verify"] = verify
+            vistos["redirects"] = allow_redirects
+            return _Redirecionamento()
+
+        resultado = publish_validated(
+            {"academico": "JSESSIONID=ficticio"},
+            config=PublishConfig(
+                True,
+                "https://siaa-session-prod.6tqx2r.easypanel.host",
+                "token-de-teste",
+            ),
+            post=post,
+        )
+        self.assertFalse(vistos["redirects"])
+        self.assertIs(vistos["verify"], True)
+        self.assertEqual(
+            vistos["url"],
+            "https://siaa-session-prod.6tqx2r.easypanel.host/session/academico",
+        )
+        self.assertEqual(resultado[0].status, "falha")
 
     def test_outro_destino_nao_abre_o_navegador(self) -> None:
         destinos = (
             ("https://example.com", "token-de-teste", "1"),
+            ("http://siaa-session-prod.6tqx2r.easypanel.host", "token-de-teste", "1"),
             ("http://banco-siaa-session-https-lab.6tqx2r.easypanel.host", "token-de-teste", "1"),
             (_LAB_PUBLISH_URL + "/", "token-de-teste", "1"),
             (_LAB_PUBLISH_URL, "", "1"),

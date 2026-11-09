@@ -15,6 +15,9 @@ venv/
 # Token exclusivo do laboratório HTTPS
 lab/session/https/.env
 
+# Token exclusivo da prova de produção
+lab/session/prod/.env
+
 # Registro local de medições da sessão
 medicoes_sessao.md
 
