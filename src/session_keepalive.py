@@ -268,6 +268,7 @@ def keepalive_once(
             agora,
             jitter_minutos,
             geracao,
+            versao_original,
         )
 
     status = resp.status_code
@@ -290,6 +291,7 @@ def keepalive_once(
             agora,
             jitter_minutos,
             geracao,
+            versao_original,
         )
 
     # --- Sessão VIVA: um nome por cookie; o host da resposta vence a semente ---
@@ -306,7 +308,9 @@ def keepalive_once(
         if nome in original_values and valor != original_values[nome]
     ]
 
-    if not _pausa_confirmada(reserva, agora, jitter_minutos, "disponivel", geracao):
+    if not _pausa_confirmada(
+        module, reserva, agora, jitter_minutos, "disponivel", geracao, versao_original
+    ):
         log.warning("[%s] Sonda descartada: o estado de disponibilidade mudou", module)
         return {
             "module": module,
@@ -356,22 +360,23 @@ def _adiado(module: str, classe: str = "pausa") -> dict:
     }
 
 
-def _pausa_confirmada(reserva, agora: int, jitter_minutos: float, resultado: str, geracao: int) -> bool:
-    if reserva is None:
-        if resultado == "indisponivel_siaa":
-            return session_store.iniciar_pausa(agora, jitter_minutos, geracao) is not None
-        if resultado == "sessao_expirada":
-            return session_store.marcar_sessao_expirada(agora, geracao) is not None
-        if resultado == "disponivel":
-            return session_store.encerrar_pausa(agora, geracao) is not None
-        return True
-    return session_store.concluir_reserva(
-        reserva["reserva_id"],
-        int(reserva["proxima_sonda"]),
+def _pausa_confirmada(
+    module: str,
+    reserva,
+    agora: int,
+    jitter_minutos: float,
+    resultado: str,
+    geracao: int,
+    versao: str,
+) -> bool:
+    return session_store.aplicar_resultado_sonda(
+        module,
+        versao,
         resultado,
         agora,
         jitter_minutos,
         geracao,
+        reserva,
     )
 
 
@@ -383,8 +388,9 @@ def _apos_sonda(
     agora: int,
     jitter_minutos: float,
     geracao: int,
+    versao: str,
 ) -> dict:
-    _pausa_confirmada(reserva, agora, jitter_minutos, classe, geracao)
+    _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao)
     return {
         "module": module,
         "alive": False,

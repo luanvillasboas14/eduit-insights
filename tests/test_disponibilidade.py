@@ -299,6 +299,47 @@ class DisponibilidadeTest(unittest.TestCase):
         )
         self.assertEqual(self._estado()["estado"], "disponivel")
 
+    def test_publicacao_durante_sonda_antiga_nao_altera_disponibilidade(self) -> None:
+        import requests
+
+        publicado = "JSESSIONID=publicado-novo"
+
+        def publicar_expiracao(_url):
+            session_store.save_module_cookies("academico", publicado)
+            return _Resp(200, "my.policy")
+
+        keepalive_once("academico", agora_ms=0, jitter_minutos=0, transport=publicar_expiracao)
+        self.assertEqual(session_store.read_module_cookies("academico"), publicado)
+        self.assertFalse((self.root / "disponibilidade.json").exists())
+
+        session_store.save_module_cookies("academico", _COOKIE)
+
+        def publicar_queda(_url):
+            session_store.save_module_cookies("academico", publicado)
+            raise requests.RequestException("simulado")
+
+        keepalive_once("academico", agora_ms=0, jitter_minutos=0, transport=publicar_queda)
+        self.assertEqual(session_store.read_module_cookies("academico"), publicado)
+        self.assertFalse((self.root / "disponibilidade.json").exists())
+
+        session_store.save_module_cookies("academico", _COOKIE)
+        session_store.iniciar_pausa(0, 0)
+
+        def publicar_liberacao(_url):
+            session_store.save_module_cookies("academico", publicado)
+            return _Resp(200, "<input name='javax.faces.ViewState' value='x'>")
+
+        keepalive_once(
+            "academico",
+            agora_ms=5 * _MIN,
+            jitter_minutos=0,
+            transport=publicar_liberacao,
+        )
+        estado = self._estado()
+        self.assertEqual(estado["estado"], "pausa")
+        self.assertEqual(estado["motivo"], "indisponivel_siaa")
+        self.assertEqual(session_store.read_module_cookies("academico"), publicado)
+
     def test_sonda_antiga_nao_apaga_pausa_nova(self) -> None:
         def transporte(_url):
             session_store.iniciar_pausa(50_000, 0)

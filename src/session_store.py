@@ -412,6 +412,64 @@ def _aplicar(anterior: dict, novo: dict) -> dict:
     return dict(novo)
 
 
+def _estado_bloqueado(estado: dict, geracao_esperada: int | None) -> bool:
+    return estado.get("estado") == "desconhecido" or not _geracao_confere(estado, geracao_esperada)
+
+
+def _abrir_pausa_unlocked(
+    estado: dict,
+    agora_ms: int,
+    jitter_minutos: float,
+    geracao_esperada: int | None,
+) -> dict | None:
+    if _estado_bloqueado(estado, geracao_esperada):
+        return None
+    if estado["estado"] == "pausa" and estado["motivo"] in _MOTIVOS_CONTROLADOS:
+        return dict(estado)
+    espera_ms = int(minutos_de_espera(0, jitter_minutos) * 60_000)
+    novo = _disponibilidade_vazia()
+    novo.update(
+        {
+            "estado": "pausa",
+            "motivo": "indisponivel_siaa",
+            "degrau": 0,
+            "proxima_sonda": int(agora_ms) + espera_ms,
+            "atualizado_em": int(agora_ms),
+        }
+    )
+    return _aplicar(estado, novo)
+
+
+def _marcar_expirada_unlocked(
+    estado: dict,
+    agora_ms: int,
+    geracao_esperada: int | None,
+) -> dict | None:
+    if _estado_bloqueado(estado, geracao_esperada):
+        return None
+    novo = _disponibilidade_vazia()
+    novo.update(
+        {
+            "estado": "expirada",
+            "motivo": "sessao_expirada",
+            "atualizado_em": int(agora_ms),
+        }
+    )
+    return _aplicar(estado, novo)
+
+
+def _encerrar_pausa_unlocked(
+    estado: dict,
+    agora_ms: int,
+    geracao_esperada: int | None,
+) -> dict | None:
+    if _estado_bloqueado(estado, geracao_esperada):
+        return None
+    novo = _disponibilidade_vazia()
+    novo["atualizado_em"] = int(agora_ms)
+    return _aplicar(estado, novo)
+
+
 def iniciar_pausa(
     agora_ms: int,
     jitter_minutos: float = 0,
@@ -419,50 +477,68 @@ def iniciar_pausa(
 ) -> dict | None:
     """Abre a pausa no primeiro sinal. Não reinicia o relógio se ela já vale."""
     with _disponibilidade_lock():
-        estado = _ler_estado()
-        if estado["estado"] == "desconhecido" or not _geracao_confere(estado, geracao_esperada):
-            return None
-        if estado["estado"] == "pausa" and estado["motivo"] in _MOTIVOS_CONTROLADOS:
-            return dict(estado)
-        espera_ms = int(minutos_de_espera(0, jitter_minutos) * 60_000)
-        novo = _disponibilidade_vazia()
-        novo.update(
-            {
-                "estado": "pausa",
-                "motivo": "indisponivel_siaa",
-                "degrau": 0,
-                "proxima_sonda": int(agora_ms) + espera_ms,
-                "atualizado_em": int(agora_ms),
-            }
-        )
-        return _aplicar(estado, novo)
+        return _abrir_pausa_unlocked(_ler_estado(), agora_ms, jitter_minutos, geracao_esperada)
 
 
 def marcar_sessao_expirada(agora_ms: int, geracao_esperada: int | None = None) -> dict | None:
     with _disponibilidade_lock():
-        estado = _ler_estado()
-        if estado["estado"] == "desconhecido" or not _geracao_confere(estado, geracao_esperada):
-            return None
-        novo = _disponibilidade_vazia()
-        novo.update(
-            {
-                "estado": "expirada",
-                "motivo": "sessao_expirada",
-                "atualizado_em": int(agora_ms),
-            }
-        )
-        return _aplicar(estado, novo)
+        return _marcar_expirada_unlocked(_ler_estado(), agora_ms, geracao_esperada)
 
 
 def encerrar_pausa(agora_ms: int, geracao_esperada: int | None = None) -> dict | None:
     """Encerra só se a geração vista antes da sonda continuar igual."""
     with _disponibilidade_lock():
-        estado = _ler_estado()
-        if estado["estado"] == "desconhecido" or not _geracao_confere(estado, geracao_esperada):
-            return None
-        novo = _disponibilidade_vazia()
-        novo["atualizado_em"] = int(agora_ms)
-        return _aplicar(estado, novo)
+        return _encerrar_pausa_unlocked(_ler_estado(), agora_ms, geracao_esperada)
+
+
+def aplicar_resultado_sonda(
+    module: str,
+    versao_esperada: str,
+    resultado: str,
+    agora_ms: int,
+    jitter_minutos: float = 0,
+    geracao_esperada: int | None = None,
+    reserva: dict | None = None,
+) -> bool:
+    """Aplica o resultado só se o cookie e a geração ainda são os da sonda.
+
+    A conferência e a gravação acontecem sob as travas. O chamador não as
+    segura durante o HTTP.
+    """
+    module = (module or "").strip().lower()
+    if not is_valid_module(module):
+        raise ValueError(
+            f"module deve ser um de {VALID_MODULES}, recebido: {module!r}"
+        )
+    with _module_lock(module):
+        if _read_unlocked(module) != versao_esperada:
+            return False
+        with _disponibilidade_lock():
+            estado = _ler_estado()
+            if reserva is None:
+                if resultado == "indisponivel_siaa":
+                    return _abrir_pausa_unlocked(
+                        estado, agora_ms, jitter_minutos, geracao_esperada
+                    ) is not None
+                if resultado == "sessao_expirada":
+                    return _marcar_expirada_unlocked(
+                        estado, agora_ms, geracao_esperada
+                    ) is not None
+                if resultado == "disponivel":
+                    return _encerrar_pausa_unlocked(
+                        estado, agora_ms, geracao_esperada
+                    ) is not None
+                return True
+            if _estado_bloqueado(estado, geracao_esperada):
+                return False
+            return _concluir_reserva_unlocked(
+                estado,
+                str(reserva.get("reserva_id") or ""),
+                int(reserva.get("proxima_sonda") or 0),
+                resultado,
+                int(agora_ms),
+                jitter_minutos,
+            )
 
 
 def adquirir_reserva(agora_ms: int, validade_ms: int = RESERVA_MS) -> dict | None:
@@ -497,6 +573,45 @@ def _pausa_reagendada(estado: dict, agora: int, motivo: str, jitter_minutos: flo
     return novo
 
 
+def _concluir_reserva_unlocked(
+    estado: dict,
+    reserva_id: str,
+    proxima_esperada: int,
+    resultado: str,
+    agora_ms: int,
+    jitter_minutos: float,
+) -> bool:
+    if estado.get("estado") == "desconhecido":
+        return False
+    if estado.get("reserva_id") != reserva_id:
+        return False
+    if int(estado.get("proxima_sonda") or 0) != int(proxima_esperada):
+        return False
+    if estado.get("estado") != "pausa":
+        return False
+    agora = int(agora_ms)
+    if resultado == "disponivel":
+        novo = _disponibilidade_vazia()
+        novo["atualizado_em"] = agora
+    elif resultado == "indisponivel_siaa":
+        novo = _pausa_reagendada(estado, agora, "indisponivel_siaa", jitter_minutos)
+    elif resultado == "sessao_expirada":
+        novo = _disponibilidade_vazia()
+        novo.update(
+            {
+                "estado": "expirada",
+                "motivo": "sessao_expirada",
+                "atualizado_em": agora,
+            }
+        )
+    elif resultado in {"inconclusivo", "http_403"}:
+        novo = _pausa_reagendada(estado, agora, resultado, jitter_minutos)
+    else:
+        return False
+    _aplicar(estado, novo)
+    return True
+
+
 def concluir_reserva(
     reserva_id: str,
     proxima_esperada: int,
@@ -508,37 +623,16 @@ def concluir_reserva(
     """Aplica o resultado só se a reserva, a geração e a próxima sonda continuam as mesmas."""
     with _disponibilidade_lock():
         estado = _ler_estado()
-        if estado.get("estado") == "desconhecido":
-            return False
-        if estado.get("reserva_id") != reserva_id:
-            return False
         if not _geracao_confere(estado, geracao_esperada):
             return False
-        if int(estado.get("proxima_sonda") or 0) != int(proxima_esperada):
-            return False
-        if estado.get("estado") != "pausa":
-            return False
-        agora = int(agora_ms)
-        if resultado == "disponivel":
-            novo = _disponibilidade_vazia()
-            novo["atualizado_em"] = agora
-        elif resultado == "indisponivel_siaa":
-            novo = _pausa_reagendada(estado, agora, "indisponivel_siaa", jitter_minutos)
-        elif resultado == "sessao_expirada":
-            novo = _disponibilidade_vazia()
-            novo.update(
-                {
-                    "estado": "expirada",
-                    "motivo": "sessao_expirada",
-                    "atualizado_em": agora,
-                }
-            )
-        elif resultado in {"inconclusivo", "http_403"}:
-            novo = _pausa_reagendada(estado, agora, resultado, jitter_minutos)
-        else:
-            return False
-        _aplicar(estado, novo)
-        return True
+        return _concluir_reserva_unlocked(
+            estado,
+            reserva_id,
+            proxima_esperada,
+            resultado,
+            agora_ms,
+            jitter_minutos,
+        )
 
 
 def em_pausa_siaa(agora_ms: int | None = None) -> bool:
