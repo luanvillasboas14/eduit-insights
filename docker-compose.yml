@@ -16,6 +16,9 @@ services:
       - "5056:5056"
     volumes:
       - cookies:/app/cookies
+    networks:
+      - default
+      - easypanel
 
   insights-api:
     build: .
@@ -33,3 +36,8 @@ services:
 
 volumes:
   cookies:
+
+networks:
+  easypanel:
+    external: true
+    name: easypanel
