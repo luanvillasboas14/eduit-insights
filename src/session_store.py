@@ -10,8 +10,13 @@ sessao via Playwright (src/session_collector.py).
 from __future__ import annotations
 
 import hmac
+import json
 import os
+import sys
 import tempfile
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
@@ -38,11 +43,41 @@ def is_valid_module(module: str) -> bool:
     return module in COOKIE_FILES
 
 
-def save_module_cookies(module: str, cookie_header: str) -> Path:
-    """Grava o header Cookie do modulo no arquivo correspondente.
+class SessionReplaced(RuntimeError):
+    """A versão lida pela sonda já foi substituída por outra gravação."""
 
-    Levanta ValueError se o modulo for invalido ou o header estiver vazio.
-    Retorna o Path gravado.
+
+def jsessionid_value(cookie_header: str) -> str:
+    """Valor de um par cujo nome é exatamente JSESSIONID. Vazio se ausente."""
+    for part in (cookie_header or "").split(";"):
+        name, sep, value = part.strip().partition("=")
+        if sep and name.strip() == "JSESSIONID" and value.strip():
+            return value.strip()
+    return ""
+
+
+def read_module_cookies(module: str) -> str:
+    """Conteúdo atual do arquivo do módulo, inclusive vazio se não existir."""
+    module = (module or "").strip().lower()
+    if not is_valid_module(module):
+        raise ValueError(
+            f"module deve ser um de {VALID_MODULES}, recebido: {module!r}"
+        )
+    with _module_lock(module):
+        return _read_unlocked(module)
+
+
+def save_module_cookies(
+    module: str,
+    cookie_header: str,
+    *,
+    expected: str | None = None,
+) -> Path:
+    """Grava o header Cookie do módulo.
+
+    ``expected`` é a versão lida antes de uma sonda. A gravação só ocorre se
+    o arquivo ainda tiver exatamente esse conteúdo. Sem ``expected``, a
+    publicação substitui o arquivo. Levanta SessionReplaced se a versão mudou.
     """
     module = (module or "").strip().lower()
     if not is_valid_module(module):
@@ -55,7 +90,30 @@ def save_module_cookies(module: str, cookie_header: str) -> Path:
 
     target = COOKIE_FILES[module]
     target.parent.mkdir(parents=True, exist_ok=True)
+    with _module_lock(module):
+        if expected is not None and _read_unlocked(module) != expected:
+            raise SessionReplaced(module)
+        _replace_unlocked(target, cookie_header)
+    return target
 
+
+def commit_probe_result(module: str, new_header: str, original: str) -> bool:
+    """Conclui a sonda só se o arquivo ainda for a versão original."""
+    try:
+        save_module_cookies(module, new_header, expected=original)
+    except SessionReplaced:
+        return False
+    return True
+
+
+def _read_unlocked(module: str) -> str:
+    target = COOKIE_FILES[module]
+    if not target.is_file():
+        return ""
+    return target.read_text(encoding="utf-8")
+
+
+def _replace_unlocked(target: Path, cookie_header: str) -> None:
     fd, tmp_path = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
     try:
         os.write(fd, cookie_header.encode("utf-8"))
@@ -72,7 +130,45 @@ def save_module_cookies(module: str, cookie_header: str) -> Path:
         except OSError:
             pass
         raise
-    return target
+
+
+@contextmanager
+def _module_lock(module: str):
+    """Trava entre processos, compartilhada pela API e pelo keepalive."""
+    path = COOKIE_FILES[module].parent / f".{module}.session.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
+            os.write(fd, b"\0")
+            os.close(fd)
+        except FileExistsError:
+            pass
+    handle = open(path, "r+b")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if sys.platform == "win32":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
 
 
 def split_cookies_by_module(
@@ -108,27 +204,493 @@ def split_cookies_by_module(
     }
 
 
-def expected_token() -> str:
-    """Token esperado para proteger o endpoint de atualizacao de sessao.
+DEGRAUS_MINUTOS = (5, 15, 30, 45)
+TETO_MINUTOS = 45
+RESERVA_MS = 90_000
 
-    Lido de SIAA_SESSION_TOKEN. Vazio significa endpoint sem protecao
-    (modo local/dev).
+
+_CHAVES_ESTADO = (
+    "estado",
+    "motivo",
+    "degrau",
+    "proxima_sonda",
+    "atualizado_em",
+    "reserva_id",
+    "reserva_ate",
+    "geracao",
+)
+_MOTIVOS_CONTROLADOS = {"indisponivel_siaa", "inconclusivo", "http_403"}
+
+
+def _disponibilidade_vazia() -> dict:
+    return {
+        "estado": "disponivel",
+        "motivo": "",
+        "degrau": 0,
+        "proxima_sonda": 0,
+        "atualizado_em": 0,
+        "reserva_id": "",
+        "reserva_ate": 0,
+        "geracao": 0,
+        "_origem": "ausente",
+    }
+
+
+def _desconhecido() -> dict:
+    estado = _disponibilidade_vazia()
+    estado["estado"] = "desconhecido"
+    estado["motivo"] = "estado_invalido"
+    estado["_origem"] = "invalido"
+    return estado
+
+
+def _inteiro_json(valor) -> int | None:
+    if type(valor) is not int:
+        return None
+    return valor
+
+
+def _estrutura_valida(data: object) -> bool:
+    if not isinstance(data, dict):
+        return False
+    obrigatorias = _CHAVES_ESTADO[:-1]
+    if any(chave not in data for chave in obrigatorias):
+        return False
+    if data["estado"] not in {"disponivel", "pausa", "expirada"}:
+        return False
+    if not isinstance(data["motivo"], str) or not isinstance(data["reserva_id"], str):
+        return False
+    degrau = _inteiro_json(data["degrau"])
+    if degrau is None or not 0 <= degrau <= len(DEGRAUS_MINUTOS) - 1:
+        return False
+    for chave in ("proxima_sonda", "atualizado_em", "reserva_ate"):
+        numero = _inteiro_json(data[chave])
+        if numero is None or numero < 0:
+            return False
+    if "geracao" in data:
+        geracao = _inteiro_json(data["geracao"])
+        if geracao is None or geracao < 0:
+            return False
+    if data["estado"] == "pausa" and data["motivo"] not in _MOTIVOS_CONTROLADOS:
+        return False
+    return True
+
+
+def minutos_de_espera(degrau: int, jitter_minutos: float = 0) -> float:
+    """Degrau 5, 15, 30 ou 45. O jitter não empurra a espera além de 45."""
+    indice = min(max(int(degrau), 0), len(DEGRAUS_MINUTOS) - 1)
+    espera = DEGRAUS_MINUTOS[indice] + max(0.0, float(jitter_minutos))
+    return float(min(TETO_MINUTOS, espera))
+
+
+def _estado_path() -> Path:
+    return COOKIES_DIR / "disponibilidade.json"
+
+
+def _ler_estado() -> dict:
+    path = _estado_path()
+    if not path.is_file():
+        return _disponibilidade_vazia()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return _desconhecido()
+    if not _estrutura_valida(data):
+        return _desconhecido()
+    base = _disponibilidade_vazia()
+    for key in _CHAVES_ESTADO:
+        if key in data:
+            base[key] = data[key]
+    base["geracao"] = int(data.get("geracao") or 0)
+    base["_origem"] = "valido"
+    return base
+
+
+def _persistivel(estado: dict) -> dict:
+    corpo = {chave: estado[chave] for chave in _CHAVES_ESTADO}
+    return corpo
+
+
+def _gravar_estado(estado: dict) -> None:
+    path = _estado_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        corpo = json.dumps(_persistivel(estado), ensure_ascii=True, sort_keys=True).encode("utf-8")
+        os.write(fd, corpo)
+        os.fsync(fd)
+        os.close(fd)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+@contextmanager
+def _disponibilidade_lock():
+    path = COOKIES_DIR / ".disponibilidade.session.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
+            os.write(fd, b"\0")
+            os.close(fd)
+        except FileExistsError:
+            pass
+    handle = open(path, "r+b")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if sys.platform == "win32":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
+def ler_disponibilidade() -> dict:
+    with _disponibilidade_lock():
+        return _ler_estado()
+
+
+def disponibilidade_publica(agora_ms: int | None = None) -> dict:
+    """Estado sem reserva, sem cookie e sem segredo."""
+    estado = ler_disponibilidade()
+    proxima = int(estado.get("proxima_sonda") or 0)
+    atualizado = int(estado.get("atualizado_em") or 0)
+    return {
+        "estado": estado.get("estado") or "disponivel",
+        "motivo": estado.get("motivo") or "",
+        "origem": estado.get("_origem") or "ausente",
+        "degrau_minutos": int(minutos_de_espera(int(estado.get("degrau") or 0), 0))
+        if estado.get("estado") == "pausa"
+        else 0,
+        "proxima_sonda": _iso(proxima),
+        "atualizado_em": _iso(atualizado),
+        "sonda_liberada": bool(
+            estado.get("estado") == "pausa"
+            and agora_ms is not None
+            and int(agora_ms) >= proxima
+            and not _reserva_vigente(estado, int(agora_ms))
+        ),
+    }
+
+
+def _geracao_confere(estado: dict, geracao_esperada: int | None) -> bool:
+    if geracao_esperada is None:
+        return True
+    return int(estado.get("geracao") or 0) == int(geracao_esperada)
+
+
+def _aplicar(anterior: dict, novo: dict) -> dict:
+    novo["geracao"] = int(anterior.get("geracao") or 0) + 1
+    novo["_origem"] = "valido"
+    _gravar_estado(novo)
+    return dict(novo)
+
+
+def _estado_bloqueado(estado: dict, geracao_esperada: int | None) -> bool:
+    return estado.get("estado") == "desconhecido" or not _geracao_confere(estado, geracao_esperada)
+
+
+def _abrir_pausa_unlocked(
+    estado: dict,
+    agora_ms: int,
+    jitter_minutos: float,
+    geracao_esperada: int | None,
+) -> dict | None:
+    if _estado_bloqueado(estado, geracao_esperada):
+        return None
+    if estado["estado"] == "pausa" and estado["motivo"] in _MOTIVOS_CONTROLADOS:
+        return dict(estado)
+    espera_ms = int(minutos_de_espera(0, jitter_minutos) * 60_000)
+    novo = _disponibilidade_vazia()
+    novo.update(
+        {
+            "estado": "pausa",
+            "motivo": "indisponivel_siaa",
+            "degrau": 0,
+            "proxima_sonda": int(agora_ms) + espera_ms,
+            "atualizado_em": int(agora_ms),
+        }
+    )
+    return _aplicar(estado, novo)
+
+
+def _marcar_expirada_unlocked(
+    estado: dict,
+    agora_ms: int,
+    geracao_esperada: int | None,
+) -> dict | None:
+    if _estado_bloqueado(estado, geracao_esperada):
+        return None
+    novo = _disponibilidade_vazia()
+    novo.update(
+        {
+            "estado": "expirada",
+            "motivo": "sessao_expirada",
+            "atualizado_em": int(agora_ms),
+        }
+    )
+    return _aplicar(estado, novo)
+
+
+def _encerrar_pausa_unlocked(
+    estado: dict,
+    agora_ms: int,
+    geracao_esperada: int | None,
+) -> dict | None:
+    if _estado_bloqueado(estado, geracao_esperada):
+        return None
+    novo = _disponibilidade_vazia()
+    novo["atualizado_em"] = int(agora_ms)
+    return _aplicar(estado, novo)
+
+
+def iniciar_pausa(
+    agora_ms: int,
+    jitter_minutos: float = 0,
+    geracao_esperada: int | None = None,
+) -> dict | None:
+    """Abre a pausa no primeiro sinal. Não reinicia o relógio se ela já vale."""
+    with _disponibilidade_lock():
+        return _abrir_pausa_unlocked(_ler_estado(), agora_ms, jitter_minutos, geracao_esperada)
+
+
+def marcar_sessao_expirada(agora_ms: int, geracao_esperada: int | None = None) -> dict | None:
+    with _disponibilidade_lock():
+        return _marcar_expirada_unlocked(_ler_estado(), agora_ms, geracao_esperada)
+
+
+def encerrar_pausa(agora_ms: int, geracao_esperada: int | None = None) -> dict | None:
+    """Encerra só se a geração vista antes da sonda continuar igual."""
+    with _disponibilidade_lock():
+        return _encerrar_pausa_unlocked(_ler_estado(), agora_ms, geracao_esperada)
+
+
+def aplicar_resultado_sonda(
+    module: str,
+    versao_esperada: str,
+    resultado: str,
+    agora_ms: int,
+    jitter_minutos: float = 0,
+    geracao_esperada: int | None = None,
+    reserva: dict | None = None,
+) -> bool:
+    """Aplica o resultado só se o cookie e a geração ainda são os da sonda.
+
+    A conferência e a gravação acontecem sob as travas. O chamador não as
+    segura durante o HTTP.
     """
+    module = (module or "").strip().lower()
+    if not is_valid_module(module):
+        raise ValueError(
+            f"module deve ser um de {VALID_MODULES}, recebido: {module!r}"
+        )
+    with _module_lock(module):
+        if _read_unlocked(module) != versao_esperada:
+            return False
+        with _disponibilidade_lock():
+            estado = _ler_estado()
+            if reserva is None:
+                if resultado == "indisponivel_siaa":
+                    return _abrir_pausa_unlocked(
+                        estado, agora_ms, jitter_minutos, geracao_esperada
+                    ) is not None
+                if resultado == "sessao_expirada":
+                    return _marcar_expirada_unlocked(
+                        estado, agora_ms, geracao_esperada
+                    ) is not None
+                if resultado == "disponivel":
+                    return _encerrar_pausa_unlocked(
+                        estado, agora_ms, geracao_esperada
+                    ) is not None
+                return True
+            if _estado_bloqueado(estado, geracao_esperada):
+                return False
+            return _concluir_reserva_unlocked(
+                estado,
+                str(reserva.get("reserva_id") or ""),
+                int(reserva.get("proxima_sonda") or 0),
+                resultado,
+                int(agora_ms),
+                jitter_minutos,
+            )
+
+
+def adquirir_reserva(agora_ms: int, validade_ms: int = RESERVA_MS) -> dict | None:
+    """Reserva a única sonda. A trava é solta antes de o chamador fazer HTTP."""
+    with _disponibilidade_lock():
+        estado = _ler_estado()
+        agora = int(agora_ms)
+        if estado["estado"] != "pausa" or estado["motivo"] not in _MOTIVOS_CONTROLADOS:
+            return None
+        if agora < int(estado["proxima_sonda"]):
+            return None
+        if _reserva_vigente(estado, agora):
+            return None
+        estado["reserva_id"] = uuid.uuid4().hex
+        estado["reserva_ate"] = agora + int(validade_ms)
+        estado["atualizado_em"] = agora
+        return _aplicar(estado, estado)
+
+
+def _pausa_reagendada(estado: dict, agora: int, motivo: str, jitter_minutos: float) -> dict:
+    degrau = min(int(estado.get("degrau") or 0) + 1, len(DEGRAUS_MINUTOS) - 1)
+    novo = _disponibilidade_vazia()
+    novo.update(
+        {
+            "estado": "pausa",
+            "motivo": motivo,
+            "degrau": degrau,
+            "proxima_sonda": agora + int(minutos_de_espera(degrau, jitter_minutos) * 60_000),
+            "atualizado_em": agora,
+        }
+    )
+    return novo
+
+
+def _concluir_reserva_unlocked(
+    estado: dict,
+    reserva_id: str,
+    proxima_esperada: int,
+    resultado: str,
+    agora_ms: int,
+    jitter_minutos: float,
+) -> bool:
+    if estado.get("estado") == "desconhecido":
+        return False
+    if estado.get("reserva_id") != reserva_id:
+        return False
+    if int(estado.get("proxima_sonda") or 0) != int(proxima_esperada):
+        return False
+    if estado.get("estado") != "pausa":
+        return False
+    agora = int(agora_ms)
+    if resultado == "disponivel":
+        novo = _disponibilidade_vazia()
+        novo["atualizado_em"] = agora
+    elif resultado == "indisponivel_siaa":
+        novo = _pausa_reagendada(estado, agora, "indisponivel_siaa", jitter_minutos)
+    elif resultado == "sessao_expirada":
+        novo = _disponibilidade_vazia()
+        novo.update(
+            {
+                "estado": "expirada",
+                "motivo": "sessao_expirada",
+                "atualizado_em": agora,
+            }
+        )
+    elif resultado in {"inconclusivo", "http_403"}:
+        novo = _pausa_reagendada(estado, agora, resultado, jitter_minutos)
+    else:
+        return False
+    _aplicar(estado, novo)
+    return True
+
+
+def concluir_reserva(
+    reserva_id: str,
+    proxima_esperada: int,
+    resultado: str,
+    agora_ms: int,
+    jitter_minutos: float = 0,
+    geracao_esperada: int | None = None,
+) -> bool:
+    """Aplica o resultado só se a reserva, a geração e a próxima sonda continuam as mesmas."""
+    with _disponibilidade_lock():
+        estado = _ler_estado()
+        if not _geracao_confere(estado, geracao_esperada):
+            return False
+        return _concluir_reserva_unlocked(
+            estado,
+            reserva_id,
+            proxima_esperada,
+            resultado,
+            agora_ms,
+            jitter_minutos,
+        )
+
+
+def em_pausa_siaa(agora_ms: int | None = None) -> bool:
+    estado = ler_disponibilidade()
+    return estado.get("estado") == "pausa"
+
+
+def bloqueia_acao_automatica(agora_ms: int | None = None) -> bool:
+    """Pausa controlada ou estado ilegível. Não autoriza login nem sonda automática."""
+    del agora_ms
+    estado = ler_disponibilidade()
+    return estado.get("estado") in {"pausa", "desconhecido"}
+
+
+def _reserva_vigente(estado: dict, agora_ms: int) -> bool:
+    reserva = estado.get("reserva_id") or ""
+    return bool(reserva) and int(estado.get("reserva_ate") or 0) > int(agora_ms)
+
+
+def _iso(epoch_ms: int) -> str:
+    if not epoch_ms:
+        return ""
+    momento = datetime.fromtimestamp(int(epoch_ms) / 1000, timezone.utc)
+    return momento.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def expected_token() -> str:
+    """Token esperado. Vazio não abre o serviço."""
     return (os.environ.get("SIAA_SESSION_TOKEN", "") or "").strip()
 
 
+def unauthenticated_allowed() -> bool:
+    """Modo local sem token, somente com opção explícita."""
+    return (os.environ.get("SIAA_SESSION_ALLOW_UNAUTHENTICATED", "") or "").strip() == "1"
+
+
 def token_required() -> bool:
-    return bool(expected_token())
+    return bool(expected_token()) or not unauthenticated_allowed()
+
+
+def require_session_auth() -> None:
+    """Impede o processo de subir sem token, fora do modo local explícito."""
+    if expected_token() or unauthenticated_allowed():
+        return
+    raise SystemExit(
+        "SIAA_SESSION_TOKEN ausente. "
+        "Para uso local sem autenticacao, defina SIAA_SESSION_ALLOW_UNAUTHENTICATED=1."
+    )
 
 
 def check_token(provided: str | None) -> bool:
-    """Compara o token informado com o esperado em tempo constante.
+    """Compara o token em tempo constante.
 
-    Se nenhum token estiver configurado (modo local), aceita qualquer chamada.
+    Sem token configurado, só aceita chamada se o modo local explícito estiver ligado.
     """
     expected = expected_token()
     if not expected:
-        return True
+        return unauthenticated_allowed()
     if not provided:
         return False
     return hmac.compare_digest(provided.strip(), expected)

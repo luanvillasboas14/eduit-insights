@@ -16,10 +16,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import logging
+import os
+import random
 import socket
 import sys
 import time
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 import requests
 
@@ -79,6 +82,16 @@ _MODULE_URLS: dict[str, str] = {
 }
 
 
+def probe_url(module: str) -> str:
+    """URL real do módulo. Não há origem alternativa."""
+    url = _MODULE_URLS.get(module)
+    if url is None:
+        raise ValueError(
+            f"Módulo desconhecido: {module!r}. Válidos: {list(_MODULE_URLS)}"
+        )
+    return url
+
+
 def _seed_jar(session: requests.Session, header: str) -> None:
     """Semeia o cookie jar da session a partir de um header Cookie plano.
 
@@ -94,6 +107,30 @@ def _seed_jar(session: requests.Session, header: str) -> None:
         name, value = name.strip(), value.strip()
         if name:
             session.cookies.set(name, value, domain=".cruzeirodosul.edu.br")
+
+
+def _header_do_jar(session: requests.Session, host: str) -> str:
+    """Um nome por cookie. O valor do host da resposta prevalece sobre a semente."""
+    host = (host or "").lower()
+    ordem: list[str] = []
+    valores: dict[str, str] = {}
+    nota: dict[str, int] = {}
+    for cookie in session.cookies:
+        dominio = (cookie.domain or "").lstrip(".").lower()
+        if dominio == host:
+            peso = 2
+        elif dominio and host.endswith("." + dominio):
+            peso = 1
+        else:
+            peso = 0
+        if cookie.name not in valores:
+            ordem.append(cookie.name)
+            valores[cookie.name] = cookie.value
+            nota[cookie.name] = peso
+        elif peso >= nota[cookie.name]:
+            valores[cookie.name] = cookie.value
+            nota[cookie.name] = peso
+    return "; ".join(f"{nome}={valores[nome]}" for nome in ordem)
 
 
 def _is_dead(status: int, headers: dict, body: str) -> bool:
@@ -124,7 +161,27 @@ def _is_dead(status: int, headers: dict, body: str) -> bool:
     return True
 
 
-def keepalive_once(module: str) -> dict:
+def jitter_padrao() -> float:
+    """Variação do worker, em minutos. O teto de espera continua em 45."""
+    return random.uniform(0, 5)
+
+
+def _resolver_jitter(jitter, jitter_minutos: float | None) -> float:
+    if jitter is not None:
+        return max(0.0, float(jitter()))
+    if jitter_minutos is not None:
+        return max(0.0, float(jitter_minutos))
+    return max(0.0, float(jitter_padrao()))
+
+
+def keepalive_once(
+    module: str,
+    *,
+    agora_ms: int | None = None,
+    jitter_minutos: float | None = None,
+    jitter=None,
+    transport=None,
+) -> dict:
     """Executa uma sonda de keep-alive para o módulo indicado.
 
     Carrega o cookie atual, cria uma session isolada, faz um GET leve e,
@@ -142,23 +199,39 @@ def keepalive_once(module: str) -> dict:
 
     Nunca loga valores de cookie — apenas nomes e contagens.
     """
-    url = _MODULE_URLS.get(module)
-    if url is None:
-        raise ValueError(
-            f"Módulo desconhecido: {module!r}. "
-            f"Válidos: {list(_MODULE_URLS)}"
-        )
+    url = probe_url(module)
 
-    # --- Carrega cookie atual ---
-    try:
-        header_original = _load_cookie_header(module=module)
-    except ValueError as exc:
-        log.warning(
-            "[%s] Não foi possível carregar os cookies: %s. "
-            "Rode: python semear_sessao.py %s",
-            module, exc, module,
-        )
-        return {"module": module, "alive": False, "status": 0, "rotated": []}
+    agora = int(time.time() * 1000) if agora_ms is None else int(agora_ms)
+    jitter_minutos = _resolver_jitter(jitter, jitter_minutos)
+    pausa = session_store.ler_disponibilidade()
+    if pausa.get("estado") == "desconhecido":
+        return _adiado(module, "desconhecido")
+    em_pausa = pausa.get("estado") == "pausa"
+    geracao = int(pausa.get("geracao") or 0)
+    if em_pausa and agora < int(pausa.get("proxima_sonda") or 0):
+        return _adiado(module)
+
+    # Versão e header saem da mesma leitura. A sonda só grava se ela permanecer.
+    versao_original = session_store.read_module_cookies(module)
+    header_original = versao_original.strip()
+    if not header_original:
+        try:
+            header_original = _load_cookie_header(module=module)
+        except ValueError as exc:
+            log.warning(
+                "[%s] Não foi possível carregar os cookies: %s. "
+                "Rode: python semear_sessao.py %s",
+                module, exc, module,
+            )
+            return {"module": module, "alive": False, "status": 0, "rotated": [], "classe": "falha"}
+        versao_original = session_store.read_module_cookies(module)
+
+    reserva = None
+    if em_pausa:
+        reserva = session_store.adquirir_reserva(agora)
+        if reserva is None:
+            return _adiado(module)
+        geracao = int(reserva.get("geracao") or 0)
 
     # Mapa nome → valor ANTES da requisição (para detectar rotação)
     original_values: dict[str, str] = {}
@@ -176,44 +249,92 @@ def keepalive_once(module: str) -> dict:
 
     # --- GET de prova ---
     try:
-        resp = session.get(
-            url,
-            headers={**GET_EXTRA_HEADERS},
-            timeout=60,
-            allow_redirects=False,
-        )
+        if transport is not None:
+            resp = transport(url)
+        else:
+            resp = session.get(
+                url,
+                headers={**GET_EXTRA_HEADERS},
+                timeout=60,
+                allow_redirects=False,
+            )
     except requests.RequestException as exc:
         log.error("[%s] Falha de rede na sonda: %s", module, exc)
-        return {"module": module, "alive": False, "status": 0, "rotated": []}
+        return _apos_sonda(
+            module,
+            "indisponivel_siaa",
+            0,
+            reserva,
+            agora,
+            jitter_minutos,
+            geracao,
+            versao_original,
+        )
 
     status = resp.status_code
     resp_headers = dict(resp.headers)
+    from src.session_situacao import situacao_operacional
 
-    # --- Avalia vivo/morto ---
-    dead = _is_dead(status, resp_headers, resp.text)
-
-    if dead:
-        log.warning(
-            "[RE-LOGIN NECESSÁRIO] módulo %s: sessão caiu (status=%d). "
-            "Faça login no SIAA e rode: python semear_sessao.py %s",
-            module, status, module,
+    classe = situacao_operacional(status, resp_headers, resp.text, module=module)
+    if classe != "disponivel":
+        if classe == "sessao_expirada":
+            log.warning(
+                "[%s] Sessão expirada por evidência de login (status=%d).",
+                module,
+                status,
+            )
+        return _apos_sonda(
+            module,
+            classe,
+            status,
+            reserva,
+            agora,
+            jitter_minutos,
+            geracao,
+            versao_original,
         )
-        return {"module": module, "alive": False, "status": status, "rotated": []}
 
-    # --- Sessão VIVA: serializa o jar atualizado e detecta rotações ---
-    new_header = "; ".join(
-        f"{c.name}={c.value}" for c in session.cookies
-    )
+    # --- Sessão VIVA: um nome por cookie; o host da resposta vence a semente ---
+    new_header = _header_do_jar(session, urlsplit(url).hostname or "")
+    gravados = {
+        nome.strip(): valor.strip()
+        for parte in new_header.split(";")
+        if "=" in parte
+        for nome, _, valor in [parte.partition("=")]
+    }
+    rotated = [
+        nome
+        for nome, valor in gravados.items()
+        if nome in original_values and valor != original_values[nome]
+    ]
 
-    rotated: list[str] = []
-    for c in session.cookies:
-        if c.name in original_values and c.value != original_values[c.name]:
-            rotated.append(c.name)
-
+    if not _pausa_confirmada(
+        module, reserva, agora, jitter_minutos, "disponivel", geracao, versao_original
+    ):
+        log.warning("[%s] Sonda descartada: o estado de disponibilidade mudou", module)
+        return {
+            "module": module,
+            "alive": True,
+            "status": status,
+            "rotated": rotated,
+            "persisted": False,
+            "classe": "disponivel",
+        }
     # Regrava somente se houver conteúdo (proteção extra)
     if new_header:
-        saved = session_store.save_module_cookies(module, new_header)
-        log.debug("[%s] Cookie regravado em %s (%d nomes rotacionados)", module, saved, len(rotated))
+        if not session_store.commit_probe_result(module, new_header, versao_original):
+            log.warning(
+                "[%s] Sonda descartada: a sessão foi substituída durante a prova",
+                module,
+            )
+            return {
+                "module": module,
+                "alive": True,
+                "status": status,
+                "rotated": rotated,
+                "persisted": False,
+            }
+        log.debug("[%s] Cookie regravado (%d nomes rotacionados)", module, len(rotated))
     else:
         log.warning("[%s] Jar vazio após GET — arquivo NÃO regravado", module)
 
@@ -222,6 +343,61 @@ def keepalive_once(module: str) -> dict:
         "alive": True,
         "status": status,
         "rotated": rotated,
+        "classe": "disponivel",
+        "persisted": bool(new_header),
+    }
+
+
+def _adiado(module: str, classe: str = "pausa") -> dict:
+    return {
+        "module": module,
+        "alive": classe != "desconhecido",
+        "status": None,
+        "rotated": [],
+        "classe": classe,
+        "persisted": False,
+        "adiado": True,
+    }
+
+
+def _pausa_confirmada(
+    module: str,
+    reserva,
+    agora: int,
+    jitter_minutos: float,
+    resultado: str,
+    geracao: int,
+    versao: str,
+) -> bool:
+    return session_store.aplicar_resultado_sonda(
+        module,
+        versao,
+        resultado,
+        agora,
+        jitter_minutos,
+        geracao,
+        reserva,
+    )
+
+
+def _apos_sonda(
+    module: str,
+    classe: str,
+    status: int,
+    reserva,
+    agora: int,
+    jitter_minutos: float,
+    geracao: int,
+    versao: str,
+) -> dict:
+    _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao)
+    return {
+        "module": module,
+        "alive": False,
+        "status": status,
+        "rotated": [],
+        "classe": classe,
+        "persisted": False,
     }
 
 
@@ -231,9 +407,7 @@ def probe_cookie(module: str, cookie_header: str) -> dict:
     Reusa a mesma lógica de prova do keep-alive (GET leve + _is_dead), mas nunca
     persiste cookies. Nunca loga valores de cookie.
     """
-    url = _MODULE_URLS.get(module)
-    if url is None:
-        raise ValueError(f"Módulo desconhecido: {module!r}. Válidos: {list(_MODULE_URLS)}")
+    url = probe_url(module)
 
     session = requests.Session()
     session.headers.update(BROWSER_BASE_HEADERS)
@@ -248,11 +422,23 @@ def probe_cookie(module: str, cookie_header: str) -> dict:
         )
     except requests.RequestException as exc:
         log.error("[%s] Falha de rede na sonda de teste: %s", module, exc)
-        return {"module": module, "alive": False, "status": 0}
+        return {
+            "module": module,
+            "alive": False,
+            "status": 0,
+            "classe": "indisponivel_siaa",
+        }
 
     status = resp.status_code
-    dead = _is_dead(status, dict(resp.headers), resp.text)
-    return {"module": module, "alive": (not dead), "status": status}
+    from src.session_situacao import situacao_operacional
+
+    classe = situacao_operacional(status, dict(resp.headers), resp.text, module=module)
+    return {
+        "module": module,
+        "alive": classe == "disponivel",
+        "status": status,
+        "classe": classe,
+    }
 
 
 def _cookie_hash(module: str) -> str:
@@ -290,7 +476,7 @@ def _append_history(resultados: list[dict], *, ciclos: int = 0) -> None:
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         novas_linhas: list[str] = []
         for r in resultados:
-            estado = "VIVO" if r["alive"] else "MORTO"
+            estado = r.get("classe") or ("VIVO" if r["alive"] else "falha")
             rotated_names = r.get("rotated") or []
             rotated_str = ",".join(rotated_names) if rotated_names else "-"
             linha = "\t".join([
@@ -334,6 +520,21 @@ def _append_history(resultados: list[dict], *, ciclos: int = 0) -> None:
         log.debug("Não foi possível anexar ao histórico: %s", exc)
 
 
+def _rotulo_estado(resultado: dict) -> str:
+    classe = resultado.get("classe") or ""
+    if classe == "pausa":
+        return "pausa"
+    if classe == "indisponivel_siaa":
+        return "SIAA indisponivel"
+    if classe == "sessao_expirada":
+        return "sessao expirada"
+    if classe == "http_403":
+        return "403 isolado"
+    if resultado.get("alive"):
+        return "VIVO"
+    return "falha"
+
+
 def _write_status(
     resultados: list[dict],
     *,
@@ -347,7 +548,6 @@ def _write_status(
     cada módulo e — se a sessão caiu — o instante exato da primeira morte.
     """
     agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    algum_morto = any(not r["alive"] for r in resultados)
 
     linhas = [
         "=== Keep-alive da sessão SIAA ===",
@@ -357,13 +557,13 @@ def _write_status(
         "",
     ]
     for r in resultados:
-        estado = "VIVO" if r["alive"] else "MORTO (precisa re-login)"
+        estado = _rotulo_estado(r)
         linhas.append(
             f"  {r['module']:<11} {estado}  (status HTTP={r['status']})"
         )
     linhas.append("")
-    if algum_morto:
-        linhas.append(">>> SESSÃO CAIU — faça login no SIAA e rode: python semear_sessao.py <modulo>")
+    if any(r.get("classe") == "sessao_expirada" for r in resultados):
+        linhas.append(">>> SESSÃO EXPIROU — o próximo login é humano, sem MFA automático.")
         if primeira_morte:
             linhas.append(f">>> Primeira queda detectada em: {primeira_morte}")
     else:
@@ -374,6 +574,41 @@ def _write_status(
         _STATUS_FILE.write_text("\n".join(linhas) + "\n", encoding="utf-8")
     except OSError as exc:
         log.debug("Não foi possível gravar o status: %s", exc)
+
+
+def executar_ciclo(
+    *,
+    agora_ms: int | None = None,
+    jitter=None,
+    transport=None,
+) -> list[dict]:
+    """Um ciclo real do worker. O jitter padrão varia; os testes podem injetá-lo."""
+    resultados: list[dict] = []
+    pausa_ativa = False
+    for module in session_store.VALID_MODULES:
+        if pausa_ativa:
+            resultados.append(_adiado(module))
+            continue
+        try:
+            resultado = keepalive_once(
+                module,
+                agora_ms=agora_ms,
+                jitter=jitter,
+                transport=transport,
+            )
+        except Exception as exc:
+            log.error("[%s] Erro inesperado na sonda: %s", module, exc)
+            resultado = {
+                "module": module,
+                "alive": False,
+                "status": 0,
+                "rotated": [],
+                "classe": "falha",
+            }
+        resultados.append(resultado)
+        if session_store.bloqueia_acao_automatica():
+            pausa_ativa = True
+    return resultados
 
 
 def run_forever(interval_seconds: int = 300) -> None:
@@ -393,22 +628,10 @@ def run_forever(interval_seconds: int = 300) -> None:
     primeira_morte: str | None = None
     while True:
         ciclos += 1
-        resultados: list[dict] = []
-        for module in session_store.VALID_MODULES:
-            try:
-                resultado = keepalive_once(module)
-            except Exception as exc:
-                log.error("[%s] Erro inesperado na sonda: %s", module, exc)
-                resultado = {
-                    "module": module,
-                    "alive": False,
-                    "status": 0,
-                    "rotated": [],
-                }
-            resultados.append(resultado)
+        resultados = executar_ciclo()
 
         # Registra o instante da primeira queda detectada
-        if primeira_morte is None and any(not r["alive"] for r in resultados):
+        if primeira_morte is None and any(r.get("classe") == "sessao_expirada" for r in resultados):
             primeira_morte = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             log.warning("*** PRIMEIRA QUEDA DA SESSÃO detectada em %s ***", primeira_morte)
 
@@ -416,7 +639,7 @@ def run_forever(interval_seconds: int = 300) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
         partes: list[str] = []
         for r in resultados:
-            estado = "vivo" if r["alive"] else "MORTO"
+            estado = r.get("classe") or ("vivo" if r["alive"] else "falha")
             partes.append(
                 f"{r['module']} {estado} status={r['status']} "
                 f"rotacionados={len(r['rotated'])}"
