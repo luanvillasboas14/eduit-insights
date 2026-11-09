@@ -164,6 +164,14 @@ def session_test(module: str):
     if session_store.bloqueia_acao_automatica():
         corpo = session_store.disponibilidade_publica()
         corpo["sonda"] = False
+        corpo["ok"] = False
+        corpo["alive"] = False
+        if corpo.get("estado") == "pausa" and corpo.get("motivo") == "indisponivel_siaa":
+            corpo["error"] = "pausa do SIAA; teste nao executado"
+        elif corpo.get("estado") == "pausa":
+            corpo["error"] = "teste nao executado durante pausa controlada"
+        else:
+            corpo["error"] = "disponibilidade desconhecida; teste nao executado"
         return jsonify(corpo)
 
     data = request.get_json(silent=True) or {}

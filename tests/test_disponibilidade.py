@@ -24,6 +24,15 @@ _COOKIE = "JSESSIONID=abc"
 _MIN = 60_000
 
 
+def _painel_antigo(status: int, data: dict) -> str:
+    """Decisão do painel 326a0d87 ao receber /session/<modulo>/test."""
+    if status >= 400 or data.get("ok") is False:
+        return "erro"
+    if data.get("alive") is True or data.get("alive") == "true" or data.get("status") == 200:
+        return "vivo"
+    return "morto"
+
+
 class _Resp:
     def __init__(self, status: int, text: str) -> None:
         self.status_code = status
@@ -208,7 +217,14 @@ class DisponibilidadeTest(unittest.TestCase):
         self.assertEqual(corpo["motivo"], "indisponivel_siaa")
         self.assertNotIn("cookie", corpo)
         self.assertNotIn("reserva_id", corpo)
-        self.assertEqual(teste.get_json()["sonda"], False)
+        teste_corpo = teste.get_json()
+        self.assertEqual(teste_corpo["sonda"], False)
+        self.assertIs(teste_corpo["ok"], False)
+        self.assertIs(teste_corpo["alive"], False)
+        self.assertNotEqual(teste_corpo.get("status"), 200)
+        self.assertNotIn("morta", teste_corpo["error"])
+        self.assertNotIn("302", teste_corpo["error"])
+        self.assertEqual(_painel_antigo(teste.status_code, teste_corpo), "erro")
         self.assertEqual(session_store.COOKIE_FILES["academico"].read_text(encoding="utf-8"), antes)
 
     def test_403_e_viewstate_ausente_nao_sao_expiracao(self) -> None:
