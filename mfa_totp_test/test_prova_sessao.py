@@ -316,6 +316,13 @@ class ProvaSessaoTest(unittest.TestCase):
         self.assertTrue(visto["enabled"])
         self.assertTrue(visto["token"])
 
+    def test_producao_permanece_desligada(self) -> None:
+        from canvas_remote.prova_sessao import _URL_PRODUCAO_PUBLICACAO, urls_de_publicacao_permitidas
+
+        self.assertEqual(_URL_PRODUCAO_PUBLICACAO, "")
+        self.assertEqual(urls_de_publicacao_permitidas(), (_LAB_PUBLISH_URL,))
+        self.assertNotIn("https://producao.example", urls_de_publicacao_permitidas())
+
     def test_outro_destino_nao_abre_o_navegador(self) -> None:
         destinos = (
             ("https://example.com", "token-de-teste", "1"),

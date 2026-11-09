@@ -102,6 +102,14 @@ def _entrada_do_processo() -> tuple[str, str]:
 
 
 _LAB_PUBLISH_URL = "https://banco-siaa-session-https-lab.6tqx2r.easypanel.host"
+_URL_PRODUCAO_PUBLICACAO = ""
+
+
+def urls_de_publicacao_permitidas() -> tuple[str, ...]:
+    """Produção permanece fora enquanto o hostname confirmado estiver vazio."""
+    if _URL_PRODUCAO_PUBLICACAO:
+        return (_LAB_PUBLISH_URL, _URL_PRODUCAO_PUBLICACAO)
+    return (_LAB_PUBLISH_URL,)
 
 
 def _preparacao_recusada() -> str:
@@ -118,7 +126,7 @@ def _preparacao_recusada() -> str:
             flag != "1"
             or config.erro
             or not config.token
-            or config.url != _LAB_PUBLISH_URL
+            or config.url not in urls_de_publicacao_permitidas()
         ):
             return "publicacao diferente de 0"
     link, conta = _entrada_do_processo()
