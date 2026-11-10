@@ -703,6 +703,81 @@ def _apply_network_filter(page, view: View, rede, filtro: str, log: RunLog, dead
     return view
 
 
+def _aguardar_sinal(ler, *, agora=time.monotonic, dormir=time.sleep, prazo: float = 10.0):
+    """Relê até o sinal ou o prazo. Não aperta tecla nenhuma."""
+    inicio = agora()
+    while True:
+        sinal = ler()
+        if sinal[0] or sinal[1] or agora() - inicio >= prazo:
+            return sinal
+        dormir(0.8)
+
+
+def classificar_devtools(lines, *, aba: bool, painel: bool) -> str:
+    """Fecha, outra ferramenta ou Rede já confirmada pelos controles de filtro."""
+    if painel:
+        return "rede_selecionada"
+    texto = " ".join(normalize_text(line.text) for line in lines)
+    if aba or any(
+        token in texto
+        for token in (
+            "bem-vindo",
+            "bem vindo",
+            "welcome",
+            "elemento",
+            "console",
+            "aplicativo",
+            "seguranca",
+            "mais ferramentas",
+        )
+    ):
+        return "outra_ferramenta"
+    return "fechado"
+
+
+def _linha_exata(lines, palavra: str):
+    hits = [line for line in lines if normalize_text(line.text).strip() == palavra]
+    if len(hits) != 1:
+        return None
+    return hits[0]
+
+
+def _linha_menu(lines):
+    for line in lines:
+        cru = line.text.strip()
+        if cru in {">", ">>", "»", "..."} or cru.count(">") >= 2:
+            return line
+        texto = normalize_text(line.text).strip()
+        if texto in {"mais ferramentas", "personalizar"}:
+            return line
+    return None
+
+
+def plano_rede(lines, *, aba: bool, painel: bool) -> str:
+    """Não escolhe coordenada. Só o nome do próximo controle identificado."""
+    estado = classificar_devtools(lines, aba=aba, painel=painel)
+    if estado == "rede_selecionada":
+        return "ja_selecionada"
+    if estado == "fechado":
+        return "fechado"
+    if _linha_exata(lines, "rede") is not None:
+        return "clicar_rotulo"
+    if _linha_menu(lines) is not None:
+        return "abrir_menu"
+    return "sem_menu"
+
+
+def acionar_f12(*, painel_aberto: bool, aba: bool, press, aguardar) -> str:
+    """Uma vez, só com o painel fechado. A releitura fica com quem aguarda."""
+    if not should_press_f12(panel_open=painel_aberto, tab_found=aba):
+        return "ja_aberto"
+    press()
+    achou_aba, achou_painel = aguardar()
+    if not achou_aba and not achou_painel:
+        raise RuntimeError("rede ausente")
+    return "aberto"
+
+
 def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> View:
     ensure_deadline(deadline)
     dismiss_edge_banners(page, log, deadline)
@@ -714,34 +789,70 @@ def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> 
     page_lines = read_region(view, _full_box(view), psm=11)
     rede = _rede(view)
     panel_open = network_panel_open(page_lines)
-    if should_press_f12(panel_open=panel_open, tab_found=rede is not None):
+    plano = plano_rede(page_lines, aba=rede is not None, painel=panel_open)
+    if plano == "fechado":
         note = devtools_note(page_lines)
         log.diagnostics.append(note)
         print(f"filtro {note}", flush=True)
-        if any(token in note for token in ("elemento=1", "console=1", "mais_filtro=1")):
-            raise RuntimeError("rede ausente")
-        _focus(view)
-        page.keyboard.press("F12")
-        _pause(0.9, deadline)
-        view = refresh(page)
-        page_lines = read_region(view, _full_box(view), psm=11)
-        rede = _rede(view)
-        panel_open = network_panel_open(page_lines)
-        if rede is None and not panel_open:
+        def _ler_devtools():
+            nonlocal view, page_lines, rede, panel_open
+            view = refresh(page)
+            page_lines = read_region(view, _full_box(view), psm=11)
+            rede = _rede(view)
+            panel_open = network_panel_open(page_lines)
+            return rede is not None, panel_open
+
+        def _apertar():
+            _focus(view)
+            page.keyboard.press("F12")
+
+        try:
+            acionar_f12(
+                painel_aberto=False,
+                aba=False,
+                press=_apertar,
+                aguardar=lambda: _aguardar_sinal(
+                    _ler_devtools,
+                    dormir=lambda segundos: _pause(segundos, deadline),
+                ),
+            )
+        except RuntimeError:
             note = devtools_note(page_lines)
             log.diagnostics.append(note)
             print(f"filtro {note}", flush=True)
+            raise
+        plano = plano_rede(page_lines, aba=rede is not None, painel=panel_open)
+    if plano == "sem_menu":
+        raise RuntimeError("menu da rede ausente")
+    if plano == "clicar_rotulo":
+        alvo = _linha_exata(page_lines, "rede")
+        click_shot(view, alvo.center_x, alvo.center_y)
+        _pause(0.4, deadline)
+    elif plano == "abrir_menu":
+        menu = _linha_menu(page_lines)
+        click_shot(view, menu.center_x, menu.center_y)
+        _pause(0.4, deadline)
+        view = refresh(page)
+        page_lines = read_region(view, _full_box(view), psm=11)
+        alvo = _linha_exata(page_lines, "rede")
+        if alvo is None:
             raise RuntimeError("rede ausente")
-    if rede is None and panel_open:
-        rede = _control_anchor(page_lines)
-        if rede is None:
-            raise RuntimeError("rede ausente")
-        log.recoveries.append("rede reconhecida pelos controles")
-        return _apply_network_filter(page, view, rede, filtro, log, deadline)
-    click_shot(view, rede.center_x, rede.center_y)
-    _pause(0.35, deadline)
-    view = refresh(page)
-    rede = _rede(view)
+        click_shot(view, alvo.center_x, alvo.center_y)
+        _pause(0.4, deadline)
+    if plano != "ja_selecionada":
+        def _ler_painel():
+            nonlocal view, page_lines, rede, panel_open
+            view = refresh(page)
+            page_lines = read_region(view, _full_box(view), psm=11)
+            rede = _rede(view)
+            panel_open = network_panel_open(page_lines)
+            return rede is not None, panel_open
+
+        _aguardar_sinal(_ler_painel, dormir=lambda segundos: _pause(segundos, deadline))
+    if not panel_open:
+        raise RuntimeError("rede ausente")
+    if rede is None:
+        rede = _rede(view)
     if rede is None:
         raise RuntimeError("rede ausente")
     view = _ensure_recording(page, view, rede, log, deadline)
@@ -1284,14 +1395,81 @@ def _confirmar_modulo(page, modulo: str) -> None:
         _refuse_screen(view, facts, modulo)
 
 
-def _coletar_modulo(page, spec: dict, log: RunLog, deadline: float) -> tuple[dict[str, str], str]:
+def _selecionar_bem_vindo(page, deadline: float | None = None) -> str:
+    """Abre Bem-vindo por um rótulo lido. Sem o controle, não escolhe ponto."""
+    ensure_deadline(deadline)
+    view = refresh(page)
+    lines = read_region(view, _full_box(view), psm=11)
+    estado = classificar_devtools(lines, aba=_rede(view) is not None, painel=network_panel_open(lines))
+    if estado == "fechado":
+        _focus(view)
+        page.keyboard.press("F12")
+
+        def _ler():
+            atual = refresh(page)
+            lidas = read_region(atual, _full_box(atual), psm=11)
+            aberto = classificar_devtools(
+                lidas, aba=_rede(atual) is not None, painel=network_panel_open(lidas)
+            )
+            return aberto != "fechado", False
+
+        _aguardar_sinal(_ler, dormir=lambda segundos: _pause(segundos, deadline))
+        view = refresh(page)
+        lines = read_region(view, _full_box(view), psm=11)
+        if classificar_devtools(lines, aba=_rede(view) is not None, painel=network_panel_open(lines)) == "fechado":
+            raise RuntimeError("devtools fechado")
+    alvo = _linha_exata(lines, "bem-vindo") or _linha_exata(lines, "bem vindo") or _linha_exata(lines, "welcome")
+    if alvo is None:
+        menu = _linha_menu(lines)
+        if menu is None:
+            return "ausente"
+        click_shot(view, menu.center_x, menu.center_y)
+        _pause(0.5, deadline)
+        view = refresh(page)
+        lines = read_region(view, _full_box(view), psm=11)
+        alvo = _linha_exata(lines, "bem-vindo") or _linha_exata(lines, "bem vindo") or _linha_exata(lines, "welcome")
+        if alvo is None:
+            page.keyboard.press("Escape")
+            return "ausente"
+    click_shot(view, alvo.center_x, alvo.center_y)
+    _pause(0.6, deadline)
+    view = refresh(page)
+    lines = read_region(view, _full_box(view), psm=11)
+    texto = " ".join(normalize_text(line.text) for line in lines)
+    if "bem-vindo" not in texto and "bem vindo" not in texto and "welcome" not in texto:
+        raise RuntimeError("bem vindo nao confirmado")
+    if network_panel_open(lines):
+        raise RuntimeError("bem vindo nao confirmado")
+    return "selecionado"
+
+
+def _coletar_modulo(
+    page,
+    spec: dict,
+    log: RunLog,
+    deadline: float,
+    *,
+    ate: str | None = None,
+) -> tuple[dict[str, str], str]:
     modulo = spec["modulo"]
     with log.stage(f"{modulo}_menu"):
         open_consulta(page, spec, log, deadline)
     with log.stage(f"{modulo}_confirmacao"):
         _confirmar_modulo(page, modulo)
+    if ate == "rede":
+        with log.stage(f"{modulo}_bem_vindo"):
+            resultado = _selecionar_bem_vindo(page, deadline)
+            print(f"bem_vindo {resultado}", flush=True)
     with log.stage(f"{modulo}_rede"):
         open_rede(page, spec["filtro"], log, deadline)
+    if ate == "rede":
+        view = refresh(page)
+        lines = read_region(view, _full_box(view), psm=11)
+        painel = network_panel_open(lines)
+        print("rede", "confirmada" if painel else "nao", flush=True)
+        if not painel:
+            raise RuntimeError("rede ausente")
+        return {}, ""
     with log.stage(f"{modulo}_busca"):
         _gerar_consulta_200(page, spec, log, deadline)
     with log.stage(f"{modulo}_copia"):
@@ -1306,6 +1484,7 @@ def run(
     *,
     timeout_sec: float = 300,
     publish_config: PublishConfig | None = None,
+    ate: str | None = None,
 ) -> int:
     config = publish_config or capture_publish_config()
     if config.erro:
@@ -1333,7 +1512,10 @@ def run(
                 break
             header = ""
             try:
-                item, header = _coletar_modulo(page, spec, log, deadline)
+                item, header = _coletar_modulo(page, spec, log, deadline, ate=ate)
+                if ate == "rede":
+                    print("parado antes da busca", flush=True)
+                    return 0
                 validations.append(item)
                 elapsed = time.perf_counter() - started
                 print(

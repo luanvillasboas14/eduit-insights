@@ -1,6 +1,7 @@
 param(
     [ValidateSet("prova", "ambiente", "falha")]
-    [string]$Modo = "prova"
+    [string]$Modo = "prova",
+    [string]$Python = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,10 +19,11 @@ if (-not $token) {
     throw "token ausente"
 }
 
-$chaves = @("SIAA_SESSION_PUBLISH", "SIAA_SESSION_URL", "SIAA_SESSION_TOKEN")
-$anteriores = @{}
-foreach ($chave in $chaves) {
-    $anteriores[$chave] = [Environment]::GetEnvironmentVariable($chave, "Process")
+. (Join-Path $PSScriptRoot "restaurar_processo.ps1")
+$script:ProvaNomes = @("SIAA_SESSION_PUBLISH", "SIAA_SESSION_URL", "SIAA_SESSION_TOKEN", "PYTHONPATH")
+$script:ProvaAnterior = @{}
+foreach ($nome in $script:ProvaNomes) {
+    $script:ProvaAnterior[$nome] = [Environment]::GetEnvironmentVariable($nome, "Process")
 }
 
 $codigo = 0
@@ -40,7 +42,11 @@ try {
         throw "falha simulada"
     } else {
         $raiz = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
-        $python = Join-Path $raiz "mfa_totp_test\.venv\Scripts\python.exe"
+        if ($Python) {
+            $python = $Python
+        } else {
+            $python = Join-Path $raiz "mfa_totp_test\.venv\Scripts\python.exe"
+        }
         Push-Location (Join-Path $raiz "mfa_totp_test")
         try {
             $env:PYTHONPATH = ".;.."
@@ -51,12 +57,8 @@ try {
         }
     }
 } finally {
-    foreach ($chave in $chaves) {
-        if ($null -eq $anteriores[$chave]) {
-            Remove-Item -Path "Env:$chave" -ErrorAction SilentlyContinue
-        } else {
-            Set-Item -Path "Env:$chave" -Value $anteriores[$chave]
-        }
+    foreach ($nome in $script:ProvaNomes) {
+        Restore-VariavelProcesso -Nome $nome -Anterior $script:ProvaAnterior[$nome]
     }
 }
 

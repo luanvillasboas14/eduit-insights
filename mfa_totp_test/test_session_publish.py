@@ -107,6 +107,7 @@ class SessionPublishTest(unittest.TestCase):
             {"academico": _NOVO},
             config=self.config,
             post=self._post_real,
+            get=self._get_real,
         )
         self.assertEqual(
             [(item.module, item.status, item.http) for item in results],
@@ -114,6 +115,27 @@ class SessionPublishTest(unittest.TestCase):
         )
         self.assertEqual(self._armazenado("academico"), _NOVO)
         self.assertEqual(self._armazenado("financeiro"), _ANTIGO)
+        self.assertEqual(self.posts, 1)
+
+    def test_post_aceito_confirma_igualdade_por_get(self) -> None:
+        vistos: dict[str, object] = {}
+
+        def get(url, headers, timeout, verify, allow_redirects):
+            vistos["verify"] = verify
+            vistos["redirects"] = allow_redirects
+            vistos["url"] = url
+            return _Resposta(200, '{"module": "academico", "cookie": "JSESSIONID=outro"}')
+
+        results = publish_validated(
+            {"academico": _NOVO},
+            config=self.config,
+            post=self._post_real,
+            get=get,
+        )
+        self.assertFalse(vistos["redirects"])
+        self.assertIs(vistos["verify"], True)
+        self.assertTrue(str(vistos["url"]).endswith("/session/academico"))
+        self.assertEqual(results[0].status, "divergente")
         self.assertEqual(self.posts, 1)
 
     def test_rejeicao_de_autenticacao_preserva_a_sessao(self) -> None:
@@ -217,6 +239,7 @@ class SessionPublishTest(unittest.TestCase):
             {"academico": _NOVO, "financeiro": _FIN},
             config=self.config,
             post=post,
+            get=self._get_real,
         )
         self.assertEqual(
             {item.module: item.status for item in results},

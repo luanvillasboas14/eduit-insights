@@ -155,7 +155,15 @@ def _post_one(base, module, header, token, post, get, timeout) -> PublishResult:
         return _apos_timeout(base, module, header, token, get, timeout)
     except requests.RequestException:
         return PublishResult(module, "falha")
-    return _interpretar(response, module, header)
+    resultado = _interpretar(response, module, header)
+    if resultado.status != "ok":
+        return resultado
+    confirmacao = _confirmar(base, module, header, token, get, timeout)
+    if confirmacao == "igual":
+        return resultado
+    if confirmacao == "divergente":
+        return PublishResult(module, "divergente", resultado.http)
+    return PublishResult(module, "incerto", resultado.http)
 
 
 def _apos_timeout(base, module, header, token, get, timeout) -> PublishResult:
