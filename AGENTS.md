@@ -414,6 +414,13 @@ Arquivos-chave:
 - Alternativa descartada: copiar ou abrir os cofres DPAPI dentro da imagem.
 - Impacto: executor Linux, lançamento do navegador e leitura de segredos.
   Sem deploy, sem login real e sem publicação.
+- Serviço EasyPanel: `siaa-executor-linux`, branch `feat/executor-linux`,
+  Compose `linux/executor/compose.yml`. O contexto de build `../..` resolve
+  para a raiz do repositório. O bind `./segredos` resolve para
+  `linux/executor/segredos` e entra em `/segredos` somente leitura. Os
+  volumes nomeados são novos: `siaa-executor-linux_executor_perfil` e
+  `siaa-executor-linux_executor_estado`. O diagnóstico inicial deixa esse
+  diretório só com `.gitkeep`, sem senha, TOTP ou token.
 
 ## Convenções
 

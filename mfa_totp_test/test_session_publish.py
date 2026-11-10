@@ -338,7 +338,7 @@ class ExpiracaoHttpTest(unittest.TestCase):
     def test_login_http_descarta_o_candidato_no_run(self) -> None:
         enviados: list[dict[str, str]] = []
 
-        def coletar(_page, spec, _log, _deadline):
+        def coletar(_page, spec, _log, _deadline, ate=None):
             return _item(spec["modulo"]), _NOVO
 
         def financeiro(*_args, **_kwargs):
@@ -380,7 +380,7 @@ class ExpiracaoHttpTest(unittest.TestCase):
             enviados.append(dict(cookies))
             return []
 
-        def coletar_403(_page, spec, _log, _deadline):
+        def coletar_403(_page, spec, _log, _deadline, ate=None):
             return _item(spec["modulo"]), _NOVO
 
         def financeiro_403(*_args, **_kwargs):
@@ -411,7 +411,7 @@ class ExpiracaoHttpTest(unittest.TestCase):
             self.assertEqual(collect_run("http://127.0.0.1:9", publish_config=config), 1)
         self.assertEqual(enviados, [{"academico": _NOVO}])
 
-        def coletar_menu(_page, spec, _log, _deadline):
+        def coletar_menu(_page, spec, _log, _deadline, ate=None):
             if spec["modulo"] == "financeiro":
                 raise FlowStopped("menu ausente")
             return _item(spec["modulo"]), _NOVO

@@ -253,7 +253,7 @@ class DisponibilidadeTest(unittest.TestCase):
     def test_coleta_separa_timeout_de_expiracao(self) -> None:
         enviados: list[dict[str, str]] = []
 
-        def coletar(_page, spec, _log, _deadline):
+        def coletar(_page, spec, _log, _deadline, ate=None):
             return {
                 "modulo": spec["modulo"],
                 "cookie": "sim",

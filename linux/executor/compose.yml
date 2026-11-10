@@ -1,4 +1,4 @@
-name: eduit-executor-linux
+name: siaa-executor-linux
 
 services:
   executor:
