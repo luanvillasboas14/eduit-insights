@@ -197,16 +197,12 @@ def _preparacao_recusada() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import subprocess
-
-    from canvas_remote.session_publish import capture_publish_config
-
-    config = capture_publish_config()
-    from canvas_remote.collect_flow import run as collect_run
-    from canvas_remote.login_actions import execute
-
     import sys
 
+    from canvas_remote.session_publish import capture_publish_config
+    from canvas_remote.trava_executor import prova_exclusiva
+
+    config = capture_publish_config()
     args = sys.argv[1:] if argv is None else list(argv)
     try:
         timeout_sec, ate = argumentos_prova(args)
@@ -217,6 +213,24 @@ def main(argv: list[str] | None = None) -> int:
 
     def mark(message: str) -> None:
         print(f"t={time.perf_counter() - started:.1f}s {message}", flush=True)
+
+    try:
+        with prova_exclusiva():
+            return _conduzir_prova(config, timeout_sec, ate, mark)
+    except RuntimeError as exc:
+        if str(exc) == "prova ja ativa":
+            mark("parado prova ja ativa")
+            return 1
+        mark(f"parado {exc}")
+        return 1
+
+
+def _conduzir_prova(config, timeout_sec: float, ate: str | None, mark) -> int:
+    import subprocess
+    import sys
+
+    from canvas_remote.collect_flow import run as collect_run
+    from canvas_remote.login_actions import execute
 
     recusa = _preparacao_recusada()
     if recusa:

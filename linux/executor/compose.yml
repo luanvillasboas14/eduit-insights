@@ -17,8 +17,10 @@ services:
     volumes:
       - executor_perfil:/perfil
       - executor_estado:/estado
-      - ./segredos:/segredos:ro
+      - /var/lib/siaa-executor-linux/segredos:/segredos:ro
     # CDP 9222 e VNC 5900 ficam só em 127.0.0.1 dentro do contêiner.
+    # O diretório de segredos fica fora do checkout. Os nomes reais dos
+    # volumes são os que o contêiner do EasyPanel mostrar.
 
 volumes:
   executor_perfil:

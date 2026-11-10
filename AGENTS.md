@@ -416,11 +416,11 @@ Arquivos-chave:
   Sem deploy, sem login real e sem publicação.
 - Serviço EasyPanel: `siaa-executor-linux`, branch `feat/executor-linux`,
   Compose `linux/executor/compose.yml`. O contexto de build `../..` resolve
-  para a raiz do repositório. O bind `./segredos` resolve para
-  `linux/executor/segredos` e entra em `/segredos` somente leitura. Os
-  volumes nomeados são novos: `siaa-executor-linux_executor_perfil` e
-  `siaa-executor-linux_executor_estado`. O diagnóstico inicial deixa esse
-  diretório só com `.gitkeep`, sem senha, TOTP ou token.
+  para a raiz do repositório. `/segredos` é somente leitura e aponta para
+  `/var/lib/siaa-executor-linux/segredos`, fora do checkout. O diagnóstico
+  deixa esse diretório vazio. Os nomes dos volumes são lidos do contêiner
+  criado pelo EasyPanel, sem assumir o `name` do Compose. A prova tem trava
+  própria, solta também na falha, além da trava do serviço.
 
 ## Convenções
 

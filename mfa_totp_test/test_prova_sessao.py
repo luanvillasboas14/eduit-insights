@@ -138,13 +138,16 @@ class ProvaSessaoTest(unittest.TestCase):
 
     def test_coleta_usa_o_filtro_corrigido(self) -> None:
         from canvas_remote.collect_flow import open_rede
-        from canvas_remote.prova_sessao import main
+        from canvas_remote.prova_sessao import _conduzir_prova, main
 
         self.assertIn("_apply_network_filter", inspect.getsource(open_rede))
-        self.assertIn("collect_run", inspect.getsource(main))
-        fonte = inspect.getsource(main)
-        self.assertLess(fonte.index("capture_publish_config"), fonte.index("run_proof"))
+        fonte_main = inspect.getsource(main)
+        self.assertLess(fonte_main.index("capture_publish_config"), fonte_main.index("prova_exclusiva"))
+        self.assertLess(fonte_main.index("prova_exclusiva"), fonte_main.index("_conduzir_prova"))
+        fonte = inspect.getsource(_conduzir_prova)
+        self.assertIn("collect_run", fonte)
         self.assertLess(fonte.index("config.erro"), fonte.index("def launch"))
+        self.assertLess(fonte.index("def launch"), fonte.index("run_proof"))
 
     def test_limite_informado_chega_ao_executor(self) -> None:
         visto: dict[str, float] = {}

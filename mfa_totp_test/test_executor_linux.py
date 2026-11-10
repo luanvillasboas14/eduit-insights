@@ -99,6 +99,81 @@ class ExecutorLinuxTest(unittest.TestCase):
                 primeiro.kill()
                 primeiro.wait(timeout=10)
 
+    def test_duas_provas_nao_correm_juntas(self) -> None:
+        with tempfile.TemporaryDirectory() as pasta:
+            ambiente = dict(os.environ)
+            ambiente["SIAA_STATE_DIR"] = pasta
+            ambiente["PYTHONPATH"] = str(Path(__file__).resolve().parents[0])
+            segurar = (
+                "from canvas_remote.trava_executor import prova_exclusiva\n"
+                "import time\n"
+                "with prova_exclusiva():\n"
+                "    print('prova=ativa', flush=True)\n"
+                "    time.sleep(30)\n"
+            )
+            primeiro = subprocess.Popen(
+                [sys.executable, "-c", segurar],
+                cwd=str(Path(__file__).resolve().parents[0]),
+                env=ambiente,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                linha = primeiro.stdout.readline() if primeiro.stdout is not None else ""
+                self.assertIn("prova=ativa", linha)
+                segundo = subprocess.run(
+                    [sys.executable, "-c", "from canvas_remote.trava_executor import prova_exclusiva\ntry:\n    with prova_exclusiva():\n        print('segunda')\nexcept RuntimeError as exc:\n    if str(exc) != 'prova ja ativa':\n        raise\n    raise SystemExit(3)\n"],
+                    cwd=str(Path(__file__).resolve().parents[0]),
+                    env=ambiente,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(segundo.returncode, 3)
+                self.assertNotIn("segunda", segundo.stdout)
+                self.assertTrue((Path(pasta) / "prova.lock").is_file())
+                self.assertFalse((Path(pasta) / "executor.lock").exists())
+            finally:
+                primeiro.kill()
+                primeiro.wait(timeout=10)
+            liberada = subprocess.run(
+                [sys.executable, "-c", "from canvas_remote.trava_executor import prova_exclusiva\nwith prova_exclusiva():\n    print('liberada', flush=True)\n"],
+                cwd=str(Path(__file__).resolve().parents[0]),
+                env=ambiente,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(liberada.returncode, 0, liberada.stderr)
+            self.assertIn("liberada", liberada.stdout)
+
+    def test_trava_da_prova_libera_na_falha(self) -> None:
+        with tempfile.TemporaryDirectory() as pasta:
+            ambiente = dict(os.environ)
+            ambiente["SIAA_STATE_DIR"] = pasta
+            ambiente["PYTHONPATH"] = str(Path(__file__).resolve().parents[0])
+            falha = subprocess.run(
+                [sys.executable, "-c", "from canvas_remote.trava_executor import prova_exclusiva\ntry:\n    with prova_exclusiva():\n        raise RuntimeError('falha simulada')\nexcept RuntimeError as exc:\n    if str(exc) != 'falha simulada':\n        raise\nwith prova_exclusiva():\n    print('liberada', flush=True)\n"],
+                cwd=str(Path(__file__).resolve().parents[0]),
+                env=ambiente,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(falha.returncode, 0, falha.stderr)
+            self.assertIn("liberada", falha.stdout)
+            outro = subprocess.run(
+                [sys.executable, "-c", "from canvas_remote.trava_executor import prova_exclusiva\nwith prova_exclusiva():\n    print('segunda', flush=True)\n"],
+                cwd=str(Path(__file__).resolve().parents[0]),
+                env=ambiente,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(outro.returncode, 0, outro.stderr)
+            self.assertIn("segunda", outro.stdout)
+
     def test_modo_autenticado_para_antes_da_coleta(self) -> None:
         preparo = {
             "SIAA_SESSION_PUBLISH": "0",

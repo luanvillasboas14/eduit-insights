@@ -1,7 +1,9 @@
 # Serviço siaa-executor-linux
 
 Serviço novo. Não reutilize o Compose, os volumes nem o domínio da
-session-api ou do laboratório.
+session-api ou do laboratório. Não publique porta. Não defina
+`SIAA_SESSION_TOKEN`, `SIAA_SESSION_URL`, `SIAA_AVD_URL` nem
+`SIAA_LOGIN_ACCOUNT`. O Compose já deixa `SIAA_SESSION_PUBLISH=0`.
 
 ## Painel
 
@@ -11,46 +13,67 @@ session-api ou do laboratório.
 - Arquivo Compose: `linux/executor/compose.yml`
 - Caminho de build: `.`
 
-O campo de build é a raiz do repositório. O Compose pede
-`context: ../..` e `dockerfile: linux/executor/Dockerfile`; a partir de
-`linux/executor/compose.yml`, `../..` é essa raiz. Preencher o caminho de
-build com `linux/executor` faz o Dockerfile não encontrar `requirements.txt`.
+O contexto `../..` do Compose, a partir de `linux/executor/compose.yml`,
+é a raiz do repositório. O caminho de build `linux/executor` não encontra
+`requirements.txt`.
 
-Não acrescente porta. Não acrescente `SIAA_SESSION_TOKEN`,
-`SIAA_SESSION_URL`, `SIAA_AVD_URL` nem `SIAA_LOGIN_ACCOUNT`.
-O Compose já define `SIAA_SESSION_PUBLISH=0`.
+## Segredos fora do checkout
 
-## Montagens resolvidas
+O destino no contêiner é `/segredos`, somente leitura. A origem no host,
+fixada no Compose, é:
 
-Relativas ao arquivo `linux/executor/compose.yml`:
+`/var/lib/siaa-executor-linux/segredos`
 
-| Origem no Compose | Caminho resolvido | Destino | Tipo |
-| --- | --- | --- | --- |
-| `./segredos` | `linux/executor/segredos` | `/segredos` | bind, somente leitura |
-| `executor_perfil` | `siaa-executor-linux_executor_perfil` | `/perfil` | volume novo |
-| `executor_estado` | `siaa-executor-linux_executor_estado` | `/estado` | volume novo |
+Esse caminho não fica dentro do repositório. Não copie cofre, senha, TOTP
+nem token para o checkout.
 
-Não selecione volumes já existentes. O diagnóstico inicial exige o bind
-vazio: somente `.gitkeep`. Sem `senha`, sem `totp`, sem `vnc.pass` e sem
-`entrada.env`.
-
-## SSH do host
-
-Entre na raiz do checkout deste serviço. Confira o bind e recuse o
-diagnóstico se aparecer qualquer arquivo além de `.gitkeep`:
+No SSH do host, antes do diagnóstico, crie o diretório vazio:
 
 ```sh
-realpath linux/executor/segredos
-find linux/executor/segredos -type f ! -name .gitkeep -printf '%f\n'
-docker volume ls --format '{{.Name}}' | grep '^siaa-executor-linux_'
+sudo install -d -m 700 /var/lib/siaa-executor-linux/segredos
+find /var/lib/siaa-executor-linux/segredos -type f -printf '%f\n'
 ```
 
-A segunda saída tem de ficar vazia. A terceira só pode listar volumes
-deste nome, depois que o EasyPanel criar o serviço. Não faça `cat`,
-`echo` nem `docker inspect` de outro serviço.
+A segunda saída tem de ficar vazia. Não use `cat` nem `echo`.
 
-O EasyPanel faz o build e a subida. Não rode `docker compose up` por cima
-do serviço dele.
+O preenchimento é posterior ao diagnóstico e continua no host. Os
+comandos só criam arquivos vazios; o valor entra pelo editor:
+
+```sh
+cd /var/lib/siaa-executor-linux/segredos
+umask 077
+: > senha
+: > totp
+chmod 600 senha totp
+nano senha
+nano totp
+```
+
+Feche um editor antes de abrir o outro. Não use `echo`, `printf` nem o
+histórico. A senha do VNC, se a inspeção for ligada depois, sai do prompt
+de `x11vnc -storepasswd` para `vnc.pass` nesse mesmo diretório. O arquivo
+`linux/executor/compose.inspecao.yml` publica só `127.0.0.1:5900` e não
+entra no diagnóstico.
+
+## Nomes reais das montagens
+
+O `name` do Compose não define o nome que o EasyPanel grava. Depois que
+o painel criar o contêiner, no SSH do host, identifique-o pela lista e
+leia só as montagens:
+
+```sh
+docker ps --format '{{.ID}} {{.Names}} {{.Ports}}'
+docker inspect --format '{{range .Mounts}}{{.Type}} {{.Destination}} rw={{.RW}} volume={{.Name}} origem={{.Source}}{{println}}{{end}}' CONTAINER_ID
+```
+
+A coluna de portas fica vazia. Os destinos esperados são `/perfil`,
+`/estado` e `/segredos`. Em `/segredos`, `rw=false` e a origem é
+`/var/lib/siaa-executor-linux/segredos`. O campo `volume=` é o nome real
+de cada volume nomeado. Não reutilize um nome que já pertença à API ou
+ao laboratório.
+
+Não rode `docker inspect` sem `--format`. Esse formato não imprime
+variáveis nem o conteúdo dos arquivos.
 
 ## Terminal do contêiner
 
@@ -62,30 +85,5 @@ python -m canvas_remote.diagnostico_executor
 ```
 
 A captura fica em `/estado/tela-inicial.png`. Esse terminal não cria
-arquivo de segredo e não recebe senha, TOTP nem token.
-
-## Arquivos privados, só depois do diagnóstico
-
-Ainda no SSH do host, na pasta resolvida `linux/executor/segredos`.
-Os comandos criam arquivos vazios. O valor entra pelo editor, não pela
-linha de comando:
-
-```sh
-cd linux/executor/segredos
-umask 077
-: > senha
-: > totp
-chmod 600 senha totp
-nano senha
-nano totp
-```
-
-Feche o editor antes de abrir o outro. Não use `echo`, `printf` nem
-histórico para gravar o conteúdo. `entrada.env` continua fora do Git e
-fora deste diagnóstico; quando existir, também fica só no host, com
-`SIAA_AVD_URL` e `SIAA_LOGIN_ACCOUNT`, e não entra na imagem.
-
-A senha do VNC, se a inspeção for ligada depois, é gravada pelo prompt do
-`x11vnc -storepasswd` num arquivo `vnc.pass` nesse mesmo diretório. O
-Compose de inspeção é `linux/executor/compose.inspecao.yml` e publica só
-`127.0.0.1:5900`. Não use esse arquivo no diagnóstico inicial.
+arquivo de segredo e não recebe senha, TOTP nem token. O EasyPanel faz
+o build e a subida.
