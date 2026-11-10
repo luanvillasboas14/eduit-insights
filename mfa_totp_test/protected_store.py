@@ -21,6 +21,12 @@ def secret_file_path(store_dir: Path | None = None) -> Path:
 
 
 def has_stored_secret(store_dir: Path | None = None) -> bool:
+    if store_dir is None:
+        from secret_files import diretorio_segredos, tem_texto
+
+        raiz = diretorio_segredos()
+        if raiz is not None:
+            return tem_texto(raiz, "totp")
     path = secret_file_path(store_dir)
     return path.is_file() and path.stat().st_size > 0
 
@@ -47,6 +53,12 @@ def save_secret_bytes(secret: bytes, store_dir: Path | None = None) -> Path:
 
 
 def load_secret_bytes(store_dir: Path | None = None) -> bytes:
+    if store_dir is None:
+        from secret_files import diretorio_segredos, ler_texto
+
+        raiz = diretorio_segredos()
+        if raiz is not None:
+            return ler_texto(raiz, "totp").encode("utf-8")
     if not dpapi_supported():
         raise OSError("DPAPI indisponível neste sistema.")
     path = secret_file_path(store_dir)

@@ -8,11 +8,25 @@ import sys
 import time
 from dataclasses import dataclass
 
-if sys.platform != "win32":
-    raise RuntimeError("Windows apenas")
+_WIN32 = sys.platform == "win32"
+if _WIN32:
+    import win32con
+    import win32gui
 
-import win32con
-import win32gui
+    from remoteapp_dpi import ensure_dpi_awareness
+
+    ensure_dpi_awareness()
+    _USER32 = ctypes.windll.user32
+else:
+    win32con = None
+    win32gui = None
+    _USER32 = None
+
+
+def exigir_windows() -> None:
+    if not _WIN32:
+        raise RuntimeError("Windows apenas")
+
 
 from remoteapp_dpi import (
     CaptureContext,
@@ -21,10 +35,6 @@ from remoteapp_dpi import (
     hit_to_screen_point,
     window_rect_physical,
 )
-
-ensure_dpi_awareness()
-
-_USER32 = ctypes.windll.user32
 
 _TITLE_NEEDLES = (
     "Microsoft Edge",
@@ -74,6 +84,7 @@ def title_matches(title: str) -> bool:
 
 
 def find_remote_edge_window() -> list[WindowMatch]:
+    exigir_windows()
     found: list[WindowMatch] = []
 
     def _enum(hwnd, _):
@@ -89,10 +100,12 @@ def find_remote_edge_window() -> list[WindowMatch]:
 
 
 def window_rect_screen(hwnd: int) -> tuple[int, int, int, int]:
+    exigir_windows()
     return window_rect_physical(hwnd)
 
 
 def is_minimized(hwnd: int) -> bool:
+    exigir_windows()
     return bool(win32gui.IsIconic(hwnd))
 
 
@@ -102,6 +115,7 @@ def point_in_rect(x: int, y: int, rect: tuple[int, int, int, int]) -> bool:
 
 
 def window_uncovered_at_center(hwnd: int) -> bool:
+    exigir_windows()
     left, top, right, bottom = window_rect_screen(hwnd)
     cx = (left + right) // 2
     cy = (top + bottom) // 2
@@ -113,6 +127,7 @@ def window_uncovered_at_center(hwnd: int) -> bool:
 
 
 def activate_window(hwnd: int) -> bool:
+    exigir_windows()
     """Primeiro plano sem desmaximizar (ver remoteapp_window_state)."""
     from remoteapp_window_state import ensure_window_foreground
 
@@ -123,6 +138,7 @@ def activate_window(hwnd: int) -> bool:
 
 
 def capture_window_bgr(hwnd: int, pinned_hwnd: int | None = None) -> tuple[object, CaptureContext]:
+    exigir_windows()
     if pinned_hwnd is not None and hwnd != pinned_hwnd:
         raise RuntimeError("HWND divergiu da janela selecionada")
     assert_pinned_window(hwnd)
@@ -150,6 +166,7 @@ def capture_window_bgr(hwnd: int, pinned_hwnd: int | None = None) -> tuple[objec
 
 
 def screen_point(hwnd: int, hit: RelativeHit, pinned_hwnd: int | None = None) -> tuple[int, int]:
+    exigir_windows()
     if pinned_hwnd is not None and hwnd != pinned_hwnd:
         raise RuntimeError("HWND divergiu da janela selecionada")
     assert_pinned_window(hwnd)
@@ -170,6 +187,7 @@ def positions_close(a: RelativeHit, b: RelativeHit, tol: float = MATCH_TOLERANCE
 
 
 def click_screen(x: int, y: int) -> None:
+    exigir_windows()
     _USER32.SetCursorPos(x, y)
     time.sleep(0.05)
     _USER32.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
@@ -188,12 +206,14 @@ class WindowResolveResult:
 
 
 def assert_pinned_window(hwnd: int) -> None:
+    exigir_windows()
     """Garante que o HWND selecionado segue válido durante a operação."""
     if not win32gui.IsWindow(hwnd):
         raise RuntimeError("HWND inválido ou janela fechada")
 
 
 def list_visible_window_titles() -> list[str]:
+    exigir_windows()
     """Títulos não vazios de janelas visíveis de topo (para diagnóstico de filtro)."""
     seen: set[str] = set()
     ordered: list[str] = []
@@ -216,6 +236,7 @@ def list_visible_window_titles() -> list[str]:
 
 
 def resolve_unique_window() -> WindowResolveResult:
+    exigir_windows()
     matches = find_remote_edge_window()
     if not matches:
         return WindowResolveResult(None, "janela remota não encontrada")

@@ -7,12 +7,22 @@ import sys
 from dataclasses import dataclass
 from typing import Callable
 
-if sys.platform != "win32":
-    raise RuntimeError("Windows apenas")
+if sys.platform == "win32":
+    _USER32 = ctypes.windll.user32
+    _SHCORE = ctypes.windll.shcore
+    _DWM = ctypes.windll.dwmapi
+    _WIN32_OK = True
+else:
+    _USER32 = None
+    _SHCORE = None
+    _DWM = None
+    _WIN32_OK = False
 
-_USER32 = ctypes.windll.user32
-_SHCORE = ctypes.windll.shcore
-_DWM = ctypes.windll.dwmapi
+
+def exigir_windows() -> None:
+    """A API de tela continua exclusiva do Windows."""
+    if not _WIN32_OK:
+        raise RuntimeError("Windows apenas")
 
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
 MONITOR_DEFAULTTONEAREST = 2
@@ -75,6 +85,7 @@ class CaptureContext:
 
 def ensure_dpi_awareness() -> str:
     """Torna o processo consciente de DPI (preferência Per-Monitor V2)."""
+    exigir_windows()
     try:
         _SHCORE.SetProcessDpiAwareness(2)
         return "per_monitor_v2"
@@ -88,6 +99,7 @@ def ensure_dpi_awareness() -> str:
 
 
 def process_dpi_awareness() -> str:
+    exigir_windows()
     awareness = ctypes.c_int()
     try:
         _SHCORE.GetProcessDpiAwareness(0, ctypes.byref(awareness))
@@ -97,6 +109,7 @@ def process_dpi_awareness() -> str:
 
 
 def _scale_for_monitor(hmon: int) -> float:
+    exigir_windows()
     factor = ctypes.c_uint()
     try:
         if _SHCORE.GetScaleFactorForMonitor(hmon, ctypes.byref(factor)) == 0:
@@ -107,6 +120,7 @@ def _scale_for_monitor(hmon: int) -> float:
 
 
 def monitor_at_point(x: int, y: int) -> tuple[int, float]:
+    exigir_windows()
     class POINT(ctypes.Structure):
         _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
 
@@ -116,6 +130,7 @@ def monitor_at_point(x: int, y: int) -> tuple[int, float]:
 
 
 def enum_monitors() -> list[MonitorInfo]:
+    exigir_windows()
     out: list[MonitorInfo] = []
 
     def _cb(hmon, _hdc, _rect, _data):
@@ -151,6 +166,7 @@ def enum_monitors() -> list[MonitorInfo]:
 
 def window_rect_physical(hwnd: int) -> tuple[int, int, int, int]:
     """Retângulo externo em pixels físicos (DWM quando disponível)."""
+    exigir_windows()
     rect = _RECT()
     try:
         if _DWM.DwmGetWindowAttribute(
@@ -168,6 +184,7 @@ def window_rect_physical(hwnd: int) -> tuple[int, int, int, int]:
 
 
 def capture_context(hwnd: int) -> CaptureContext:
+    exigir_windows()
     rect = window_rect_physical(hwnd)
     left, top, right, bottom = rect
     width = right - left
@@ -199,4 +216,5 @@ def hit_to_screen_point(ctx: CaptureContext, center_x: float, center_y: float) -
 
 
 def is_window_zoomed(hwnd: int) -> bool:
+    exigir_windows()
     return bool(_USER32.IsZoomed(hwnd))

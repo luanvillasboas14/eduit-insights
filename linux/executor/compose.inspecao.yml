@@ -1,0 +1,6 @@
+name: eduit-executor-linux
+
+services:
+  executor:
+    ports:
+      - "127.0.0.1:5900:5900"

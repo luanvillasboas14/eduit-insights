@@ -396,6 +396,25 @@ Arquivos-chave:
   resultado.
 - Referência anterior: 209 s, em 11:41:39.
 
+### 2026-11-10 — Executor Linux em serviço separado
+
+- Modelo: Grok 4.7
+- Decisão: o navegador do Windows App roda num serviço Linux próprio, com
+  tela virtual de 1920×1080, perfil e estado em volumes novos. O CDP fica em
+  127.0.0.1:9222 e não é publicado. A inspeção visual só existe no Compose
+  opcional, preso a 127.0.0.1:5900 e a um arquivo de senha VNC montado.
+  Segredos de Linux são os arquivos `senha` e `totp` em `SIAA_SECRET_DIR`;
+  o Windows continua no DPAPI e não lê esses arquivos. Um blob DPAPI é
+  recusado, sem tentativa de descriptografar.
+- Contexto: a prova 20261110-132849 permanece a base Windows. O login, a
+  conta e a coleta são os mesmos módulos. O que impedia importar esse fluxo
+  no Linux era a recusa na carga de `remoteapp_dpi` e `remoteapp_window`;
+  os tipos de captura passam a carregar, e as funções de tela continuam
+  exclusivas do Windows.
+- Alternativa descartada: copiar ou abrir os cofres DPAPI dentro da imagem.
+- Impacto: executor Linux, lançamento do navegador e leitura de segredos.
+  Sem deploy, sem login real e sem publicação.
+
 ## Convenções
 
 - Responder/registrar em português.

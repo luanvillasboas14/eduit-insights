@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 
@@ -437,23 +438,37 @@ def maximize_glyph(view: View, rect: tuple[int, int, int, int]) -> tuple[float, 
     return hollow[0]
 
 
+def comando_clipboard(acao: str, plataforma: str) -> list[str]:
+    """PowerShell no Windows. xclip no Linux. Não há outro caminho."""
+    if plataforma == "win32":
+        if acao == "ler":
+            return ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"]
+        return ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value limpo"]
+    if acao == "ler":
+        return ["xclip", "-selection", "clipboard", "-o"]
+    return ["xclip", "-selection", "clipboard", "-i"]
+
+
 def read_clipboard() -> str:
+    comando = comando_clipboard("ler", sys.platform)
     try:
         raw = subprocess.check_output(
-            ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
+            comando,
             text=True,
             encoding="utf-8",
             errors="replace",
         )
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, FileNotFoundError):
         return ""
     return raw or ""
 
 
 def clear_clipboard() -> None:
-    subprocess.call(
-        ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value limpo"]
-    )
+    comando = comando_clipboard("limpar", sys.platform)
+    if sys.platform == "win32":
+        subprocess.call(comando)
+        return
+    subprocess.run(comando, input="limpo", text=True, check=False)
 
 
 def validate_curl(raw: str, module: str, needles: tuple[str, ...] = ()) -> dict[str, str]:

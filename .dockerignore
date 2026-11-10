@@ -8,4 +8,6 @@ capturas_siaa/
 data/
 logs/
 .git/
+linux/executor/segredos
+linux/executor/entrada.env
 *.md

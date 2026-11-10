@@ -17,6 +17,12 @@ def password_file_path(store_dir: Path | None = None) -> Path:
 
 
 def has_stored_password(store_dir: Path | None = None) -> bool:
+    if store_dir is None:
+        from secret_files import diretorio_segredos, tem_texto
+
+        raiz = diretorio_segredos()
+        if raiz is not None:
+            return tem_texto(raiz, "senha")
     path = password_file_path(store_dir)
     return path.is_file() and path.stat().st_size > 0
 
@@ -46,6 +52,12 @@ def save_password_utf8(password: str, store_dir: Path | None = None) -> Path:
 
 
 def load_password_utf8(store_dir: Path | None = None) -> str:
+    if store_dir is None:
+        from secret_files import diretorio_segredos, ler_texto
+
+        raiz = diretorio_segredos()
+        if raiz is not None:
+            return ler_texto(raiz, "senha")
     if not dpapi_supported():
         raise OSError("DPAPI indisponível neste sistema.")
     path = password_file_path(store_dir)

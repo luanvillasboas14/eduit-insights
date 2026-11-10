@@ -1,0 +1,25 @@
+name: eduit-executor-linux
+
+services:
+  executor:
+    build:
+      context: ../..
+      dockerfile: linux/executor/Dockerfile
+    init: true
+    shm_size: 1gb
+    restart: "no"
+    environment:
+      SIAA_SESSION_PUBLISH: "0"
+      SIAA_STATE_DIR: /estado
+      SIAA_PROFILE_DIR: /perfil
+      SIAA_SECRET_DIR: /segredos
+      DISPLAY: ":99"
+    volumes:
+      - executor_perfil:/perfil
+      - executor_estado:/estado
+      - ./segredos:/segredos:ro
+    # CDP 9222 e VNC 5900 ficam só em 127.0.0.1 dentro do contêiner.
+
+volumes:
+  executor_perfil:
+  executor_estado:

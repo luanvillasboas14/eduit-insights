@@ -13,6 +13,46 @@ from pathlib import Path
 
 CDP_URL = "http://127.0.0.1:9222"
 LAUNCHER = Path(__file__).resolve().parents[1] / "abrir_chrome_cdp_inspect.ps1"
+
+
+def script_linux() -> Path:
+    return Path(__file__).resolve().parents[2] / "linux" / "executor" / "abrir_chrome.sh"
+
+
+def comando_navegador(plataforma: str, launcher: Path, script: Path) -> list[str]:
+    """O Windows continua no PowerShell. O Linux usa o script do serviço."""
+    if plataforma == "win32":
+        return [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(launcher),
+        ]
+    return ["sh", str(script)]
+
+
+def argumentos_prova(argv: list[str]) -> tuple[float, str | None]:
+    prazo = 360.0
+    ate = None
+    posicional: list[str] = []
+    indice = 0
+    while indice < len(argv):
+        item = argv[indice]
+        if item == "--ate":
+            if indice + 1 >= len(argv):
+                raise RuntimeError("ate ausente")
+            ate = argv[indice + 1]
+            indice += 2
+            continue
+        posicional.append(item)
+        indice += 1
+    if posicional:
+        prazo = float(posicional[0])
+    if ate not in (None, "autenticado"):
+        raise RuntimeError("ate desconhecido")
+    return prazo, ate
 _LOGIN_BUDGET = 180.0
 
 
@@ -168,7 +208,11 @@ def main(argv: list[str] | None = None) -> int:
     import sys
 
     args = sys.argv[1:] if argv is None else list(argv)
-    timeout_sec = float(args[0]) if args else 360.0
+    try:
+        timeout_sec, ate = argumentos_prova(args)
+    except RuntimeError as exc:
+        print(f"parado {exc}", flush=True)
+        return 1
     started = time.perf_counter()
 
     def mark(message: str) -> None:
@@ -200,14 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     def launch() -> None:
         mark("abrindo chrome dedicado")
         completed = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(LAUNCHER),
-            ],
+            comando_navegador(sys.platform, LAUNCHER, script_linux()),
             check=False,
         )
         if completed.returncode != 0:
@@ -216,6 +253,29 @@ def main(argv: list[str] | None = None) -> int:
     def login(timeout_sec: float) -> int:
         mark("login remoto")
         return execute(CDP_URL, timeout_sec=timeout_sec)
+
+    if ate == "autenticado":
+        from canvas_remote.session_publish import effective_publish_flag
+
+        if effective_publish_flag() != "0":
+            mark("parado publicacao diferente de 0")
+            return 1
+        try:
+            opened = ensure_browser(
+                probe=cdp_available,
+                launch=launch,
+                deadline=time.monotonic() + timeout_sec,
+            )
+        except RuntimeError as exc:
+            mark(f"parado {exc}")
+            return 1
+        mark(f"chrome {opened}")
+        login_code = login(min(_LOGIN_BUDGET, timeout_sec))
+        if login_code != 0:
+            mark("parado login nao concluido")
+            return login_code
+        mark("parado antes da coleta")
+        return 0
 
     def collect(timeout_sec: float) -> int:
         mark("coleta e consultas")
