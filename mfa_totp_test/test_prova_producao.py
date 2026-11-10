@@ -2,34 +2,61 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 
 _RAIZ = Path(__file__).resolve().parents[1]
-_SCRIPT = _RAIZ / "lab" / "session" / "prod" / "prova.ps1"
-_ENV = _SCRIPT.parent / ".env"
+_PROD = _RAIZ / "lab" / "session" / "prod"
+_ENV_REAL = _PROD / ".env"
 _CHAVES = ("SIAA_SESSION_PUBLISH", "SIAA_SESSION_URL", "SIAA_SESSION_TOKEN")
+_TOKEN_FICTICIO = "token-ficticio-producao"
+
+
+def _assinatura(caminho: Path) -> tuple[int, int, str] | None:
+    if not caminho.exists():
+        return None
+    dados = caminho.read_bytes()
+    estado = caminho.stat()
+    return estado.st_size, estado.st_mtime_ns, hashlib.sha256(dados).hexdigest()
 
 
 class ProvaProducaoTest(unittest.TestCase):
     def setUp(self) -> None:
         self.anteriores = {chave: os.environ.get(chave) for chave in _CHAVES}
-        os.environ["SIAA_SESSION_PUBLISH"] = "0"
-        os.environ["SIAA_SESSION_URL"] = "https://antes.example"
-        os.environ["SIAA_SESSION_TOKEN"] = "token-anterior"
-        _ENV.write_text("SIAA_SESSION_PROD_TOKEN=token-ficticio-producao\n", encoding="utf-8")
-        self.addCleanup(self._limpar)
+        self.real_antes = _assinatura(_ENV_REAL)
+        self.temporario = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporario.cleanup)
+        self.addCleanup(self._restaurar_processo)
+        destino = Path(self.temporario.name)
+        shutil.copy(self._script_real("restaurar_processo.ps1"), destino / "restaurar_processo.ps1")
+        shutil.copy(self._script_real("prova.ps1"), destino / "prova.ps1")
+        self.script = destino / "prova.ps1"
+        self.env_ficticio = destino / ".env"
+        self.env_ficticio.write_text(
+            f"SIAA_SESSION_PROD_TOKEN={_TOKEN_FICTICIO}\n",
+            encoding="utf-8",
+        )
+        self.assertNotEqual(self.env_ficticio.resolve(), _ENV_REAL.resolve())
+        self.assertEqual(self.script.parent.resolve(), destino.resolve())
 
-    def _limpar(self) -> None:
-        _ENV.unlink(missing_ok=True)
+    def _script_real(self, nome: str) -> Path:
+        caminho = _PROD / nome
+        self.assertTrue(caminho.is_file(), nome)
+        return caminho
+
+    def _restaurar_processo(self) -> None:
         for chave, valor in self.anteriores.items():
             if valor is None:
                 os.environ.pop(chave, None)
             else:
                 os.environ[chave] = valor
+        self.assertEqual(_assinatura(_ENV_REAL), self.real_antes, "configuracao real alterada")
 
     def _rodar(self, modo: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -38,10 +65,10 @@ class ProvaProducaoTest(unittest.TestCase):
                 "-NoProfile",
                 "-Command",
                 (
-                    f"$env:SIAA_SESSION_PUBLISH='0'; "
-                    f"$env:SIAA_SESSION_URL='https://antes.example'; "
-                    f"$env:SIAA_SESSION_TOKEN='token-anterior'; "
-                    f"try {{ . '{_SCRIPT}' -Modo {modo}; Write-Output 'SEM_FALHA' }} catch {{ Write-Output 'FALHOU' }}; "
+                    "$env:SIAA_SESSION_PUBLISH='0'; "
+                    "$env:SIAA_SESSION_URL='https://antes.example'; "
+                    "$env:SIAA_SESSION_TOKEN='token-anterior'; "
+                    f"try {{ . '{self.script}' -Modo {modo}; Write-Output 'SEM_FALHA' }} catch {{ Write-Output 'FALHOU' }}; "
                     "Write-Output ('PUBLISH=' + [string]$env:SIAA_SESSION_PUBLISH); "
                     "Write-Output ('URL=' + [string]$env:SIAA_SESSION_URL); "
                     "Write-Output ('TOKEN_RESTAURADO=' + [string]($env:SIAA_SESSION_TOKEN -eq 'token-anterior')); "
@@ -51,7 +78,7 @@ class ProvaProducaoTest(unittest.TestCase):
                     "Write-Output ('OK_TOKEN=' + [string]$ProdAmbienteOk.Token) }"
                 ),
             ],
-            cwd=_RAIZ,
+            cwd=self.temporario.name,
             capture_output=True,
             text=True,
             check=False,
@@ -68,8 +95,8 @@ class ProvaProducaoTest(unittest.TestCase):
         self.assertIn("OK_HTTPS=True", saida)
         self.assertIn("OK_TOKEN=True", saida)
         self.assertIn("SEM_FALHA", saida)
-        self.assertNotIn("token-ficticio-producao", saida)
-        self.assertNotIn("token-ficticio-producao", resultado.stderr)
+        self.assertNotIn(_TOKEN_FICTICIO, saida)
+        self.assertNotIn(_TOKEN_FICTICIO, resultado.stderr)
 
     def test_falha_tambem_restaura(self) -> None:
         resultado = self._rodar("falha")
@@ -78,7 +105,7 @@ class ProvaProducaoTest(unittest.TestCase):
         self.assertIn("PUBLISH=0", resultado.stdout)
         self.assertIn("URL=https://antes.example", resultado.stdout)
         self.assertIn("TOKEN_RESTAURADO=True", resultado.stdout)
-        self.assertNotIn("token-ficticio-producao", resultado.stdout + resultado.stderr)
+        self.assertNotIn(_TOKEN_FICTICIO, resultado.stdout + resultado.stderr)
 
 
 if __name__ == "__main__":
