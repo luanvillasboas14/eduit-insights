@@ -370,6 +370,7 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
         desconectado: bool = False,
         linux: bool = False,
         frases: list[str] | None = None,
+        canvas_falha: bool = False,
     ):
         from canvas_remote import resource_connect
 
@@ -403,6 +404,8 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
 
         def atualizar(_pagina):
             refreshes.append("canvas")
+            if canvas_falha:
+                raise RuntimeError("canvas ausente")
             return object()
 
         tela = _TelaRecurso()
@@ -427,13 +430,20 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
         self.refreshes = refreshes
         return status, marcas, cliques, decisoes, relogio["t"]
 
-    def _login(self, *, filled: bool, account: str = "confirmada") -> ResourceSnapshot:
+    def _login(
+        self,
+        *,
+        filled: bool,
+        account: str = "confirmada",
+        blocked: bool = False,
+    ) -> ResourceSnapshot:
         return _snap(
             sign_in_visible=True,
             password_present=True,
             password_filled=filled,
             account=account,
             frame_id="painel",
+            blocked=blocked,
         )
 
     def test_preenchimento_atrasado_clica_entrar_uma_vez(self) -> None:
@@ -587,3 +597,125 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
             frames = [_Frame()]
 
         self.assertEqual(_html_em_espera(_Pagina()), "abrindo_porta")
+
+    def test_carregamento_nao_esconde_entrar_interativo(self) -> None:
+        status, marcas, cliques, _decisoes, _instante = self._rodar(
+            [self._login(filled=False), self._login(filled=True), _snap()],
+            prazo=30,
+            linux=True,
+            frases=["abrindo porta remota", ""],
+        )
+        texto = "\n".join(marcas)
+        self.assertEqual(status, "canvas")
+        self.assertEqual(self.preenchimentos, ["cofre"])
+        self.assertEqual(cliques, ["entrar no recurso"])
+        self.assertLess(
+            texto.index("acao preencher senha do cofre"),
+            texto.index("acao clicar entrar no recurso"),
+        )
+        self.assertNotIn("tela de recurso nao suportada", texto)
+
+    def test_overlay_espera_prazo_curto_sem_clique(self) -> None:
+        status, marcas, cliques, _decisoes, instante = self._rodar(
+            [self._login(filled=False, blocked=True)],
+            prazo=30,
+            linux=True,
+            frases=["abrindo porta remota"],
+        )
+        texto = "\n".join(marcas)
+        self.assertEqual(status, "parado")
+        self.assertEqual(cliques, [])
+        self.assertEqual(self.preenchimentos, [])
+        self.assertIn("bloqueio overlay", texto)
+        self.assertTrue(any(item.startswith("parado dialogo bloqueado") for item in marcas))
+        self.assertNotIn("tela de recurso nao suportada", texto)
+        self.assertGreaterEqual(instante, 15)
+        self.assertLess(instante, 17)
+
+    def test_carregamento_sem_dialogo_nao_clica(self) -> None:
+        status, marcas, cliques, _decisoes, instante = self._rodar(
+            [_snap()],
+            prazo=5,
+            linux=True,
+            frases=["carregando cliente"],
+            canvas_falha=True,
+        )
+        texto = "\n".join(marcas)
+        self.assertEqual(status, "parado")
+        self.assertEqual(cliques, [])
+        self.assertEqual(self.preenchimentos, [])
+        self.assertIn("observado html=carregando canvas=nao", texto)
+        self.assertNotIn("tela de recurso nao suportada", texto)
+        self.assertTrue(any(item.startswith("parado tempo esgotado") for item in marcas))
+        self.assertGreaterEqual(instante, 5)
+
+    def test_dialogo_conhecido_nao_vira_tela_nao_suportada(self) -> None:
+        status, marcas, cliques, _decisoes, instante = self._rodar(
+            [_snap(connect_visible=True), _snap()],
+            prazo=40,
+            linux=True,
+            frases=["", ""],
+            canvas_falha=True,
+        )
+        texto = "\n".join(marcas)
+        self.assertEqual(cliques, ["conectar"])
+        self.assertNotIn("tela de recurso nao suportada", texto)
+        self.assertTrue(any(item.startswith("parado tempo esgotado") for item in marcas))
+        self.assertEqual(status, "parado")
+        self.assertGreaterEqual(instante, 40)
+
+    def test_conta_divergente_vence_o_texto_de_carregamento(self) -> None:
+        status, marcas, cliques, _decisoes, instante = self._rodar(
+            [self._login(filled=False, account="divergente")],
+            prazo=30,
+            linux=True,
+            frases=["abrindo porta remota"],
+        )
+        self.assertEqual(status, "parado")
+        self.assertEqual(cliques, [])
+        self.assertEqual(self.preenchimentos, [])
+        self.assertEqual(instante, 0)
+        self.assertTrue(any(item.startswith("parado conta divergente") for item in marcas))
+
+    def test_desconexao_vence_o_texto_de_carregamento(self) -> None:
+        status, marcas, cliques, _decisoes, instante = self._rodar(
+            [self._login(filled=True)],
+            prazo=30,
+            linux=True,
+            frases=["abrindo porta remota"],
+            desconectado=True,
+        )
+        self.assertEqual(status, "parado")
+        self.assertEqual(cliques, [])
+        self.assertEqual(self.preenchimentos, [])
+        self.assertEqual(instante, 0)
+        self.assertTrue(any(item.startswith("parado desconectado") for item in marcas))
+
+    def test_controle_visivel_so_e_interativo_se_o_ponto_o_alcanca(self) -> None:
+        from canvas_remote.resource_connect import _estado_controle
+
+        class _Alvo:
+            def __init__(self, hit: str) -> None:
+                self.hit = hit
+
+            def is_visible(self) -> bool:
+                return True
+
+            def is_enabled(self) -> bool:
+                return True
+
+            def bounding_box(self) -> dict:
+                return {"x": 1, "y": 2, "width": 40, "height": 16}
+
+            def evaluate(self, _script: str) -> str:
+                return self.hit
+
+        class _Locator:
+            def __init__(self, hit: str) -> None:
+                self.first = _Alvo(hit)
+
+            def count(self) -> int:
+                return 1
+
+        self.assertEqual(_estado_controle(_Locator("interativo")), "interativo")
+        self.assertEqual(_estado_controle(_Locator("bloqueado")), "bloqueado")

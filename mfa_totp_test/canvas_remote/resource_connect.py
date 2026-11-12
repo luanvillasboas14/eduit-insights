@@ -11,6 +11,7 @@ SIGN_IN_NAME = "Entrar"
 
 
 _ESPERA_SENHA = 10.0
+_ESPERA_OVERLAY = 15.0
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class ResourceSnapshot:
     password_filled: bool
     account: str
     frame_id: str = ""
+    blocked: bool = False
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,8 @@ def canvas_dispensa_recurso(canvas_pronto: bool, snap: ResourceSnapshot) -> bool
 
 def classify_resource(snap: ResourceSnapshot) -> str:
     """O login do recurso prevalece para não clicar Conectar de novo."""
+    if snap.sign_in_visible and snap.password_present and snap.blocked:
+        return "entrar_bloqueado"
     if snap.sign_in_visible and snap.password_present:
         return "login_recurso"
     if snap.connect_visible:
@@ -95,6 +99,12 @@ def resource_action(snap: ResourceSnapshot) -> ResourceStep:
         if not snap.password_filled:
             return ResourceStep("parar", "senha do recurso vazia", state)
         return ResourceStep("clicar", "entrar no recurso", state)
+    if state == "entrar_bloqueado":
+        if snap.account == "divergente":
+            return ResourceStep("parar", "conta divergente", state)
+        if snap.account == "ausente":
+            return ResourceStep("parar", "conta esperada ausente", state)
+        return ResourceStep("esperar", "dialogo bloqueado", state)
     if state == "configuracoes_sessao":
         return ResourceStep("clicar", "conectar", state)
     return ResourceStep("esperar", "recurso indefinido", state)
@@ -145,6 +155,7 @@ def read_resource_snapshot(page, expected: str) -> ResourceSnapshot:
     sign_in = False
     password_present = False
     password_filled = False
+    blocked = False
     frame_id = ""
     statuses: list[str] = []
     for index, frame in enumerate(page.frames):
@@ -153,19 +164,25 @@ def read_resource_snapshot(page, expected: str) -> ResourceSnapshot:
             if button.count() and button.first.is_visible():
                 connect = True
             entrar = frame.get_by_role("button", name=SIGN_IN_NAME, exact=True)
-            if entrar.count() and entrar.first.is_visible():
-                sign_in = True
+            botao = _estado_controle(entrar)
             fields = frame.locator("input[type='password']")
             ident = _id_do_frame(frame, index)
+            senha = "ausente"
             for campo in range(fields.count()):
                 field = fields.nth(campo)
-                if not field.is_visible():
+                estado = _estado_controle(field)
+                if estado == "ausente":
                     continue
-                password_present = True
+                senha = "bloqueado" if senha == "bloqueado" or estado == "bloqueado" else estado
                 filled = bool(field.evaluate("element => (element.value || '').length > 0"))
                 if filled or not frame_id:
                     frame_id = ident
                 password_filled = password_filled or filled
+            if botao != "ausente" and senha != "ausente":
+                sign_in = True
+                password_present = True
+                if botao == "bloqueado" or senha == "bloqueado":
+                    blocked = True
             statuses.append(_account_in_frame(frame, expected))
         except Exception:
             continue
@@ -176,6 +193,7 @@ def read_resource_snapshot(page, expected: str) -> ResourceSnapshot:
         password_filled,
         _merge_account(statuses),
         frame_id,
+        blocked,
     )
 
 
@@ -200,6 +218,8 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
     html_visto = ""
     changed = time.monotonic()
     espera_senha: float | None = None
+    overlay_desde: float | None = None
+    dialogo_visto = False
     while True:
         agora = time.monotonic()
         if agora >= deadline:
@@ -237,6 +257,8 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
             mark("parado desafio expirado")
             return "parado", done, confirmed
         state = classify_resource(snap)
+        if state in {"login_recurso", "configuracoes_sessao", "entrar_bloqueado"}:
+            dialogo_visto = True
         if state == "login_recurso":
             if espera_senha is None:
                 espera_senha = agora
@@ -276,6 +298,17 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
             _registrar_decisao_recurso(page, snap, action.reason, mark)
             mark(f"parado {action.reason}")
             return "parado", done, confirmed
+        if action.reason == "dialogo bloqueado":
+            if overlay_desde is None:
+                overlay_desde = agora
+                mark("bloqueio overlay")
+            if agora - overlay_desde >= _ESPERA_OVERLAY:
+                _registrar_decisao_recurso(page, snap, "dialogo bloqueado", mark)
+                mark("parado dialogo bloqueado")
+                return "parado", done, confirmed
+            time.sleep(0.8)
+            continue
+        overlay_desde = None
         if action.kind == "clicar":
             if action.state_id in clicked:
                 if time.monotonic() - changed >= 20:
@@ -308,7 +341,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                 mark("observado canvas=sim")
                 return "canvas", done, confirmed
             except RuntimeError:
-                if time.monotonic() - changed >= 25:
+                if time.monotonic() - changed >= 25 and not dialogo_visto:
                     mark("parado tela de recurso nao suportada")
                     return "parado", done, confirmed
         time.sleep(0.8)
@@ -510,6 +543,42 @@ def _preencher_senha_recurso(page) -> None:
         del secret
 
 
+def _estado_controle(locator) -> str:
+    """ausente, interativo ou bloqueado. Texto no HTML não conta como clique possível."""
+    try:
+        if not locator.count():
+            return "ausente"
+        item = locator.first
+        if not item.is_visible() or not item.is_enabled():
+            return "ausente"
+        caixa = item.bounding_box()
+    except Exception:
+        return "ausente"
+    if not caixa or caixa.get("width", 0) < 2 or caixa.get("height", 0) < 2:
+        return "ausente"
+    try:
+        topo = item.evaluate(
+            """element => {
+                const rect = element.getBoundingClientRect();
+                const x = rect.left + rect.width / 2;
+                const y = rect.top + rect.height / 2;
+                const alvo = element.ownerDocument.elementFromPoint(x, y);
+                if (!alvo) return "bloqueado";
+                return elementoAlcancavel(element, alvo) ? "interativo" : "bloqueado";
+                function elementoAlcancavel(origem, ponto) {
+                    return origem === ponto || origem.contains(ponto);
+                }
+            }"""
+        )
+    except Exception:
+        return "ausente"
+    if topo == "interativo":
+        return "interativo"
+    if topo == "bloqueado":
+        return "bloqueado"
+    return "ausente"
+
+
 def _html_em_espera(page) -> str:
     """Diálogo HTML que ainda não é a sessão remota. Não devolve o texto da página."""
     for frame in getattr(page, "frames", []) or []:
@@ -518,13 +587,38 @@ def _html_em_espera(page) -> str:
                 """() => {
                     const fold = (value) => (value || "")
                         .normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
-                    return fold(document.body ? document.body.innerText : "");
+                    const visivel = (el) => {
+                        const estilo = getComputedStyle(el);
+                        if (estilo.display === "none" || estilo.visibility === "hidden")
+                            return false;
+                        if (Number(estilo.opacity) === 0) return false;
+                        const rect = el.getBoundingClientRect();
+                        return rect.width >= 2 && rect.height >= 2;
+                    };
+                    let porta = false;
+                    let cliente = false;
+                    for (const el of document.querySelectorAll("body *")) {
+                        if (!visivel(el)) continue;
+                        const texto = fold(
+                            [...el.childNodes]
+                                .filter((no) => no.nodeType === 3)
+                                .map((no) => no.textContent || "")
+                                .join(" ")
+                        );
+                        if (texto.includes("abrindo porta remota")) porta = true;
+                        if (texto.includes("carregando cliente")) cliente = true;
+                    }
+                    if (porta) return "abrindo_porta";
+                    if (cliente) return "carregando";
+                    return "";
                 }"""
             )
         except Exception:
             continue
         if not isinstance(texto, str):
             continue
+        if texto in {"abrindo_porta", "carregando"}:
+            return texto
         if "abrindo porta remota" in texto:
             return "abrindo_porta"
         if "carregando cliente" in texto:
