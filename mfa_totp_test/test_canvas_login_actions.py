@@ -1377,3 +1377,126 @@ class ReleituraUseSenha(unittest.TestCase):
         self.assertIsNotNone(ponto)
         self.assertGreater(ponto[1], titulo.box_bottom + 140)
         self.assertLess(ponto[1], titulo.box_bottom + 190)
+
+    def _vista(self, caminho: str):
+        from pathlib import Path
+
+        import cv2
+
+        from canvas_remote.canvas_actions import View
+        from canvas_remote.login_actions import faixa_dialogo, titulo_use_senha
+        from remoteapp_ocr import ocr_region_from_bgr_crop
+
+        arquivo = Path(caminho)
+        if not arquivo.is_file():
+            self.skipTest("captura local ausente")
+        bgr = cv2.imread(str(arquivo))
+        altura, largura = bgr.shape[:2]
+        caixa = faixa_dialogo(largura, altura)
+        linhas, _palavras = ocr_region_from_bgr_crop(
+            bgr, caixa[0], caixa[1], caixa[2], caixa[3], largura, altura, psm=6
+        )
+        titulo = titulo_use_senha(linhas)
+        self.assertIsNotNone(titulo)
+        return View(None, largura, altura, largura, altura, bgr, 0, 0), titulo
+
+    def test_aprovar_entrada_acha_o_link_abaixo_da_faixa_fina(self) -> None:
+        from canvas_remote.login_actions import (
+            faixa_link_senha,
+            localizar_link_use_senha,
+            ponto_unico_use_senha,
+            _ler_cinza,
+        )
+
+        vista, titulo = self._vista(
+            r"C:\Users\Fabio Villas Boas\DEV\diagnostico-avd-linux"
+            r"\tentativa-20261112-213923\010-aprovar.png"
+        )
+        fina = faixa_link_senha(titulo, vista.shot_w)
+        self.assertIsNone(ponto_unico_use_senha(_ler_cinza(vista, fina, psm=7)))
+        ponto, origem, faixa = localizar_link_use_senha(vista, titulo)
+        self.assertEqual(origem, "ampliada")
+        self.assertIsNotNone(ponto)
+        self.assertGreater(ponto[1], titulo.box_bottom + 200)
+        self.assertGreaterEqual(ponto[0], faixa[0])
+        self.assertLessEqual(ponto[0], faixa[2])
+        self.assertGreaterEqual(ponto[1], faixa[1])
+        self.assertLessEqual(ponto[1], faixa[3])
+        self.assertLess(ponto[1], vista.shot_h)
+
+    def test_tempo_limite_continua_na_faixa_fina(self) -> None:
+        from canvas_remote.login_actions import localizar_link_use_senha
+
+        vista, titulo = self._vista(
+            r"C:\Users\Fabio Villas Boas\DEV\diagnostico-avd-linux"
+            r"\tentativa-20261112-201210\antes-use-senha.png"
+        )
+        ponto, origem, faixa = localizar_link_use_senha(vista, titulo)
+        self.assertEqual(origem, "faixa")
+        self.assertGreater(ponto[1], titulo.box_bottom + 140)
+        self.assertLess(ponto[1], titulo.box_bottom + 190)
+        self.assertGreaterEqual(ponto[0], faixa[0])
+        self.assertLessEqual(ponto[0], faixa[2])
+
+    def test_sem_o_link_nao_devolve_ponto_nas_duas_telas(self) -> None:
+        import cv2
+
+        from canvas_remote.canvas_actions import View
+        from canvas_remote.login_actions import (
+            diagnostico_use_senha,
+            localizar_link_use_senha,
+        )
+
+        caminhos = [
+            r"C:\Users\Fabio Villas Boas\DEV\diagnostico-avd-linux"
+            r"\tentativa-20261112-201210\antes-use-senha.png",
+            r"C:\Users\Fabio Villas Boas\DEV\diagnostico-avd-linux"
+            r"\tentativa-20261112-213923\010-aprovar.png",
+        ]
+        cliques: list[tuple[float, float]] = []
+        for caminho in caminhos:
+            vista, titulo = self._vista(caminho)
+            ponto, _origem, _faixa = localizar_link_use_senha(vista, titulo)
+            self.assertIsNotNone(ponto)
+            apagada = vista.bgr.copy()
+            cv2.rectangle(
+                apagada,
+                (int(ponto[0]) - 60, int(ponto[1]) - 16),
+                (int(ponto[0]) + 60, int(ponto[1]) + 16),
+                (255, 255, 255),
+                thickness=-1,
+            )
+            sem_link = View(
+                None, vista.shot_w, vista.shot_h, vista.css_w, vista.css_h, apagada, 0, 0
+            )
+            achado, origem, _faixa = localizar_link_use_senha(sem_link, titulo)
+            self.assertIsNone(achado)
+            self.assertEqual(origem, "ausente")
+            self.assertEqual(diagnostico_use_senha(titulo, achado), "link nao localizado")
+            if achado is not None:
+                cliques.append(achado)
+        self.assertEqual(cliques, [])
+
+    def test_registros_separam_tela_link_e_clique(self) -> None:
+        from canvas_remote.login_actions import diagnostico_use_senha
+
+        self.assertEqual(diagnostico_use_senha(None, None), "tela mudou")
+        self.assertEqual(diagnostico_use_senha(object(), None), "link nao localizado")
+        self.assertEqual(diagnostico_use_senha(object(), (10.0, 20.0)), "link localizado")
+        marcas: list[str] = []
+        cliques: list[tuple[float, float]] = []
+
+        def agir(ponto) -> None:
+            if diagnostico_use_senha(object(), ponto) != "link localizado":
+                raise RuntimeError(diagnostico_use_senha(object(), ponto))
+            marcas.append("link localizado")
+            cliques.append(ponto)
+            marcas.append("link acionado")
+
+        with self.assertRaises(RuntimeError) as sem_link:
+            agir(None)
+        self.assertEqual(str(sem_link.exception), "link nao localizado")
+        self.assertEqual(cliques, [])
+        agir((12.0, 34.0))
+        self.assertEqual(marcas, ["link localizado", "link acionado"])
+        self.assertEqual(cliques, [(12.0, 34.0)])

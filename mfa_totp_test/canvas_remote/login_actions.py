@@ -1124,6 +1124,28 @@ def faixa_link_senha(titulo: OcrLine, largura: int) -> tuple[int, int, int, int]
     return x0, y0, x1, y1
 
 
+def faixa_link_ampliada(
+    titulo: OcrLine, largura: int, altura: int
+) -> tuple[int, int, int, int] | None:
+    """Faixa alta ancorada no título. Cobre o cartão de número de Aprovar entrada."""
+    x0 = max(0, int(titulo.box_left) - 24)
+    x1 = min(largura, int(titulo.box_left) + 220)
+    y0 = max(0, int(titulo.box_bottom) + 120)
+    y1 = min(altura, int(titulo.box_bottom) + 280)
+    if y1 <= y0 or x1 <= x0:
+        return None
+    return x0, y0, x1, y1
+
+
+def diagnostico_use_senha(titulo: OcrLine | None, ponto) -> str:
+    """Separa tela trocada de link ausente. O clique só existe com ponto."""
+    if titulo is None:
+        return "tela mudou"
+    if ponto is None:
+        return "link nao localizado"
+    return "link localizado"
+
+
 def titulo_use_senha(lines) -> OcrLine | None:
     achados = [
         line
@@ -1146,6 +1168,25 @@ def ponto_unico_use_senha(lines) -> tuple[float, float] | None:
     if len(found) != 1 or not found[0].has_box():
         return None
     return found[0].center_x, found[0].center_y
+
+
+def localizar_link_use_senha(view, titulo: OcrLine):
+    """Primeiro a faixa fina. Se ela não lê o link, a faixa alta do mesmo título.
+
+    O ponto volta nas coordenadas da captura. O recorte ampliado não muda a escala.
+    """
+    faixa = faixa_link_senha(titulo, view.shot_w)
+    if faixa is not None:
+        ponto = ponto_unico_use_senha(_ler_cinza(view, faixa, psm=7))
+        if ponto is not None:
+            return ponto, "faixa", faixa
+    ampla = faixa_link_ampliada(titulo, view.shot_w, view.shot_h)
+    if ampla is None:
+        return None, "ausente", None
+    ponto = ponto_unico_use_senha(_ler_cinza(view, ampla, psm=6))
+    if ponto is None:
+        return None, "ausente", ampla
+    return ponto, "ampliada", ampla
 
 
 def _ler_cinza(view, box: tuple[int, int, int, int], psm: int = 7):
@@ -1187,18 +1228,18 @@ def _clicar_use_senha(page, mark, deadline: float) -> None:
     titulo = titulo_use_senha(linhas)
     fim(titulo="sim" if titulo is not None else "nao")
     if titulo is None:
-        raise RuntimeError("estado mudou antes da acao")
+        raise RuntimeError(diagnostico_use_senha(None, None))
     if deadline - time.monotonic() < 1:
         raise RuntimeError("tempo insuficiente")
-    faixa = faixa_link_senha(titulo, view.shot_w)
-    if faixa is None:
-        raise RuntimeError("estado mudou antes da acao")
     fim = _marcar_duracao(mark, "ocr_link use_senha")
-    ponto = ponto_unico_use_senha(_ler_cinza(view, faixa, psm=7))
-    fim(alvo="sim" if ponto is not None else "nao")
-    if ponto is None:
-        raise RuntimeError("estado mudou antes da acao")
+    ponto, origem, _faixa = localizar_link_use_senha(view, titulo)
+    fim(alvo="sim" if ponto is not None else "nao", origem=origem)
+    motivo = diagnostico_use_senha(titulo, ponto)
+    if motivo != "link localizado":
+        raise RuntimeError(motivo)
+    mark("link localizado")
     click_shot(view, ponto[0], ponto[1])
+    mark("link acionado")
 
 
 def atalho_senha(step: Step) -> bool:
