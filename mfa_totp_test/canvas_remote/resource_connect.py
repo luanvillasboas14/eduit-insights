@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from dataclasses import dataclass
 
@@ -61,9 +62,14 @@ def handoff_after_link(choice: str, layers: list[str]) -> str:
     return choice
 
 
+def fluxo_linux() -> bool:
+    """No Windows o perfil lembra a senha e o canvas grande segue o atalho antigo."""
+    return sys.platform != "win32"
+
+
 def canvas_dispensa_recurso(canvas_pronto: bool, snap: ResourceSnapshot) -> bool:
     """Canvas grande não dispensa Conectar nem Entrar ainda visíveis."""
-    if not canvas_pronto:
+    if fluxo_linux() or not canvas_pronto:
         return False
     return classify_resource(snap) == "indefinida"
 
@@ -191,6 +197,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
     clicked: set[str] = set()
     confirmed = False
     last = None
+    html_visto = ""
     changed = time.monotonic()
     espera_senha: float | None = None
     while True:
@@ -244,6 +251,20 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
             last = state
             changed = time.monotonic()
         action = resource_action(snap)
+        if action.reason == "senha do recurso vazia" and fluxo_linux():
+            if "senha_recurso" in done:
+                _encerrar_senha_vazia(page, snap, mark)
+                return "parado", done, confirmed
+            try:
+                _preencher_senha_recurso(page)
+            except Exception:
+                mark("parado senha do recurso nao preenchida")
+                return "parado", done, confirmed
+            done.add("senha_recurso")
+            mark("acao preencher senha do cofre")
+            changed = time.monotonic()
+            time.sleep(0.8)
+            continue
         if action.reason == "senha do recurso vazia":
             limite = min(deadline, espera_senha + _ESPERA_SENHA)
             if time.monotonic() >= limite:
@@ -274,6 +295,14 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                 mark(f"acao clicar {action.reason}")
                 changed = time.monotonic()
         else:
+            if fluxo_linux():
+                frase = _html_em_espera(page)
+                if frase:
+                    if frase != html_visto:
+                        mark(f"observado html={frase} canvas=nao")
+                        html_visto = frase
+                    time.sleep(0.8)
+                    continue
             try:
                 refresh(page)
                 mark("observado canvas=sim")
@@ -461,6 +490,46 @@ def _merge_account(statuses: list[str]) -> str:
     if all(item == "ausente" for item in statuses):
         return "ausente"
     return "nao_visivel"
+
+
+def _preencher_senha_recurso(page) -> None:
+    """Uma escrita no campo visível. O valor não volta no retorno nem no log."""
+    from canvas_remote.login_actions import _load_password
+
+    secret = _load_password()
+    try:
+        for frame in page.frames:
+            fields = frame.locator("input[type='password']")
+            for index in range(fields.count()):
+                field = fields.nth(index)
+                if field.is_visible():
+                    field.fill(secret)
+                    return
+        raise RuntimeError("campo de senha ausente")
+    finally:
+        del secret
+
+
+def _html_em_espera(page) -> str:
+    """Diálogo HTML que ainda não é a sessão remota. Não devolve o texto da página."""
+    for frame in getattr(page, "frames", []) or []:
+        try:
+            texto = frame.evaluate(
+                """() => {
+                    const fold = (value) => (value || "")
+                        .normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+                    return fold(document.body ? document.body.innerText : "");
+                }"""
+            )
+        except Exception:
+            continue
+        if not isinstance(texto, str):
+            continue
+        if "abrindo porta remota" in texto:
+            return "abrindo_porta"
+        if "carregando cliente" in texto:
+            return "carregando"
+    return ""
 
 
 def _click_connect(page) -> None:

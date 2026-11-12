@@ -43,7 +43,11 @@ class ResourceConnectTest(unittest.TestCase):
         )
         self.assertFalse(canvas_dispensa_recurso(True, dialogo))
         self.assertFalse(canvas_dispensa_recurso(True, entrar))
-        self.assertTrue(canvas_dispensa_recurso(True, _snap()))
+        with patch("canvas_remote.resource_connect.fluxo_linux", return_value=False):
+            self.assertTrue(canvas_dispensa_recurso(True, _snap()))
+        with patch("canvas_remote.resource_connect.fluxo_linux", return_value=True):
+            self.assertFalse(canvas_dispensa_recurso(True, _snap()))
+            self.assertFalse(canvas_dispensa_recurso(True, dialogo))
         self.assertFalse(canvas_dispensa_recurso(False, _snap()))
         self.assertEqual(resource_action(dialogo).reason, "conectar")
         self.assertEqual(
@@ -341,6 +345,16 @@ class RetornoLocalTest(unittest.TestCase):
         self.assertTrue(any(linha.startswith("parado catalogo") for linha in marcas))
 
 
+class _FrameHtml:
+    def __init__(self, frases: list[str]) -> None:
+        self.frases = frases
+
+    def evaluate(self, _script: str) -> str:
+        if len(self.frases) > 1:
+            return self.frases.pop(0)
+        return self.frases[0]
+
+
 class _TelaRecurso:
     def __init__(self) -> None:
         self.url = _RECURSO
@@ -348,7 +362,15 @@ class _TelaRecurso:
 
 
 class EsperaSenhaRecursoTest(unittest.TestCase):
-    def _rodar(self, leituras: list[ResourceSnapshot], *, prazo: float, desconectado: bool = False):
+    def _rodar(
+        self,
+        leituras: list[ResourceSnapshot],
+        *,
+        prazo: float,
+        desconectado: bool = False,
+        linux: bool = False,
+        frases: list[str] | None = None,
+    ):
         from canvas_remote import resource_connect
 
         relogio = {"t": 0.0}
@@ -356,6 +378,8 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
         marcas: list[str] = []
         cliques: list[str] = []
         decisoes: list[str] = []
+        preenchimentos: list[str] = []
+        refreshes: list[str] = []
 
         def agora() -> float:
             return relogio["t"]
@@ -374,19 +398,33 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
         def registrar(_pagina, snap, motivo, _mark) -> None:
             decisoes.append(_linhas_decisao(snap, motivo))
 
+        def preencher(_pagina) -> None:
+            preenchimentos.append("cofre")
+
+        def atualizar(_pagina):
+            refreshes.append("canvas")
+            return object()
+
         tela = _TelaRecurso()
+        if frases is not None:
+            tela.frames = [_FrameHtml(frases)]
         with (
             patch.object(resource_connect.time, "monotonic", agora),
             patch.object(resource_connect.time, "sleep", dormir),
             patch.object(resource_connect, "read_resource_snapshot", ler),
             patch.object(resource_connect, "_desconectado", return_value=desconectado),
+            patch.object(resource_connect, "_expired_challenge", return_value=False),
             patch.object(resource_connect, "click_resource", clicar),
             patch.object(resource_connect, "_registrar_decisao_recurso", registrar),
-            patch("canvas_remote.canvas_actions.refresh", return_value=object()),
+            patch.object(resource_connect, "_preencher_senha_recurso", preencher),
+            patch.object(resource_connect, "fluxo_linux", return_value=linux),
+            patch("canvas_remote.canvas_actions.refresh", atualizar),
         ):
             status, _done, _confirmed = open_resource(
                 tela, _CONTA, prazo, mark=marcas.append
             )
+        self.preenchimentos = preenchimentos
+        self.refreshes = refreshes
         return status, marcas, cliques, decisoes, relogio["t"]
 
     def _login(self, *, filled: bool, account: str = "confirmada") -> ResourceSnapshot:
@@ -420,6 +458,7 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
         texto = "\n".join(marcas + decisoes)
         self.assertEqual(status, "parado")
         self.assertEqual(cliques, [])
+        self.assertEqual(self.preenchimentos, [])
         self.assertTrue(any(item.startswith("parado senha do recurso vazia") for item in marcas))
         self.assertGreaterEqual(instante, 10)
         self.assertLess(instante, 11)
@@ -485,3 +524,66 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
         self.assertIn("entrar=visivel", texto)
         self.assertNotIn(_CONTA, texto)
         self.assertNotRegex(texto, r"senha=\d")
+
+    def test_linux_preenche_senha_vazia_e_so_depois_clica(self) -> None:
+        status, marcas, cliques, _decisoes, instante = self._rodar(
+            [self._login(filled=False), self._login(filled=True), _snap()],
+            prazo=30,
+            linux=True,
+        )
+        texto = "\n".join(marcas)
+        self.assertEqual(status, "canvas")
+        self.assertEqual(self.preenchimentos, ["cofre"])
+        self.assertEqual(cliques, ["entrar no recurso"])
+        self.assertLess(texto.index("acao preencher senha do cofre"), texto.index("acao clicar entrar no recurso"))
+        self.assertLess(instante, 10)
+        self.assertNotIn("segredo-teste", texto)
+        self.assertNotIn(_CONTA, texto)
+
+    def test_linux_nao_espera_nem_repete_se_o_campo_continua_vazio(self) -> None:
+        status, marcas, cliques, _decisoes, instante = self._rodar(
+            [self._login(filled=False)],
+            prazo=30,
+            linux=True,
+        )
+        self.assertEqual(status, "parado")
+        self.assertEqual(self.preenchimentos, ["cofre"])
+        self.assertEqual(cliques, [])
+        self.assertLess(instante, 2)
+        self.assertTrue(any(item.startswith("parado senha do recurso vazia") for item in marcas))
+
+    def test_linux_sem_conta_confirmada_nao_preenche(self) -> None:
+        status, _marcas, cliques, _decisoes, instante = self._rodar(
+            [self._login(filled=False, account="nao_visivel")],
+            prazo=30,
+            linux=True,
+        )
+        self.assertEqual(status, "parado")
+        self.assertEqual(self.preenchimentos, [])
+        self.assertEqual(cliques, [])
+        self.assertEqual(instante, 0)
+
+    def test_linux_html_de_carregamento_nao_entrega_o_canvas(self) -> None:
+        status, marcas, cliques, _decisoes, _instante = self._rodar(
+            [_snap(), _snap()],
+            prazo=30,
+            linux=True,
+            frases=["carregando cliente", ""],
+        )
+        self.assertEqual(status, "canvas")
+        self.assertEqual(cliques, [])
+        self.assertEqual(self.preenchimentos, [])
+        self.assertEqual(self.refreshes, ["canvas"])
+        self.assertIn("observado html=carregando canvas=nao", marcas)
+
+    def test_linux_abrindo_porta_tambem_segura_o_canvas(self) -> None:
+        from canvas_remote.resource_connect import _html_em_espera
+
+        class _Frame:
+            def evaluate(self, _script: str) -> str:
+                return "status da conexao: abrindo porta remota"
+
+        class _Pagina:
+            frames = [_Frame()]
+
+        self.assertEqual(_html_em_espera(_Pagina()), "abrindo_porta")

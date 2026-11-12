@@ -699,6 +699,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
     from canvas_remote.resource_connect import (
         canvas_dispensa_recurso,
         etapa_linha,
+        fluxo_linux,
         open_resource,
         read_resource_snapshot,
     )
@@ -753,11 +754,13 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
         if page is None:
             mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
             return 1
-        try:
-            refresh(page)
-            canvas_up = True
-        except RuntimeError:
-            canvas_up = False
+        canvas_up = False
+        if not fluxo_linux():
+            try:
+                refresh(page)
+                canvas_up = True
+            except RuntimeError:
+                canvas_up = False
         if canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
             mark("canvas remoto ja visivel; conexao do recurso nao repetida")
             status, resource_done, confirmed = "canvas", set(), False
