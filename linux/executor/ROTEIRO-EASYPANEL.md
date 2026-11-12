@@ -12,12 +12,14 @@ TOTP não entram nesse Environment.
 - Tipo: Compose
 - Nome do serviço: `siaa-executor-linux`
 - Branch: `feat/executor-linux`
-- Arquivo Compose: `linux/executor/compose.yml`
-- Caminho de build: `.`
+- Caminho de build: `/linux/executor`
+- Arquivo Compose: `compose.yml`
 
-O contexto `../..` do Compose, a partir de `linux/executor/compose.yml`,
-é a raiz do repositório. O caminho de build `linux/executor` não encontra
-`requirements.txt`.
+A opção Criar arquivo .env grava o Environment em `.env` nesse caminho
+de build. O Compose interpola `${...}` a partir do `.env` do diretório
+do projeto, que é o diretório do arquivo Compose. Com o caminho de build
+`/`, o `.env` fica na raiz e o arquivo em `linux/executor` não o carrega.
+O contexto de build continua `../..`, a raiz do repositório.
 
 ## Segredos fora do checkout
 
