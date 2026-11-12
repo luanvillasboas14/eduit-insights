@@ -20,13 +20,33 @@ def secret_file_path(store_dir: Path | None = None) -> Path:
     return root / _SECRET_NAME
 
 
+def _bytes_base32(raiz: Path) -> bytes:
+    """Chave do arquivo totp. A mensagem de erro não inclui o conteúdo."""
+    from secret_files import ler_texto
+    from totp_algorithm import decode_base32_secret
+
+    try:
+        texto = ler_texto(raiz, "totp")
+    except UnicodeError:
+        raise OSError("chave totp invalida") from None
+    try:
+        return decode_base32_secret(texto)
+    except ValueError:
+        raise OSError("chave totp invalida") from None
+    finally:
+        del texto
+
+
 def has_stored_secret(store_dir: Path | None = None) -> bool:
     if store_dir is None:
-        from secret_files import diretorio_segredos, tem_texto
+        from secret_files import diretorio_segredos
 
         raiz = diretorio_segredos()
         if raiz is not None:
-            return tem_texto(raiz, "totp")
+            try:
+                return bool(_bytes_base32(raiz))
+            except OSError:
+                return False
     path = secret_file_path(store_dir)
     return path.is_file() and path.stat().st_size > 0
 
@@ -54,11 +74,11 @@ def save_secret_bytes(secret: bytes, store_dir: Path | None = None) -> Path:
 
 def load_secret_bytes(store_dir: Path | None = None) -> bytes:
     if store_dir is None:
-        from secret_files import diretorio_segredos, ler_texto
+        from secret_files import diretorio_segredos
 
         raiz = diretorio_segredos()
         if raiz is not None:
-            return ler_texto(raiz, "totp").encode("utf-8")
+            return _bytes_base32(raiz)
     if not dpapi_supported():
         raise OSError("DPAPI indisponível neste sistema.")
     path = secret_file_path(store_dir)

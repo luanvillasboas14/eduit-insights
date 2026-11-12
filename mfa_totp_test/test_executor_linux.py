@@ -42,6 +42,45 @@ class ExecutorLinuxTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 ler_texto(Path(pasta), "totp.dpapi")
 
+    def test_arquivo_totp_decodifica_base32(self) -> None:
+        from login_password_store import load_password_utf8
+        from protected_store import has_stored_secret, load_secret_bytes
+        from totp_algorithm import totp_at
+        from win_dpapi import dpapi_supported
+
+        base32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        invalida = "NAO-E-BASE32!!!"
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            ambiente = {"SIAA_SECRET_DIR": pasta}
+            with (
+                patch("secret_files.sys.platform", "linux"),
+                patch.dict(os.environ, ambiente),
+            ):
+                (raiz / "totp").write_text(" \n", encoding="utf-8")
+                self.assertFalse(has_stored_secret())
+                with self.assertRaises(OSError):
+                    load_secret_bytes()
+                (raiz / "totp").write_text(invalida + "\n", encoding="utf-8")
+                self.assertFalse(has_stored_secret())
+                with self.assertRaises(OSError) as erro:
+                    load_secret_bytes()
+                self.assertNotIn(invalida, str(erro.exception))
+                (raiz / "totp").write_text("GEZD-GNBV GY3TQOJQGEZDGNBVGY3TQOJQ\n", encoding="utf-8")
+                chave = load_secret_bytes()
+                self.assertEqual(chave, b"12345678901234567890")
+                self.assertEqual(totp_at(chave, 59), "287082")
+                self.assertTrue(has_stored_secret())
+                (raiz / "senha").write_text("segredo-ficticio\n", encoding="utf-8")
+                self.assertEqual(load_password_utf8(), "segredo-ficticio")
+            if dpapi_supported():
+                with self.assertRaises(FileNotFoundError):
+                    load_secret_bytes(raiz)
+            else:
+                with self.assertRaisesRegex(OSError, "DPAPI"):
+                    load_secret_bytes(raiz)
+            self.assertFalse(has_stored_secret(raiz))
+
     def test_diretorio_linux_nao_e_consultado_no_windows(self) -> None:
         from secret_files import diretorio_segredos
 

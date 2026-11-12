@@ -2,8 +2,10 @@
 
 Serviço novo. Não reutilize o Compose, os volumes nem o domínio da
 session-api ou do laboratório. Não publique porta. Não defina
-`SIAA_SESSION_TOKEN`, `SIAA_SESSION_URL`, `SIAA_AVD_URL` nem
-`SIAA_LOGIN_ACCOUNT`. O Compose já deixa `SIAA_SESSION_PUBLISH=0`.
+`SIAA_SESSION_TOKEN` nem `SIAA_SESSION_URL`. O Compose já deixa
+`SIAA_SESSION_PUBLISH=0` e repassa `SIAA_AVD_URL` e
+`SIAA_LOGIN_ACCOUNT` a partir do Environment do serviço. Senha e chave
+TOTP não entram nesse Environment.
 
 ## Painel
 
@@ -50,7 +52,9 @@ nano totp
 ```
 
 Feche um editor antes de abrir o outro. Não use `echo`, `printf` nem o
-histórico. A senha do VNC, se a inspeção for ligada depois, sai do prompt
+histórico. `senha` é a senha em texto UTF-8. `totp` é a chave Base32 do
+autenticador, a mesma do cadastro Windows; não grave o código temporário
+de seis dígitos. A senha do VNC, se a inspeção for ligada depois, sai do prompt
 de `x11vnc -storepasswd` para `vnc.pass` nesse mesmo diretório. O arquivo
 `linux/executor/compose.inspecao.yml` publica só `127.0.0.1:5900` e não
 entra no diagnóstico.
