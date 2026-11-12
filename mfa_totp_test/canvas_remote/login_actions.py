@@ -696,7 +696,12 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
     """Uma passagem: link direto, recurso e login remoto. Não coleta."""
     from canvas_remote.canvas_actions import click_shot, open_direct_link, refresh
     from canvas_remote.login_gate import _ocr_page, readiness_line
-    from canvas_remote.resource_connect import etapa_linha, open_resource
+    from canvas_remote.resource_connect import (
+        canvas_dispensa_recurso,
+        etapa_linha,
+        open_resource,
+        read_resource_snapshot,
+    )
     from siaa_login_states import classify_login_state
 
     configured = configured_entry()
@@ -753,7 +758,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             canvas_up = True
         except RuntimeError:
             canvas_up = False
-        if canvas_up:
+        if canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
             mark("canvas remoto ja visivel; conexao do recurso nao repetida")
             status, resource_done, confirmed = "canvas", set(), False
         else:

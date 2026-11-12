@@ -9,6 +9,7 @@ from canvas_remote.resource_connect import (
     CONNECT_SELECTOR,
     ResourceSnapshot,
     _linhas_decisao,
+    canvas_dispensa_recurso,
     classify_resource,
     etapa_linha,
     follow_client,
@@ -32,6 +33,23 @@ def _snap(**kwargs) -> ResourceSnapshot:
 
 
 class ResourceConnectTest(unittest.TestCase):
+    def test_canvas_grande_nao_dispensa_conectar_nem_entrar(self) -> None:
+        dialogo = _snap(connect_visible=True)
+        entrar = _snap(
+            sign_in_visible=True,
+            password_present=True,
+            password_filled=True,
+            account="confirmada",
+        )
+        self.assertFalse(canvas_dispensa_recurso(True, dialogo))
+        self.assertFalse(canvas_dispensa_recurso(True, entrar))
+        self.assertTrue(canvas_dispensa_recurso(True, _snap()))
+        self.assertFalse(canvas_dispensa_recurso(False, _snap()))
+        self.assertEqual(resource_action(dialogo).reason, "conectar")
+        self.assertEqual(
+            resource_action(_snap(sign_in_visible=True, password_present=True)).reason,
+            "conta nao visivel",
+        )
     def test_depois_do_mfa_abre_o_catalogo_uma_vez_e_acompanha_o_avd(self) -> None:
         self.assertEqual(follow_client(["conexao_recurso"], False), "abrir")
         self.assertEqual(follow_client(["conexao_recurso"], True), "catalogo")

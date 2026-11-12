@@ -61,6 +61,13 @@ def handoff_after_link(choice: str, layers: list[str]) -> str:
     return choice
 
 
+def canvas_dispensa_recurso(canvas_pronto: bool, snap: ResourceSnapshot) -> bool:
+    """Canvas grande não dispensa Conectar nem Entrar ainda visíveis."""
+    if not canvas_pronto:
+        return False
+    return classify_resource(snap) == "indefinida"
+
+
 def classify_resource(snap: ResourceSnapshot) -> str:
     """O login do recurso prevalece para não clicar Conectar de novo."""
     if snap.sign_in_visible and snap.password_present:
