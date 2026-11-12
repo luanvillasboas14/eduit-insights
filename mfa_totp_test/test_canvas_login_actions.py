@@ -1315,6 +1315,30 @@ class ReleituraUseSenha(unittest.TestCase):
         self.assertEqual(ponto_unico_use_senha([link, botao]), (400.0, 520.0))
         self.assertIsNone(ponto_unico_use_senha([botao]))
 
+    def test_office365_reconhece_decide_e_clica_com_o_step_real(self) -> None:
+        from siaa_login_states import classify_login_state
+
+        from canvas_remote.login_actions import Step, atalho_senha
+
+        captura = OcrPage((_line("Entrar com Office365", 400, 200),), 1000, 800)
+        estado = classify_login_state(captura)
+        self.assertEqual(estado.state_id, "entrar_office365")
+        passo = decide(_obs(estado.state_id, captura.blob))
+        self.assertIsInstance(passo, Step)
+        self.assertEqual(passo.kind, "clicar")
+        self.assertEqual(passo.state_id, "entrar_office365")
+        self.assertFalse(atalho_senha(passo))
+        cliques: list[tuple[float, float]] = []
+
+        class _Navegador:
+            def click(self, x: float, y: float) -> None:
+                cliques.append((x, y))
+
+        alvo = navigation_center(captura, passo.state_id, _CONTA)
+        self.assertIsNotNone(alvo)
+        _Navegador().click(alvo[0], alvo[1])
+        self.assertEqual(cliques, [(400.0, 200.0)])
+
     def test_captura_existente_aponta_o_link_e_nao_o_botao(self) -> None:
         from pathlib import Path
 

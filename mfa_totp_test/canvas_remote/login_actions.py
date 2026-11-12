@@ -871,10 +871,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             )
 
         def perform(step: Step, obs: Observation) -> None:
-            if (
-                step.kind == "clicar"
-                and step.state in {"aprovar_entrada", "tempo_limite_push"}
-            ):
+            if atalho_senha(step):
                 _clicar_use_senha(page, mark, deadline)
                 remote_done.append(step.reason)
                 mark(f"acao {step.kind} {step.reason}")
@@ -1202,6 +1199,14 @@ def _clicar_use_senha(page, mark, deadline: float) -> None:
     if ponto is None:
         raise RuntimeError("estado mudou antes da acao")
     click_shot(view, ponto[0], ponto[1])
+
+
+def atalho_senha(step: Step) -> bool:
+    """Atalho só das telas de senha. Office365 e os outros cliques seguem o caminho comum."""
+    return step.kind == "clicar" and step.state_id in {
+        "aprovar_entrada",
+        "tempo_limite_push",
+    }
 
 
 def locate_use_password_link(view, page: OcrPage):
