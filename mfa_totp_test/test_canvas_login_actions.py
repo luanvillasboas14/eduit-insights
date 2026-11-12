@@ -448,15 +448,46 @@ class CanvasLoginActionsTest(unittest.TestCase):
             _obs("insira_senha", f"insira a senha {_CONTA}"),
             fill_view="mascarado",
         )
-        passo = decide(preenchida)
-        self.assertEqual(passo.kind, "entrar_preenchido")
-        self.assertNotEqual(passo.kind, "senha")
-        incerto = replace(preenchida, fill_view="incerto")
-        self.assertEqual(decide(incerto).reason, "preenchimento incerto")
-        vazia = replace(preenchida, fill_view="vazio")
-        self.assertEqual(decide(vazia).kind, "senha")
+        self.assertEqual(decide(preenchida).kind, "senha")
         sem_conta = replace(_obs("insira_senha", "insira a senha"), fill_view="mascarado")
         self.assertEqual(decide(sem_conta).reason, "conta nao visivel")
+
+    def test_campo_incerto_substitui_uma_vez_e_bloqueia_sem_conta(self) -> None:
+        from canvas_remote.password_fill import substituir_senha_remota
+        from dataclasses import replace
+
+        incerto = replace(
+            _obs("insira_senha", f"insira a senha {_CONTA}"),
+            fill_view="incerto",
+        )
+        passo = decide(incerto)
+        self.assertEqual(passo.kind, "senha")
+        repetida = decide(incerto, frozenset({"senha"}))
+        self.assertEqual(repetida.reason, "senha ja enviada")
+        sem_conta = replace(incerto, blob="insira a senha", account_view="nao_visivel")
+        self.assertEqual(decide(sem_conta).reason, "conta nao visivel")
+        self.assertNotEqual(decide(sem_conta).kind, "senha")
+
+        acoes: list[str] = []
+
+        def substituir() -> None:
+            acoes.append("substituir")
+
+        resultado = substituir_senha_remota(
+            (10.0, 20.0),
+            (30.0, 40.0),
+            lambda xy: acoes.append(f"focar {xy[0]:.0f}"),
+            substituir,
+            lambda xy: acoes.append(f"entrar {xy[0]:.0f}"),
+        )
+        self.assertEqual(resultado, "substituida")
+        self.assertEqual(acoes, ["focar 10", "substituir", "entrar 30"])
+        acoes.clear()
+        self.assertEqual(
+            substituir_senha_remota(None, (1.0, 1.0), lambda _xy: None, substituir, lambda _xy: None),
+            "alvo nao localizado",
+        )
+        self.assertEqual(acoes, [])
 
     def test_alvos_de_clique_saem_da_captura_ficticia(self) -> None:
         entrar = OcrPage(

@@ -41,6 +41,18 @@ def classify_fill(gray: np.ndarray) -> tuple[str, tuple[float, float] | None]:
     return "incerto", None
 
 
+def substituir_senha_remota(campo, botao, focar, substituir, clicar) -> str:
+    """Foca, substitui uma vez e clica Entrar. Não lê o valor."""
+    if campo is None:
+        return "alvo nao localizado"
+    if botao is None:
+        return "botao entrar ausente"
+    focar(campo)
+    substituir()
+    clicar(botao)
+    return "substituida"
+
+
 def assess_remote_password(view, page: OcrPage) -> PasswordAssessment:
     """Olha só o canvas. Não consulta o DOM do Chrome."""
     title = _title(page)

@@ -826,14 +826,13 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             if state.state_id == "insira_senha":
                 from canvas_remote.password_fill import assess_remote_password
 
-                assessed = assess_remote_password(view, ocr)
-                fill_view = assessed.fill
-                if assessed.fill == "mascarado":
-                    point = assessed.enter_xy
-                elif assessed.fill == "vazio":
-                    point = assessed.field_xy
-                else:
-                    point = None
+                fill_view = assess_remote_password(view, ocr).fill
+                point = _password_point(
+                    view,
+                    ocr,
+                    expected,
+                    continuity=holder["confirmed"] and account_view in {"nao_visivel", "insuficiente"},
+                )
             ambiguous = state.ambiguous
             if state.state_id in {"aprovar_entrada", "tempo_limite_push"}:
                 link_xy = locate_use_password_link(view, ocr)
@@ -884,20 +883,6 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                         }.get(account_view, "nenhum endereco detectado")
                     )
                 point = (card_line.center_x, card_line.center_y)
-            elif effective == "insira_senha" and step.kind == "entrar_preenchido":
-                from canvas_remote.password_fill import assess_remote_password
-
-                assessed = assess_remote_password(view, ocr)
-                if assessed.fill != "mascarado" or assessed.enter_xy is None:
-                    raise RuntimeError("preenchimento incerto")
-                point = assessed.enter_xy
-            elif effective == "insira_senha" and step.kind == "senha":
-                from canvas_remote.password_fill import assess_remote_password
-
-                assessed = assess_remote_password(view, ocr)
-                if assessed.fill != "vazio" or assessed.field_xy is None:
-                    raise RuntimeError("preenchimento incerto")
-                point = assessed.field_xy
             elif effective in {"aprovar_entrada", "tempo_limite_push"}:
                 link_xy = locate_use_password_link(view, ocr)
                 if link_xy is None:
@@ -924,7 +909,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                     "insira_senha",
                 } and (secret or not holder["confirmed"]):
                     raise RuntimeError("conta divergente")
-                if effective == "inserir_codigo" and not (
+                if effective in {"inserir_codigo", "insira_senha"} and not (
                     status == "confirmada" or continuity
                 ):
                     raise RuntimeError(
@@ -936,6 +921,24 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             if step.kind == "totp":
                 resultado = _enviar_totp(page, mark)
                 if resultado != "enviado":
+                    raise RuntimeError(resultado)
+            elif effective == "insira_senha" and step.kind == "senha":
+                from canvas_remote.password_fill import _enter_button, _title, substituir_senha_remota
+
+                titulo = _title(ocr)
+                botao = _enter_button(view, ocr, titulo) if titulo is not None else None
+
+                def substituir() -> None:
+                    _type_secret(page, _load_password(), confirmar=False)
+
+                resultado = substituir_senha_remota(
+                    point,
+                    botao,
+                    lambda xy: click_shot(view, xy[0], xy[1]),
+                    substituir,
+                    lambda xy: click_shot(view, xy[0], xy[1]),
+                )
+                if resultado != "substituida":
                     raise RuntimeError(resultado)
             else:
                 if point is None:
@@ -1307,12 +1310,6 @@ def _secret_step(obs: Observation, sent: frozenset[str], kind: str, repeat: str)
         if status == "nao_visivel":
             return Step("parar", "conta nao visivel", obs.state_id)
         return Step("parar", "segredo nao autorizado", obs.state_id)
-    if kind == "senha" and obs.fill_view == "incerto":
-        return Step("parar", "preenchimento incerto", obs.state_id)
-    if kind == "senha" and obs.fill_view == "mascarado":
-        if obs.point is None:
-            return Step("parar", "botao entrar ausente", obs.state_id)
-        return Step("entrar_preenchido", "senha ja preenchida", obs.state_id, status == "confirmada" or continuity)
     if obs.point is None:
         return Step("parar", "alvo nao localizado", obs.state_id)
     reason = "continuidade da conta ja confirmada" if continuity else allowed
