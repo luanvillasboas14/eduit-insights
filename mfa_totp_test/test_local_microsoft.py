@@ -37,6 +37,24 @@ class LocalMicrosoftTest(unittest.TestCase):
         passo = local_action(LocalView("senha_vazia", "nao_visivel"), frozenset())
         self.assertEqual(passo.reason, "conta nao visivel")
 
+    def test_primeiro_acesso_informa_a_conta_antes_da_senha(self) -> None:
+        entrada = classify_local({"email": "vazia"})
+        self.assertEqual(entrada, "informar_conta")
+        passo = local_action(LocalView(entrada, "nao_visivel"), frozenset())
+        self.assertEqual(passo.kind, "conta_inicial")
+        repetido = local_action(LocalView(entrada, "nao_visivel"), frozenset({"conta_inicial"}))
+        self.assertEqual(repetido.kind, "esperar")
+        pronta = local_action(LocalView("avancar_conta", "nao_visivel"), frozenset())
+        self.assertEqual(pronta.kind, "avancar_conta")
+        outra = local_action(LocalView("email_divergente", "divergente"), frozenset())
+        self.assertEqual(outra.reason, "conta divergente")
+        senha = classify_local({"email": "vazia", "password": True, "filled": False})
+        self.assertEqual(senha, "senha_vazia")
+        self.assertEqual(
+            local_action(LocalView(senha, "nao_visivel"), frozenset()).reason,
+            "conta nao visivel",
+        )
+
     def test_codigo_uma_vez_e_rejeicao_sem_reenvio(self) -> None:
         codigo = local_action(LocalView("codigo", "confirmada"), frozenset())
         self.assertEqual(codigo.kind, "totp")

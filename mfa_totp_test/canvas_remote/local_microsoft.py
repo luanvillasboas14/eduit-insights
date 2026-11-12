@@ -56,6 +56,12 @@ def classify_local(signals: dict) -> str:
         return "codigo"
     if signals.get("password"):
         return "senha_preenchida" if signals.get("filled") else "senha_vazia"
+    if signals.get("email") == "divergente":
+        return "email_divergente"
+    if signals.get("email") == "vazia":
+        return "informar_conta"
+    if signals.get("email") == "confirmada":
+        return "avancar_conta"
     if signals.get("pick"):
         return "escolha_conta"
     if signals.get("stay"):
@@ -104,8 +110,16 @@ def local_action(
     """Uma ação, ou espera/parada. Não repete envio já feito."""
     if view.state in _STOP:
         return LocalStep("parar", _STOP[view.state])
-    if view.account == "divergente":
+    if view.account == "divergente" or view.state == "email_divergente":
         return LocalStep("parar", "conta divergente")
+    if view.state == "informar_conta":
+        if "conta_inicial" in sent:
+            return LocalStep("esperar", "conta ja informada")
+        return LocalStep("conta_inicial", "conta configurada")
+    if view.state == "avancar_conta":
+        if "conta_inicial" in sent:
+            return LocalStep("esperar", "conta ja informada")
+        return LocalStep("avancar_conta", "conta ja preenchida")
     if view.state == "aguardando":
         return LocalStep("esperar", "aguardando")
     account = view.account
@@ -223,8 +237,33 @@ def read_local(page, expected: str) -> LocalView:
                 account = 'divergente';
             }
             const visible = (el) => !!(el && (el.offsetParent !== null || el.getClientRects().length));
+            const shown = (el) => {
+                if (!el) return false;
+                const style = getComputedStyle(el);
+                if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+                    return false;
+                }
+                if (el.getAttribute('aria-hidden') === 'true') return false;
+                for (let node = el.parentElement; node; node = node.parentElement) {
+                    const parent = getComputedStyle(node);
+                    if (
+                        parent.display === 'none'
+                        || parent.visibility === 'hidden'
+                        || node.getAttribute('aria-hidden') === 'true'
+                    ) return false;
+                }
+                const rect = el.getBoundingClientRect();
+                return rect.width >= 40 && rect.height >= 16;
+            };
             const password = [...document.querySelectorAll('input[name="passwd"], #i0118, input[type="password"]')]
-                .find(visible) || null;
+                .find(shown) || null;
+            const emailEl = document.querySelector('#i0116, input[name="loginfmt"]');
+            let email = 'ausente';
+            if (shown(emailEl)) {
+                const atual = norm(emailEl.value || '');
+                if (atual && atual !== wanted && account !== 'confirmada') account = 'divergente';
+                email = !atual ? 'vazia' : (atual === wanted ? 'confirmada' : 'divergente');
+            }
             const code = [...document.querySelectorAll(
                 'input[name="otc"], #idTxtBx_SAOTCC_OTC, input[autocomplete="one-time-code"]'
             )].find(visible) || null;
@@ -234,6 +273,7 @@ def read_local(page, expected: str) -> LocalView:
                 expired: text.includes('expirou') || text.includes('has expired'),
                 rejected: text.includes('incorret') || text.includes('nao corresponde'),
                 code: !!code,
+                email,
                 password: !!password,
                 filled: !!password && (password.value || '').length > 0,
                 pick: text.includes('escolha uma conta') || text.includes('pick an account'),
@@ -429,6 +469,13 @@ def _open_password_field(page, deadline: float) -> str:
 
 
 def _perform(page, expected: str, step: LocalStep, deadline: float) -> str:
+    if step.kind == "conta_inicial":
+        page.locator('#i0116, input[name="loginfmt"]').first.fill(expected)
+        _click_submit(page)
+        return ""
+    if step.kind == "avancar_conta":
+        _click_submit(page)
+        return ""
     if step.kind == "conta":
         found = page.evaluate(
             """(expected) => {
