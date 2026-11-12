@@ -404,3 +404,93 @@ class DisponibilidadeTest(unittest.TestCase):
         executar_ciclo(agora_ms=0, jitter=lambda: 100, transport=queda)
         self.assertEqual(self._estado()["proxima_sonda"], 45 * _MIN)
         self.assertEqual(session_store.COOKIE_FILES["academico"].read_text(encoding="utf-8"), _COOKIE)
+
+
+class SessaoMortaNaoViraPausaTest(DisponibilidadeTest):
+    """Cookie morto (302 → access_denied) é sessão expirada, não pausa do SIAA.
+
+    Cenário de 2026-11-11: o Acadêmico morreu, o keep-alive classificou o 302
+    como ``http_403`` e abriu uma pausa controlada global. Com a pausa, o
+    ``/test`` recusava rodar e o ``/session`` novo não destravava nada; o
+    painel ficou 'Consulta ao vivo adiada' até o backoff de 45 min.
+    """
+
+    _LOC = {"Location": "https://siaa.cruzeirodosul.edu.br/access_denied.jsf"}
+
+    def _redirect_access_denied(self, _url):
+        resp = _Resp(302, "")
+        resp.headers = dict(self._LOC)
+        return resp
+
+    @staticmethod
+    def _vivo(_url):
+        return _Resp(200, "<html>javax.faces ViewState</html>")
+
+    def test_302_para_access_denied_e_sessao_expirada(self) -> None:
+        self.assertEqual(situacao_operacional(302, self._LOC, ""), "sessao_expirada")
+        # 403 cru continua ambíguo (WAF ou acesso negado): não muda.
+        self.assertEqual(situacao_operacional(403, {}, "access denied"), "http_403")
+        self.assertEqual(situacao_operacional(403, {}, "Opss, página não encontrada!"), "http_403")
+
+    def test_expirada_e_por_modulo_e_nao_flapa_com_o_outro_vivo(self) -> None:
+        r = keepalive_once("academico", agora_ms=0, jitter_minutos=0, transport=self._redirect_access_denied)
+        self.assertEqual(r["classe"], "sessao_expirada")
+        estado = self._estado()
+        self.assertEqual(estado["estado"], "expirada")
+        self.assertEqual(estado["modulo"], "academico")
+        # Financeiro vivo não limpa a expiração do Acadêmico.
+        keepalive_once("financeiro", agora_ms=_MIN, jitter_minutos=0, transport=self._vivo)
+        self.assertEqual(self._estado()["estado"], "expirada")
+        # Acadêmico vivo de novo (cookie novo) limpa.
+        keepalive_once("academico", agora_ms=2 * _MIN, jitter_minutos=0, transport=self._vivo)
+        self.assertEqual(self._estado()["estado"], "disponivel")
+
+    def _pausa_http_403(self, quando: int = 0) -> None:
+        session_store.iniciar_pausa(quando)
+        reserva = session_store.adquirir_reserva(quando + 5 * _MIN)
+        self.assertTrue(
+            session_store.concluir_reserva(
+                reserva["reserva_id"], reserva["proxima_sonda"], "http_403", quando + 5 * _MIN
+            )
+        )
+        self.assertEqual(self._estado()["motivo"], "http_403")
+
+    def test_testar_roda_durante_pausa_por_403_mas_nao_na_pausa_do_siaa(self) -> None:
+        self._pausa_http_403()
+        with patch("src.session_keepalive.probe_cookie", return_value={"module": "academico", "alive": True, "status": 200, "classe": "disponivel"}):
+            r = self.client.post(
+                "/session/academico/test",
+                json={"cookie": _COOKIE},
+                headers={"Authorization": f"Bearer {_TOKEN}"},
+            )
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.get_json()["alive"])
+
+        session_store.encerrar_pausa(10 * _MIN)
+        session_store.iniciar_pausa(10 * _MIN)  # motivo indisponivel_siaa (SIAA fora): continua bloqueado
+        with patch("src.session_keepalive.probe_cookie") as pc:
+            r = self.client.post(
+                "/session/academico/test",
+                json={"cookie": _COOKIE},
+                headers={"Authorization": f"Bearer {_TOKEN}"},
+            )
+        pc.assert_not_called()
+        self.assertFalse(r.get_json()["ok"])
+
+    def test_salvar_cookie_libera_a_sonda_e_sonda_na_hora(self) -> None:
+        self._pausa_http_403()
+        antes = self._estado()
+        self.assertGreater(antes["proxima_sonda"], 0)
+        with patch("src.session_keepalive.keepalive_once", return_value={"module": "academico", "alive": True, "status": 200, "classe": "disponivel", "rotated": []}) as ka:
+            r = self.client.post(
+                "/session/academico",
+                json={"cookie": "JSESSIONID=novo"},
+                headers={"Authorization": f"Bearer {_TOKEN}"},
+            )
+        self.assertEqual(r.status_code, 200)
+        ka.assert_called_once()
+        self.assertEqual(r.get_json()["sonda"]["classe"], "disponivel")
+        depois = self._estado()
+        # proxima_sonda foi puxada para 'agora' (<= atualizado_em) e a reserva limpa.
+        self.assertLessEqual(depois["proxima_sonda"], depois["atualizado_em"])
+        self.assertEqual(depois["reserva_id"], "")

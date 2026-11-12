@@ -151,7 +151,21 @@ def session_post(module: str):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    return jsonify({"ok": True, "module": module, "length": len(cookie)})
+    # Cookie novo: nao esperar o backoff da pausa. Libera a sonda e ja prova o
+    # modulo, para o estado (expirada/pausa por 403) sair na hora se ele vive.
+    agora = int(time.time() * 1000)
+    session_store.liberar_sonda(agora)
+    sonda = None
+    if not session_store.bloqueia_acao_automatica():
+        from src import session_keepalive  # import tardio p/ evitar acoplamento no import
+
+        try:
+            r = session_keepalive.keepalive_once(module, agora_ms=agora, jitter_minutos=0)
+            sonda = {k: r.get(k) for k in ("alive", "status", "classe", "adiado")}
+        except Exception as exc:  # a publicacao ja ocorreu; a sonda e melhor esforco
+            sonda = {"alive": None, "status": 0, "classe": "falha", "error": str(exc)}
+
+    return jsonify({"ok": True, "module": module, "length": len(cookie), "sonda": sonda})
 
 
 @app.route("/session/<module>/test", methods=["POST"])

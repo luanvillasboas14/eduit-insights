@@ -102,6 +102,11 @@ def situacao_operacional(
     if any(marca in texto for marca in _LOGIN_EXPLICITO):
         return "sessao_expirada"
     if "access_denied" in texto or "access denied" in texto:
+        # Redirect para access_denied e o que o APM faz com cookie invalido
+        # (AGENTS 2026-10-30): sessao morta, nao pausa do SIAA. O 403 cru segue
+        # ambiguo (WAF) e ja saiu acima como http_403.
+        if 300 <= status < 400:
+            return "sessao_expirada"
         return "http_403"
     if any(marca in texto for marca in _MANUTENCAO):
         return "inconclusivo"

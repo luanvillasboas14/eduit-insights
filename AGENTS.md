@@ -23,6 +23,37 @@ Arquivos-chave:
 
 ## Decisões técnicas
 
+### 2026-11-11 — Cookie morto virava pausa global: `/test` recusado e cookie novo não destravava
+
+- Modelo: Claude Fable 5.1
+- Sintoma: Matérias dos Alunos (DCZ) parado em "Consulta ao vivo adiada"; log do
+  keep-alive em `academico pausa status=None` com `http_403 status=302` a cada
+  backoff, `financeiro pausa` sem nunca sondar.
+- Causa: o Acadêmico morreu e o SIAA passou a responder **302 →
+  `access_denied.jsf`**. `situacao_operacional` classificava qualquer
+  `access_denied` como `http_403`, e `http_403` abre **pausa controlada** (um
+  estado só para os dois módulos, backoff até 45 min). Em pausa,
+  `/session/<m>/test` recusava rodar e `POST /session/<m>` só gravava o
+  arquivo: a única saída era esperar a sonda do backoff acertar.
+- Decisão:
+  1. `session_situacao`: 3xx com `access_denied` é **`sessao_expirada`**
+     (AGENTS 2026-10-30: cookie inválido com UA novo dá 302 para
+     `access_denied.jsf`). 403 cru segue `http_403` (WAF ambíguo).
+  2. `session_store`: `expirada` guarda **`modulo`**; a sonda viva de outro
+     módulo não a limpa (sem flap acadêmico/financeiro). Chave opcional,
+     estado antigo continua válido.
+  3. `bloqueia_acao_automatica` só bloqueia `desconhecido` e pausa por
+     `indisponivel_siaa`. Pausa por `http_403`/`inconclusivo` é problema de
+     cookie: o `/test` manual roda.
+  4. `POST /session/<m>`: depois de gravar, `liberar_sonda` (zera backoff e
+     reserva da pausa por 403/inconclusivo) e roda `keepalive_once(m)` na hora;
+     a resposta traz `sonda: {alive, status, classe}`. Salvar um cookie vivo
+     destrava o DCZ imediatamente.
+- Testes: `tests/test_disponibilidade.py::SessaoMortaNaoViraPausaTest`.
+- DCZ (`siaa/availability.py`): mensagens para pausa `http_403`/`inconclusivo`
+  e `expirada (modulo)`, fallback mostra `estado/motivo`; `/api/materias-alunos/diag`
+  devolve o `/availability` cru.
+
 ### 2026-10-30 — User-Agent do Edge 156 (WAF do SIAA barra o 147 com 403)
 
 - Modelo: Claude Opus 5.5

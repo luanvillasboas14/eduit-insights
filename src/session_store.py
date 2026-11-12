@@ -218,6 +218,7 @@ _CHAVES_ESTADO = (
     "reserva_id",
     "reserva_ate",
     "geracao",
+    "modulo",
 )
 _MOTIVOS_CONTROLADOS = {"indisponivel_siaa", "inconclusivo", "http_403"}
 
@@ -232,6 +233,7 @@ def _disponibilidade_vazia() -> dict:
         "reserva_id": "",
         "reserva_ate": 0,
         "geracao": 0,
+        "modulo": "",
         "_origem": "ausente",
     }
 
@@ -253,7 +255,7 @@ def _inteiro_json(valor) -> int | None:
 def _estrutura_valida(data: object) -> bool:
     if not isinstance(data, dict):
         return False
-    obrigatorias = _CHAVES_ESTADO[:-1]
+    obrigatorias = _CHAVES_ESTADO[:7]  # geracao e modulo sao opcionais (estado antigo)
     if any(chave not in data for chave in obrigatorias):
         return False
     if data["estado"] not in {"disponivel", "pausa", "expirada"}:
@@ -272,6 +274,8 @@ def _estrutura_valida(data: object) -> bool:
         if geracao is None or geracao < 0:
             return False
     if data["estado"] == "pausa" and data["motivo"] not in _MOTIVOS_CONTROLADOS:
+        return False
+    if "modulo" in data and not isinstance(data["modulo"], str):
         return False
     return True
 
@@ -444,6 +448,7 @@ def _marcar_expirada_unlocked(
     estado: dict,
     agora_ms: int,
     geracao_esperada: int | None,
+    module: str = "",
 ) -> dict | None:
     if _estado_bloqueado(estado, geracao_esperada):
         return None
@@ -452,19 +457,33 @@ def _marcar_expirada_unlocked(
         {
             "estado": "expirada",
             "motivo": "sessao_expirada",
+            "modulo": module,
             "atualizado_em": int(agora_ms),
         }
     )
     return _aplicar(estado, novo)
 
 
+def _expirada_de_outro_modulo(estado: dict, module: str) -> bool:
+    """A expiracao e do modulo gravado; um outro modulo vivo nao a limpa."""
+    return (
+        estado.get("estado") == "expirada"
+        and bool(estado.get("modulo"))
+        and bool(module)
+        and estado.get("modulo") != module
+    )
+
+
 def _encerrar_pausa_unlocked(
     estado: dict,
     agora_ms: int,
     geracao_esperada: int | None,
+    module: str = "",
 ) -> dict | None:
     if _estado_bloqueado(estado, geracao_esperada):
         return None
+    if _expirada_de_outro_modulo(estado, module):
+        return dict(estado)
     novo = _disponibilidade_vazia()
     novo["atualizado_em"] = int(agora_ms)
     return _aplicar(estado, novo)
@@ -522,11 +541,11 @@ def aplicar_resultado_sonda(
                     ) is not None
                 if resultado == "sessao_expirada":
                     return _marcar_expirada_unlocked(
-                        estado, agora_ms, geracao_esperada
+                        estado, agora_ms, geracao_esperada, module
                     ) is not None
                 if resultado == "disponivel":
                     return _encerrar_pausa_unlocked(
-                        estado, agora_ms, geracao_esperada
+                        estado, agora_ms, geracao_esperada, module
                     ) is not None
                 return True
             if _estado_bloqueado(estado, geracao_esperada):
@@ -538,6 +557,7 @@ def aplicar_resultado_sonda(
                 resultado,
                 int(agora_ms),
                 jitter_minutos,
+                module,
             )
 
 
@@ -580,6 +600,7 @@ def _concluir_reserva_unlocked(
     resultado: str,
     agora_ms: int,
     jitter_minutos: float,
+    module: str = "",
 ) -> bool:
     if estado.get("estado") == "desconhecido":
         return False
@@ -601,6 +622,7 @@ def _concluir_reserva_unlocked(
             {
                 "estado": "expirada",
                 "motivo": "sessao_expirada",
+                "modulo": module,
                 "atualizado_em": agora,
             }
         )
@@ -641,10 +663,40 @@ def em_pausa_siaa(agora_ms: int | None = None) -> bool:
 
 
 def bloqueia_acao_automatica(agora_ms: int | None = None) -> bool:
-    """Pausa controlada ou estado ilegível. Não autoriza login nem sonda automática."""
+    """Estado ilegível ou pausa por SIAA fora do ar. Não autoriza login nem sonda automática.
+
+    Pausa por ``http_403``/``inconclusivo`` e problema da sessao (cookie), nao do
+    SIAA: o teste manual com cookie novo precisa poder rodar para sair dela.
+    """
     del agora_ms
     estado = ler_disponibilidade()
-    return estado.get("estado") in {"pausa", "desconhecido"}
+    if estado.get("estado") == "desconhecido":
+        return True
+    return estado.get("estado") == "pausa" and estado.get("motivo") == "indisponivel_siaa"
+
+
+def liberar_sonda(agora_ms: int) -> dict | None:
+    """Cookie novo publicado: a proxima sonda pode rodar ja.
+
+    Zera o backoff e a reserva de uma pausa por ``http_403``/``inconclusivo``.
+    Pausa por ``indisponivel_siaa`` (SIAA fora) e estado ``expirada`` ficam como
+    estao: o primeiro nao depende do cookie, o segundo ja nao atrasa a sonda.
+    """
+    with _disponibilidade_lock():
+        estado = _ler_estado()
+        if estado.get("estado") != "pausa" or estado.get("motivo") == "indisponivel_siaa":
+            return None
+        novo = dict(estado)
+        novo.update(
+            {
+                "degrau": 0,
+                "proxima_sonda": int(agora_ms),
+                "reserva_id": "",
+                "reserva_ate": 0,
+                "atualizado_em": int(agora_ms),
+            }
+        )
+        return _aplicar(estado, novo)
 
 
 def _reserva_vigente(estado: dict, agora_ms: int) -> bool:
