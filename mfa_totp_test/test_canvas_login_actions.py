@@ -1271,3 +1271,85 @@ class SubmissaoCodigoTest(unittest.TestCase):
             parada(_obs("desconectado", "desconectado reconectar")),
             "desconectado",
         )
+
+
+class ReleituraUseSenha(unittest.TestCase):
+    def test_a_leitura_ja_feita_nao_e_repetida_antes_do_clique(self) -> None:
+        chamadas: list[str] = []
+        relogio = {"t": 0.0}
+
+        def ler():
+            chamadas.append("ler")
+            relogio["t"] = 40.0
+            return _obs("tempo_limite_push", f"solicitar tempo limite {_CONTA}")
+
+        def agir(step, _obs_atual):
+            chamadas.append(step.reason)
+
+        drive(
+            ler,
+            agir,
+            deadline=50.0,
+            transition_sec=30.0,
+            now=lambda: relogio["t"],
+            sleep=lambda _s: None,
+            inicial=_obs(
+                "tempo_limite_push",
+                f"solicitar tempo limite use sua senha {_CONTA}",
+            ),
+        )
+        self.assertEqual(chamadas[0], "use sua senha")
+
+    def test_conta_exata_nao_abre_outro_ocr(self) -> None:
+        from canvas_remote.login_actions import remote_account_view
+
+        linha = OcrLine(_CONTA, 120, 40, 90, 14, 70, 32, 170, 48)
+        pagina = OcrPage((linha,), 800, 600)
+        self.assertEqual(remote_account_view(pagina, None, _CONTA), "confirmada")
+
+    def test_o_link_nao_e_o_botao_avancar(self) -> None:
+        from canvas_remote.login_actions import ponto_unico_use_senha
+
+        link = OcrLine("Use sua senha", 400, 520, 90, 12, 360, 514, 450, 526)
+        botao = OcrLine("Avancar", 520, 580, 70, 24, 485, 568, 555, 592)
+        self.assertEqual(ponto_unico_use_senha([link, botao]), (400.0, 520.0))
+        self.assertIsNone(ponto_unico_use_senha([botao]))
+
+    def test_captura_existente_aponta_o_link_e_nao_o_botao(self) -> None:
+        from pathlib import Path
+
+        import cv2
+
+        from canvas_remote.canvas_actions import View
+        from canvas_remote.login_actions import (
+            faixa_dialogo,
+            faixa_link_senha,
+            ponto_unico_use_senha,
+            titulo_use_senha,
+            _ler_cinza,
+        )
+        from remoteapp_ocr import ocr_region_from_bgr_crop
+
+        caminho = Path(
+            r"C:\Users\Fabio Villas Boas\DEV\diagnostico-avd-linux"
+            r"\tentativa-20261112-201210\antes-use-senha.png"
+        )
+        if not caminho.is_file():
+            self.skipTest("captura local ausente")
+        bgr = cv2.imread(str(caminho))
+        altura, largura = bgr.shape[:2]
+        caixa = faixa_dialogo(largura, altura)
+        linhas, _palavras = ocr_region_from_bgr_crop(
+            bgr, caixa[0], caixa[1], caixa[2], caixa[3], largura, altura, psm=6
+        )
+        titulo = titulo_use_senha(linhas)
+        self.assertIsNotNone(titulo)
+        faixa = faixa_link_senha(titulo, largura)
+        self.assertIsNotNone(faixa)
+        area = (faixa[2] - faixa[0]) * (faixa[3] - faixa[1])
+        self.assertLess(area, largura * altura * 0.05)
+        vista = View(None, largura, altura, largura, altura, bgr, 0, 0)
+        ponto = ponto_unico_use_senha(_ler_cinza(vista, faixa, psm=7))
+        self.assertIsNotNone(ponto)
+        self.assertGreater(ponto[1], titulo.box_bottom + 140)
+        self.assertLess(ponto[1], titulo.box_bottom + 190)

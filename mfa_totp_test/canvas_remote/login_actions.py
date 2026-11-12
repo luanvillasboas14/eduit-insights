@@ -22,7 +22,7 @@ from canvas_remote.login_gate import (
     entry_match,
     page_layer,
 )
-from remoteapp_ocr import OcrPage
+from remoteapp_ocr import OcrLine, OcrPage
 from totp_algorithm import seconds_remaining, totp_at
 
 _CLICKS = {
@@ -232,6 +232,7 @@ def drive(
     sleep=time.sleep,
     mark=None,
     sent: set[str] | None = None,
+    inicial: Observation | None = None,
 ) -> Outcome:
     """Executa o estado atual e espera a próxima tela reconhecida."""
     confirmed = False
@@ -240,7 +241,7 @@ def drive(
     reread = None
     if deadline is None:
         deadline = now() + 180.0
-    obs = read()
+    obs = read() if inicial is None else inicial
     while True:
         obs = replace(obs, confirmed_in_run=confirmed or obs.confirmed_in_run)
         step = decide(obs, frozenset(sent))
@@ -271,14 +272,18 @@ def drive(
             return Outcome("parado", "limite de acoes", actions)
         if now() >= deadline:
             return Outcome("parado", "tempo esgotado", actions)
+        inicio_acao = time.perf_counter()
         perform(step, obs)
         actions += 1
+        if mark is not None:
+            mark(f"fim acao duracao={time.perf_counter() - inicio_acao:.1f}s")
         if step.confirms_account:
             confirmed = True
         if step.kind in {"senha", "entrar_preenchido"}:
             sent.add("senha")
         elif step.kind == "totp":
             sent.add("totp")
+        inicio_transicao = time.perf_counter()
         after, kind = wait_for_next_state(
             read,
             obs.state_id,
@@ -288,6 +293,12 @@ def drive(
             sleep=sleep,
             mark=mark,
         )
+        if mark is not None:
+            mark(
+                f"fim transicao {obs.state_id} "
+                f"duracao={time.perf_counter() - inicio_transicao:.1f}s "
+                f"resultado={kind}"
+            )
         if kind == "expirada":
             motivo = "transicao nao ocorreu"
             if step.kind == "totp" and after.state_id == "inserir_codigo":
@@ -782,12 +793,16 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 raise RuntimeError("tempo esgotado")
             url = page.url or ""
             try:
+                fim = _marcar_duracao(mark, "captura canvas")
                 view = refresh(page)
+                fim()
             except RuntimeError:
                 return Observation(
                     url, configured, expected, False, "canvas_ausente", True, ""
                 )
+            fim = _marcar_duracao(mark, "ocr canvas")
             ocr = _ocr_page(view)
+            fim()
             state = classify_login_state(ocr)
             captura = view.capture_id
             caixas = caixas_da_escolha(ocr) if state.state_id == "escolha_conta" else ()
@@ -856,8 +871,20 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             )
 
         def perform(step: Step, obs: Observation) -> None:
+            if (
+                step.kind == "clicar"
+                and step.state in {"aprovar_entrada", "tempo_limite_push"}
+            ):
+                _clicar_use_senha(page, mark, deadline)
+                remote_done.append(step.reason)
+                mark(f"acao {step.kind} {step.reason}")
+                return
+            fim = _marcar_duracao(mark, "captura confirmacao")
             view = refresh(page)
+            fim()
+            fim = _marcar_duracao(mark, "ocr confirmacao")
             ocr = _ocr_page(view)
+            fim()
             state = classify_login_state(ocr)
             decision = recapture_decision(obs.state_id, state.state_id, state.ambiguous)
             if decision == "terminal":
@@ -954,8 +981,11 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             mark(f"acao {step.kind} {step.reason}")
 
         try:
-            _wait_known_remote(read, deadline, mark)
-            opening = read()
+            opening = _wait_known_remote(read, deadline, mark)
+            if opening is None:
+                mark("parado tempo esgotado")
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                return 1
             if tela_de_codigo_restaurada(opening.state_id):
                 mark("parado tela antiga de inserir codigo")
                 _registrar_parada(page, mark, "tela antiga de inserir codigo")
@@ -965,7 +995,12 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             if already:
                 mark("senha desta sessao nao sera repetida")
             outcome = drive(
-                read, perform, deadline=deadline, mark=mark, sent=already
+                read,
+                perform,
+                deadline=deadline,
+                mark=mark,
+                sent=already,
+                inicial=opening,
             )
         except RuntimeError as exc:
             mark(f"parado {exc}")
@@ -1031,8 +1066,8 @@ def unknown_diagnosis(blob: str) -> str:
     )
 
 
-def _wait_known_remote(read, deadline: float, mark) -> None:
-    """Espera o Edge remoto classificar. Não clica."""
+def _wait_known_remote(read, deadline: float, mark) -> Observation | None:
+    """Espera o Edge remoto classificar. Não clica. Devolve a leitura já feita."""
     last = None
     unknown_since = None
     while time.monotonic() < deadline:
@@ -1045,7 +1080,7 @@ def _wait_known_remote(read, deadline: float, mark) -> None:
             )
             last = obs.state_id
         if obs.canvas_present and obs.state_id not in _OCR_NOISE:
-            return
+            return obs
         if obs.state_id in _OCR_NOISE:
             if unknown_since is None:
                 unknown_since = time.monotonic()
@@ -1057,6 +1092,116 @@ def _wait_known_remote(read, deadline: float, mark) -> None:
             unknown_since = None
         time.sleep(1.0)
     mark("observado remoto estado indefinido ate o limite")
+    return None
+
+
+def _marcar_duracao(mark, nome: str):
+    inicio = time.perf_counter()
+    mark(f"inicio {nome}")
+
+    def fim(**campos: str) -> None:
+        extra = "".join(f" {chave}={valor}" for chave, valor in campos.items())
+        mark(f"fim {nome} duracao={time.perf_counter() - inicio:.1f}s{extra}")
+
+    return fim
+
+
+def faixa_dialogo(largura: int, altura: int) -> tuple[int, int, int, int]:
+    """Centro do canvas, onde o diálogo da Microsoft aparece."""
+    return (
+        int(largura * 0.32),
+        int(altura * 0.35),
+        int(largura * 0.68),
+        int(altura * 0.78),
+    )
+
+
+def faixa_link_senha(titulo: OcrLine, largura: int) -> tuple[int, int, int, int] | None:
+    """Faixa fina abaixo do título. O link azul tem poucos pixels de altura."""
+    y0 = int(titulo.box_bottom + 145)
+    y1 = int(titulo.box_bottom + 200)
+    x0 = int(largura * 0.36)
+    x1 = int(largura * 0.58)
+    if y1 <= y0 or x1 <= x0:
+        return None
+    return x0, y0, x1, y1
+
+
+def titulo_use_senha(lines) -> OcrLine | None:
+    achados = [
+        line
+        for line in lines
+        if line.has_box()
+        and (
+            ("tempo" in line.normalized() and "limite" in line.normalized())
+            or ("aprovar" in line.normalized() and "entrada" in line.normalized())
+        )
+    ]
+    if len(achados) != 1:
+        return None
+    return achados[0]
+
+
+def ponto_unico_use_senha(lines) -> tuple[float, float] | None:
+    from siaa_login_states import _lines_use_sua_senha
+
+    found = _lines_use_sua_senha(OcrPage(tuple(lines), 1, 1))
+    if len(found) != 1 or not found[0].has_box():
+        return None
+    return found[0].center_x, found[0].center_y
+
+
+def _ler_cinza(view, box: tuple[int, int, int, int], psm: int = 7):
+    """Leitura sem contraste. O contraste apaga o link azul fino."""
+    import cv2
+    from remoteapp_ocr import _read_crop_gray
+
+    x0, y0, x1, y1 = box
+    x1 = min(view.shot_w, max(x0 + 1, x1))
+    y1 = min(view.shot_h, max(y0 + 1, y1))
+    x0 = max(0, min(x0, x1 - 1))
+    y0 = max(0, min(y0, y1 - 1))
+    crop = view.bgr[y0:y1, x0:x1]
+    if crop.size == 0:
+        return []
+    enlarged = cv2.resize(crop, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)
+    gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY)
+    lines, _words = _read_crop_gray(
+        gray, view.shot_w, view.shot_h, x0, y0, 3.0, psm
+    )
+    return lines
+
+
+def _clicar_use_senha(page, mark, deadline: float) -> None:
+    """Confirma o título no diálogo e clica só no link lido na faixa seguinte."""
+    from canvas_remote.canvas_actions import click_shot, refresh
+    from remoteapp_ocr import ocr_region_from_bgr_crop
+
+    if deadline - time.monotonic() < 2:
+        raise RuntimeError("tempo insuficiente")
+    fim = _marcar_duracao(mark, "captura use_senha")
+    view = refresh(page)
+    fim()
+    fim = _marcar_duracao(mark, "ocr_dialogo use_senha")
+    box = faixa_dialogo(view.shot_w, view.shot_h)
+    linhas, _palavras = ocr_region_from_bgr_crop(
+        view.bgr, box[0], box[1], box[2], box[3], view.shot_w, view.shot_h, psm=6
+    )
+    titulo = titulo_use_senha(linhas)
+    fim(titulo="sim" if titulo is not None else "nao")
+    if titulo is None:
+        raise RuntimeError("estado mudou antes da acao")
+    if deadline - time.monotonic() < 1:
+        raise RuntimeError("tempo insuficiente")
+    faixa = faixa_link_senha(titulo, view.shot_w)
+    if faixa is None:
+        raise RuntimeError("estado mudou antes da acao")
+    fim = _marcar_duracao(mark, "ocr_link use_senha")
+    ponto = ponto_unico_use_senha(_ler_cinza(view, faixa, psm=7))
+    fim(alvo="sim" if ponto is not None else "nao")
+    if ponto is None:
+        raise RuntimeError("estado mudou antes da acao")
+    click_shot(view, ponto[0], ponto[1])
 
 
 def locate_use_password_link(view, page: OcrPage):
@@ -1116,6 +1261,8 @@ def remote_account_view(page: OcrPage, view, expected: str) -> str:
     from senha_field_account import extract_email_addresses_from_ocr
 
     first = list(extract_email_addresses_from_ocr(page.blob))
+    if veredito_das_leituras(expected, [first]) == "confirmada":
+        return "confirmada"
     second: list[str] = []
     plain: list[str] = []
     saw_mark = False
