@@ -12,7 +12,6 @@ from canvas_remote.login_actions import (
     drive,
     navigation_center,
     one_time_code,
-    recapture_decision,
     transition_kind,
 )
 from remoteapp_ocr import OcrLine, OcrPage
@@ -32,6 +31,7 @@ def _obs(
     canvas: bool = True,
     confirmed: bool = False,
     ambiguous: bool = False,
+    botao: tuple[float, float] | None = (40.0, 60.0),
 ) -> Observation:
     return Observation(
         url,
@@ -43,6 +43,7 @@ def _obs(
         blob,
         confirmed,
         point,
+        botao=botao,
     )
 
 
@@ -239,22 +240,23 @@ class CanvasLoginActionsTest(unittest.TestCase):
         self.assertEqual(client_action(["https://login.microsoftonline.com/common"], _AVD), "microsoft")
         self.assertEqual(client_action(["https://windows.cloud.microsoft/"], _AVD), "abrir")
         self.assertEqual(client_action([_AVD], _AVD), "reutilizar")
+        from canvas_remote.login_actions import AcaoNaoConfirmada, confirmar_acao
+
+        passo = decide(_obs("aprovar_solicitacao", "aprovar solicitacao", ambiguous=True))
         self.assertEqual(
-            recapture_decision("aprovar_solicitacao", "aprovar_solicitacao", True),
-            "seguir",
+            confirmar_acao(passo, _obs("aprovar_solicitacao", "aprovar solicitacao")).kind,
+            "clicar",
         )
-        self.assertEqual(
-            recapture_decision("aprovar_solicitacao", "desconhecida", True),
-            "seguir",
-        )
-        self.assertEqual(
-            recapture_decision("aprovar_solicitacao", "verifique_identidade", False),
-            "mudou",
-        )
-        self.assertEqual(
-            recapture_decision("aprovar_solicitacao", "solicitacao_negada", False),
-            "terminal",
-        )
+        with self.assertRaises(AcaoNaoConfirmada) as ruido:
+            confirmar_acao(passo, _obs("desconhecida", "", ambiguous=True))
+        self.assertEqual(ruido.exception.motivo, "tela em transicao")
+        with self.assertRaises(AcaoNaoConfirmada) as mudou:
+            confirmar_acao(passo, _obs("verifique_identidade", "verifique sua identidade"))
+        self.assertEqual(mudou.exception.motivo, "estado mudou antes da acao")
+        with self.assertRaises(RuntimeError) as negada_depois:
+            confirmar_acao(passo, _obs("solicitacao_negada", "solicitacao negada"))
+        self.assertNotIsInstance(negada_depois.exception, AcaoNaoConfirmada)
+        self.assertEqual(str(negada_depois.exception), "solicitacao negada")
         self.assertEqual(
             decide(_obs("solicitacao_negada", "solicitacao negada")).reason,
             "solicitacao negada",
@@ -1318,7 +1320,7 @@ class ReleituraUseSenha(unittest.TestCase):
     def test_office365_reconhece_decide_e_clica_com_o_step_real(self) -> None:
         from siaa_login_states import classify_login_state
 
-        from canvas_remote.login_actions import Step, atalho_senha
+        from canvas_remote.login_actions import Step
 
         captura = OcrPage((_line("Entrar com Office365", 400, 200),), 1000, 800)
         estado = classify_login_state(captura)
@@ -1327,7 +1329,6 @@ class ReleituraUseSenha(unittest.TestCase):
         self.assertIsInstance(passo, Step)
         self.assertEqual(passo.kind, "clicar")
         self.assertEqual(passo.state_id, "entrar_office365")
-        self.assertFalse(atalho_senha(passo))
         cliques: list[tuple[float, float]] = []
 
         class _Navegador:
@@ -1442,10 +1443,7 @@ class ReleituraUseSenha(unittest.TestCase):
         import cv2
 
         from canvas_remote.canvas_actions import View
-        from canvas_remote.login_actions import (
-            diagnostico_use_senha,
-            localizar_link_use_senha,
-        )
+        from canvas_remote.login_actions import localizar_link_use_senha
 
         caminhos = [
             r"C:\Users\Fabio Villas Boas\DEV\diagnostico-avd-linux"
@@ -1472,31 +1470,304 @@ class ReleituraUseSenha(unittest.TestCase):
             achado, origem, _faixa = localizar_link_use_senha(sem_link, titulo)
             self.assertIsNone(achado)
             self.assertEqual(origem, "ausente")
-            self.assertEqual(diagnostico_use_senha(titulo, achado), "link nao localizado")
             if achado is not None:
                 cliques.append(achado)
         self.assertEqual(cliques, [])
 
-    def test_registros_separam_tela_link_e_clique(self) -> None:
-        from canvas_remote.login_actions import diagnostico_use_senha
 
-        self.assertEqual(diagnostico_use_senha(None, None), "tela mudou")
-        self.assertEqual(diagnostico_use_senha(object(), None), "link nao localizado")
-        self.assertEqual(diagnostico_use_senha(object(), (10.0, 20.0)), "link localizado")
+_LINUX = r"C:\Users\Fabio Villas Boas\DEV\diagnostico-avd-linux"
+_WINDOWS = r"C:\Users\Fabio Villas Boas\DEV\eduit-insights-mfa-teste\mfa_totp_test\canvas_remote\diagnostics"
+_OFFICE = _LINUX + r"\tentativa-20261112-215344\015-office.png"
+_APROVAR = _LINUX + r"\tentativa-20261112-213923\010-aprovar.png"
+_SENHA = _LINUX + r"\tentativa-20261112-195939\010-tela-final.png"
+_CODIGO = _WINDOWS + r"\captura-posterior-codigo.png"
+
+# Caixas medidas na imagem, independentes do localizador.
+_BOTAO_OFFICE = (710, 575, 1209, 618)
+_LINK_SENHA = (783, 635, 868, 650)
+_CAMPO_SENHA = (783, 457, 1134, 495)
+_ENTRAR = (1027, 590, 1136, 622)
+_CAMPO_CODIGO = (740, 498, 1180, 540)
+_VERIFICAR = (1044, 615, 1180, 655)
+
+
+def _dentro(ponto, caixa) -> bool:
+    x0, y0, x1, y1 = caixa
+    return ponto is not None and x0 <= ponto[0] <= x1 and y0 <= ponto[1] <= y1
+
+
+class CaminhoRealDoLogin(unittest.TestCase):
+    """Capturas do canvas com observar, decide e confirmar_acao reais."""
+
+    def _imagem(self, caminho: str):
+        from pathlib import Path
+
+        import cv2
+
+        if not Path(caminho).is_file():
+            self.skipTest("captura local ausente")
+        return cv2.imread(caminho)
+
+    def _vista(self, bgr, captura: int = 1):
+        from canvas_remote.canvas_actions import View
+
+        altura, largura = bgr.shape[:2]
+        return View(None, float(largura), float(altura), largura, altura, bgr, 0, 0, capture_id=captura)
+
+    def _sem_contas(self, bgr):
+        import cv2
+
+        from canvas_remote.login_gate import _ocr_page
+
+        limpa = bgr.copy()
+        for linha in _ocr_page(self._vista(bgr)).lines:
+            if "@" in linha.text and linha.has_box():
+                cv2.rectangle(
+                    limpa,
+                    (int(linha.box_left) - 6, int(linha.box_top) - 6),
+                    (int(linha.box_right) + 6, int(linha.box_bottom) + 6),
+                    (255, 255, 255),
+                    thickness=-1,
+                )
+        return limpa
+
+    def _observar(self, vista, *, confirmado: bool, conta: str = _CONTA):
+        from canvas_remote.login_actions import observar
+
+        return observar(vista, url=_AVD, configured=_AVD, expected=conta, confirmed=confirmado)
+
+    def test_senha_tem_campo_e_entrar_na_captura_que_decide(self) -> None:
+        vista = self._vista(self._imagem(_SENHA))
+        obs = self._observar(vista, confirmado=True)
+        self.assertEqual(obs.state_id, "insira_senha")
+        self.assertTrue(_dentro(obs.point, _CAMPO_SENHA), obs.point)
+        self.assertTrue(_dentro(obs.botao, _ENTRAR), obs.botao)
+        passo = decide(obs)
+        self.assertEqual(passo.kind, "senha")
+        self.assertEqual(passo.reason, "continuidade da conta ja confirmada")
+        self.assertEqual(decide(obs, frozenset({"senha"})).reason, "senha ja enviada")
+        sem_continuidade = self._observar(vista, confirmado=False)
+        self.assertEqual(decide(sem_continuidade).reason, "conta nao visivel")
+
+    def test_aprovar_entrada_decide_no_mesmo_link_que_recebe_o_clique(self) -> None:
+        from canvas_remote.login_actions import confirmar_acao
+
+        original = self._imagem(_APROVAR)
+        vista = self._vista(self._sem_contas(original))
+        obs = self._observar(vista, confirmado=True)
+        self.assertEqual(obs.state_id, "aprovar_entrada")
+        self.assertFalse(obs.ambiguous)
+        self.assertTrue(_dentro(obs.point, _LINK_SENHA), obs.point)
+        passo = decide(obs)
+        self.assertEqual((passo.kind, passo.reason), ("clicar", "use sua senha"))
+        confirmado = confirmar_acao(passo, self._observar(self._vista(vista.bgr, 2), confirmado=True))
+        self.assertEqual(confirmado.state_id, "aprovar_entrada")
+        outra = self._observar(self._vista(original), confirmado=True)
+        self.assertEqual(outra.account_view, "insuficiente")
+        bloqueio = decide(outra)
+        self.assertEqual((bloqueio.kind, bloqueio.reason), ("parar", "leitura insuficiente"))
+
+    def test_office365_reconhecido_tem_o_botao_na_mesma_captura(self) -> None:
+        obs = self._observar(self._vista(self._imagem(_OFFICE)), confirmado=False)
+        self.assertEqual(obs.state_id, "entrar_office365")
+        self.assertTrue(_dentro(obs.point, _BOTAO_OFFICE), obs.point)
+        self.assertEqual(decide(obs).kind, "clicar")
+
+    def test_campo_de_codigo_no_dialogo_do_tamanho_linux(self) -> None:
+        """Captura do Windows reduzida a 80%, o tamanho do diálogo no canvas Linux."""
+        import cv2
+
+        from canvas_remote.login_actions import _code_point
+        from canvas_remote.login_gate import _ocr_page
+
+        original = self._sem_contas(self._imagem(_CODIGO))
+        vista = self._vista(original)
+        self.assertTrue(_dentro(_code_point(vista, _ocr_page(vista)), _CAMPO_CODIGO))
+        menor = cv2.resize(original, None, fx=0.8, fy=0.8, interpolation=cv2.INTER_AREA)
+        canvas = original.copy()
+        canvas[:] = 245
+        dy = (canvas.shape[0] - menor.shape[0]) // 2
+        dx = (canvas.shape[1] - menor.shape[1]) // 2
+        canvas[dy : dy + menor.shape[0], dx : dx + menor.shape[1]] = menor
+        reduzida = self._vista(canvas)
+        x0, y0, x1, y1 = _CAMPO_CODIGO
+        campo = tuple(int(v * 0.8) for v in (x0, y0, x1, y1))
+        campo = (campo[0] + dx, campo[1] + dy, campo[2] + dx, campo[3] + dy)
+        self.assertTrue(_dentro(_code_point(reduzida, _ocr_page(reduzida)), campo))
+
+    def test_alvo_ausente_espera_e_a_senha_sai_uma_vez(self) -> None:
+        import cv2
+
+        from canvas_remote.login_actions import confirmar_acao
+
+        bgr = self._imagem(_SENHA)
+        x0, y0, x1, y1 = _CAMPO_SENHA
+        apagada = bgr.copy()
+        cv2.rectangle(apagada, (x0 - 4, y0 - 8), (x1 + 4, y1 + 8), (255, 255, 255), thickness=-1)
+        com_campo = self._vista(bgr, 1)
+        sem_campo = self._vista(apagada, 2)
+        leituras = [sem_campo, com_campo]
+        confirmacoes = [sem_campo, com_campo]
+        relogio = {"t": 0.0}
         marcas: list[str] = []
-        cliques: list[tuple[float, float]] = []
+        enviados: list[tuple[str, tuple[float, float] | None]] = []
 
-        def agir(ponto) -> None:
-            if diagnostico_use_senha(object(), ponto) != "link localizado":
-                raise RuntimeError(diagnostico_use_senha(object(), ponto))
-            marcas.append("link localizado")
-            cliques.append(ponto)
-            marcas.append("link acionado")
+        def ler():
+            vista = leituras.pop(0) if leituras else com_campo
+            return self._observar(vista, confirmado=True)
 
-        with self.assertRaises(RuntimeError) as sem_link:
-            agir(None)
-        self.assertEqual(str(sem_link.exception), "link nao localizado")
-        self.assertEqual(cliques, [])
-        agir((12.0, 34.0))
-        self.assertEqual(marcas, ["link localizado", "link acionado"])
-        self.assertEqual(cliques, [(12.0, 34.0)])
+        def agir(passo, _obs):
+            atual = self._observar(confirmacoes.pop(0), confirmado=True)
+            confirmar_acao(passo, atual)
+            enviados.append((passo.kind, atual.point))
+
+        fim = drive(
+            ler,
+            agir,
+            deadline=200.0,
+            transition_sec=30.0,
+            now=lambda: relogio["t"],
+            sleep=lambda s: relogio.__setitem__("t", relogio["t"] + s),
+            mark=marcas.append,
+        )
+        self.assertEqual([tipo for tipo, _p in enviados], ["senha"])
+        self.assertTrue(_dentro(enviados[0][1], _CAMPO_SENHA))
+        self.assertIn("releitura alvo nao localizado", marcas)
+        self.assertIn("confirmacao sem acao alvo nao localizado", marcas)
+        self.assertEqual(fim.reason, "transicao nao ocorreu")
+        self.assertEqual(fim.actions, 1)
+        self.assertIsNotNone(fim.vista)
+
+    def test_execute_ponta_a_ponta_com_fronteiras_simuladas(self) -> None:
+        import contextlib
+        import io
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from canvas_remote import login_actions
+        from canvas_remote.canvas_actions import View
+
+        portal = _imagem_sanitizada(
+            ["siaa.cruzeirodosul.edu.br", "Portal SIAA", "Inicio", "Consulta Academica", "Financeiro", "Sair"]
+        )
+        telas = [
+            (self._imagem(_OFFICE), [("office", _BOTAO_OFFICE, True)]),
+            (self._sem_contas(self._imagem(_APROVAR)), [("link", _LINK_SENHA, True)]),
+            (self._imagem(_SENHA), [("campo_senha", _CAMPO_SENHA, False), ("entrar", _ENTRAR, True)]),
+            (
+                self._sem_contas(self._imagem(_CODIGO)),
+                [("campo_codigo", _CAMPO_CODIGO, False), ("verificar", _VERIFICAR, True)],
+            ),
+            (portal, []),
+        ]
+        estado = {"tela": 0, "capturas": 0}
+        caches: dict[int, dict] = {}
+        cliques: list[str] = []
+        teclas: list[tuple[int, str, bool]] = []
+
+        def capturar(_page):
+            indice = estado["tela"]
+            bgr = telas[indice][0]
+            estado["capturas"] += 1
+            altura, largura = bgr.shape[:2]
+            return View(
+                indice, float(largura), float(altura), largura, altura, bgr, 0, 0,
+                capture_id=estado["capturas"], ocr_cache=caches.setdefault(indice, {}),
+            )
+
+        def clicar(vista, x, y, **_kw):
+            self.assertEqual(vista.loc, estado["tela"], "clique em captura de outra tela")
+            for nome, caixa, avanca in telas[estado["tela"]][1]:
+                if _dentro((x, y), caixa):
+                    cliques.append(nome)
+                    if avanca:
+                        estado["tela"] += 1
+                    return
+            self.fail(f"clique fora dos controles da tela {estado['tela']}")
+
+        def digitar(_page, segredo, *, confirmar=True):
+            teclas.append((estado["tela"], segredo, confirmar))
+
+        pagina = SimpleNamespace(url=_AVD)
+        saida = io.StringIO()
+        with (
+            patch("canvas_remote.canvas_actions.open_direct_link", return_value=(SimpleNamespace(stop=lambda: None), pagina, False)),
+            patch("canvas_remote.canvas_actions.refresh", side_effect=capturar),
+            patch("canvas_remote.canvas_actions.click_shot", side_effect=clicar),
+            patch("canvas_remote.login_gate.readiness_line", return_value="link=sim"),
+            patch("canvas_remote.resource_connect.fluxo_linux", return_value=True),
+            patch("canvas_remote.resource_connect.read_resource_snapshot", return_value=None),
+            patch(
+                "canvas_remote.resource_connect.open_resource",
+                return_value=("canvas", {"configuracoes_sessao", "login_recurso"}, True),
+            ),
+            patch.object(login_actions, "configured_entry", return_value=_AVD),
+            patch.object(login_actions, "configured_account", return_value=_CONTA),
+            patch.object(login_actions, "settle_after_local", side_effect=lambda page, *_a, **_k: page),
+            patch.object(login_actions, "_type_secret", side_effect=digitar),
+            patch.object(login_actions, "_load_password", return_value="senha-ficticia"),
+            patch.object(login_actions, "_load_code", return_value="123456"),
+            patch.object(login_actions, "_registrar_parada"),
+            patch.object(login_actions, "_guardar_diagnostico", return_value=False),
+            patch.object(login_actions, "_guardar_parada"),
+            contextlib.redirect_stdout(saida),
+        ):
+            codigo = login_actions.execute("http://cdp.invalid", timeout_sec=180.0)
+        registro = saida.getvalue()
+        self.assertEqual(codigo, 0, registro[-2000:])
+        self.assertEqual(
+            cliques, ["office", "link", "campo_senha", "entrar", "campo_codigo", "verificar"]
+        )
+        self.assertEqual(teclas, [(2, "senha-ficticia", False), (3, "123456", False)])
+        self.assertEqual(registro.count("acao senha"), 1)
+        self.assertEqual(registro.count("totp gerado"), 1)
+        self.assertIn("concluido siaa autenticado", registro)
+        self.assertNotIn(_CONTA, registro)
+
+
+class ConfirmacaoAntigaDivergenteTest(unittest.TestCase):
+    """A conta confirmada antes não cobre um endereço explicitamente diferente."""
+
+    _TELAS = (
+        ("escolha_conta", "escolha uma conta"),
+        ("forma_de_entrar", "escolha uma forma de entrar"),
+        ("aprovar_entrada", "aprovar entrada use sua senha"),
+        ("tempo_limite_push", "solicitar tempo limite use sua senha"),
+        ("insira_senha", "insira a senha"),
+        ("aprovar_solicitacao", "aprovar solicitacao de entrada"),
+        ("verifique_identidade", "verifique sua identidade"),
+        ("falha_verificacao_conta", "problema ao verificar sua conta"),
+        ("inserir_codigo", "inserir codigo"),
+    )
+
+    def test_nenhuma_tela_de_conta_age_com_endereco_divergente(self) -> None:
+        from dataclasses import replace
+
+        for estado, texto in self._TELAS:
+            for enviados in (frozenset(), frozenset({"senha"})):
+                with self.subTest(estado=estado, enviados=sorted(enviados)):
+                    obs = replace(
+                        _obs(estado, texto, confirmed=True), account_view="divergente"
+                    )
+                    passo = decide(obs, enviados)
+                    self.assertEqual(passo.kind, "parar", passo)
+                    self.assertIn(passo.reason, {"outro endereco confirmado", "conta divergente"})
+
+    def test_confirmacao_da_escolha_nao_libera_a_senha_de_outra_conta(self) -> None:
+        from dataclasses import replace
+
+        telas = [
+            replace(_obs("escolha_conta", "escolha uma conta"), account_view="confirmada", capture_id=1),
+            replace(_obs("insira_senha", "insira a senha"), account_view="divergente", capture_id=2),
+        ]
+        feitas: list[str] = []
+        fim = drive(
+            lambda: telas.pop(0),
+            lambda step, _atual: feitas.append(step.kind),
+            deadline=30.0,
+            now=lambda: 0.0,
+            sleep=lambda _s: None,
+        )
+        self.assertEqual(feitas, ["clicar"])
+        self.assertEqual((fim.status, fim.reason), ("parado", "conta divergente"))
+        self.assertEqual(fim.capture_id, 2)

@@ -422,6 +422,32 @@ Arquivos-chave:
   criado pelo EasyPanel, sem assumir o `name` do Compose. A prova tem trava
   própria, solta também na falha, além da trava do serviço.
 
+### 2026-11-13 — Uma observação decide e localiza o alvo
+
+- Modelo: Claude Opus 5.5
+- Decisão: `observar` roda o OCR e a classificação uma única vez por captura
+  e, nessa mesma captura, localiza o alvo (cartão da conta, link “Use sua
+  senha”, campo e Entrar da senha, campo do código). `perform` captura de
+  novo, observa com a mesma função e só age se `confirmar_acao` devolver o
+  mesmo passo. Se não confirmar, isso conta como `confirmacao sem acao`: não
+  há clique nem envio, e a espera continua até o limite de transição. Alvo
+  ausente numa tela reconhecida também espera, em vez de parar. Um quadro
+  ilegível não substitui a última observação útil. Toda parada grava a
+  captura da decisão, sanitizada, em `diagnostics/parada-decisao.png`.
+- Contexto: as capturas existentes mostraram que o campo de senha não era
+  encontrado no canvas (âncora e faixa diferentes das usadas no
+  preenchimento) e que `read` e `perform` usavam localizadores diferentes
+  para “Use sua senha”. A faixa do campo de código não cobria o diálogo no
+  tamanho do Linux (verificado com a captura do Windows reduzida a 80 %). Os
+  testes simulados injetavam um ponto pronto e por isso não detectavam esses
+  defeitos.
+- Alternativa descartada: reler o estado no `perform` com outro
+  localizador, e nova checagem de conta no ponto da senha (a continuidade
+  vem de `confirmed_in_run`).
+- Impacto: `canvas_remote/login_actions.py` e os testes com capturas reais.
+  A comparação exata da conta e o envio único de senha e TOTP continuam
+  iguais. Sem deploy, sem login e com publicação 0.
+
 ## Convenções
 
 - Responder/registrar em português.
