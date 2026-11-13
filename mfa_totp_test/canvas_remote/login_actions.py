@@ -225,6 +225,8 @@ def observar(view, *, url: str, configured: str, expected: str, confirmed: bool,
         point = _password_point(view, ocr)
     elif state_id == "inserir_codigo":
         point = _code_point(view, ocr)
+    elif state_id == "aprovar_solicitacao":
+        point = ponto_metodo_alternativo(view, ocr, nota)
     elif state_id != "escolha_conta":
         point = _point_for(ocr, state_id, expected)
     return Observation(
@@ -1182,6 +1184,49 @@ def localizar_link_use_senha(view, titulo: OcrLine):
     if ponto is None:
         return None, "ausente", ampla
     return ponto, "ampliada", ampla
+
+
+def faixa_metodo_alternativo(
+    titulo: OcrLine, largura: int, altura: int
+) -> tuple[int, int, int, int] | None:
+    """Abaixo do quadro do número até o fim do cartão. Cobre o diálogo a 100 % e a 125 %."""
+    x0 = max(0, int(titulo.box_left) - 24)
+    x1 = min(largura, int(titulo.box_left) + 480)
+    y0 = max(0, int(titulo.box_bottom) + 160)
+    y1 = min(altura, int(titulo.box_bottom) + 420)
+    if y1 <= y0 or x1 <= x0:
+        return None
+    return x0, y0, x1, y1
+
+
+def ponto_metodo_alternativo(view, page: OcrPage, mark=None) -> tuple[float, float] | None:
+    """Link do método alternativo. Sem o título de Aprovar solicitação não há ponto.
+
+    O link azul fino some na leitura da página inteira; a faixa do título o relê.
+    """
+    from siaa_login_states import linhas_metodo_alternativo, titulo_aprovar_solicitacao
+
+    titulo = titulo_aprovar_solicitacao(page)
+    ponto = None
+    origem = "sem_titulo"
+    if titulo is not None:
+        achados = linhas_metodo_alternativo(page)
+        origem = "pagina"
+        if not achados:
+            faixa = faixa_metodo_alternativo(titulo, view.shot_w, view.shot_h)
+            lidas = _ler_cinza(view, faixa, psm=6) if faixa is not None else []
+            achados = linhas_metodo_alternativo(OcrPage(tuple(lidas), view.shot_w, view.shot_h))
+            origem = "faixa"
+        if len(achados) == 1 and achados[0].has_box():
+            ponto = (achados[0].center_x, achados[0].center_y)
+        elif len(achados) > 1:
+            origem = "varios"
+    if mark is not None:
+        mark(
+            f"ocr_link metodo_alternativo titulo={'sim' if titulo is not None else 'nao'} "
+            f"alvo={'sim' if ponto is not None else 'nao'} origem={origem}"
+        )
+    return ponto
 
 
 def _ler_cinza(view, box: tuple[int, int, int, int], psm: int = 7):

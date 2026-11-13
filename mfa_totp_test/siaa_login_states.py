@@ -45,6 +45,34 @@ def _blob_has_entra(blob: str) -> bool:
     return any(m in blob for m in _ENTRA_MARKERS)
 
 
+# O modelo eng lê "ç" como c/g e "ã" como a/d: solicitagao, solicitacdo.
+_TITULO_APROVAR_SOLICITACAO = re.compile(
+    r"^(?:aprovar solicita[cg][ad]o\b|approve (?:sign in )?request\b)"
+)
+# "Não" sai como nao, ndo, "N&o" (n o) ou no.
+_NAO_CONSIGO_USAR = r"\bn[ad ]?o consigo usar\b"
+_EVIDENCIA_AUTHENTICATOR = (
+    r"\bauthenticator\b.{0,40}\bapp?rove\b",
+    _NAO_CONSIGO_USAR + r".{0,60}\bauthenticator\b",
+    r"\bcan t use\b.{0,40}\bauthenticator\b",
+)
+
+
+def titulo_aprovar_solicitacao(page: OcrPage) -> OcrLine | None:
+    """Uma única linha que começa pelo título. Frase que só cita a solicitação não conta."""
+    achados = [
+        line for line in page.lines if _TITULO_APROVAR_SOLICITACAO.search(line.normalized())
+    ]
+    return achados[0] if len(achados) == 1 else None
+
+
+def linhas_metodo_alternativo(page: OcrPage) -> list[OcrLine]:
+    return find_lines_regex(
+        page,
+        _NAO_CONSIGO_USAR + r"|can t use.*authenticator|different verification",
+    )
+
+
 def classify_login_state(page: OcrPage) -> StateResult:
     blob = page.blob
 
@@ -195,7 +223,10 @@ def classify_login_state(page: OcrPage) -> StateResult:
             "usar minha senha ausente",
         )
 
-    if _match(blob, r"aprovar solicitacao", r"approve sign in", r"approve request"):
+    if _match(blob, r"aprovar solicitacao", r"approve sign in", r"approve request") or (
+        titulo_aprovar_solicitacao(page) is not None
+        and _match(blob, *_EVIDENCIA_AUTHENTICATOR)
+    ):
         if _match(
             blob,
             r"nao consigo usar",
@@ -364,11 +395,7 @@ def passo_click_target(
         return _unique(_lines_usar_minha_senha(page), "usar_minha_senha", ctx)
 
     if state_id == "aprovar_solicitacao":
-        lines = find_lines_regex(
-            page,
-            r"nao consigo usar|can t use.*authenticator|different verification",
-        )
-        return _unique(lines, "nao_authenticator", ctx)
+        return _unique(linhas_metodo_alternativo(page), "nao_authenticator", ctx)
 
     if state_id in {"verifique_identidade", "falha_verificacao_conta"}:
         lines = find_lines_regex(

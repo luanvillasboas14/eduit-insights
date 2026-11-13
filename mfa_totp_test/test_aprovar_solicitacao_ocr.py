@@ -1,0 +1,152 @@
+"""Aprovar solicitação com o Tesseract real e capturas sanitizadas do canvas Linux.
+
+As fixtures ficam no repositório: estes testes não são pulados por falta de captura.
+"""
+
+from __future__ import annotations
+
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+import cv2
+
+import remoteapp_ocr
+from canvas_remote.canvas_actions import View
+from canvas_remote.login_actions import confirmar_acao, decide, observar, ponto_metodo_alternativo
+from canvas_remote.login_gate import _ocr_page
+from remoteapp_ocr import OcrLine, OcrPage
+from siaa_login_states import classify_login_state, linhas_metodo_alternativo, titulo_aprovar_solicitacao
+
+_FIXTURES = Path(__file__).resolve().parent / "canvas_remote" / "fixtures" / "login_linux"
+_IDIOMAS = ("eng", "por+eng")
+_AVD = "https://windows.cloud.microsoft/webclient/avd/arm/recurso"
+_CONTA = "aluno@example.com"
+# Caixa da primeira linha do link "Não consigo usar meu aplicativo Microsoft Authenticator".
+_LINK = (780, 566, 1118, 594)
+_NEGATIVAS = {
+    "aprovar_entrada.png": "aprovar_entrada",
+    "insira_senha.png": "insira_senha",
+    "entrar_office365.png": "entrar_office365",
+    "escolha_conta.png": "escolha_conta",
+}
+
+
+def _vista(nome: str, captura: int = 1) -> View:
+    bgr = cv2.imread(str(_FIXTURES / nome))
+    if bgr is None:
+        raise FileNotFoundError(_FIXTURES / nome)
+    altura, largura = bgr.shape[:2]
+    return View(None, float(largura), float(altura), largura, altura, bgr, 0, 0, capture_id=captura)
+
+
+def _observar(vista: View, confirmado: bool = True):
+    return observar(vista, url=_AVD, configured=_AVD, expected=_CONTA, confirmed=confirmado)
+
+
+def _dentro(ponto, caixa) -> bool:
+    return ponto is not None and caixa[0] <= ponto[0] <= caixa[2] and caixa[1] <= ponto[1] <= caixa[3]
+
+
+def _pagina(*textos: str) -> OcrPage:
+    linhas = tuple(
+        OcrLine(texto, 200, 40 + 30 * i, 300, 20, 50, 30 + 30 * i, 350, 50 + 30 * i)
+        for i, texto in enumerate(textos)
+    )
+    return OcrPage(linhas, 800, 600)
+
+
+class AprovarSolicitacaoNoCanvasLinuxTest(unittest.TestCase):
+    def test_modelo_eng_le_o_titulo_sem_cedilha(self) -> None:
+        """A falha de 13/11: com eng o título não traz "solicitacao"."""
+        with patch.object(remoteapp_ocr, "_tesseract_lang", return_value="eng"):
+            pagina = _ocr_page(_vista("aprovar_solicitacao.png"))
+        titulo = titulo_aprovar_solicitacao(pagina)
+        self.assertIsNotNone(titulo)
+        self.assertNotIn("aprovar solicitacao", pagina.blob)
+
+    def test_reconhece_localiza_e_confirma_com_os_dois_idiomas(self) -> None:
+        for idioma in _IDIOMAS:
+            with self.subTest(idioma=idioma), patch.object(
+                remoteapp_ocr, "_tesseract_lang", return_value=idioma
+            ):
+                obs = _observar(_vista("aprovar_solicitacao.png"))
+                self.assertEqual(obs.state_id, "aprovar_solicitacao")
+                self.assertFalse(obs.ambiguous)
+                self.assertTrue(_dentro(obs.point, _LINK), obs.point)
+                passo = decide(obs)
+                self.assertEqual(
+                    (passo.kind, passo.reason), ("clicar", "nao consigo usar o authenticator")
+                )
+                atual = _observar(_vista("aprovar_solicitacao.png", captura=2))
+                self.assertEqual(confirmar_acao(passo, atual).kind, "clicar")
+                self.assertTrue(_dentro(atual.point, _LINK), atual.point)
+
+    def test_conta_divergente_continua_parando(self) -> None:
+        with patch.object(remoteapp_ocr, "_tesseract_lang", return_value="eng"):
+            obs = _observar(_vista("aprovar_solicitacao.png"))
+        passo = decide(replace(obs, account_view="divergente"))
+        self.assertEqual((passo.kind, passo.reason), ("parar", "conta divergente"))
+
+    def test_outras_telas_nao_viram_aprovar_solicitacao_nem_dao_o_link(self) -> None:
+        for nome, esperado in _NEGATIVAS.items():
+            vista = _vista(nome)
+            for idioma in _IDIOMAS:
+                with self.subTest(tela=nome, idioma=idioma), patch.object(
+                    remoteapp_ocr, "_tesseract_lang", return_value=idioma
+                ):
+                    pagina = _ocr_page(vista)
+                    self.assertEqual(classify_login_state(pagina).state_id, esperado)
+                    self.assertIsNone(titulo_aprovar_solicitacao(pagina))
+                    self.assertIsNone(ponto_metodo_alternativo(vista, pagina))
+
+
+class TituloAprovarSolicitacaoTest(unittest.TestCase):
+    _INSTRUCAO = "Abra o aplicativo Authenticator e aprove a"
+
+    def test_variantes_lidas_com_a_instrucao_do_authenticator(self) -> None:
+        for titulo in (
+            "Aprovar solicitação de entradas",
+            "Aprovar solicitagao de entradas",
+            "Aprovar solicitacdo de entradas",
+        ):
+            with self.subTest(titulo=titulo):
+                estado = classify_login_state(_pagina(titulo, self._INSTRUCAO))
+                self.assertEqual(estado.state_id, "aprovar_solicitacao")
+                self.assertFalse(estado.ambiguous)
+
+    def test_titulo_lido_com_erro_sem_evidencia_nao_basta(self) -> None:
+        estado = classify_login_state(_pagina("Aprovar solicitagao de entradas", "Mais informagdes"))
+        self.assertNotEqual(estado.state_id, "aprovar_solicitacao")
+
+    def test_correspondencias_vagas_nao_viram_a_tela(self) -> None:
+        for linhas in (
+            ("Aprovar entrada", self._INSTRUCAO, "Use sua senha"),
+            ("Microsoft", "e aprovar solicitagao de entrada", self._INSTRUCAO),
+            ("Aprovar solicitante", self._INSTRUCAO),
+            ("Aprovar solicitar", self._INSTRUCAO),
+            ("Aprovar solicitagao de entradas", "Abra o aplicativo e aprove a solicitacao"),
+        ):
+            with self.subTest(linhas=linhas):
+                self.assertNotEqual(classify_login_state(_pagina(*linhas)).state_id, "aprovar_solicitacao")
+
+    def test_titulo_repetido_nao_ancora_a_faixa(self) -> None:
+        pagina = _pagina("Aprovar solicitagao de entradas", "Aprovar solicitacdo de entradas")
+        self.assertIsNone(titulo_aprovar_solicitacao(pagina))
+
+    def test_link_do_metodo_aceita_so_o_nao_lido_com_erro(self) -> None:
+        for texto in (
+            "Não consigo usar meu aplicativo Microsoft Authenticator",
+            "N&o consigo usar meu aplicativo Microsoft Authenticator",
+            "Ndo consigo usar meu aplicativo Microsoft Authenticator",
+        ):
+            with self.subTest(texto=texto):
+                self.assertEqual(len(linhas_metodo_alternativo(_pagina(texto))), 1)
+        for texto in ("Consigo usar meu aplicativo", "Mais informações", "Use sua senha"):
+            with self.subTest(texto=texto):
+                self.assertEqual(linhas_metodo_alternativo(_pagina(texto)), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
