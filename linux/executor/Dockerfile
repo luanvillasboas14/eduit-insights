@@ -14,6 +14,8 @@ RUN apt-get update \
         tesseract-ocr-por \
         xvfb \
         x11vnc \
+        novnc \
+        websockify \
         xclip \
         fonts-liberation \
         ca-certificates \

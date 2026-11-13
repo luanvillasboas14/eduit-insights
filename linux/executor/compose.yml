@@ -22,7 +22,11 @@ services:
       - executor_perfil:/perfil
       - executor_estado:/estado
       - /var/lib/siaa-executor-linux/segredos:/segredos:ro
-    # CDP 9222 e VNC 5900 ficam só em 127.0.0.1 dentro do contêiner.
+    # noVNC (somente visualização): a única porta publicada, presa ao
+    # loopback do host. Acesso só por túnel SSH. Sem /segredos/vnc.pass nada
+    # escuta em 6080. CDP 9222 e VNC 5900 ficam só em 127.0.0.1 dentro do contêiner.
+    ports:
+      - "127.0.0.1:6080:6080"
     # O diretório de segredos fica fora do checkout. Os nomes reais dos
     # volumes são os que o contêiner do EasyPanel mostrar.
 

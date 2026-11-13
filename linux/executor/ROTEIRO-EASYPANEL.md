@@ -1,7 +1,8 @@
 # Serviço siaa-executor-linux
 
 Serviço novo. Não reutilize o Compose, os volumes nem o domínio da
-session-api ou do laboratório. Não publique porta. Não defina
+session-api ou do laboratório. A única porta publicada é o noVNC, presa a
+`127.0.0.1:6080` do host (ver "Visualização da tela"). Não defina
 `SIAA_SESSION_TOKEN` nem `SIAA_SESSION_URL`. O Compose já deixa
 `SIAA_SESSION_PUBLISH=0` e repassa `SIAA_AVD_URL` e
 `SIAA_LOGIN_ACCOUNT` a partir do Environment do serviço. Senha e chave
@@ -56,10 +57,37 @@ nano totp
 Feche um editor antes de abrir o outro. Não use `echo`, `printf` nem o
 histórico. `senha` é a senha em texto UTF-8. `totp` é a chave Base32 do
 autenticador, a mesma do cadastro Windows; não grave o código temporário
-de seis dígitos. A senha do VNC, se a inspeção for ligada depois, sai do prompt
-de `x11vnc -storepasswd` para `vnc.pass` nesse mesmo diretório. O arquivo
-`linux/executor/compose.inspecao.yml` publica só `127.0.0.1:5900` e não
-entra no diagnóstico.
+de seis dígitos. A senha da visualização (VNC) é criada à parte, no host,
+na seção "Visualização da tela (noVNC)" abaixo.
+
+## Visualização da tela (noVNC, somente leitura)
+
+O `x11vnc` espelha o mesmo display `:99` do Chromium, em modo somente
+visualização e preso ao loopback do contêiner. O `websockify` serve o noVNC
+na porta 6080 do contêiner; o `compose.yml` a publica só em
+`127.0.0.1:6080` do host. O EasyPanel usa o `compose.yml` do painel, sem
+arquivos adicionais: por isso a porta está nele. Sem `vnc.pass`, nada é
+iniciado.
+
+Criar a senha no host, sem exibi-la (o prompt não ecoa; só os 8 primeiros
+caracteres valem no VNC). Use a imagem do próprio serviço, que já tem o
+`x11vnc`; substitua `IMAGEM` pelo nome mostrado em `docker ps`:
+
+```sh
+docker run --rm -it --entrypoint x11vnc \
+  -v /var/lib/siaa-executor-linux/segredos:/s IMAGEM -storepasswd /s/vnc.pass
+sudo chmod 600 /var/lib/siaa-executor-linux/segredos/vnc.pass
+```
+
+Depois do deploy, no seu computador (a porta do túnel fica em `127.0.0.1`):
+
+```sh
+ssh -N -L 127.0.0.1:6080:127.0.0.1:6080 168.231.99.126
+```
+
+Abra `http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale&view_only=1`
+e digite a senha no próprio noVNC (nunca na URL). Para parar: Ctrl+C no
+túnel. Para desligar a visualização, remova `vnc.pass` e recrie o serviço.
 
 ## Nomes reais das montagens
 

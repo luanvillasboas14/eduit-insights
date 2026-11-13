@@ -19,8 +19,16 @@ if [ "$pronto" -ne 1 ]; then
   exit 1
 fi
 if [ -f /segredos/vnc.pass ]; then
-  x11vnc -display "$DISPLAY" -rfbport 5900 -rfbauth /segredos/vnc.pass -forever -shared >/estado/vnc.log 2>&1 &
-  echo "inspecao=restrita"
+  # Somente visualização, presa ao loopback do contêiner (o x11vnc só
+  # aceita o websockify local). A única entrada é o noVNC na porta 6080,
+  # que o compose.yml publica só em 127.0.0.1 do host.
+  x11vnc -display "$DISPLAY" -rfbport 5900 -rfbauth /segredos/vnc.pass -localhost -viewonly -forever -shared >/estado/vnc.log 2>&1 &
+  if command -v websockify >/dev/null 2>&1 && [ -f /usr/share/novnc/vnc.html ]; then
+    websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/estado/novnc.log 2>&1 &
+    echo "inspecao=novnc_somente_visualizacao"
+  else
+    echo "inspecao=vnc_sem_novnc"
+  fi
 else
   echo "inspecao=sem_vnc"
 fi
