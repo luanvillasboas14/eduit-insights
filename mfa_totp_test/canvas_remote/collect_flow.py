@@ -42,6 +42,7 @@ from canvas_remote.context_menu import (
     plan_dismiss,
 )
 from canvas_remote.network_panel import (
+    _column_words,
     banner_targets,
     compact_mark,
     devtools_note,
@@ -465,28 +466,32 @@ def _refuse_screen(view: View, facts: ScreenFacts, modulo: str) -> None:
     raise RuntimeError(reason.replace("_", " "))
 
 
-def _salvar_menu(view: View, log: RunLog, motivo: str) -> None:
-    """Grava o recorte do menu (sem a barra do usuário) em <estado>/diagnostics.
+def _gravar_diagnostico(log: RunLog, crop, nome: str) -> None:
+    """Grava um recorte sanitizado em <estado>/diagnostics.
 
     Falha de escrita não muda o resultado do fluxo: vira nota no relatório.
     """
     from canvas_remote.trava_executor import diretorio_estado
 
-    x0, y0, x1, y1 = _menu_box(view)
-    crop = view.bgr[y0:y1, x0:x1]
-    if not crop.size:
+    if crop is None or not crop.size:
         return
     try:
         import cv2
 
         pasta = diretorio_estado() / "diagnostics"
         pasta.mkdir(parents=True, exist_ok=True)
-        nome = f"menu-captura-{view.capture_id}-{motivo.replace(' ', '-')}.png"
         if not cv2.imwrite(str(pasta / nome), crop):
             raise OSError("gravacao recusada")
-        log.diagnostics.append(f"menu gravado {nome}")
+        log.diagnostics.append(f"recorte gravado {nome}")
     except Exception as exc:
-        log.diagnostics.append(f"menu nao gravado {type(exc).__name__}")
+        log.diagnostics.append(f"recorte nao gravado {type(exc).__name__}")
+
+
+def _salvar_menu(view: View, log: RunLog, motivo: str) -> None:
+    """Recorte do menu (sem a barra do usuário) na parada do menu."""
+    x0, y0, x1, y1 = _menu_box(view)
+    nome = f"menu-captura-{view.capture_id}-{motivo.replace(' ', '-')}.png"
+    _gravar_diagnostico(log, view.bgr[y0:y1, x0:x1], nome)
 
 
 def _parar_menu(view: View, log: RunLog, spec: dict, motivo: str) -> None:
@@ -1205,6 +1210,144 @@ def _finished_word(view: View, spec: dict):
     return request_word(words, layout, spec["nome"])
 
 
+_AREA_VAZIA = (60, 24)  # largura e altura mínimas, em pixels, de uma área branca da lista
+
+
+def _caixa_dados(layout) -> tuple[int, int, int, int]:
+    x0, y0, x1, y1 = layout.data
+    return int(x0), int(y0), int(x1), int(y1)
+
+
+def _regioes_selecionadas(bgr, box) -> int:
+    """Fundos azuis densos de texto selecionado na caixa. Só cor, sem OCR.
+
+    Texto azul de link e controles pequenos não contam (área e densidade).
+    """
+    import cv2
+    import numpy as np
+
+    x0, y0, x1, y1 = box
+    recorte = bgr[max(0, y0):y1, max(0, x0):x1]
+    if not recorte.size:
+        return 0
+    azul = (recorte[:, :, 0].astype(int) - recorte[:, :, 2].astype(int) > 80) & (recorte[:, :, 0] > 120)
+    if not azul.any():
+        return 0
+    fechado = cv2.morphologyEx(azul.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 9), np.uint8))
+    total, _rotulos, estatisticas, _ = cv2.connectedComponentsWithStats(fechado)
+    regioes = 0
+    for indice in range(1, total):
+        x, y, largura, altura, area = (int(valor) for valor in estatisticas[indice])
+        if area >= 300 and float(azul[y:y + altura, x:x + largura].mean()) >= 0.5:
+            regioes += 1
+    return regioes
+
+
+def _ponto_vazio(view: View, layout) -> tuple[float, float] | None:
+    """Ponto numa área branca da lista, abaixo das linhas. Sem área vazia, nenhum ponto."""
+    import numpy as np
+
+    x0, y0, x1, y1 = _caixa_dados(layout)
+    largura, altura = _AREA_VAZIA
+    esquerda = int(layout.columns["nome"][0]) if "nome" in layout.columns else x0
+    for topo in range(y1 - altura - 6, y0 + 90, -altura):
+        for inicio in range(esquerda, x1 - largura, largura):
+            bloco = view.bgr[topo:topo + altura, inicio:inicio + largura]
+            if bloco.shape[:2] == (altura, largura) and int(np.min(bloco)) >= 235:
+                return inicio + largura / 2, topo + altura / 2
+    return None
+
+
+def _remover_selecao(page, view: View, spec: dict, log: RunLog, deadline: float | None) -> View | None:
+    """Um clique numa área vazia da lista, só se o texto da lista estiver selecionado.
+
+    Devolve a nova captura, ou None se não houve seleção, área vazia segura ou
+    clique. Não fecha a Rede, não muda o filtro e não aperta tecla.
+    """
+    rede = _rede(view)
+    if rede is None:
+        return None
+    panel = _panel_box(view, rede)
+    lines, words = read_ocr(view, panel, psm=6)
+    layout = layout_of(panel, [*lines, *words])
+    if layout is None:
+        return None
+    caixa = _caixa_dados(layout)
+    antes = _regioes_selecionadas(view.bgr, caixa)
+    if not antes:
+        return None
+    ponto = _ponto_vazio(view, layout)
+    if ponto is None:
+        log.diagnostics.append(f"selecao na lista ({antes}) sem area vazia para desselecionar")
+        return None
+    click_shot(view, ponto[0], ponto[1])
+    _pause(0.4, deadline)
+    nova = refresh(page)
+    rede = _rede(nova)
+    depois = None
+    if rede is not None:
+        lines2, words2 = read_ocr(nova, _panel_box(nova, rede), psm=6)
+        layout2 = layout_of(_panel_box(nova, rede), [*lines2, *words2])
+        depois = None if layout2 is None else _regioes_selecionadas(nova.bgr, _caixa_dados(layout2))
+    log.recoveries.append(f"selecao do texto da lista removida {antes}->{'?' if depois is None else depois}")
+    return nova
+
+
+def _diagnostico_200(
+    view: View,
+    log: RunLog,
+    spec: dict,
+    tentativas: int,
+    duracoes: list[float],
+    restante: float,
+    desselecao: bool,
+) -> None:
+    """Nota e recorte sanitizados da parada de `_gerar_consulta_200`.
+
+    O recorte cobre só as colunas Nome a Hora das primeiras linhas da lista,
+    sem painel de detalhes, cabeçalhos HTTP, cookies ou cURL.
+    """
+    media = sum(duracoes) / len(duracoes) if duracoes else 0.0
+    maior = max(duracoes) if duracoes else 0.0
+    nota = (
+        f"requisicao_200 tentativas={tentativas} leitura_media={media:.1f}s leitura_max={maior:.1f}s "
+        f"prazo_restante_na_entrada={restante:.0f}s encerramento=prazo desselecao_tentada={'sim' if desselecao else 'nao'}"
+    )
+    try:
+        rede = _rede(view)
+        if rede is None:
+            log.diagnostics.append(nota + " rede=ausente")
+            return
+        panel = _panel_box(view, rede)
+        lines, words = read_ocr(view, panel, psm=6)
+        layout = layout_of(panel, [*lines, *words])
+        if layout is None:
+            log.diagnostics.append(nota + " layout=ausente")
+            return
+        nomes = [
+            word
+            for word in _column_words(words, layout)
+            if spec["nome"].search(re.sub(r"[^\w]", "", normalize_text(word.text)))
+        ]
+        selecoes = _regioes_selecionadas(view.bgr, _caixa_dados(layout))
+        log.diagnostics.append(
+            nota
+            + f" nome_lido={len(nomes)} coluna_status={'sim' if 'status' in layout.columns else 'nao'}"
+            + f" selecoes_azuis={selecoes}"
+        )
+        esquerda = int(layout.columns["nome"][0]) - 6
+        direita = int(max(fim for _inicio, fim in layout.columns.values())) + 6
+        topo = int(layout.header_top) - 4
+        base = min(view.shot_h, int(layout.header_bottom) + 120)
+        _gravar_diagnostico(
+            log,
+            view.bgr[max(0, topo):base, max(0, esquerda):min(view.shot_w, direita)],
+            f"rede-captura-{view.capture_id}-requisicao-200-ausente.png",
+        )
+    except Exception as exc:
+        log.diagnostics.append(nota + f" diagnostico_incompleto={type(exc).__name__}")
+
+
 def _gerar_consulta_200(page, spec: dict, log: RunLog, deadline: float | None = None) -> None:
     """Um Buscar vazio e espera o 200. Não abre menu e não copia."""
     ensure_deadline(deadline)
@@ -1216,14 +1359,29 @@ def _gerar_consulta_200(page, spec: dict, log: RunLog, deadline: float | None = 
     if buscar is None:
         raise RuntimeError("buscar ausente")
     _click_button(view, buscar)
+    tentativas = 0
+    duracoes: list[float] = []
+    desselecao = False
+    restante = float("inf") if deadline is None else deadline - time.perf_counter()
     while True:
         ensure_deadline(deadline)
+        inicio = time.perf_counter()
         view = refresh(page)
-        if _finished_word(view, spec) is not None:
+        achou = _finished_word(view, spec) is not None
+        if not achou and not desselecao:
+            nova = _remover_selecao(page, view, spec, log, deadline)
+            if nova is not None:
+                desselecao = True
+                view = nova
+                achou = _finished_word(view, spec) is not None
+        duracoes.append(time.perf_counter() - inicio)
+        tentativas += 1
+        if achou:
             return
         if deadline is not None and time.perf_counter() + 0.5 >= deadline:
             break
         _pause(0.5, deadline)
+    _diagnostico_200(view, log, spec, tentativas, duracoes, restante, desselecao)
     raise RuntimeError("requisicao 200 ausente")
 
 

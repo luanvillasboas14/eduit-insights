@@ -117,7 +117,7 @@ class ConsultasNoMenuLinuxTest(unittest.TestCase):
             self.assertEqual(recorte.shape[1], int(_LARGURA * 0.22))
         self.assertEqual(len(cliques), 1)  # só "Consultas", uma vez
         self.assertTrue(60 <= cliques[0][0] <= 125, cliques[0])
-        self.assertTrue(any(nota.startswith("menu gravado") for nota in log.diagnostics))
+        self.assertTrue(any(nota.startswith("recorte gravado") for nota in log.diagnostics))
 
     def test_falha_ao_gravar_nao_troca_o_motivo_da_parada(self) -> None:
         vista = _vista("menu_consultas_recolhido.png")
@@ -128,7 +128,7 @@ class ConsultasNoMenuLinuxTest(unittest.TestCase):
                 log = RunLog()
                 with self.assertRaisesRegex(RuntimeError, "item de consulta ausente"):
                     cf._parar_menu(vista, log, _ACADEMICO, "item de consulta ausente")
-        self.assertTrue(any(nota.startswith("menu nao gravado") for nota in log.diagnostics))
+        self.assertTrue(any(nota.startswith("recorte nao gravado") for nota in log.diagnostics))
 
 
 class AusenciaEAmbiguidadeTest(unittest.TestCase):
