@@ -89,6 +89,12 @@ class RunLog:
         return "\n".join(lines)
 
 
+def _sessao_caida(page) -> bool:
+    from canvas_remote.resource_connect import _desconectado
+
+    return _desconectado(page)
+
+
 def open_direct_link(cdp_url: str, target: str):
     """Abre o link direto na aba do catálogo. Não faz logout e não cria perfil."""
     from playwright.sync_api import sync_playwright
@@ -128,9 +134,17 @@ def open_direct_link(cdp_url: str, target: str):
         pw.stop()
         raise RuntimeError("aba do windows app nao encontrada")
     chosen.bring_to_front()
-    if page_layer(chosen.url or "") == "sessao_avd" and canvas_ready(chosen):
+    if page_layer(chosen.url or "") == "sessao_avd" and _sessao_caida(chosen):
+        # Sessão remota caída (aviso "Desconectado"). O botão Reconectar deixou o canvas
+        # preto em 14/11/2026 (2 de 2); o catálogo seguido do link direto abriu o recurso.
+        chosen.goto(
+            "https://windows.cloud.microsoft/",
+            wait_until="domcontentloaded",
+            timeout=45000,
+        )
+    elif page_layer(chosen.url or "") == "sessao_avd" and canvas_ready(chosen):
         return pw, chosen, False
-    if page_layer(chosen.url or "") == "sessao_avd":
+    elif page_layer(chosen.url or "") == "sessao_avd":
         from canvas_remote.login_gate import configured_account
         from canvas_remote.resource_connect import classify_resource, read_resource_snapshot
 
