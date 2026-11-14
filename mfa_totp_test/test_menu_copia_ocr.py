@@ -147,5 +147,76 @@ class FluxoDaCopiaTest(unittest.TestCase):
         self.assertEqual([item[0] for item in cliques], ["right"])
 
 
+class EsperaDoSubmenuTest(unittest.TestCase):
+    """O submenu de "Cópia" pode aparecer depois da primeira leitura (visto em 14/11/2026)."""
+
+    def _copiar(self, leituras):
+        from unittest.mock import patch
+
+        from canvas_remote import collect_flow as cf
+        from canvas_remote.canvas_actions import RunLog, ShotTarget
+        from remoteapp_ocr import OcrLine
+
+        def linha(texto, x0, y0, x1):
+            return OcrLine(texto, (x0 + x1) / 2, y0 + 6, x1 - x0, 13, x0, y0, x1, y0 + 13)
+
+        menu = [
+            linha("Limpar cache do navegador", 1462, 381, 1632),
+            linha("Limpar cookies do navegador", 1462, 413, 1646),
+            linha("Cepia", 1462, 461, 1496),
+            linha("Bloquear solicitacoes", 1462, 509, 1590),
+            linha("Classificar por", 1462, 621, 1547),
+        ]
+        submenu = [linha("Copiar como", 1088, 301, 1166), linha("cURL", 1186, 301, 1216), linha("bash", 1260, 301, 1288)]
+        telas = [menu] + [menu + submenu if aberto else menu for aberto in leituras]
+        lidas = {"n": 0}
+
+        def ler(_view):
+            atual = telas[min(lidas["n"], len(telas) - 1)]
+            lidas["n"] += 1
+            return atual
+
+        setas: list[tuple[float, float]] = []
+        bash: list[str] = []
+        area = iter(["limpo", "curl 'https://exemplo.invalid/x'"])
+        spec = {"modulo": "financeiro", "needles": ()}
+        with patch.object(cf, "refresh", return_value=object()), patch.object(cf, "_pause"), patch.object(
+            cf, "_locate_list", return_value=ShotTarget(1, (0, 0, 10, 10), 1439.0, 338.0, "x")
+        ), patch.object(cf, "click_target"), patch.object(cf, "_menu_lines", side_effect=ler), patch.object(
+            cf, "_exigir_menu_da_requisicao"
+        ), patch.object(cf, "click_shot", side_effect=lambda _v, x, y: setas.append((x, y))), patch.object(
+            cf, "_click_bash", side_effect=lambda _v, alvo: bash.append(alvo.text)
+        ), patch.object(cf, "clear_clipboard"), patch.object(
+            cf, "read_clipboard", side_effect=lambda: next(area)
+        ), patch.object(cf, "validate_curl", return_value={"modulo": "financeiro", "autenticado": "sim"}):
+            try:
+                item = cf.copy_request_bash(None, spec, RunLog(), None)
+                motivo = ""
+            except RuntimeError as exc:
+                item, motivo = None, str(exc)
+        return item, motivo, setas, bash, lidas["n"]
+
+    def test_submenu_atrasado_e_esperado_sem_novo_clique_em_copia(self) -> None:
+        item, motivo, setas, bash, _lidas = self._copiar([False, False, True])
+        self.assertEqual(motivo, "")
+        self.assertEqual(item["autenticado"], "sim")
+        self.assertEqual(len(setas), 1)  # "Cópia" aberta uma vez
+        self.assertEqual(bash, ["bash"])
+
+    def test_submenu_imediato_le_uma_vez(self) -> None:
+        _item, motivo, setas, bash, lidas = self._copiar([True])
+        self.assertEqual((motivo, len(setas), bash), ("", 1, ["bash"]))
+        self.assertEqual(lidas, 2)  # menu + uma leitura do submenu
+
+    def test_submenu_que_nunca_aparece_para_sem_novo_clique(self) -> None:
+        from canvas_remote import collect_flow as cf
+
+        item, motivo, setas, bash, lidas = self._copiar([False] * 20)
+        self.assertIsNone(item)
+        self.assertEqual(motivo, "submenu bash ausente")
+        self.assertEqual(len(setas), 1)
+        self.assertEqual(bash, [])
+        self.assertEqual(lidas, 1 + cf._LEITURAS_SUBMENU)
+
 if __name__ == "__main__":
     unittest.main()

@@ -156,6 +156,8 @@ class AlvoMenu:
 # palavras do mesmo rótulo ficam a poucos pixels uma da outra; o painel
 # central começa depois de uma lacuna de várias alturas de linha.
 _LACUNA_ROTULO = 2.5
+_ALCANCE_DECORACAO = 48.0
+_PALAVRA = re.compile(r"[a-z]{3}")
 
 
 def rotulo_da_linha(line: OcrLine, words: list[OcrLine]) -> list[OcrLine]:
@@ -169,13 +171,24 @@ def rotulo_da_linha(line: OcrLine, words: list[OcrLine]) -> list[OcrLine]:
         and line.box_top - 2 <= word.center_y <= line.box_bottom + 2
     ]
     na_linha.sort(key=lambda word: word.box_left)
-    rotulo: list[OcrLine] = []
+    segmentos: list[list[OcrLine]] = [[]]
     for word in na_linha:
-        if rotulo and word.box_left - rotulo[-1].box_right > altura * _LACUNA_ROTULO:
-            break
-        rotulo.append(word)
+        if segmentos[-1] and word.box_left - segmentos[-1][-1].box_right > altura * _LACUNA_ROTULO:
+            segmentos.append([])
+        segmentos[-1].append(word)
     # Ícone e seta do nó entram na lacuna curta, mas não são texto do rótulo.
-    return [word for word in rotulo if len(normalize_text(word.text)) >= 2]
+    limpos = [[word for word in seg if len(normalize_text(word.text)) >= 2] for seg in segmentos]
+    # Numa linha baixa (sem ascendentes) a seta do nó vira um segmento só dela e o ícone,
+    # que não é lido, abre a lacuna antes do rótulo. Segmento sem palavra não é o rótulo:
+    # vale o seguinte, desde que comece logo depois da seta e do ícone (não no painel central).
+    alcance = line.box_left + max(_ALCANCE_DECORACAO, altura * 4)
+    for indice, seg in enumerate(limpos):
+        if not any(_PALAVRA.search(normalize_text(word.text)) for word in seg):
+            continue
+        if indice and seg[0].box_left > alcance:
+            break
+        return seg
+    return limpos[0]
 
 
 # Recuo de um nível da árvore do menu é maior que esta tolerância de OCR.
@@ -216,6 +229,22 @@ def _grupo_confirmado(
         ):
             fim = line.center_y
     return cabecalho.center_y, fim, cabecalho.box_left
+
+
+def grupo_expandido(
+    lines: list[OcrLine],
+    modulo: str,
+    module_patterns: dict[str, re.Pattern[str]],
+) -> bool:
+    """Há item mais recuado que o cabeçalho dentro do grupo: o módulo já está aberto."""
+    grupo = _grupo_confirmado(lines, modulo, module_patterns)
+    if grupo is None:
+        return False
+    topo, fim, recuo = grupo
+    return any(
+        line.has_box() and topo < line.center_y < fim and line.box_left > recuo + _TOLERANCIA_RECUO
+        for line in lines
+    )
 
 
 def _alvo_do_rotulo(

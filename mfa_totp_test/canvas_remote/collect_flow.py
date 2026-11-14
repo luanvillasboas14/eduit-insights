@@ -41,6 +41,8 @@ from canvas_remote.context_menu import (
     eh_rotulo_copia,
     identificar_menu,
     dismiss_outcome,
+    JS_ELEMENTO_ATIVO,
+    foco_remoto,
     plan_dismiss,
 )
 from canvas_remote.network_panel import (
@@ -64,6 +66,7 @@ from canvas_remote.screen_nav import (
     ScreenFacts,
     alvo_consultas,
     alvo_filho,
+    grupo_expandido,
     form_module_from_lines,
     identified_from_tabs,
     choose_active_tab,
@@ -167,6 +170,71 @@ def _menu_box(view: View):
     return (0, int(view.shot_h * 0.20), int(view.shot_w * 0.22), int(view.shot_h * 0.92))
 
 
+_GAP_DECORACAO = 8
+
+
+def rotulos_selecionados(bgr, box, shot_w: int, shot_h: int) -> list[OcrLine]:
+    """Item selecionado do menu: texto claro numa faixa azul, lido invertido dentro da faixa.
+
+    No canvas Linux de 14/11/2026 o psm 6 não leu "Financeiro" depois do clique que o
+    expandiu e selecionou, e o grupo do módulo deixou de existir. O centro e a altura são os
+    do texto lido. A borda esquerda é a do nó (seta e ícone antes da faixa), como nas linhas
+    do psm 6: a faixa azul começa no texto e não diz o recuo do item.
+    """
+    import cv2
+    import numpy as np
+    from remoteapp_ocr import ocr_lines_from_bgr_crop
+
+    x0, y0, x1, y1 = box
+    recorte = bgr[y0:y1, x0:x1].astype(int)
+    if not recorte.size:
+        return []
+    azul = ((recorte[:, :, 0] - recorte[:, :, 2]) > 50) & (recorte[:, :, 0] > 120)
+    _total, _rotulos, estatisticas, _centros = cv2.connectedComponentsWithStats(azul.astype(np.uint8))
+    achados: list[OcrLine] = []
+    for x, y, w, h, area in estatisticas[1:]:
+        x, y, w, h = int(x), int(y), int(w), int(h)
+        if not (30 <= w <= 320 and 10 <= h <= 28 and area / (w * h) > 0.45):
+            continue
+        esquerda, topo = x0 + x, y0 + y
+        lidas = [
+            linha
+            for linha in ocr_lines_from_bgr_crop(
+                cv2.bitwise_not(bgr), esquerda, topo, esquerda + w, topo + h, shot_w, shot_h, scale=4.0, psm=7
+            )
+            if normalize_text(linha.text) and linha.has_box()
+        ]
+        if len(lidas) != 1:
+            continue
+        texto = lidas[0]
+        antes = bgr[topo:topo + h, x0:esquerda]
+        ocupadas = (antes.min(axis=2) < 200).any(axis=0) if antes.size else np.zeros(0, bool)
+        no = esquerda
+        vazias = 0
+        for coluna in range(len(ocupadas) - 1, -1, -1):
+            if ocupadas[coluna]:
+                no = x0 + coluna
+                vazias = 0
+            else:
+                vazias += 1
+                if vazias > _GAP_DECORACAO:
+                    break
+        achados.append(
+            OcrLine(
+                texto.text,
+                texto.center_x,
+                texto.center_y,
+                texto.width,
+                texto.height,
+                float(min(no, texto.box_left)),
+                texto.box_top,
+                texto.box_right,
+                texto.box_bottom,
+            )
+        )
+    return achados
+
+
 def _menu(view: View):
     box = _menu_box(view)
     lines = [
@@ -174,6 +242,18 @@ def _menu(view: View):
         for line in read_region(view, box, psm=6)
         if line.box_left < view.shot_w * 0.20 and len(normalize_text(line.text)) <= 42
     ]
+    for extra in rotulos_selecionados(view.bgr, box, view.shot_w, view.shot_h):
+        if extra.box_left >= view.shot_w * 0.20 or len(normalize_text(extra.text)) > 42:
+            continue
+        if any(
+            line.has_box()
+            and line.box_top - 2 <= extra.center_y <= line.box_bottom + 2
+            and line.box_left < extra.box_right
+            and extra.box_left < line.box_right
+            for line in lines
+        ):
+            continue
+        lines.append(extra)
     return box, lines
 
 
@@ -432,6 +512,10 @@ def prepare_start(page, log: RunLog, deadline: float | None = None) -> None:
         flush=True,
     )
     _raise_if_expired(view)
+    if _rede(view) is not None and cluster_menu(_menu_lines(view)) is not None:
+        # Menu de contexto deixado aberto por uma parada anterior (visto em 14/11/2026).
+        _dismiss_menu(page, deadline)
+        log.recoveries.append("menu de contexto fechado no inicio")
     dismiss_edge_banners(page, log, deadline)
     view = refresh(page)
     box, _lines = _menu(view)
@@ -514,6 +598,8 @@ def _clicar_alvo(view: View, alvo, box) -> None:
 
 def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) -> None:
     clicked_consultas = False
+    clicked_module = False
+    releu = False
     patterns = {item["modulo"]: item["menu"] for item in _MODULES}
     for _ in range(4):
         ensure_deadline(deadline)
@@ -553,6 +639,9 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
             _refuse_screen(view, _facts(view), spec["modulo"])
         module = _closest(lines, spec["menu"], 0, view.shot_h)
         if module is None:
+            if clicked_module:
+                # O cabeçalho já foi clicado nesta abertura: ilegível não autoriza outro clique.
+                _parar_menu(view, log, spec, "cabecalho do modulo ilegivel apos o clique")
             raise RuntimeError("menu do modulo ausente")
         consultas = alvo_consultas(lines, words, spec["modulo"], patterns, _CONSULTAS)
         if consultas.motivo == "ambiguo":
@@ -562,9 +651,20 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
             clicked_consultas = True
             _pause(0.45, deadline)
             continue
-        if not clicked_consultas:
+        if (
+            not clicked_consultas
+            and not clicked_module
+            and not grupo_expandido(lines, spec["modulo"], patterns)
+        ):
+            # Grupo recolhido (sem filhos visíveis): um clique no cabeçalho, uma vez.
             click_line(view, module, box)
+            clicked_module = True
             _pause(0.45, deadline)
+            continue
+        if not releu:
+            # A árvore pode ainda estar abrindo: relê uma vez, sem clicar.
+            releu = True
+            _pause(0.8, deadline)
             continue
         _parar_menu(view, log, spec, "item de consulta ausente")
     _parar_menu(view, log, spec, "item de consulta ausente")
@@ -1023,12 +1123,13 @@ def _menu_lines(view: View):
 
 def _canvas_focused(page) -> bool:
     try:
-        tag = page.evaluate(
-            "() => (document.activeElement && document.activeElement.tagName) || ''"
-        )
+        ativo = page.evaluate(JS_ELEMENTO_ATIVO)
     except Exception:
         return False
-    return str(tag).upper() == "CANVAS"
+    return foco_remoto(ativo, sys.platform)
+
+
+_NIVEIS_DO_MENU = 2
 
 
 def _dismiss_menu(page, deadline: float | None) -> None:
@@ -1051,17 +1152,20 @@ def _dismiss_menu(page, deadline: float | None) -> None:
         _pause(0.15, deadline)
         if not _canvas_focused(page):
             raise FlowStopped("foco do canvas nao confirmado")
-    page.keyboard.press("Escape")
-    _pause(0.35, deadline)
-    view = refresh(page)
-    outcome = dismiss_outcome(
-        menu_open=cluster_menu(_menu_lines(view)) is not None,
-        devtools_open=_rede(view) is not None,
-    )
-    if outcome == "devtools_fechou":
-        raise FlowStopped("devtools fechou ao dispensar o menu")
-    if outcome == "menu_aberto":
-        raise FlowStopped("menu de contexto nao fechou")
+    # Um Escape por nível (submenu e menu), cada um só com o menu ainda lido como aberto.
+    for _nivel in range(_NIVEIS_DO_MENU):
+        page.keyboard.press("Escape")
+        _pause(0.35, deadline)
+        view = refresh(page)
+        outcome = dismiss_outcome(
+            menu_open=cluster_menu(_menu_lines(view)) is not None,
+            devtools_open=_rede(view) is not None,
+        )
+        if outcome == "devtools_fechou":
+            raise FlowStopped("devtools fechou ao dispensar o menu")
+        if outcome == "fechado":
+            return
+    raise FlowStopped("menu de contexto nao fechou")
 
 
 def _click_bash(view: View, bash) -> None:
@@ -1116,6 +1220,9 @@ def _exigir_menu_da_requisicao(lines, click) -> None:
     raise RuntimeError("menu da requisicao ambiguo" if tipo == "ambiguo" else "menu da requisicao nao identificado")
 
 
+_LEITURAS_SUBMENU = 6
+
+
 def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> dict[str, str]:
     """Clica com o direito na linha da lista e copia só cURL (bash)."""
     ensure_deadline(deadline)
@@ -1138,10 +1245,15 @@ def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> 
         else:
             point = (chosen.box_right - 4, chosen.center_y)
         click_shot(view, point[0], point[1])
-        _pause(0.45, deadline)
-        view = refresh(page)
-        lines = _menu_lines(view)
-        kind, chosen = copy_step(lines)
+        # O submenu pode levar mais que uma pausa para ser desenhado (14/11/2026: a leitura
+        # única o perdeu). Relê sem clicar de novo; o clique em "Cópia" continua único.
+        for _leitura in range(_LEITURAS_SUBMENU):
+            _pause(0.45, deadline)
+            view = refresh(page)
+            lines = _menu_lines(view)
+            kind, chosen = copy_step(lines)
+            if kind == "clicar_bash":
+                break
     if kind != "clicar_bash" or chosen is None:
         if kind == "ambigua":
             raise RuntimeError("menu copia ambigua")

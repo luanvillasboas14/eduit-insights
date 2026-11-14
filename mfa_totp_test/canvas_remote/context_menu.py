@@ -204,6 +204,49 @@ def _bash_token(lines: list[OcrLine]) -> OcrLine | None:
     return None
 
 
+# Leitura do elemento ativo, sem valores. O cliente web do AVD mantém ativo o campo que
+# captura o teclado da sessão: `input_<sessao>_primary` (text, readonly), irmão do canvas
+# `canvas_<sessao>_primary` (DOM lido em 14/11/2026). O par pelo mesmo identificador de
+# sessão e o canvas grande é que ligam o campo à sessão remota.
+JS_ELEMENTO_ATIVO = """() => {
+  const e = document.activeElement;
+  if (!e) return {tag: ''};
+  const m = /^input_(.+)_primary$/.exec(e.id || '');
+  const par = m ? document.getElementById('canvas_' + m[1] + '_primary') : null;
+  return {
+    tag: e.tagName || '',
+    tipo: e.getAttribute('type') || '',
+    campo_do_cliente: !!m,
+    somente_leitura: e.hasAttribute('readonly'),
+    canvas_da_sessao: !!(par && par.tagName === 'CANVAS' && par.width >= 400 && par.height >= 300),
+  };
+}"""
+
+
+def foco_remoto(ativo, plataforma: str) -> bool:
+    """O teclado chega à sessão remota com este elemento ativo.
+
+    O canvas vale sempre (comportamento anterior). Fora do Windows vale também o campo de
+    captura do próprio cliente AVD, e só ele: INPUT text, readonly, com o identificador do
+    cliente e o canvas grande da mesma sessão. Qualquer outro campo de texto não vale.
+    """
+    if isinstance(ativo, str):
+        ativo = {"tag": ativo}
+    if not isinstance(ativo, dict):
+        return False
+    tag = str(ativo.get("tag") or "").upper()
+    if tag == "CANVAS":
+        return True
+    return (
+        plataforma != "win32"
+        and tag == "INPUT"
+        and str(ativo.get("tipo") or "").lower() == "text"
+        and ativo.get("campo_do_cliente") is True
+        and ativo.get("somente_leitura") is True
+        and ativo.get("canvas_da_sessao") is True
+    )
+
+
 def plan_dismiss(*, menu_open: bool, devtools_open: bool, canvas_focused: bool) -> str:
     """Escape só com o canvas focado. Não devolve um clique fora do menu."""
     if not menu_open:
