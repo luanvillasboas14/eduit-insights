@@ -121,3 +121,109 @@ python -m canvas_remote.diagnostico_executor
 A captura fica em `/estado/tela-inicial.png`. Esse terminal não cria
 arquivo de segredo e não recebe senha, TOTP nem token. O EasyPanel faz
 o build e a subida.
+
+## Reinício, encerramento e travas do perfil
+
+O supervisor (`sessao_virtual.sh`, com `lib_sessao.sh`) agora:
+
+- só considera o Xvfb pronto com o PID vivo, a trava `/tmp/.X99-lock` com esse PID e o socket
+  atendendo; trava e socket de um boot anterior só são removidos quando o dono não é um Xvfb
+  vivo, e nada é removido se o socket ainda responde;
+- guarda os PIDs em `/estado/executor.pids` e encerra em ordem (Chromium, noVNC, x11vnc, Xvfb) com
+  SIGTERM e depois SIGKILL; o Compose define `stop_grace_period: 45s`;
+- limpa os `Singleton*` do Chromium que ele mesmo iniciou e que já morreu (o Chromium real não os
+  remove ao receber SIGTERM);
+- não repassa o fd do flock aos filhos: um Chromium órfão não segura `executor.lock`;
+- **recusa iniciar** (com o motivo no log) quando não consegue provar que o perfil está livre.
+
+`SingletonLock` apontando para **outro hostname** só é limpo se o flock do executor é deste processo
+e `/estado/dono_perfil` registra exatamente aquele dono (gravado só pelo supervisor). Evite
+`docker restart` do executor; recrie pelo EasyPanel.
+
+## Primeira migração (código `97cfbb1` → esta versão)
+
+Nomes reais (conferidos no host): projeto EasyPanel `banco`, serviço `siaa-executor-linux`, projeto
+Compose `banco_siaa-executor-linux`, serviço Compose `executor`, contêiner
+`banco_siaa-executor-linux-executor-1`, imagem `banco_siaa-executor-linux-executor:latest`.
+Volumes: `banco_siaa-executor-linux_executor_perfil` (`/perfil`) e
+`banco_siaa-executor-linux_executor_estado` (`/estado`). Segredos: bind somente leitura
+`/var/lib/siaa-executor-linux/segredos` (`/segredos`).
+
+**Preservar:** perfil, estado e segredos. Nenhum passo abaixo apaga volume: não use
+`docker volume rm`, `docker rm -v`, `docker system prune`, nem `docker restart`/`docker start` no
+executor. Publicação continua `SIAA_SESSION_PUBLISH=0` (fixo no `compose.yml`); não defina
+`SIAA_SESSION_URL` nem `SIAA_SESSION_TOKEN` no Environment do serviço (só `SIAA_AVD_URL` e
+`SIAA_LOGIN_ACCOUNT`).
+
+1. **Deploy normal** pelo EasyPanel (serviço `siaa-executor-linux`, branch `feat/executor-linux`, caminho
+   `/linux/executor`, `compose.yml`). O contêiner antigo recebe SIGTERM com o prazo antigo de 10 s.
+2. **Olhe o log do contêiner novo:** `docker logs --tail 60 banco_siaa-executor-linux-executor-1`.
+   - Se aparecer `chrome=pronto`, pule para as verificações pós-deploy.
+   - Se aparecer `recusa: SingletonLock ... nao ha prova de que o dono terminou` e o contêiner sair com
+     código 1 (`restart: "no"`), o contêiner antigo deixou os `Singleton*` sem o registro `dono_perfil`
+     (o código antigo nunca o gravou). Faça o passo 3 **uma única vez**.
+3. **Remoção excepcional dos três Singleton, com guarda.** Só roda se **nenhum contêiner em execução**
+   usar o volume do perfil, por filtro de volume **e** por varredura das montagens de todos os
+   contêineres em execução (volume pelo nome ou pelo caminho no host, inclusive bind). Contêineres
+   parados (como o que acabou de recusar) não contam. Cole no host:
+
+   ```sh
+   VOL=banco_siaa-executor-linux_executor_perfil
+   IMG=banco_siaa-executor-linux-executor:latest
+   SRC=$(docker volume inspect -f '{{.Mountpoint}}' "$VOL") || exit 1
+   # (a) filtro de volume: contêineres EM EXECUCAO com o volume
+   A=$(docker ps -q --filter "volume=$VOL")
+   # (b) varredura das montagens de TODOS os contêineres em execução (nome do volume ou caminho)
+   B=$(for c in $(docker ps -q); do docker inspect -f '{{.Name}} {{range .Mounts}}{{.Name}}|{{.Source}} {{end}}' "$c"; done | grep -F -e "$VOL" -e "$SRC")
+   if [ -n "$A" ] || [ -n "$B" ]; then echo "ABORTA: em uso por: $A $B"; false; else
+     echo "ok: nenhum conteiner em execucao usa $VOL"
+     docker ps -a --filter "volume=$VOL" --format 'parado/ref: {{.Names}} {{.Status}}'
+     # lista o que existe, so os nomes exatos
+     docker run --rm --network none --entrypoint sh -v "$VOL:/perfil" "$IMG" -c 'ls -l /perfil | grep Singleton; echo "itens antes: $(ls -A /perfil | wc -l)"'
+     docker run --rm --network none --entrypoint sh -v "$VOL:/perfil" "$IMG" -c 'rm -f /perfil/SingletonLock /perfil/SingletonCookie /perfil/SingletonSocket; echo "itens depois: $(ls -A /perfil | wc -l)"; ls -A /perfil | grep -c "^Singleton"'
+   fi
+   ```
+
+   A saída "itens depois" deve ser, no máximo, 3 a menos que "itens antes", e a contagem final de
+   `Singleton*` deve ser 0. Qualquer `ABORTA` significa parar e investigar: não force.
+4. **Deploy de novo** pelo EasyPanel (não `docker start` do contêiner que saiu). Depois, os deploys
+   seguintes não precisam de intervenção.
+
+**Se algo falhar:** faça Deploy do commit anterior (`97cfbb1` ou o último que funcionava). Não apague
+volumes. Se o código antigo for parado com SIGTERM, o Chromium pode deixar os três links de novo; o
+remédio é o mesmo passo 3 com as mesmas guardas.
+
+## Verificações pós-deploy
+
+Contêiner `C=banco_siaa-executor-linux-executor-1` (o nome pode mudar se o EasyPanel recriar o projeto).
+
+- **Código implantado:** o commit mostrado pelo EasyPanel no último deploy é o esperado, o id da imagem
+  mudou (`docker inspect -f '{{.Image}}' $C`; o anterior era `sha256:d99d8ba15957...`) e os arquivos novos
+  existem: `docker exec $C sh -c 'test -f /app/linux/executor/lib_sessao.sh && grep -c SIAA_LOCK_FD /app/mfa_totp_test/canvas_remote/trava_executor.py'`
+  (deve imprimir 1 ou mais).
+- **StopTimeout = 45:** `docker inspect --format '{{.Config.StopTimeout}}' $C` deve mostrar `45`
+  (o contêiner anterior não tinha o campo). Se o EasyPanel regravar o compose e mostrar outro valor,
+  ajuste no painel.
+- **Publicação = 0:** `docker exec $C printenv SIAA_SESSION_PUBLISH` mostra `0`;
+  `docker exec $C sh -c 'printenv SIAA_SESSION_URL SIAA_SESSION_TOKEN; echo rc=$?'` mostra só `rc=1`.
+- **Montagens preservadas:**
+  `docker inspect --format '{{range .Mounts}}{{.Destination}} rw={{.RW}} vol={{.Name}} origem={{.Source}}{{println}}{{end}}' $C`
+  mostra `/perfil` e `/estado` com os volumes `banco_siaa-executor-linux_executor_perfil` e
+  `..._executor_estado`, e `/segredos` com `rw=false` e origem `/var/lib/siaa-executor-linux/segredos`.
+- **Supervisor:** `docker logs $C 2>&1 | grep -E 'xvfb=pronto|inspecao=|cdp=sim|chrome=pronto'` mostra as
+  quatro, com `inspecao=novnc_somente_visualizacao`.
+- **Chromium/CDP:** `docker exec $C python -c "import json,urllib.request as u; print(bool(json.load(u.urlopen('http://127.0.0.1:9222/json/version')).get('webSocketDebuggerUrl')))"`
+  mostra `True`; `docker exec $C cat /estado/executor.pids` traz supervisor, xvfb, x11vnc, websockify e
+  chrome; `docker exec $C sh -c 'cat /estado/dono_perfil; readlink /perfil/SingletonLock'` mostra o mesmo
+  `host-pid` duas vezes.
+- **Flock só no supervisor:**
+  `docker exec $C sh -c 'S=$(sed -n s/^supervisor=//p /estado/executor.pids); X=$(sed -n s/^xvfb=//p /estado/executor.pids); K=$(sed -n s/^chrome=//p /estado/executor.pids); for p in $S $X $K; do echo $p $(ls -l /proc/$p/fd | grep -c executor.lock); done'`
+  deve mostrar 1 ou mais para o supervisor e `0` para Xvfb e Chromium.
+- **noVNC somente visualização:**
+  `docker exec $C sh -c 'for d in /proc/[0-9]*; do tr "\0" " " < $d/cmdline 2>/dev/null; echo; done | grep -E "x11vnc|websockify" | grep -v grep'`
+  deve mostrar `x11vnc ... -localhost -viewonly ... -rfbauth /segredos/vnc.pass` e
+  `websockify --web /usr/share/novnc 6080 127.0.0.1:5900`.
+- **Porta 6080 só no loopback:** `docker port $C` mostra apenas `6080/tcp -> 127.0.0.1:6080`; no host,
+  `ss -ltn | grep -E ':(6080|9222|5900)\b'` mostra só `127.0.0.1:6080` (nada em `0.0.0.0` nem em 9222/5900).
+- **Parada ordenada (opcional, só em janela de manutenção):** `docker stop $C` leva poucos segundos,
+  o contêiner sai com código 143, e no próximo deploy não há recusa.

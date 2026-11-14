@@ -577,3 +577,196 @@ real**: os testes desse caso e de ambiguidade entre menus usam linhas OCR
 **sintéticas** (rótulos reais das colunas), declaradas nos testes. Nota
 colateral: o primeiro teste revelou que o cluster não inclui itens exclusivos
 da requisição, então o retângulo do menu para a posição usa também esses itens.
+
+
+## 22. Nova coleta com a cópia do commit a660c6e: não iniciou (2026-11-14)
+
+Commits (feat/executor-linux, push `b135829..a660c6e`, fast-forward, sem
+force; `session_publish.py`, seu teste e `revisao-*` fora): `ef21f4d` (menu da
+requisição / "cepia", testes, fixture) e `a660c6e` (handoff). Sem deploy:
+`/app` segue em `97cfbb1`.
+
+**Código executado:** cópia temporária `/tmp/app_coleta_a660c6e` (removida ao
+fim, só ela) = `/app` (97cfbb1) + os arquivos alterados desde então, enviados
+em pedaços (as transferências grandes por ssh travaram nesta sessão; o envio
+foi conferido por tamanho e hash). Hashes (CR removido) idênticos aos blobs de
+`HEAD` para `collect_flow.py`, `context_menu.py`, `screen_nav.py`,
+`test_menu_copia_ocr.py` e `menu_requisicao.png`. Antes da execução: módulos e
+`src` vindos da cópia; CDP 9222 ok, 1 aba AVD, perfil `/perfil`, processos
+principais do Chrome iguais antes e depois; `prova_exclusiva` recusa a segunda
+aquisição; `executor.lock` com o serviço. Hash dos `.py` da cópia
+`06fb3d90afad7bc3`; wrapper em `/estado/coleta4-wrapper.py`.
+
+**Resultado:** a execução (03:09:15–03:09:30 UTC, código **1**) **parou antes
+da coleta**: o wrapper tentou dispensar o menu de contexto aberto com
+`_dismiss_menu` e esta levantou `FlowStopped: foco do canvas nao confirmado`.
+Nenhum Escape foi pressionado (a salvaguarda levanta antes), `collect_flow.main`
+não foi chamado, nenhum clique foi dado, nada foi copiado, publicação=0 e
+nenhuma chamada de publicação. Logs: `/estado/coleta4-20261114T030915Z.{log,
+rc,ini,fim}`. Sem segunda execução.
+
+**Condição inicial (leitura):** `menu_contexto_aberto=True`, `form_academico=True`,
+`rede_aberta=True`, `selecoes_azuis=0`, `sessao_expirada=nao`. O SIAA continua
+autenticado.
+
+**Linha 200 (preexistente x gerada):** não verificado nesta rodada, porque a
+coleta não iniciou. Pelo estado, a Rede mantém as duas linhas
+`consultaAcademico.jsf` 200 das rodadas anteriores (Manter log); o fluxo as
+aceitaria como "ja visivel", ou seja, preexistentes, e isso não comprova uma
+nova requisição.
+
+**Impedimento:** o canvas não fica "focado" para `document.activeElement`
+(a verificação `_canvas_focused` do `_dismiss_menu`), então o Escape autorizado
+não sai. Alternativas, nenhuma aplicada: clicar fora do menu (altera a sessão),
+Escape via X (iria para a janela do Chrome; com o aviso de permissão do Chrome
+re-pedido, dispensaria esse aviso pela terceira vez, risco de bloqueio
+persistente). Estado deixado: menu de contexto da Rede **ainda aberto**;
+Consulta Acadêmica e Rede abertas; SIAA autenticado.
+
+**Não validado:** a correção `ef21f4d` na sessão real, coleta acadêmica e
+financeira, publicação, repetibilidade e o caminho desde o menu recolhido.
+
+
+## 23. Correção das fragilidades de inicialização (2026-11-14, local, sem commit)
+
+Tarefa local autônoma: sem SSH/SCP, navegador, login, coleta, build, commit, push ou deploy; o executor
+em funcionamento (`97cfbb1`) não foi tocado. Preservados `session_publish.py`, seu teste e `revisao-*`.
+
+**Mudanças** (todas não commitadas):
+- `linux/executor/lib_sessao.sh` (novo): `pid_vivo` sem zumbi, `processo_e` por executável (não por
+  substring), `preparar_tela` (decide pelo socket antes de remover; trava X só some se o dono não é um
+  Xvfb vivo), `aguardar_xvfb` (PID vivo + trava com esse PID + socket atendendo), `perfil_livre`,
+  `iniciar_filho` (fecha o fd do flock nos filhos), `parar_processo` (SIGTERM, espera, SIGKILL,
+  espera a morte). Ganchos de teste só com `SIAA_TESTE=1`.
+- `sessao_virtual.sh`: supervisor com PIDs em `executor.pids`, `trap` EXIT/TERM/INT, encerramento
+  ordenado (Chromium, noVNC, x11vnc, Xvfb), vigia Xvfb e Chromium, recusa `SIAA_LOCK_FD` inválido,
+  remove `chrome.pid` no início, abre o navegador em segundo plano com `wait` (SIGTERM durante a
+  abertura não fica preso).
+- `abrir_chrome.sh`: `--exclusivo` (supervisor) recusa CDP já ativo sem dono, é o único que grava
+  `chrome.pid`/`dono_perfil`, falha de gravação desfaz o Chromium; uso avulso (`prova_sessao`) mantém
+  "navegador ja ativo" e não grava registro; `cdp_responde` exige `webSocketDebuggerUrl`.
+- `trava_executor.py`: exporta `SIAA_LOCK_FD` antes do `execvp`.
+- `compose.yml`: `stop_grace_period: 45s` (pior caso 31 s, `GRACE_TOTAL`).
+- `.gitattributes` (`*.sh`, compose e Dockerfile em LF) e nota de migração no `ROTEIRO-EASYPANEL.md`.
+
+**Regra do perfil:** `SingletonLock` de **outro hostname** só é limpo com prova dupla (flock do executor
+é meu e `dono_perfil` = o dono da trava); sem prova, recusa com diagnóstico. Mesmo host: só se o pid não
+é um Chromium vivo. Volumes do código anterior não têm `dono_perfil`: o primeiro deploy pode recusar e
+exigir a remoção manual única descrita no roteiro.
+
+**Testes realmente executados (Windows, Git Bash, `dash` do MSYS; sem Linux real):**
+`linux/executor/tests/test_ciclo_vida.sh` 31 testes: 30 PASS, 1 SKIP, 0 FAIL (2 min). Cobre início normal,
+prontidão falsa, Xvfb vivo sem trava própria, falha do Xvfb e do Chromium (na abertura e depois), SIGTERM,
+SIGTERM duplo, SIGKILL do Chromium e do Xvfb, SIGTERM durante a abertura, trava X ativa/antiga/pid
+reaproveitado, socket que responde, perfil em uso/antigo/outro host (com e sem prova), CDP já ativo,
+`chrome.pid` velho, fd do flock (fechado nos filhos, aberto sem a variável, inválido), inspeção VNC,
+avulso, ganchos de teste, `processo_e`, `stop_grace_period`. `test_ciclo_vida_executor.py`: o wrapper
+roda o roteiro (reporta SKIP, nunca PASS, para o que foi pulado) e 1 teste da trava passa.
+
+**Impedido/limitações:** (1) sem Linux/Docker real: `flock` real, `/proc/PID/fd`, `/proc/PID/stat` e o
+init/tini não foram exercitados; o teste `t_flock_real_so_o_supervisor_segura_e_orfaos_nao` só roda em
+Linux (SKIP aqui); (2) SIGINT não é testável (processo em segundo plano nasce ignorando-o); (3) o menu do
+Chromium e o Xvfb são simulados por scripts; (4) `test_executor_linux.py` e `test_prova_sessao.py` não
+rodaram aqui (faltam `cv2`/Tesseract; não instalei); (5) os fakes usam `python -m http.server` como CDP;
+(6) `docker inspect ... StopTimeout` precisa ser conferido depois do deploy.
+
+**Revisão independente (1 subagente, somente leitura):** 10 achados; corrigidos 1 (registro `dono_perfil`
+só no supervisor), 2 (fd só 3-9 e recusa), 3 (`chrome.pid` removido no início e lido só se este boot
+lançou o navegador), 4 (`processo_e` por executável), 5 (`preparar_tela` decide antes de remover), 6
+(avulso não grava, falha de gravação desfaz), 7 (`wait` guardado), 8 (ganchos só com `SIAA_TESTE=1`), 9
+(`.gitattributes`), 10 (testes que passavam pelo motivo errado, ramo VNC, avulso, socket vivo, SIGKILL do
+Xvfb, flock real). Não aplicado: rodar a suíte na imagem Debian (impedido aqui).
+
+**Sobre os outros bloqueios (notas, sem mudanças):**
+- Wrapper de coleta: `run_coleta4.py` chamou `collect_flow._dismiss_menu`, que exige
+  `document.activeElement` ser `CANVAS` (`_canvas_focused`, collect_flow ~1024). Como o processo recém-
+  conectado não tinha clicado no canvas, `loc.focus()` não bastou e a função levantou
+  `FlowStopped("foco do canvas nao confirmado")` antes do Escape. No fluxo normal o foco vem de cliques
+  (`_focus`). Recomendação: o wrapper não deve depender de `_dismiss_menu` sem um clique prévio no
+  canvas; ou autorizar um clique neutro (que também fecha o menu), ou pular a dispensa e aceitar o menu
+  aberto (`copy_listed_request` já tem `_dismiss_menu` após falha).
+- Transferências: os travamentos ocorreram em `ssh cat > f < arquivo` e `scp` acima de ~100 KB a 500 KB; o
+  envio por argumentos base64 de 12 KB (31 partes) funcionou. Recomendações: enviar só o delta
+  (`git diff --name-only <implantado>..HEAD`, 371 KB e não 1,1 MB), manter o pacote no contêiner até o fim
+  da tarefa (o `rm` após o primeiro uso causou o reenvio), conferir tamanho/sha256 e pular o envio se já
+  confere, usar `-o ServerAliveInterval=10 -o ServerAliveCountMax=3` e `timeout`, rodar em segundo plano e
+  encerrar o PID local travado.
+
+**Próximo passo concreto:** rodar `sh linux/executor/tests/test_ciclo_vida.sh` na imagem Debian do
+Dockerfile (inclui o teste de flock real), e só depois commitar (código e docs separados), fazer o push e
+um deploy autorizado; conferir `StopTimeout` e, se o volume antigo recusar, aplicar a remoção manual do
+roteiro.
+
+
+## 24. Validação em Linux, em contêineres descartáveis (2026-11-14)
+
+Autorizada: contêineres descartáveis na imagem existente (`banco_siaa-executor-linux-executor:latest`,
+id `d99d8ba15957`, código `97cfbb1`), com o patch sobreposto só dentro deles (`docker cp`). Sem
+montar perfil/estado/segredos reais, sem portas (`--network none`), sem CDP do executor em uso. O
+executor de produção (`banco_siaa-executor-linux-executor-1`) ficou no ar, sem reinício. Sem commit,
+push, deploy, login ou coleta. Pacote: delta de 7 arquivos, sha256 `65a943c35788a5cb` (enviado em
+pedaços de 12 KB e conferido; o pacote anterior já não existia no host). Roteiro:
+`scratchpad/validar.sh` (prefixo `siaa-teste-ciclo-HHMMSS`; log final no host em
+`/tmp/siaa-teste-resultado-final.log`).
+
+**1ª rodada: 13 falhas, todas explicadas.** 1 defeito de código real, o resto defeito do roteiro:
+- **Código (corrigido):** o Chromium 158 real **não remove** `SingletonLock/Cookie/Socket` ao receber
+  SIGTERM (só o SIGKILL do supervisor os limpava). `encerrar_tudo` agora limpa os três depois de
+  qualquer parada do Chromium, só se o link aponta para `host-PID` do **seu** Chromium já morto
+  (teste: `t_singleton_deixado_pelo_chromium_apos_sigterm...` e `t_singleton_de_outro_pid...`).
+- **Roteiro:** teste de VNC assumia que `/usr/share/novnc` não existe (existe na imagem); `docker logs`
+  acumula entre reinícios, então o "reinício" passava com linhas do boot anterior e o `docker kill` caía
+  no meio do boot (agora `docker logs --since`); `procs` cortava o argv; a imagem não tem `kill`.
+
+**2ª rodada (pacote `65a943c35788a5cb`): 0 falhas, 0 pulados.**
+1. Suíte `test_ciclo_vida.sh` no Linux: 33/33 PASS, incluindo o flock real e `/proc`.
+2. Python na imagem: 36 testes OK (`test_ciclo_vida_executor`, `test_executor_linux`,
+   `test_prova_sessao`), nenhum pulado; `/proc/self/fd` real exercitado.
+3. Integração com Xvfb e Chromium reais: início (CDP com `webSocketDebuggerUrl`, `chrome.pid`,
+   `dono_perfil` e `SingletonLock` coerentes, Chromium com `DISPLAY=:99`); em `/proc/PID/fd` o supervisor
+   segura `executor.lock` e Xvfb/Chromium **não**; `docker stop` em 1 s, código 143, ordem Chromium → Xvfb,
+   sem `Singleton*`, `executor.pids`, `chrome.pid` nem trava X; flock livre; novo início no mesmo
+   contêiner; SIGKILL + novo início no mesmo contêiner (as falhas 1 e 2 do §11): removeu a trava X
+   obsoleta e os `Singleton*` do próprio contêiner e subiu.
+4. Recriação com outro hostname (`…add → …f4add`): subiu pela prova dupla (flock do executor +
+   `dono_perfil`, log "de um conteiner anterior deste executor"). Sem `dono_perfil` (só o registro foi
+   apagado do volume descartável) **recusou** (código 1) com "nao ha prova de que o dono terminou", sem
+   remover nenhuma trava. Nenhuma trava foi removida à força.
+5. Recusas de perfil ativo: com outro estado e o mesmo perfil enquanto o 1º executor roda, recusa
+   (código 1) e o Chromium do 1º segue respondendo; com o mesmo estado, "executor ja ativo" (código 3,
+   flock real entre contêineres); o 1º parou com 143. Supervisor fora do PID 1 (`docker exec`): após
+   SIGTERM não sobrou Xvfb, Chromium, supervisor nem zumbi, e o flock ficou livre.
+Limpeza: 0 contêineres e 0 volumes `siaa-teste-ciclo-*`; `/tmp/siaa-teste-pkg` removido; produção
+intacta.
+
+**Não coberto:** SIGINT (processo em segundo plano ignora); `stop_grace_period: 45s` do Compose só
+será conferido depois do deploy (`docker inspect` do contêiner de produção hoje nem tem `StopTimeout`:
+o padrão de 10 s era o que valia); o noVNC real (websockify) só foi exercitado no teste de VNC da suíte,
+não na integração (sem `vnc.pass` ali).
+
+**Procedimento de migração** (primeiro deploy desta versão sobre os volumes atuais): o contêiner de
+produção atual (código anterior) nunca gravou `dono_perfil`; se ele já morreu por SIGKILL e deixou
+`SingletonLock`, a nova versão **recusa** com "nao ha prova de que o dono terminou". Então, uma única
+vez, com nenhum contêiner usando o volume do perfil (`docker ps` e `docker ps -a`):
+`docker run --rm -v VOLUME_PERFIL:/perfil debian:bookworm-slim rm -f /perfil/SingletonLock
+/perfil/SingletonCookie /perfil/SingletonSocket`. Se o contêiner atual for parado com `docker stop`
+(SIGTERM) antes do deploy, o Chromium pode também deixar os três links (comportamento real validado),
+com o mesmo remédio. Depois do deploy, confirmar `docker inspect --format '{{.Config.StopTimeout}}'`
+= 45. Os deploys seguintes não precisam de intervenção (o supervisor novo limpa os `Singleton*` do
+próprio Chromium na parada).
+
+
+## 25. Commits da correção de inicialização e procedimento de migração (2026-11-14)
+
+- Código, configuração e testes: `04fb45b` (8 arquivos, +1419/−36; `lib_sessao.sh`, `sessao_virtual.sh`,
+  `abrir_chrome.sh`, `compose.yml`, `trava_executor.py`, `.gitattributes` restrito a `linux/executor`, e os
+  testes). Fora dos commits: `session_publish.py`, seu teste e `revisao-*`. Sem renormalização geral
+  (todos os arquivos tocados já estavam em LF no índice). Sem deploy; o executor segue em `97cfbb1`.
+- O procedimento exato da **primeira migração** (nomes reais do serviço e dos volumes, remoção
+  excepcional dos três `Singleton*` com guarda por filtro de volume **e** varredura das montagens de todos
+  os contêineres em execução) e as **verificações pós-deploy** (código implantado, `StopTimeout=45`,
+  publicação=0, montagens, Chromium/CDP, flock só no supervisor, noVNC somente visualização, porta 6080
+  só no loopback) estão em `linux/executor/ROTEIRO-EASYPANEL.md`, seções "Primeira migração" e
+  "Verificações pós-deploy".
+- A guarda da remoção foi ensaiada só em leitura no host de produção: hoje ela **aborta**, como deve,
+  porque o executor em uso monta o volume (`A=[0cc6d31bd015]`).
