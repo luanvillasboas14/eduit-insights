@@ -770,3 +770,90 @@ próprio Chromium na parada).
   "Verificações pós-deploy".
 - A guarda da remoção foi ensaiada só em leitura no host de produção: hoje ela **aborta**, como deve,
   porque o executor em uso monta o volume (`A=[0cc6d31bd015]`).
+
+
+## 26. Implantação de 9ba2020 no EasyPanel e primeira migração (2026-11-14, verificada)
+
+Serviço `banco/siaa-executor-linux`, branch `feat/executor-linux`, pelo EasyPanel (autorizado). Sem login nem
+coleta; publicação=0 e outros serviços intactos (29 contêineres em execução antes e depois).
+
+1. **Deploy 1 (≈15:21–15:34):** o contêiner antigo (`0cc6d31bd015`, imagem `d99d8ba15957`) saiu com 143; o novo
+   (`6b217ecc5992`, imagem `d1f0e0fe2989`) subiu o Xvfb e o noVNC e **recusou** como previsto:
+   `SingletonLock 0cc6d31bd015-19 aponta para outro host (6b217ecc5992) e nao ha prova de que o dono terminou`
+   (nada removido; saiu com código 1; parada ordenada: websockify, x11vnc, Xvfb).
+2. **Remoção excepcional** (guardas do roteiro): nenhum dos 29 contêineres em execução usava
+   `banco_siaa-executor-linux_executor_perfil` (filtro de volume vazio e varredura das montagens sem
+   resultado); só o contêiner novo, parado, o referenciava. Removidos exatamente `SingletonLock`,
+   `SingletonCookie` e `SingletonSocket` (itens do perfil 44 → 41; `Singleton*` restantes: 0).
+3. **Deploy 2 (15:34):** subiu e anunciou `xvfb=pronto`, `inspecao=novnc_somente_visualizacao`, `cdp=sim`,
+   `chrome=pronto pid=42`.
+
+**Verificações pós-deploy (todas OK):** imagem `d1f0e0fe2989` (≠ `d99d8ba15957`), `lib_sessao.sh` presente, código
+novo em `trava_executor.py`, `context_menu.py` e `sessao_virtual.sh`; **`StopTimeout=45`**; `SIAA_SESSION_PUBLISH=0` e
+sem `SIAA_SESSION_URL/TOKEN`; montagens `/perfil` e `/estado` nos mesmos volumes e `/segredos` `rw=false`
+(`senha`, `totp`, `vnc.pass` preservados); CDP com `webSocketDebuggerUrl`; `executor.pids` (supervisor 7,
+xvfb 15, x11vnc 29, websockify 31, chrome 42); `dono_perfil` = `SingletonLock` = `6b217ecc5992-42`; flock só no
+supervisor (pid 7: 1 fd; Xvfb e Chromium: 0); `x11vnc ... -localhost -viewonly -rfbauth /segredos/vnc.pass` e
+`websockify ... 6080 127.0.0.1:5900`; `docker port` = `6080/tcp -> 127.0.0.1:6080`; `ss` só `127.0.0.1:6080`
+(nada em 9222/5900).
+
+**Achado fora do previsto (sem ação):** o rebuild trocou o navegador: **Playwright 1.65.1 → 1.65.2 e Chromium
+158 → 159** (`chromium-1254` → `1255`; Chrome/159.0.8154.6), porque `requirements.txt` e
+`requirements-canvas-remote.txt` usam `playwright>=1.40` sem fixar. Tesseract (5.3.0) e Python (3.12.16) iguais.
+O OCR e os fluxos de login/coleta foram validados no Chromium 158; precisam de nova conferência no 159.
+Recomendação: fixar `playwright==1.65.1` (e as demais dependências críticas) numa mudança separada.
+
+
+## 27. Fixar a versão do Playwright (preparado, sem commit nem deploy; 2026-11-14)
+
+**Mudança (2 linhas):** `requirements.txt` e `mfa_totp_test/requirements-canvas-remote.txt` (os dois arquivos que o
+`linux/executor/Dockerfile` instala; os Dockerfiles da raiz e de `lab/session` usam `requirements-server.txt`, sem
+Playwright): `playwright>=1.40` → `playwright==1.65.1`. `playwright install --with-deps chromium` escolhe o Chromium
+pelo pacote instalado, então o pino fixa também o navegador. Nada mais foi atualizado.
+
+**Verificado em imagem de teste isolada** (Dockerfile real truncado em `playwright install`, `--network none`, host de
+produção, removida ao fim) e comparada com a imagem antiga (`d99d8ba15957`) e a atual (`d1f0e0fe2989`):
+
+| | antiga d99d8ba15957 | teste (pino 1.65.1) | atual d1f0e0fe2989 |
+|---|---|---|---|
+| Playwright (pip) | 1.65.1 | **1.65.1** | 1.65.2 |
+| binário iniciado (`/proc/PID/exe`) | `.../chromium-1254/chrome-linux64/chrome` | **idêntico** | `.../chromium-1255/...` |
+| `--version` e CDP | 158.0.8127.18 | **158.0.8127.18** | 159.0.8154.6 |
+| tesseract / python | 5.3.0 / 3.12.16 | iguais | iguais |
+
+`pip freeze` da imagem de teste = o da antiga, sem nenhuma diferença; a atual difere só no Playwright. Atenção:
+`requests`, `python-dotenv`, `flask`, `cryptography`, `browser-cookie3`, `opencv-python-headless` e `pytesseract`
+seguem sem pino (não mudaram desta vez; deriva futura possível, não comprovada).
+
+**Compatibilidade do perfil (downgrade 159 → 158).** Não abri o perfil real com versão anterior, não apaguei nem recriei
+volume, sem flags de downgrade.
+- *Comprovado, só em perfil sintético descartável* (criado pelo 159 com um cookie persistente, aberto pelo 158 e depois
+  de novo pelo 159): o 158 abriu o perfil, **leu o cookie** gravado pelo 159, reescreveu `Last Version` (159.0.8154.6 →
+  158.0.8127.18 → 159.0.8154.6), o banco de cookies ficou em `version=24 / last_compatible_version=24` nas três fases, nenhum
+  reset e o log não trouxe mensagem de downgrade/perfil. O 159, ao voltar, registrou `Disk cache backend fake index file has
+  wrong magic number` (índice de cache refeito; benigno). Limite: listagem de topo truncada, então **não verifiquei** a
+  ausência de pastas de snapshot; perfil novo, sem histórico.
+- *Risco não comprovado* para o perfil real: histórico longo (criado pelo 158, tocado pelo 159 por poucos minutos),
+  `Local State`, `Preferences`, IndexedDB/Service Workers e outras migrações de formato; comportamento de proteção contra
+  downgrade que depende de versão/política. Pior caso plausível: perder a sessão do navegador e refazer o login (fluxo já
+  validado), não perda de dados do serviço.
+
+**Procedimento proposto (não executado) para testar com cópia do perfil real.** A cópia é material sensível (cookies/
+tokens): só em volume Docker, sem exportar, sem rede, sem imprimir conteúdo (só nomes e contagens), apagada ao fim.
+1. Janela de manutenção. Parar o executor de forma graciosa pelo EasyPanel (Stop; o supervisor encerra o Chromium e limpa
+   os `Singleton*`); só uma cópia com o navegador parado é consistente (cookies/LevelDB em uso não são).
+2. `docker volume create siaa-perfil-bkp-AAAAMMDD` e
+   `docker run --rm --network none --entrypoint sh -v banco_siaa-executor-linux_executor_perfil:/from:ro -v siaa-perfil-bkp-AAAAMMDD:/to banco_siaa-executor-linux-executor:latest -c 'cp -a /from/. /to/'`.
+   Conferir contagem de arquivos e bytes (`find | wc -l`, `du -sb`) iguais; subir o executor de volta (Start/Deploy).
+3. Para cada experimento, uma **cópia da cópia** (a original do backup fica intacta): abrir com a imagem 158 (`--network
+   none`, Xvfb, CDP local) e registrar `Last Version`, versão do banco de cookies, se o CDP sobe, se a lista de nomes do topo
+   mudou e as linhas do log com downgrade/perfil. Depois, abrir de novo com o 159.
+4. Só implantar o pino se esse teste passar. Plano de retorno: restaurar o backup por cima do volume do perfil com o
+   executor parado (sem apagar o volume).
+
+**Recomendação.** (a) Se o risco de perfil não for aceitável: fixar `playwright==1.65.2` (zero downgrade, mantém o 159 já
+em uso) e revalidar login/coleta no 159. (b) Se quiser o ambiente validado: fixar `1.65.1`, fazer o backup (passos 1–2) e,
+para o teste de cópia (passo 3), usar a evidência sintética como indício favorável mas não conclusivo; implantar só depois
+do teste na cópia. Em qualquer caso, o pino torna o próximo rebuild reproduzível.
+
+Recursos descartáveis desta tarefa removidos (imagem de teste, volume sintético e diretório no host). Produção intacta.
