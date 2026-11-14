@@ -379,3 +379,116 @@ não é sinal de queda.
 Efeito colateral a registrar: o XTEST foi usado como ferramenta de entrada
 nova só para dispensar esses avisos; nenhum código do repositório mudou.
 
+
+
+## 18. Coleta única com a cópia do commit 902ec08 (2026-11-14)
+
+Push feito antes: origin/feat/executor-linux `97cfbb1..902ec08` (fast-forward,
+sem force; alterações pendentes de `session_publish.py` e `revisao-*` fora).
+Sem deploy: o serviço continua com `97cfbb1` em `/app`, preservado.
+
+**Cópia temporária:** `git archive 902ec08 mfa_totp_test src linux
+requirements.txt` extraído em `/tmp/app_coleta_902ec08` no contêiner (removida
+ao fim; só ela). Comparada com `/app` ignorando CR: diferem apenas
+`collect_flow.py`, `screen_nav.py`, o teste novo e as fixtures `menu_linux`
+(o `/app` tem fim de linha CRLF; o commit, LF). `/app` tem `.env` e
+`docker-compose.override.yml` que a cópia não precisa. Hash dos `.py` da
+cópia: `0ade83ec04dfb601` (`/estado/coleta2-hash-codigo.txt`).
+
+**Verificado antes de executar:** `PYTHONPATH` do contêiner apontava para
+`/app`; foi substituído pela cópia e confirmado que `canvas_remote` e `src`
+vêm da cópia. CDP `127.0.0.1:9222` respondeu (Chrome 158), 4 abas, 1 AVD;
+perfil `--user-data-dir=/perfil` (o do navegador já ativo); mesmo número de
+processos principais do Chrome antes e depois (nenhum navegador novo).
+`collect_flow` não toma a trava sozinho: executei dentro de `prova_exclusiva`
+(`/estado/prova.lock`, a mesma da prova), e confirmei que uma segunda
+aquisição é recusada ("prova ja ativa"). `executor.lock` segue retido pelo
+serviço. Wrapper executado: `/estado/coleta2-wrapper.py`.
+
+**Execução (uma só):** 01:56:59–02:02:07 UTC, código 1, `fim rc=1
+duracao=300.2s`. `SIAA_SESSION_PUBLISH=0`, `SIAA_SESSION_URL/TOKEN` indefinidos,
+nenhuma linha de publicação, nenhum login ou envio de credenciais, nenhuma
+repetição. Logs: `/estado/coleta2-20261114T015659Z.{log,rc,ini,fim}`.
+
+**Condição inicial (leitura antes de clicar):** menu **já expandido**,
+"Consultas" selecionado e ilegível para o OCR (`consultas=ausente`),
+`filho=ok`, formulário acadêmico ausente. Portanto esta execução exercitou o
+**fallback do filho**, **não** o caminho a partir do menu recolhido, e não o
+prova.
+
+**Resultado:**
+- `inicio` 3,1 s ok; `academico_menu` 20,5 s ok (a correção abriu a Consulta
+  Acadêmica); módulo confirmado (formulário, aba e destaque = academico);
+  `academico_rede` 23,2 s ok (filtro `consultaacademico.jsf`, uma reescrita).
+- `academico_busca` 250,1 s `RuntimeError requisicao 200 ausente`: o
+  Buscar vazio foi clicado, mas `_finished_word` nunca localizou a linha
+  200 até o prazo. `validacao: academico cookie=nao http=- autenticado=nao`.
+  Financeiro não foi tentado. Nenhum cURL copiado, nenhuma consulta.
+- Sessão: não expirou (`_raise_if_expired` negativo na captura final).
+
+**Fatos da captura final (somente leitura, preservada sanitizada em
+`/estado/diagnostics/coleta2-form-e-rede-sanitizado.png`):**
+- A tela está na Consulta Acadêmica, com a mensagem "Informe o Nome ou RGM
+  do aluno" (o Buscar vazio foi processado) e o painel Rede aberto.
+- A lista da Rede **contém duas linhas `consultaAcademico.jsf`, status 200,
+  xhr**, com o texto destacado em azul (seleção), logo ilegível ao OCR.
+- OCR offline dessa captura com o mesmo localizador: `_rede` e `layout_of`
+  ok; `_finished_word` = falso; o OCR devolve o cabeçalho da lista mas
+  nenhuma linha de requisição. A captura integral foi apagada (continha o
+  usuário); resta só o recorte.
+
+**Hipótese (não provada para os quadros do polling):** o texto das linhas da
+Rede estava selecionado (branco sobre azul) e o OCR não o lê, então a
+requisição 200 existia mas não foi reconhecida. Não se sabe o que selecionou o
+texto (a reescrita do filtro é uma suspeita, sem prova). Falta evidência: a
+captura dos quadros durante o polling (nenhuma foi gravada nesta parada,
+porque `_gerar_consulta_200` não grava diagnóstico).
+
+**Não validado ainda:** coleta acadêmica e financeira completas no Linux,
+publicação, repetibilidade e o caminho desde o menu recolhido. Estado deixado:
+Consulta Acadêmica aberta com a Rede aberta e linhas selecionadas; nada foi
+fechado ou limpo.
+
+
+
+## 19. Causa de "requisicao 200 ausente" e correção (2026-11-14, sem commit)
+
+**Comprovado (antes/depois na sessão real, uma única ação):** as linhas
+`consultaAcademico.jsf` 200 estavam na Rede com o texto **selecionado**
+(branco sobre azul). Com a seleção, o OCR leu a coluna Nome como `['6','6']`
+e o status como `poor`: falhou já na **condição do nome** (e o 200 também não
+foi lido), logo `request_word` e `_finished_word` deram nulo. Layout e
+cabeçalho estavam corretos. Um clique numa área vazia da lista (sem fechar a
+Rede, sem mexer no filtro, sem Buscar) limpou a seleção: o OCR leu
+`consultaacademico jsf` duas vezes e `200` e `200` nas mesmas linhas,
+`_finished_word` verdadeiro. O filtro continuou `consultaAcademico.jsf`.
+
+**Suspeita, não provada:** o `Control+A` de `_replace_filter_text`, com o foco
+fora do campo na primeira tentativa (o log tem "filtro reescrito uma vez").
+Não foi testado, para não mexer na sessão. Mudança de foco proposta, não
+aplicada: trocar `Control+A` por `End` + `Shift+Home` (só seleciona dentro do
+campo). Sem validação possível sem interagir, fica como proposta.
+
+**Correção (só em `collect_flow.py`, sem OCR novo):** na espera do 200, se a
+leitura falha e a lista tem fundo azul denso de seleção (só cor, área >= 300 px
+e densidade >= 50 %; texto azul de link não conta), faz **um** clique numa
+área branca da lista abaixo das linhas (bloco 60x24 todo >= 235); sem área
+vazia, não clica e anota. `request_word` segue exigindo nome e 200 na mesma
+linha e coluna Status.
+
+**Polling:** cada tentativa = captura (~0,4 s) + `_rede` (OCR da tela inteira,
+1,6–3,6 s) + OCR do painel (~0,9 s) + pausa de 0,5 s, ou seja ~3,3–5,4 s; os
+250,1 s de `academico_busca` equivalem a ~46–76 tentativas (estimativa, a
+contagem não era registrada). O laço só termina por prazo: o `deadline` é o
+global da execução (300 s), não um limite do passo. Prazo não foi aumentado.
+Agora a parada grava nota (`tentativas`, `leitura_media/max`,
+`prazo_restante_na_entrada`, `encerramento`, `desselecao_tentada`,
+`nome_lido`, `coluna_status`, `selecoes_azuis`) e o recorte
+`rede-captura-<n>-requisicao-200-ausente.png` (colunas Nome a Hora, primeiras
+linhas) em `<SIAA_STATE_DIR>/diagnostics`.
+
+**Testes (cópia temporária no contêiner; `/app` intacto):**
+`test_rede_selecao_ocr.py` (11, Tesseract real, recortes reais em
+`fixtures/rede_linux`) + `test_menu_consultas_ocr.py` (16) +
+`test_canvas_collector_regressao.py` (36): 63 de 63 OK. Os demais testes
+relacionados seguem OK. Pendente: nenhuma execução da coleta com a correção.
