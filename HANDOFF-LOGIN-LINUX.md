@@ -194,3 +194,188 @@ Proposta de correção (a validar): `lib_sessao.sh` com `x_ativo` (conectar no s
 ### Menor próximo passo
 
 Executar, numa tarefa separada autorizada, **uma** coleta acadêmica+financeira no Linux (publicação=0, sem gravar cookies), reaproveitando a sessão autenticada que já existe no navegador. Depois, a correção de inicialização acima, como commit separado.
+
+## 13. Coleta no Linux (tentativa única, 2026-11-14)
+
+Autorizada: uma validação de coleta acadêmica e financeira, sem login, com
+`SIAA_SESSION_PUBLISH=0`, sem push nem deploy.
+
+**Procedimento conferido no código:** `python -m canvas_remote.collect_flow`
+sem argumentos (`collect_flow.run`). Não executa login (parte da sessão já
+aberta), usa os cookies só em memória (`_consulta_funcional`, `gravar=False`)
+e só chama `publish_validated` se `config.enabled` (flag 1). Com flag 0 não
+há chamada à API. Executado dentro do contêiner, em segundo plano, com saída
+em `/estado/coleta-20261114T011403Z.{log,rc,ini,fim}`.
+
+**Fatos comprovados:**
+- Resultado: código 1. 01:14:03–01:14:29 UTC (26 s). Código `97cfbb1`.
+- `inicio` ok em 5,3 s; aviso "restaurar" fechado (1 recuperação).
+- Parou em `academico_menu` (15,0 s): `RuntimeError item de consulta ausente`
+  (`cliques_sem_efeito: item de consulta ausente academico`).
+- Validação: academico cookie=nao, http=-, `item_de_consulta_ausente`,
+  autenticado=nao. Financeiro não foi tentado. Nenhuma consulta de dados.
+- Nenhuma página de login foi relatada pelo fluxo; a mensagem de sessão
+  expirada não apareceu. Publicação: nenhuma linha `publicacao` no log.
+- Log com 529 bytes, só estados e contagens; sem cookie, token, senha ou TOTP.
+- Sem captura de diagnóstico gravada (`diagnostics/` não existe).
+- Sem segunda execução e sem alteração de código, perfil ou inicialização.
+
+**Hipóteses (não confirmadas):** o menu do Windows App não exibiu o item de
+Consulta Acadêmica no OCR/tamanho Linux, ou a tela remota não estava no
+ponto esperado após a prova de autenticação (~1 h antes). Não se sabe se a
+sessão remota ainda estava válida.
+
+**Falta validar:** a coleta acadêmica e financeira no Linux; a publicação
+(flag 1, fora desta tarefa); a repetibilidade. Próximo passo mínimo:
+inspecionar a tela real pelo noVNC (somente leitura) no ponto `academico_menu`
+e, se possível, gravar a captura da parada, antes de qualquer nova tentativa.
+
+## 14. Inspeção da tela após a falha de academico_menu (2026-11-14)
+
+Somente leitura: uma captura do canvas via CDP (`locator.screenshot`), sem
+clique, navegação, recarga ou nova coleta, mais OCR offline com o código do
+próprio fluxo. A captura mostra o estado **atual**, não o instante da falha.
+Captura integral descartada (continha o usuário logado); resta o recorte do
+menu (`menu_sanitizado.png`, fora do Git, no scratchpad da sessão).
+
+**Fatos comprovados (tela atual):**
+- SIAA autenticado: `novo-siaa/secure/core/home.jsf`, aba "Início", "Acessos
+  Recentes" com "Login no SIAA 13/11/2026 20:57" (horário remoto, compatível
+  com a prova das 23:56 UTC). Sem página de login/access_denied
+  (`_raise_if_expired` não disparou).
+- Menu lateral aberto, com "Acadêmico" expandido e selecionado; **"Consultas"
+  e "Relatórios" recolhidos** (setas fechadas), logo "Consulta Acadêmica" não
+  está visível. `_form_matches(academico)` = falso.
+- Aviso de cookies do Edge na faixa inferior (Aceitar/Rejeitar/Gerenciar). Sem
+  outro diálogo.
+- Canvas 1919×838, css 1918×838. Aba AVD única.
+
+**Código (collect_flow.open_consulta):** `_menu` lê o retângulo (0, 20 %, 22 %
+da largura, 92 % da altura) com psm 6 e `child_in_group` procura "consulta
+acad" abaixo de "Consultas". 1ª volta: "Consultas" achado, `click_line` no
+centro da linha, `clicked_consultas=True`, continue. 2ª volta: `child` nulo e
+`clicked_consultas` já verdadeiro, então levanta `item de consulta ausente`
+(linha 512), sem tentar de novo. Esse `raise` não grava captura: só
+`_refuse_screen` e o gravador de caixas escrevem em
+`canvas_remote/diagnostics/` (dentro do código, não em `/estado`), e o
+diretório não existe no contêiner.
+
+**Fato novo, medido na captura atual:** o OCR devolve "Consultas" como uma
+linha única "Consultas 1. Jurid…" com centro x=229, porque o retângulo do menu
+(até x=422) invade o painel central ("1. Jurídico…" começa em x=378). A
+palavra "Consultas" ocupa x=66–118 (centro ≈ 92). O clique do fluxo cai em
+x≈229, y≈278, ~110 px à direita do rótulo, ainda dentro do painel do menu.
+
+**Hipótese (não provada):** esse clique fora do rótulo não expande o nó
+"Consultas", e por isso a 2ª volta não vê o filho. Falta evidência: o efeito
+real de um clique em x≈229 vs. x≈92 naquele nó (exige um clique, fora desta
+tarefa), ou a captura da 2ª volta da própria falha (não gravada). Também não
+está provado que o Windows tinha o mesmo texto fundido. Escala e idioma
+(`eng`) não são causa comprovada: o OCR leu corretamente "Academico",
+"Consultas" e "Relatorios".
+
+**Menor correção candidata (não aplicada):** clicar no centro da primeira
+palavra do rótulo (ou limitar o retângulo do menu à largura do painel, ~x<340),
+e gravar uma captura do menu em toda parada `item de consulta ausente`.
+
+## 15. Teste de um clique no rótulo "Consultas" (2026-11-14)
+
+Autorizado: um único clique, sem coleta, login, código novo, commit ou deploy.
+Nenhum processo `collect_flow`/`prova_sessao` ativo antes. Clique via
+`click_shot` (mesmo mapeamento do fluxo) no centro da palavra "Consultas"
+localizada por OCR por palavra: x=92, y=282.
+
+**Fatos comprovados:**
+- Antes: `child_in_group` nulo, `_form_matches` falso, "Consultas" recolhido.
+- Depois (1,2 s): "Consultas" expandido, com "Acesso ao Novo Portal do
+  Aluno (suporte)", "Consulta Acadêmica" e "Consulta Envio de Dados para o
+  Campus V" visíveis. `child_in_group` achou "consulta academica"; formulário
+  ainda não aberto (nenhum clique no filho).
+- O alvo no rótulo funciona. O menu do SIAA ficou com "Consultas" expandido.
+
+**Ainda não provado:** que o clique do fluxo em x≈229 não expande (a
+observação anterior é compatível, mas não é teste A/B controlado). Além
+disso, a linha do filho também funde com o painel central ("consulta
+academica 3. jurid"), então o `click_line` no filho cairia no mesmo tipo de
+posição deslocada (x≈229), com efeito não testado.
+
+**Correção mínima proposta (não aplicada):** clicar no centro da palavra do
+rótulo (ou restringir a faixa do menu a x<340), valendo para "Consultas" e
+para o filho, e gravar captura do menu em toda parada `item de consulta
+ausente`.
+
+## 16. Correção do localizador do menu (2026-11-14, commit 6211ba9)
+
+Aplicada só em `canvas_remote/screen_nav.py` e `canvas_remote/collect_flow.py`
+(mais testes e fixtures). Sem alteração de OCR global, versões, login ou
+publicação. Nenhuma coleta nova nem deploy; o contêiner em execução continua
+com o código `97cfbb1`.
+
+- O clique de "Consultas" e "Consulta Acadêmica" sai do centro das palavras do
+  rótulo (`rotulo_da_linha`: palavras contíguas a partir do início da linha;
+  lacuna maior que 2,5 alturas de linha encerra o rótulo e exclui o painel
+  central). Exige correspondência única no grupo do módulo; ausente ou
+  ambíguo não clica.
+- Parada "item de consulta ausente" ou "ambíguo": grava o recorte do menu em
+  `<SIAA_STATE_DIR>/diagnostics/menu-captura-<n>-<motivo>.png`. Falha de
+  escrita vira nota, sem trocar o motivo da parada.
+- Testes: `test_menu_consultas_ocr.py` (16) com Tesseract real, fixtures
+  `fixtures/menu_linux/` (a "recolhido" combina o recorte observado antes do
+  clique com a faixa x 330–422 do painel central da captura posterior).
+- Limite: a correção ainda não foi exercida na tela real.
+
+Ajuste antes do commit: com "Consultas" ilegível (lido como "consuttas" quando
+selecionado), a primeira versão limitava o filho só ao próximo *módulo*
+(Financeiro), o que incluía Administrativo e Central de Atendimento. Agora o
+grupo termina no primeiro item do mesmo nível do cabeçalho do módulo ou no
+próximo módulo, e o alvo precisa estar mais recuado que o cabeçalho
+(`_grupo_confirmado`, `_TOLERANCIA_RECUO`=8 px). Há testes para filho abaixo de
+"Administrativo", filho sem recuo, ausência de cabeçalho e o caso real
+ilegível.
+
+**A fixture `menu_consultas_recolhido.png` é composta**, não uma captura única:
+recorte real do menu antes do clique (x 0–330) + faixa x 330–422 (painel
+central) da captura posterior. A captura integral anterior foi descartada
+por conter o usuário logado. Registrado no `LEIAME.md` da pasta e no commit.
+`menu_consultas_expandido.png` é captura real.
+
+## 17. Avisos na tela e dispensa (2026-11-14)
+
+Estado visto pela tela X inteira do executor (`PIL.ImageGrab` no display :99,
+a mesma imagem do noVNC). Um único controlador; cliques de entrada pelo
+XTEST do próprio X (libXtst já presente), sem instalar nada. Sem recarga,
+sem fechar abas, sem reiniciar, sem nova coleta, sem alterar flags, versões
+ou preferências persistentes.
+
+**Chrome externo (Chrome for Testing 158, hospeda a página do Windows App):**
+- Permissão "ver texto e imagens copiados da área de transferência": fechada
+  com o X (não Block, não Allow). Voltou a ser pedida pela página depois.
+- Permissão "saber sua localização": fechada com o X uma vez. A página pede
+  de novo; não repeti, para não acumular dispensas (risco de bloqueio
+  automático persistente do Chrome).
+- "Salvar senha?": **Not now**. Nada salvo.
+- "Restore pages? Chromium didn't shut down correctly": fechado com o X;
+  **Restore não clicado**.
+- Faixas de informação "Chrome for Testing é só para automação" e
+  "flag --no-sandbox não suportada": **permanecem** (fixas por desenho do
+  executor; fechar mudaria a altura do canvas).
+- Resíduo atual: permissão de área de transferência re-pedida e a faixa dupla.
+
+**Windows App (página externa, em pt-BR):** aviso "Não é possível atualizar
+sua localização…": fechado com o X.
+
+**Edge dentro da sessão remota (canvas):** banner de cookies opcionais do
+SIAA (Aceitar / Rejeitar / Gerenciar): **permanece**. Qualquer escolha grava
+preferência persistente, e Aceitar foi vetado. O indicador "EN Inglês" no topo
+não é aviso.
+
+**SIAA continua autenticado (antes e depois):** `home.jsf` visível, usuário
+logado, "Acessos Recentes" presentes, `_raise_if_expired` não disparou, menu
+"Acadêmico > Consultas" expandido. Evidência sanitizada (usuário e URL do
+recurso cobertos) no scratchpad da sessão, fora do Git. A checagem por OCR da
+URL no topo do canvas deu falso; a tela mostra `home.jsf` (conferido a olho),
+não é sinal de queda.
+
+Efeito colateral a registrar: o XTEST foi usado como ferramenta de entrada
+nova só para dispensar esses avisos; nenhum código do repositório mudou.
+
