@@ -148,5 +148,120 @@ class TituloAprovarSolicitacaoTest(unittest.TestCase):
                 self.assertEqual(linhas_metodo_alternativo(_pagina(texto)), [])
 
 
+# Caixa de "Usar um código de verificação" na captura real de 14/11/2026 (1919x838).
+_OPCAO_CODIGO = (780, 468, 1100, 514)
+
+
+class VerifiqueIdentidadeTest(unittest.TestCase):
+    """O `eng` leu "Usar um código de verificação" como "usar um cddigo de verificagao"."""
+
+    def test_captura_real_tem_o_codigo_ilegivel_para_a_regra_antiga(self) -> None:
+        import re
+
+        with patch.object(remoteapp_ocr, "_tesseract_lang", return_value="eng"):
+            pagina = _ocr_page(_vista("verifique_identidade.png"))
+        self.assertIn("cddigo de verificagao", pagina.blob)
+        self.assertIsNone(re.search(r"codigo de verificacao|usar um codigo", pagina.blob))
+
+    def test_captura_real_classifica_sem_ambiguidade_e_localiza_a_opcao(self) -> None:
+        for idioma in _IDIOMAS:
+            with self.subTest(idioma=idioma), patch.object(
+                remoteapp_ocr, "_tesseract_lang", return_value=idioma
+            ):
+                obs = _observar(_vista("verifique_identidade.png"))
+                self.assertEqual(obs.state_id, "verifique_identidade")
+                self.assertFalse(obs.ambiguous)
+                self.assertTrue(_dentro(obs.point, _OPCAO_CODIGO), obs.point)
+                self.assertEqual(decide(obs).kind, "clicar")
+
+    def test_variantes_lidas_da_opcao_de_codigo(self) -> None:
+        for opcao in (
+            "Usar um código de verificação",
+            "Usar um codigo de verificacao",
+            "Usar um cddigo de verificagao",
+            "Usar um cédigo de verificagdo",
+        ):
+            with self.subTest(opcao=opcao):
+                estado = classify_login_state(_pagina("Verifique sua identidade", opcao))
+                self.assertEqual(estado.state_id, "verifique_identidade")
+                self.assertFalse(estado.ambiguous)
+
+    def test_sem_a_opcao_de_codigo_continua_ambiguo(self) -> None:
+        for linhas in (
+            ("Verifique sua identidade", "Mais informacoes"),
+            ("Verifique sua identidade", "Usar um tipo de verificacao"),
+            ("Verifique sua identidade", "Usar um cdigo de verificagao"),
+            ("Verifique sua identidade", "Aprovar uma solicitacao em meu aplicativo"),
+        ):
+            with self.subTest(linhas=linhas):
+                estado = classify_login_state(_pagina(*linhas))
+                self.assertEqual(estado.state_id, "verifique_identidade")
+                self.assertTrue(estado.ambiguous)
+
+
+# Botão azul "Verificar" do quadro vivo de 14/11/2026 (1918x838), com URL, e-mail e código cobertos.
+_BOTAO_AZUL = (1028, 561, 1140, 596)
+
+
+class BotaoVerificarPorCorTest(unittest.TestCase):
+    """O recorte com psm 6 não leu "Verificar" (texto claro sobre azul) num quadro vivo."""
+
+    def _vista_e_regiao(self):
+        from canvas_remote.login_actions import regiao_do_botao
+
+        vista = _vista("inserir_codigo_botao_azul.png")
+        with patch.object(remoteapp_ocr, "_tesseract_lang", return_value="eng"):
+            pagina = _ocr_page(vista)
+        return vista, pagina, regiao_do_botao(pagina)
+
+    def test_a_falha_do_psm6_e_o_plano_b_pela_cor(self) -> None:
+        from canvas_remote.login_actions import botao_verificar_por_cor, escolher_botao_verificar
+        from remoteapp_ocr import ocr_lines_from_bgr_crop
+
+        vista, pagina, regiao = self._vista_e_regiao()
+        self.assertIsNotNone(regiao)
+        with patch.object(remoteapp_ocr, "_tesseract_lang", return_value="eng"):
+            linhas = ocr_lines_from_bgr_crop(vista.bgr, *regiao, vista.shot_w, vista.shot_h, scale=3.0, psm=6)
+            ponto, variante = escolher_botao_verificar(pagina.lines, linhas)
+            self.assertIsNone(ponto)  # o defeito: nenhum rótulo exato lido
+            self.assertEqual(variante, "pagina=ausente recorte=ausente")
+            por_cor = botao_verificar_por_cor(vista.bgr, regiao, vista.shot_w, vista.shot_h)
+        self.assertTrue(_dentro(por_cor, _BOTAO_AZUL), por_cor)
+
+    def test_sem_o_botao_nao_ha_ponto(self) -> None:
+        from canvas_remote.login_actions import botao_verificar_por_cor
+
+        vista, _pagina, regiao = self._vista_e_regiao()
+        x, y, largura, altura = 1028, 561, 108, 32
+        vista.bgr[y - 4:y + altura + 4, x - 4:x + largura + 4] = 255
+        with patch.object(remoteapp_ocr, "_tesseract_lang", return_value="eng"):
+            self.assertIsNone(botao_verificar_por_cor(vista.bgr, regiao, vista.shot_w, vista.shot_h))
+
+    def test_caixa_azul_sem_o_rotulo_nao_vale(self) -> None:
+        from canvas_remote.login_actions import botao_verificar_por_cor
+
+        vista, _pagina, regiao = self._vista_e_regiao()
+        x, y, largura, altura = 1028, 561, 108, 32
+        vista.bgr[y:y + altura, x:x + largura] = vista.bgr[y + 2, x + 2]  # só o azul, sem texto
+        with patch.object(remoteapp_ocr, "_tesseract_lang", return_value="eng"):
+            self.assertIsNone(botao_verificar_por_cor(vista.bgr, regiao, vista.shot_w, vista.shot_h))
+
+    def test_duas_caixas_azuis_recusam(self) -> None:
+        from canvas_remote.login_actions import botao_verificar_por_cor
+
+        vista, _pagina, regiao = self._vista_e_regiao()
+        x, y, largura, altura = 1028, 561, 108, 32
+        vista.bgr[y:y + altura, 700:700 + largura] = vista.bgr[y:y + altura, x:x + largura]  # outra caixa igual
+        with patch.object(remoteapp_ocr, "_tesseract_lang", return_value="eng"):
+            self.assertIsNone(botao_verificar_por_cor(vista.bgr, (631, 450, 1840, 700), vista.shot_w, vista.shot_h))
+
+    def test_tela_sem_botao_azul(self) -> None:
+        from canvas_remote.login_actions import botao_verificar_por_cor
+
+        vista = _vista("verifique_identidade.png")
+        with patch.object(remoteapp_ocr, "_tesseract_lang", return_value="eng"):
+            self.assertIsNone(botao_verificar_por_cor(vista.bgr, (631, 300, 1840, 760), vista.shot_w, vista.shot_h))
+
+
 if __name__ == "__main__":
     unittest.main()

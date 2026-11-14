@@ -73,6 +73,16 @@ def linhas_metodo_alternativo(page: OcrPage) -> list[OcrLine]:
     )
 
 
+# "Usar um código de verificação" no OCR `eng` (observado em 14/11/2026: "usar um cddigo de
+# verificagao"): o acento vira uma letra a mais e "ç/ã" viram c/g e a/d/e. Só este estado usa isto.
+_OPCAO_CODIGO = (
+    r"verification code",
+    r"usar um c\w{1,2}digo",
+    r"c\w{1,2}digo de verifica[cg][ad]o",
+)
+_OPCAO_CODIGO_RE = "|".join(_OPCAO_CODIGO)
+
+
 def classify_login_state(page: OcrPage) -> StateResult:
     blob = page.blob
 
@@ -191,7 +201,7 @@ def classify_login_state(page: OcrPage) -> StateResult:
         )
 
     if _match(blob, r"verifique sua identidade", r"verify your identity"):
-        if _match(blob, r"codigo de verificacao", r"verification code", r"usar um codigo"):
+        if _match(blob, *_OPCAO_CODIGO):
             return StateResult(
                 "verifique_identidade",
                 "Verifique sua identidade",
@@ -400,7 +410,7 @@ def passo_click_target(
     if state_id in {"verifique_identidade", "falha_verificacao_conta"}:
         lines = find_lines_regex(
             page,
-            r"usar um codigo|verification code|codigo de verificacao",
+            _OPCAO_CODIGO_RE,
         )
         return _unique(lines, "usar_codigo_verificacao", ctx)
 

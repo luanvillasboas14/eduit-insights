@@ -1664,6 +1664,40 @@ def regiao_do_botao(page: OcrPage) -> tuple[int, int, int, int] | None:
     return x0, y0, x1, y1
 
 
+def botao_verificar_por_cor(bgr, regiao, shot_w: int, shot_h: int) -> tuple[float, float] | None:
+    """Plano B do botão Verificar: caixa azul única na faixa, com o rótulo exato lido invertido.
+
+    O OCR de texto claro sobre azul depende do conteúdo ao redor (binarização global): num
+    quadro vivo de 14/11/2026 o recorte com psm 6 não leu o botão, desenhado normalmente.
+    Aqui a localização é pela cor e só vale com UMA caixa e o texto "verificar"/"verify".
+    """
+    import cv2
+    import numpy as np
+    from remoteapp_ocr import ocr_lines_from_bgr_crop
+
+    x0, y0, x1, y1 = regiao
+    recorte = bgr[y0:y1, x0:x1].astype(int)
+    if not recorte.size:
+        return None
+    azul = ((recorte[:, :, 0] - recorte[:, :, 2]) > 50) & (recorte[:, :, 0] > 120)
+    _total, _rotulos, estatisticas, _centros = cv2.connectedComponentsWithStats(azul.astype(np.uint8))
+    caixas = [
+        (x0 + int(x), y0 + int(y), int(w), int(h))
+        for x, y, w, h, area in estatisticas[1:]
+        if 90 <= w <= 400 and 24 <= h <= 70 and area / (w * h) > 0.6
+    ]
+    if len(caixas) != 1:
+        return None
+    cx, cy, largura, altura = caixas[0]
+    linhas = ocr_lines_from_bgr_crop(
+        cv2.bitwise_not(bgr), cx, cy, cx + largura, cy + altura, shot_w, shot_h, scale=4.0, psm=7
+    )
+    textos = [linha.normalized() for linha in linhas]
+    if len(textos) == 1 and textos[0] in _ROTULOS_BOTAO:
+        return cx + largura / 2, cy + altura / 2
+    return None
+
+
 def escolher_botao_verificar(linhas_pagina, linhas_recorte):
     """Um rótulo exato. Frase que só contém a palavra não é o botão."""
     pagina = _rotulos_exatos(linhas_pagina)
@@ -1758,6 +1792,12 @@ def _enviar_totp(page, mark=None) -> str:
                 )
         campo = _code_point(view, ocr)
         botao, variante = escolher_botao_verificar(ocr.lines, linhas_recorte)
+        if botao is None and variante.endswith("recorte=ausente"):
+            regiao_cor = regiao_do_botao(ocr)
+            if regiao_cor is not None:
+                por_cor = botao_verificar_por_cor(view.bgr, regiao_cor, view.shot_w, view.shot_h)
+                if por_cor is not None:
+                    botao, variante = por_cor, variante + " cor=exato"
         if mark is not None:
             mark("campo " + ("localizado" if campo else "ausente"))
             mark(f"variantes botao {variante}")
