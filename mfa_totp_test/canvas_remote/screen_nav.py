@@ -137,6 +137,159 @@ def child_in_group(
     return hits[0]
 
 
+@dataclass(frozen=True)
+class AlvoMenu:
+    """Ponto de clique de um rótulo do menu. Sem ponto, nada é clicado."""
+
+    x: float | None
+    y: float | None
+    motivo: str  # "ok", "ausente" ou "ambiguo"
+
+    @property
+    def ponto(self) -> tuple[float, float] | None:
+        if self.motivo != "ok" or self.x is None or self.y is None:
+            return None
+        return self.x, self.y
+
+
+# A linha OCR do menu pode vir fundida com o texto do painel central. As
+# palavras do mesmo rótulo ficam a poucos pixels uma da outra; o painel
+# central começa depois de uma lacuna de várias alturas de linha.
+_LACUNA_ROTULO = 2.5
+
+
+def rotulo_da_linha(line: OcrLine, words: list[OcrLine]) -> list[OcrLine]:
+    """Palavras iniciais da linha que formam o rótulo, sem o painel central."""
+    altura = max(1.0, line.box_bottom - line.box_top)
+    na_linha = [
+        word
+        for word in words
+        if line.box_left - 2 <= word.box_left
+        and word.box_right <= line.box_right + 2
+        and line.box_top - 2 <= word.center_y <= line.box_bottom + 2
+    ]
+    na_linha.sort(key=lambda word: word.box_left)
+    rotulo: list[OcrLine] = []
+    for word in na_linha:
+        if rotulo and word.box_left - rotulo[-1].box_right > altura * _LACUNA_ROTULO:
+            break
+        rotulo.append(word)
+    # Ícone e seta do nó entram na lacuna curta, mas não são texto do rótulo.
+    return [word for word in rotulo if len(normalize_text(word.text)) >= 2]
+
+
+# Recuo de um nível da árvore do menu é maior que esta tolerância de OCR.
+_TOLERANCIA_RECUO = 8.0
+
+
+def _grupo_confirmado(
+    lines: list[OcrLine],
+    modulo: str,
+    module_patterns: dict[str, re.Pattern[str]],
+) -> tuple[float, float, float] | None:
+    """Grupo do módulo: (y do cabeçalho, y do fim, recuo do cabeçalho).
+
+    O fim é o primeiro item do mesmo nível do cabeçalho abaixo dele (por
+    exemplo "Administrativo") ou o próximo módulo conhecido, o que vier antes.
+    Sem cabeçalho legível o grupo não existe.
+    """
+    pattern = module_patterns.get(modulo)
+    if pattern is None:
+        return None
+    span = group_span(lines, modulo, module_patterns)
+    if span is None:
+        return None
+    cabecalhos = [
+        line
+        for line in lines
+        if _short(line, 24) and line.has_box() and pattern.search(normalize_text(line.text))
+    ]
+    if not cabecalhos:
+        return None
+    cabecalho = min(cabecalhos, key=lambda line: line.center_y)
+    fim = span[1]
+    for line in lines:
+        if (
+            cabecalho.center_y < line.center_y < fim
+            and line.has_box()
+            and abs(line.box_left - cabecalho.box_left) <= _TOLERANCIA_RECUO
+        ):
+            fim = line.center_y
+    return cabecalho.center_y, fim, cabecalho.box_left
+
+
+def _alvo_do_rotulo(
+    lines: list[OcrLine],
+    words: list[OcrLine],
+    pattern: re.Pattern[str],
+    y0: float,
+    y1: float,
+    recuo_minimo: float,
+) -> AlvoMenu:
+    """Rótulo único entre y0 e y1 e mais recuado que o cabeçalho do módulo."""
+    achados: list[tuple[float, float]] = []
+    for line in lines:
+        if not (y0 < line.center_y < y1) or not line.has_box():
+            continue
+        if line.box_left <= recuo_minimo + _TOLERANCIA_RECUO:
+            continue
+        rotulo = rotulo_da_linha(line, words)
+        if not rotulo:
+            continue
+        texto = normalize_text(" ".join(word.text for word in rotulo))
+        if not pattern.search(texto):
+            continue
+        esquerda = min(word.box_left for word in rotulo)
+        direita = max(word.box_right for word in rotulo)
+        topo = min(word.box_top for word in rotulo)
+        base = max(word.box_bottom for word in rotulo)
+        achados.append(((esquerda + direita) / 2, (topo + base) / 2))
+    if not achados:
+        return AlvoMenu(None, None, "ausente")
+    if len(achados) > 1:
+        return AlvoMenu(None, None, "ambiguo")
+    return AlvoMenu(achados[0][0], achados[0][1], "ok")
+
+
+def alvo_consultas(
+    lines: list[OcrLine],
+    words: list[OcrLine],
+    modulo: str,
+    module_patterns: dict[str, re.Pattern[str]],
+    consultas_pattern: re.Pattern[str],
+) -> AlvoMenu:
+    """"Consultas" dentro do grupo do módulo, pelas palavras do rótulo."""
+    grupo = _grupo_confirmado(lines, modulo, module_patterns)
+    if grupo is None:
+        return AlvoMenu(None, None, "ausente")
+    return _alvo_do_rotulo(lines, words, consultas_pattern, grupo[0], grupo[1], grupo[2])
+
+
+def alvo_filho(
+    lines: list[OcrLine],
+    words: list[OcrLine],
+    modulo: str,
+    module_patterns: dict[str, re.Pattern[str]],
+    child_pattern: re.Pattern[str],
+    consultas_pattern: re.Pattern[str],
+) -> AlvoMenu:
+    """Filho de "Consultas" dentro do grupo confirmado do módulo.
+
+    "Consultas" ambíguo não clica em nada. "Consultas" ausente (por exemplo,
+    ilegível quando selecionado) não amplia a busca: o filho continua restrito
+    ao grupo (do cabeçalho do módulo até o próximo item do mesmo nível),
+    mais recuado que o cabeçalho e com correspondência única.
+    """
+    grupo = _grupo_confirmado(lines, modulo, module_patterns)
+    if grupo is None:
+        return AlvoMenu(None, None, "ausente")
+    pai = _alvo_do_rotulo(lines, words, consultas_pattern, grupo[0], grupo[1], grupo[2])
+    if pai.motivo == "ambiguo":
+        return AlvoMenu(None, None, "ambiguo")
+    y0 = pai.y if pai.y is not None else grupo[0]
+    return _alvo_do_rotulo(lines, words, child_pattern, y0, grupo[1], grupo[2])
+
+
 def _matching_tabs(
     tab_lines: list[OcrLine], child_patterns: dict[str, re.Pattern[str]]
 ) -> list[tuple[str, list[OcrLine]]]:

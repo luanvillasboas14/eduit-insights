@@ -28,6 +28,7 @@ from canvas_remote.canvas_actions import (
     read_clipboard,
     read_ocr,
     read_region,
+    read_words,
     refresh,
     validate_curl,
     wait_refresh,
@@ -58,8 +59,8 @@ from canvas_remote.network_panel import (
 )
 from canvas_remote.screen_nav import (
     ScreenFacts,
-    child_in_group,
-    consultas_in_group,
+    alvo_consultas,
+    alvo_filho,
     form_module_from_lines,
     identified_from_tabs,
     choose_active_tab,
@@ -159,8 +160,12 @@ def _focus(view: View) -> None:
     click_shot(view, view.shot_w * 0.42, view.shot_h * 0.55)
 
 
+def _menu_box(view: View):
+    return (0, int(view.shot_h * 0.20), int(view.shot_w * 0.22), int(view.shot_h * 0.92))
+
+
 def _menu(view: View):
-    box = (0, int(view.shot_h * 0.20), int(view.shot_w * 0.22), int(view.shot_h * 0.92))
+    box = _menu_box(view)
     lines = [
         line
         for line in read_region(view, box, psm=6)
@@ -460,6 +465,46 @@ def _refuse_screen(view: View, facts: ScreenFacts, modulo: str) -> None:
     raise RuntimeError(reason.replace("_", " "))
 
 
+def _salvar_menu(view: View, log: RunLog, motivo: str) -> None:
+    """Grava o recorte do menu (sem a barra do usuário) em <estado>/diagnostics.
+
+    Falha de escrita não muda o resultado do fluxo: vira nota no relatório.
+    """
+    from canvas_remote.trava_executor import diretorio_estado
+
+    x0, y0, x1, y1 = _menu_box(view)
+    crop = view.bgr[y0:y1, x0:x1]
+    if not crop.size:
+        return
+    try:
+        import cv2
+
+        pasta = diretorio_estado() / "diagnostics"
+        pasta.mkdir(parents=True, exist_ok=True)
+        nome = f"menu-captura-{view.capture_id}-{motivo.replace(' ', '-')}.png"
+        if not cv2.imwrite(str(pasta / nome), crop):
+            raise OSError("gravacao recusada")
+        log.diagnostics.append(f"menu gravado {nome}")
+    except Exception as exc:
+        log.diagnostics.append(f"menu nao gravado {type(exc).__name__}")
+
+
+def _parar_menu(view: View, log: RunLog, spec: dict, motivo: str) -> None:
+    _salvar_menu(view, log, motivo)
+    log.no_effect.append(f"{motivo} {spec['modulo']}")
+    raise RuntimeError(motivo)
+
+
+def _clicar_alvo(view: View, alvo, box) -> None:
+    ponto = alvo.ponto
+    if ponto is None:
+        raise RuntimeError("alvo de menu sem ponto")
+    x0, y0, x1, y1 = box
+    if not (x0 <= ponto[0] <= x1 and y0 <= ponto[1] <= y1):
+        raise RuntimeError("alvo de OCR fora da regiao lida")
+    click_shot(view, ponto[0], ponto[1])
+
+
 def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) -> None:
     clicked_consultas = False
     patterns = {item["modulo"]: item["menu"] for item in _MODULES}
@@ -470,9 +515,12 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
         if _form_matches(view, spec["modulo"]):
             return
         box, lines = _menu(view)
-        child = child_in_group(lines, spec["modulo"], patterns, spec["child"], _CONSULTAS)
-        if child is not None:
-            click_line(view, child, box)
+        words = read_words(view, box, psm=6)
+        child = alvo_filho(lines, words, spec["modulo"], patterns, spec["child"], _CONSULTAS)
+        if child.motivo == "ambiguo":
+            _parar_menu(view, log, spec, "item de consulta ambiguo")
+        if child.ponto is not None:
+            _clicar_alvo(view, child, box)
             view = wait_refresh(
                 page,
                 lambda current: _form_matches(current, spec["modulo"]),
@@ -499,9 +547,11 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
         module = _closest(lines, spec["menu"], 0, view.shot_h)
         if module is None:
             raise RuntimeError("menu do modulo ausente")
-        consultas = consultas_in_group(lines, spec["modulo"], patterns, _CONSULTAS)
-        if consultas is not None and not clicked_consultas:
-            click_line(view, consultas, box)
+        consultas = alvo_consultas(lines, words, spec["modulo"], patterns, _CONSULTAS)
+        if consultas.motivo == "ambiguo":
+            _parar_menu(view, log, spec, "item de consulta ambiguo")
+        if consultas.ponto is not None and not clicked_consultas:
+            _clicar_alvo(view, consultas, box)
             clicked_consultas = True
             _pause(0.45, deadline)
             continue
@@ -509,9 +559,8 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
             click_line(view, module, box)
             _pause(0.45, deadline)
             continue
-        log.no_effect.append(f"item de consulta ausente {spec['modulo']}")
-        raise RuntimeError("item de consulta ausente")
-    raise RuntimeError("item de consulta ausente")
+        _parar_menu(view, log, spec, "item de consulta ausente")
+    _parar_menu(view, log, spec, "item de consulta ausente")
 
 
 def _toolbar_box(view: View, rede, height: int):
