@@ -21,13 +21,23 @@ _MENU = (
 _SKIP_BASH = ("tudo", "todos", "todas", "cmd", "powershell", "fetch", "node")
 
 
+# "cepia" é a leitura do OCR (idioma eng) para "Cópia" observada em 14/11/2026.
+# A tolerância vale só aqui, no localizador do menu de contexto da requisição, e
+# só passa a valer como menu da requisição pelo conjunto de itens (identificar_menu).
+_COPIA = re.compile(r"^(copia|cepia)\b")
+
+
+def eh_rotulo_copia(text: str) -> bool:
+    return _COPIA.search(text) is not None
+
+
 def _is_copia_label(text: str) -> bool:
-    return re.search(r"^copia\b", text) is not None
+    return eh_rotulo_copia(text)
 
 
 def _menu_line(line: OcrLine) -> bool:
     text = normalize_text(line.text)
-    if text.startswith("copiar") or text.startswith("copia"):
+    if text.startswith("copiar") or text.startswith("copia") or eh_rotulo_copia(text):
         return True
     return any(token in text for token in _MENU)
 
@@ -84,8 +94,68 @@ def copy_step(lines: list[OcrLine]) -> tuple[str, OcrLine | None]:
     hits = [line for line in lines if _is_copia_label(normalize_text(line.text))]
     if not hits:
         return "ausente", None
-    hits.sort(key=lambda line: line.center_y)
+    if len(hits) > 1:
+        return "ambigua", None
     return "abrir_copia", hits[0]
+
+
+# Itens que só o menu de uma requisição tem. "Opções de cabeçalho" e "Classificar
+# por" aparecem nos dois menus e por isso não identificam nenhum.
+_ITENS_REQUISICAO = (
+    "abrir no painel de fontes",
+    "abrir em uma nova guia",
+    "editar e responder",
+    "limpar cache do navegador",
+    "limpar cookies do navegador",
+    "bloquear solicitac",
+    "limitar solicitac",
+    "reenviar",
+    "editar e reenviar",
+    "substituir cabecalhos",
+)
+# Colunas da lista da Rede: o menu do cabeçalho é uma lista delas.
+_COLUNAS = frozenset({"nome", "status", "tipo", "iniciador", "tamanho", "hora", "cascata", "dominio", "metodo", "protocolo"})
+
+
+def identificar_menu(lines: list[OcrLine], click: tuple[float, float]) -> str:
+    """"requisicao", "cabecalho", "ambiguo" ou "insuficiente".
+
+    Pelo conjunto de itens na coluna do menu e pela posição em relação ao clique
+    que o abriu. "Classificar por" sozinho não conclui nada. Qualquer dúvida
+    devolve "ambiguo" ou "insuficiente", e quem chama não clica.
+    """
+    cluster = cluster_menu(lines)
+    if not cluster:
+        return "insuficiente"
+    esquerda, topo, direita, base = menu_rect(cluster)
+    coluna = [
+        line
+        for line in lines
+        if abs(line.box_left - esquerda) <= 36 and topo - 420 <= line.center_y <= base + 420
+    ]
+    textos = [normalize_text(line.text) for line in coluna]
+    itens = {item for item in _ITENS_REQUISICAO if any(item in texto for texto in textos)}
+    colunas = {texto for texto in textos if texto in _COLUNAS}
+    tem_copia = any(eh_rotulo_copia(texto) for texto in textos)
+    if len(itens) >= 3 and tem_copia and len(colunas) < 3:
+        x, y = click
+        # Retângulo de todos os itens do menu (os que só a requisição tem entram também;
+        # o cluster só traz os itens que servem de âncora).
+        membros = [
+            line
+            for line in coluna
+            if any(item in normalize_text(line.text) for item in _ITENS_REQUISICAO)
+            or eh_rotulo_copia(normalize_text(line.text))
+        ]
+        topo_menu = min(line.box_top for line in [*cluster, *membros])
+        base_menu = max(line.box_bottom for line in [*cluster, *membros])
+        perto = x - 10 <= esquerda <= x + 100 and topo_menu - 40 <= y <= base_menu + 40
+        return "requisicao" if perto else "ambiguo"
+    if len(colunas) >= 3 and len(itens) <= 1:
+        return "cabecalho"
+    if (len(itens) >= 3 and tem_copia) and len(colunas) >= 3:
+        return "ambiguo"
+    return "insuficiente"
 
 
 def copy_plan(lines: list[OcrLine]) -> list[str]:

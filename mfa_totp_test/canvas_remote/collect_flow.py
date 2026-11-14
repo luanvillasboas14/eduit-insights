@@ -38,6 +38,8 @@ from canvas_remote.context_menu import (
     cluster_menu,
     copia_line,
     copy_step,
+    eh_rotulo_copia,
+    identificar_menu,
     dismiss_outcome,
     plan_dismiss,
 )
@@ -1104,6 +1106,16 @@ def _locate_list(view: View, spec: dict, log: RunLog) -> ShotTarget:
     return ShotTarget(view.capture_id, panel, word.center_x, word.center_y, word.text)
 
 
+def _exigir_menu_da_requisicao(lines, click) -> None:
+    """Só abre "Cópia" num menu identificado como o da requisição clicada."""
+    tipo = identificar_menu(lines, click)
+    if tipo == "requisicao":
+        return
+    if tipo == "cabecalho":
+        raise RuntimeError("clique no cabecalho nome")
+    raise RuntimeError("menu da requisicao ambiguo" if tipo == "ambiguo" else "menu da requisicao nao identificado")
+
+
 def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> dict[str, str]:
     """Clica com o direito na linha da lista e copia só cURL (bash)."""
     ensure_deadline(deadline)
@@ -1116,6 +1128,8 @@ def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> 
     kind, chosen = copy_step(lines)
     if kind == "clicar_bash":
         log.recoveries.append(f"submenu bash ja aberto {spec['modulo']}")
+    if kind == "abrir_copia":
+        _exigir_menu_da_requisicao(lines, (target.shot_x, target.shot_y))
     if kind == "abrir_copia" and chosen is not None:
         cluster = cluster_menu(lines)
         copia = copia_line(cluster) if cluster else None
@@ -1129,9 +1143,10 @@ def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> 
         lines = _menu_lines(view)
         kind, chosen = copy_step(lines)
     if kind != "clicar_bash" or chosen is None:
-        if any("classificar" in normalize_text(line.text) and "copia" not in normalize_text(line.text) for line in lines):
-            if not any(_line_is_copia(line) for line in lines):
-                raise RuntimeError("clique no cabecalho nome")
+        if kind == "ambigua":
+            raise RuntimeError("menu copia ambigua")
+        if kind == "ausente" and identificar_menu(lines, (target.shot_x, target.shot_y)) == "cabecalho":
+            raise RuntimeError("clique no cabecalho nome")
         raise RuntimeError("submenu bash ausente" if kind != "ausente" else "menu copia ausente")
     clear_clipboard()
     before = read_clipboard()
@@ -1150,7 +1165,7 @@ def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> 
 
 
 def _line_is_copia(line) -> bool:
-    return bool(re.search(r"^copia\b", normalize_text(line.text)))
+    return eh_rotulo_copia(normalize_text(line.text))
 
 
 def copy_listed_request(
