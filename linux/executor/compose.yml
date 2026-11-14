@@ -8,6 +8,11 @@ services:
     init: true
     shm_size: 1gb
     restart: "no"
+    # Encerramento ordenado do supervisor (sessao_virtual.sh). Pior caso, com cada processo
+    # ignorando o SIGTERM: abrir_chrome 4 s + Chromium 14 s + noVNC 4 s + x11vnc 4 s + Xvfb 5 s
+    # = 31 s (GRACE_TOTAL em lib_sessao.sh). O caso normal leva poucos segundos. Sem isto o
+    # Docker espera 10 s e mata o Chromium antes de ele soltar as travas do perfil.
+    stop_grace_period: 45s
     environment:
       SIAA_SESSION_PUBLISH: "0"
       SIAA_STATE_DIR: /estado

@@ -81,10 +81,13 @@ def main(argv: list[str] | None = None) -> int:
         print("uso: python -m canvas_remote.trava_executor -- comando", flush=True)
         return 2
     try:
-        adquirir(caminho_trava())
+        fd = adquirir(caminho_trava())
     except RuntimeError:
         print("executor ja ativo", flush=True)
         return 3
+    # O fd continua herdável só para o processo que recebe o exec (o supervisor). Ele precisa
+    # saber o número para fechá-lo nos filhos: um filho órfão com o fd manteria o flock vivo.
+    os.environ["SIAA_LOCK_FD"] = str(fd)
     comando = args[1:]
     os.execvp(comando[0], comando)
     return 1

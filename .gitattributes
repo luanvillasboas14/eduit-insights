@@ -1,0 +1,6 @@
+# Escopo restrito ao executor Linux (roda em Debian): LF no checkout, inclusive no Windows
+# (CRLF quebra o shebang e os testes de ciclo de vida). Nao afeta outros arquivos do repositorio.
+linux/executor/*.sh text eol=lf
+linux/executor/tests/*.sh text eol=lf
+linux/executor/compose.yml text eol=lf
+linux/executor/Dockerfile text eol=lf
