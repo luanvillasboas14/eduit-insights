@@ -492,3 +492,88 @@ linhas) em `<SIAA_STATE_DIR>/diagnostics`.
 `fixtures/rede_linux`) + `test_menu_consultas_ocr.py` (16) +
 `test_canvas_collector_regressao.py` (36): 63 de 63 OK. Os demais testes
 relacionados seguem OK. Pendente: nenhuma execução da coleta com a correção.
+
+
+## 20. Coleta única com a cópia do commit b135829 (2026-11-14)
+
+Commits (feat/executor-linux): `62d060b` (desseleção, diagnóstico, testes e
+fixtures) e `b135829` (handoff). Push `902ec08..b135829`, fast-forward, sem
+force; `session_publish.py`, seu teste e `revisao-*` ficaram de fora. Sem
+deploy: `/app` segue em `97cfbb1`.
+
+**Cópia temporária:** `git archive b135829` em `/tmp/app_coleta_b135829`
+(removida ao fim, só ela). `PYTHONPATH` trocado para a cópia (módulos
+confirmados). CDP 9222 respondeu, 1 aba AVD, perfil `/perfil` do navegador já
+ativo, processos principais do Chrome iguais antes e depois (4 e 4). Exclusão:
+`prova_exclusiva` (`/estado/prova.lock`), segunda aquisição recusada;
+`executor.lock` segue com o serviço. Hash dos `.py` da cópia
+`47baab6462aa8b72`; wrapper em `/estado/coleta3-wrapper.py`.
+
+**Execução (uma só):** 02:32:46–02:33:36 UTC, código **1**, `duracao=44.4s`.
+`SIAA_SESSION_PUBLISH=0`, sem URL/token de publicação, nenhuma linha de
+publicação, sem login nem envio de credenciais, sem repetição. Logs:
+`/estado/coleta3-20261114T023246Z.{log,rc,ini,fim}`.
+
+**Condição inicial (leitura antes de clicar):** Consulta Acadêmica e Rede já
+abertas, `selecoes_azuis=0`. Esta rodada **não prova** a recuperação
+automática do texto selecionado na sessão real (a desseleção nem foi
+necessária).
+
+**Etapas:** `inicio` 3,7 s ok; `academico_menu` 16,1 s ok; `academico_confirmacao`
+3,1 s ok; `academico_rede` 11,2 s ok (filtro aplicado; o texto do campo foi
+lido como `igconsultaacademicojsf`, aceito); `academico_busca` 2,4 s ok
+(`requisicao 200 ja visivel`, linha `primeira_lista`); `academico_copia` 6,9 s
+**falhou**: `RuntimeError clique no cabecalho nome`. Nenhum cURL copiado,
+nenhuma consulta, financeiro não tentado. `validacao: academico cookie=nao
+http=- autenticado=nao`. A sessão não expirou.
+
+**Causa comprovada (offline, sobre a captura final, ainda com o menu aberto):**
+o clique direito caiu na **linha** e abriu o menu certo (Abrir no painel de
+fontes, **Cópia ▸**, Reenviar, Classificar por ▸...). O OCR leu "Cópia" como
+`cepia`, então `copy_step` = `ausente` e `_line_is_copia` = falso, mas leu
+"Classificar por": com isso a salvaguarda em `copy_request_bash` (linha ~1132)
+interpretou como o menu do cabeçalho e parou. É falso positivo de OCR do rótulo
+"Cópia" (mesma família da variante "solicitagao" do login), não clique no
+cabeçalho. Não corrigido nesta rodada (escopo). Recorte sanitizado:
+`/estado/diagnostics/coleta3-menu-contexto-sanitizado.png`.
+
+**Fatos auxiliares:** a nova linha de diagnóstico da parada do 200 não foi
+exercida (não houve parada ali). O `/estado/diagnostics` ainda guarda
+`coleta2-form-e-rede-sanitizado.png`.
+
+**Estado deixado:** o menu de contexto da Rede **continua aberto** sobre a
+lista (nenhuma tecla ou clique foi dado depois da parada); Consulta Acadêmica
+e Rede abertas, SIAA autenticado.
+
+**Não validado ainda:** coleta acadêmica e financeira completas, publicação,
+repetibilidade e o caminho desde o menu recolhido. Próximo passo mínimo:
+tolerar a variante OCR de "Cópia" (cepia/copia) no localizador do submenu, com
+teste sobre a captura real, e só então uma nova coleta autorizada.
+
+
+## 21. Correção do menu da requisição ("cepia") (2026-11-14, commit ef21f4d)
+
+Causa da parada da seção 20: "Cópia" lida como `cepia` (OCR `eng`). Correção
+em `context_menu.py` e `collect_flow.py`:
+- `cepia` aceita só como variante do rótulo Cópia, nesse localizador.
+- `identificar_menu(lines, click)`: "requisicao" com 3+ itens exclusivos da
+  requisição (Abrir no painel de fontes, Limpar cache/cookies do navegador,
+  Bloquear/Limitar solicitações, Reenviar, Editar e reenviar, Substituir
+  cabeçalhos...), mais Cópia, sem 3+ nomes de coluna, e com o menu na posição
+  do clique (borda esquerda a -10..+100 px do x e o y dentro do retângulo do
+  menu). "cabecalho" com 3+ colunas (Nome, Status, Tipo, Iniciador, Tamanho,
+  Hora...) e no máximo 1 item de requisição. Os dois conjuntos juntos, ou menu
+  longe do clique, dão "ambiguo"; o resto, "insuficiente". "Classificar por" e
+  "Opções de cabeçalho" existem nos dois menus e nunca decidem sozinhos.
+- `copy_step` devolve "ambigua" com mais de uma Cópia (antes pegava a primeira).
+- `copy_request_bash` só abre Cópia se o menu for "requisicao"; senão recusa
+  sem novo clique ("clique no cabecalho nome" só com cabeçalho identificado).
+
+**Testes (cópia temporária no contêiner; `/app` intacto):**
+`test_menu_copia_ocr.py` (13, recorte real `fixtures/menu_copia_linux`, OCR e
+localizadores reais, sem ponto pronto) + os 63 anteriores: 76 de 76 OK; os
+demais testes relacionados seguem OK. O menu do **cabeçalho não tem captura
+real**: os testes desse caso e de ambiguidade entre menus usam linhas OCR
+**sintéticas** (rótulos reais das colunas), declaradas nos testes. Nota
+colateral: o primeiro teste revelou que o cluster não inclui itens exclusivos
+da requisição, então o retângulo do menu para a posição usa também esses itens.
