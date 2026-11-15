@@ -138,6 +138,22 @@ class SessionPublishTest(unittest.TestCase):
         self.assertEqual(results[0].status, "divergente")
         self.assertEqual(self.posts, 1)
 
+    def test_mesmo_jsessionid_sem_origem_fica_incerto(self) -> None:
+        def get(url, headers, timeout, verify, allow_redirects):
+            return _Resposta(
+                200,
+                '{"module": "academico", "cookie": "TS01=outro; JSESSIONID=novo-modulo"}',
+            )
+
+        results = publish_validated(
+            {"academico": _NOVO},
+            config=self.config,
+            post=self._post_real,
+            get=get,
+        )
+        self.assertEqual(results[0].status, "incerto")
+        self.assertEqual(self.posts, 1)
+
     def test_rejeicao_de_autenticacao_preserva_a_sessao(self) -> None:
         config = capture_publish_config(dict(self._env, SIAA_SESSION_TOKEN="token-errado"))
         results = publish_validated(
@@ -306,6 +322,77 @@ class SessionPublishTest(unittest.TestCase):
             erro="configuracao de publicacao recusada",
         )
         self.assertEqual(collect_run("http://127.0.0.1:9", publish_config=config), 1)
+
+
+class ConfiguracaoDaPublicacaoTest(unittest.TestCase):
+    """Token pelo diretório de segredos; publicação desligada não lê segredo nem envia."""
+
+    _URL = "https://session.test"
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.segredos = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _gravar_token(self, valor: str = "token-do-arquivo") -> None:
+        (self.segredos / "session_token").write_text(valor + "\n", encoding="utf-8")
+
+    def test_publicacao_desligada_nao_le_segredo_nem_envia(self) -> None:
+        self._gravar_token()
+        config = capture_publish_config(
+            {"SIAA_SESSION_PUBLISH": "0", "SIAA_SESSION_URL": self._URL}, segredos=self.segredos
+        )
+        self.assertFalse(config.enabled)
+        self.assertEqual(config.token, "")
+
+        def post(*_args, **_kwargs):
+            raise AssertionError("nao deveria enviar")
+
+        resultado = publish_validated({"academico": _NOVO}, config=config, post=post)
+        self.assertEqual(resultado[0].status, "recusado")
+
+    def test_token_vem_do_arquivo_de_segredos(self) -> None:
+        self._gravar_token()
+        config = capture_publish_config(
+            {"SIAA_SESSION_PUBLISH": "1", "SIAA_SESSION_URL": self._URL}, segredos=self.segredos
+        )
+        self.assertEqual((config.enabled, config.erro, config.token), (True, "", "token-do-arquivo"))
+
+    def test_token_da_configuracao_vence_o_arquivo(self) -> None:
+        self._gravar_token()
+        config = capture_publish_config(
+            {"SIAA_SESSION_PUBLISH": "1", "SIAA_SESSION_URL": self._URL, "SIAA_SESSION_TOKEN": "do-processo"},
+            segredos=self.segredos,
+        )
+        self.assertEqual(config.token, "do-processo")
+
+    def test_sem_token_em_lugar_nenhum_recusa_sem_enviar(self) -> None:
+        for raiz in (self.segredos, None):  # arquivo ausente; sem diretório de segredos (Windows)
+            config = capture_publish_config(
+                {"SIAA_SESSION_PUBLISH": "1", "SIAA_SESSION_URL": self._URL}, segredos=raiz
+            )
+            self.assertEqual(config.erro, "configuracao de publicacao recusada")
+
+            def post(*_args, **_kwargs):
+                raise AssertionError("nao deveria enviar")
+
+            self.assertEqual(publish_validated({"academico": _NOVO}, config=config, post=post)[0].status, "recusado")
+
+    def test_token_vazio_no_arquivo_recusa(self) -> None:
+        self._gravar_token("   ")
+        config = capture_publish_config(
+            {"SIAA_SESSION_PUBLISH": "1", "SIAA_SESSION_URL": self._URL}, segredos=self.segredos
+        )
+        self.assertEqual(config.erro, "configuracao de publicacao recusada")
+
+    def test_destino_http_recusado_mesmo_com_token_do_arquivo(self) -> None:
+        self._gravar_token()
+        config = capture_publish_config(
+            {"SIAA_SESSION_PUBLISH": "1", "SIAA_SESSION_URL": "http://session.test"}, segredos=self.segredos
+        )
+        self.assertEqual(config.erro, "configuracao de publicacao recusada")
 
 
 class _Pw:

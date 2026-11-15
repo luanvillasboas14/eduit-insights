@@ -482,7 +482,16 @@ def clear_clipboard() -> None:
     if sys.platform == "win32":
         subprocess.call(comando)
         return
-    subprocess.run(comando, input="limpo", text=True, check=False)
+    # O xclip -i continua em segundo plano servindo a seleção. Sem DEVNULL ele herda o
+    # stdout/stderr de quem chamou e segura pipes abertos (testes ficaram presos em 15/11/2026).
+    subprocess.run(
+        comando,
+        input="limpo",
+        text=True,
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 def validate_curl(raw: str, module: str, needles: tuple[str, ...] = ()) -> dict[str, str]:

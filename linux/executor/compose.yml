@@ -14,7 +14,11 @@ services:
     # Docker espera 10 s e mata o Chromium antes de ele soltar as travas do perfil.
     stop_grace_period: 45s
     environment:
-      SIAA_SESSION_PUBLISH: "0"
+      # Publicação desligada por padrão. Ligar só com SIAA_SESSION_PUBLISH=1 e
+      # SIAA_SESSION_URL (HTTPS permitido) no Environment do serviço; o token não
+      # passa pelo Environment: fica em /segredos/session_token.
+      SIAA_SESSION_PUBLISH: ${SIAA_SESSION_PUBLISH:-0}
+      SIAA_SESSION_URL: ${SIAA_SESSION_URL:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos

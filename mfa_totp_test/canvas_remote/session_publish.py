@@ -41,12 +41,34 @@ def effective_publish_flag() -> str:
     return _merge(processo, _arquivo_env())["SIAA_SESSION_PUBLISH"].strip()
 
 
+_NOME_TOKEN = "session_token"
+_PADRAO = object()
+
+
+def _token_do_arquivo(raiz) -> str:
+    """Token no diretório de segredos (Linux: SIAA_SECRET_DIR). Vazio se ausente ou ilegível."""
+    if raiz is None:
+        return ""
+    from secret_files import ler_texto
+
+    try:
+        return ler_texto(raiz, _NOME_TOKEN)
+    except (OSError, UnicodeError):
+        return ""
+
+
 def capture_publish_config(
     env: Mapping[str, str] | None = None,
     *,
     file_values: Mapping[str, str] | None = None,
+    segredos=_PADRAO,
 ) -> PublishConfig:
-    """Configuração efetiva. Variável explícita do processo vence o arquivo."""
+    """Configuração efetiva. Variável explícita do processo vence o arquivo.
+
+    Com a publicação ligada e sem token na configuração, o token vem do arquivo
+    `session_token` no diretório de segredos (o mesmo de `senha` e `totp`). Com a
+    publicação desligada nenhum segredo é lido.
+    """
     if env is not None and file_values is None:
         resolved = {key: str(env.get(key, "") or "") for key in _KEYS}
     else:
@@ -57,6 +79,12 @@ def capture_publish_config(
     enabled = resolved["SIAA_SESSION_PUBLISH"].strip() == "1"
     url = resolved["SIAA_SESSION_URL"].strip()
     token = resolved["SIAA_SESSION_TOKEN"].strip()
+    if enabled and not token:
+        if segredos is _PADRAO:
+            from secret_files import diretorio_segredos
+
+            segredos = diretorio_segredos()
+        token = _token_do_arquivo(segredos)
     erro = ""
     if enabled and (urlsplit(url).scheme.lower() != "https" or not token):
         erro = "configuracao de publicacao recusada"
@@ -204,6 +232,10 @@ def _confirmar(base, module, header, token, get, timeout) -> str:
         return "indeterminado"
     if stored.strip() == header:
         return "igual"
+    enviado = jsessionid_value(header)
+    lido = jsessionid_value(stored)
+    if enviado and enviado == lido:
+        return "sem_origem"
     return "divergente"
 
 

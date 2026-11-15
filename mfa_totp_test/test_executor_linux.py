@@ -25,6 +25,21 @@ class ExecutorLinuxTest(unittest.TestCase):
         self.assertIn("-o", comando_clipboard("ler", "linux"))
         self.assertNotIn("powershell", comando_clipboard("limpar", "linux"))
 
+    def test_limpeza_da_area_de_transferencia_nao_herda_a_saida(self) -> None:
+        from canvas_remote import canvas_actions
+
+        chamadas = []
+        with patch.object(canvas_actions.sys, "platform", "linux"), patch.object(
+            canvas_actions.subprocess, "run", side_effect=lambda *a, **k: chamadas.append((a, k))
+        ):
+            canvas_actions.clear_clipboard()
+        self.assertEqual(len(chamadas), 1)
+        args, kwargs = chamadas[0]
+        self.assertEqual(args[0], ["xclip", "-selection", "clipboard", "-i"])
+        self.assertEqual(kwargs["input"], "limpo")
+        self.assertIs(kwargs["stdout"], canvas_actions.subprocess.DEVNULL)
+        self.assertIs(kwargs["stderr"], canvas_actions.subprocess.DEVNULL)
+
     def test_launcher_preserva_o_powershell(self) -> None:
         windows = comando_navegador("win32", Path("abrir.ps1"), Path("abrir.sh"))
         linux = comando_navegador("linux", Path("abrir.ps1"), Path("abrir.sh"))
