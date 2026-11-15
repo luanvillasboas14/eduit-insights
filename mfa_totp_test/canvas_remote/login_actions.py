@@ -1204,7 +1204,11 @@ def ponto_metodo_alternativo(view, page: OcrPage, mark=None) -> tuple[float, flo
 
     O link azul fino some na leitura da página inteira; a faixa do título o relê.
     """
-    from siaa_login_states import linhas_metodo_alternativo, titulo_aprovar_solicitacao
+    from siaa_login_states import (
+        linhas_metodo_alternativo,
+        linhas_metodo_alternativo_na_faixa,
+        titulo_aprovar_solicitacao,
+    )
 
     titulo = titulo_aprovar_solicitacao(page)
     ponto = None
@@ -1215,7 +1219,7 @@ def ponto_metodo_alternativo(view, page: OcrPage, mark=None) -> tuple[float, flo
         if not achados:
             faixa = faixa_metodo_alternativo(titulo, view.shot_w, view.shot_h)
             lidas = _ler_cinza(view, faixa, psm=6) if faixa is not None else []
-            achados = linhas_metodo_alternativo(OcrPage(tuple(lidas), view.shot_w, view.shot_h))
+            achados = linhas_metodo_alternativo_na_faixa(OcrPage(tuple(lidas), view.shot_w, view.shot_h))
             origem = "faixa"
         if len(achados) == 1 and achados[0].has_box():
             ponto = (achados[0].center_x, achados[0].center_y)

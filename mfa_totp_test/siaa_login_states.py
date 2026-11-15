@@ -73,6 +73,20 @@ def linhas_metodo_alternativo(page: OcrPage) -> list[OcrLine]:
     )
 
 
+def linhas_metodo_alternativo_na_faixa(page: OcrPage) -> list[OcrLine]:
+    """Releitura da faixa abaixo do título de Aprovar solicitação.
+
+    15/11/2026 (p7): o OCR da faixa leu "consigo usar meu aplicativo microsoft authenticator",
+    sem o "Não" inicial. Só aqui, e só para a linha que começa por "consigo usar" e cita o
+    Authenticator; a unicidade continua com quem chama.
+    """
+    return find_lines_regex(
+        page,
+        _NAO_CONSIGO_USAR
+        + r"|^consigo usar\b.*\bauthenticator\b|can t use.*authenticator|different verification",
+    )
+
+
 # "Usar um código de verificação" no OCR `eng` (observado em 14/11/2026: "usar um cddigo de
 # verificagao"): o acento vira uma letra a mais e "ç/ã" viram c/g e a/d/e. Só este estado usa isto.
 _OPCAO_CODIGO = (

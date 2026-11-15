@@ -17,7 +17,12 @@ from canvas_remote.canvas_actions import View
 from canvas_remote.login_actions import confirmar_acao, decide, observar, ponto_metodo_alternativo
 from canvas_remote.login_gate import _ocr_page
 from remoteapp_ocr import OcrLine, OcrPage
-from siaa_login_states import classify_login_state, linhas_metodo_alternativo, titulo_aprovar_solicitacao
+from siaa_login_states import (
+    classify_login_state,
+    linhas_metodo_alternativo,
+    linhas_metodo_alternativo_na_faixa,
+    titulo_aprovar_solicitacao,
+)
 
 _FIXTURES = Path(__file__).resolve().parent / "canvas_remote" / "fixtures" / "login_linux"
 _IDIOMAS = ("eng", "por+eng")
@@ -261,6 +266,48 @@ class BotaoVerificarPorCorTest(unittest.TestCase):
         vista = _vista("verifique_identidade.png")
         with patch.object(remoteapp_ocr, "_tesseract_lang", return_value="eng"):
             self.assertIsNone(botao_verificar_por_cor(vista.bgr, (631, 300, 1840, 760), vista.shot_w, vista.shot_h))
+
+
+class LinkSemNaoTest(unittest.TestCase):
+    """Captura real sanitizada da parada p7 (15/11/2026): a faixa leu o link sem o "Não"."""
+
+    _NOME = "aprovar_solicitacao_sem_nao.png"
+
+    def test_captura_real_da_p7_da_o_ponto_no_link(self) -> None:
+        vista = _vista(self._NOME)
+        pagina = _ocr_page(vista)
+        self.assertIsNotNone(titulo_aprovar_solicitacao(pagina))
+        self.assertTrue(_dentro(ponto_metodo_alternativo(vista, pagina), _LINK))
+
+    def test_regra_antiga_recusava_a_leitura_da_faixa(self) -> None:
+        from canvas_remote.login_actions import _ler_cinza, faixa_metodo_alternativo
+
+        vista = _vista(self._NOME)
+        titulo = titulo_aprovar_solicitacao(_ocr_page(vista))
+        faixa = OcrPage(tuple(_ler_cinza(vista, faixa_metodo_alternativo(titulo, vista.shot_w, vista.shot_h), psm=6)),
+                        vista.shot_w, vista.shot_h)
+        self.assertEqual(linhas_metodo_alternativo(faixa), [])  # a causa da parada da p7
+        self.assertEqual(len(linhas_metodo_alternativo_na_faixa(faixa)), 1)
+
+    def test_sem_authenticator_ou_fora_do_inicio_nao_conta(self) -> None:
+        self.assertEqual(linhas_metodo_alternativo_na_faixa(_pagina("consigo usar outro metodo")), [])
+        self.assertEqual(linhas_metodo_alternativo_na_faixa(_pagina("eu consigo usar o authenticator")), [])
+
+    def test_duas_linhas_na_faixa_nao_dao_ponto(self) -> None:
+        vista = _vista(self._NOME)
+        duas = [
+            OcrLine("consigo usar meu aplicativo microsoft authenticator", 950, 579, 1919, 838, 813, 571, 1118, 588),
+            OcrLine("consigo usar meu aplicativo microsoft authenticator", 950, 640, 1919, 838, 813, 632, 1118, 649),
+        ]
+        with patch("canvas_remote.login_actions._ler_cinza", return_value=duas):
+            self.assertIsNone(ponto_metodo_alternativo(vista, _ocr_page(vista)))
+
+    def test_sem_titulo_nao_ha_ponto(self) -> None:
+        vista = _vista(self._NOME)
+        pagina = _ocr_page(vista)
+        sem_titulo = OcrPage(tuple(l for l in pagina.lines if titulo_aprovar_solicitacao(OcrPage((l,), 1919, 838)) is None),
+                             pagina.width, pagina.height)
+        self.assertIsNone(ponto_metodo_alternativo(vista, sem_titulo))
 
 
 if __name__ == "__main__":
