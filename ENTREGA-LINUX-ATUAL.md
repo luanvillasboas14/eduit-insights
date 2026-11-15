@@ -29,11 +29,31 @@ Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico:
 >   acadêmico validado; causa investigada na §36 (aba Rede não lida no recorte de `_rede`) e corrigida na §37.
 > - **Testes:** `xclip` herdando a saída corrigido em `426ab00` (ainda não implantado). Pendente:
 >   `test_modo_autenticado_para_antes_da_coleta` falha por ordem de execução também no código-base (§40).
-> - **Publicação assistida preparada (§40), sem push, deploy nem publicação:** commit local `426ab00` (Compose com
->   `SIAA_SESSION_PUBLISH` padrão 0 e `SIAA_SESSION_URL` vindos do Environment; token em `/segredos/session_token`;
->   mesmo JSESSIONID sem igualdade → `incerto`; `xclip` sem herdar a saída). Destino HTTPS de produção conferido do
->   executor (`/health` 200, 401 sem token). **Requisito:** criar o arquivo do token. Procedimento, resultados e como
->   desligar: `linux/executor/ROTEIRO-EASYPANEL.md`, "Publicação assistida". Implantado continua `7cb3bab` (publicação 0).
+> - **Marco da publicação única (§41): NÃO concluído.** Implantado `bb0a7ca` (contêiner `ea0853275026`, publicação 0 no
+>   serviço); token em `/segredos/session_token` (cópia sem exibição); `/availability` = `expirada`. Prova p7 com publicação
+>   só no processo: **rc 1, parada no login remoto** (`aprovar_solicitacao`, link "Não consigo usar meu aplicativo Microsoft
+>   Authenticator agora" não localizado; um pedido de aprovação foi enviado ao Authenticator). **Sem coleta e sem
+>   publicação**; painel não conferido. Diagnóstico em `/estado/diagnostics/p7-20261115-parada-decisao.*`. Método por
+>   processo documentado em `linux/executor/ROTEIRO-EASYPANEL.md`.
+> - **Causa da parada da p7 (comprovada offline, 15/11 ~17:50–18:00):** na releitura da faixa abaixo do título, o OCR leu a
+>   linha do link como `consigo usar meu aplicativo microsoft authenticator` (caixa em x=813), sem o "Não"; na fixture que
+>   funcionou ela sai `n o consigo usar meu aplicativo microsoft authenticator` (x=786). A regra `n[ad ]?o consigo usar`
+>   recusava a linha (`faixa_achados=[]`, `ponto=None`). Não foi redação, quebra de linha, recorte nem posição (título e
+>   faixa idênticos). **Reproduzido na própria captura sanitizada da p7** (não é simulação).
+>   **Correção em commit local `5e0d58e` (sem push, NÃO implantada):** `siaa_login_states.linhas_metodo_alternativo_na_faixa` aceita, só na faixa ancorada ao
+>   título, também a linha que **começa** por "consigo usar" e cita "authenticator"; unicidade e título continuam
+>   obrigatórios; a classificação da página e as demais regras não mudam (`canvas_remote/login_actions.py` usa a nova função
+>   só na faixa). Fixture `canvas_remote/fixtures/login_linux/aprovar_solicitacao_sem_nao.png` (= diagnóstico sanitizado da
+>   p7) e 5 testes em `test_aprovar_solicitacao_ocr.py` (ponto no link na captura real; regra antiga recusava; sem
+>   "authenticator" ou fora do início não conta; duas linhas → sem ponto; sem título → sem ponto).
+>   **Testes** (contêiner, cópia `/tmp/ciclo11`): `test_aprovar_solicitacao_ocr` **aprovado** (todos, incluindo os 5 novos).
+>   `test_canvas_login_actions` **não aprovado**: 6 erros, os mesmos do código-base (fixture ausente em
+>   `_imagem_sanitizada`); são preexistentes e não validam nem invalidam esta correção.
+>   **Próximo passo:** push de `5e0d58e` e do commit de documentação, deploy e nova tentativa do marco (uma prova com
+>   publicação só no processo), quando autorizados.
+> - **Código implantado vs. local:** implantado = **`bb0a7ca`** (contêiner `ea0853275026`, publicação 0 no serviço). Só local
+>   (commits sem push): **`5e0d58e`** (link do Authenticator) e o commit de documentação seguinte. O executor em produção
+>   ainda tem a regra antiga do link e pararia da mesma forma na tela de aprovação.
 > - **Fora do escopo, sem commit:** `revisao-*`.
 > - **Ainda sem prova ao vivo no Linux:** login remoto completo (expiração do SIAA) seguido de coleta na mesma execução com
 >   rc 0; desconexão do cliente seguida de coleta; clique em Buscar com linha 200 nova observada. Exercitar só quando esses

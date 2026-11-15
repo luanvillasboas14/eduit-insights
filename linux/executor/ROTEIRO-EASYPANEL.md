@@ -247,10 +247,16 @@ destino. Sem o arquivo (ou vazio) a prova recusa a publicação antes de abrir o
 Environment, em logs, em documentos ou na linha de comando. Conferência sem exibir:
 `test -s /var/lib/siaa-executor-linux/segredos/session_token && stat -c '%U %a %s' ...`.
 
-**Ligar (uma vez):** no Environment do serviço acrescentar `SIAA_SESSION_PUBLISH=1` e
-`SIAA_SESSION_URL=https://siaa-session-prod.6tqx2r.easypanel.host` (sem barra final); Deploy; conferir
-`docker exec $C printenv SIAA_SESSION_PUBLISH` = `1` e a URL; pré-checagem só de leitura; uma
-`python -m canvas_remote.prova_sessao 480` em segundo plano com log em `/estado`.
+**Ligar só na prova (método adotado; o serviço continua com publicação 0, sem deploy para ligar ou desligar):**
+`docker exec -d -w /app/mfa_totp_test -e SIAA_SESSION_PUBLISH=1 -e SIAA_SESSION_URL=https://siaa-session-prod.6tqx2r.easypanel.host $C sh -c '...python -m canvas_remote.prova_sessao 480 > /estado/<nome>.log 2>&1; echo $? > /estado/<nome>.rc'`.
+Só esse processo enxerga as duas variáveis (não são segredo); o token vem de `/segredos/session_token`. Antes:
+consulta autenticada a `/availability` com o token do arquivo (sem exibir); `pausa`, desconhecido ou erro → não
+executar (a própria prova também para nesses estados). Pré-checagem só de leitura (prova ativa, cliente, SIAA).
+
+**Cópia do token (sem exibir):** no host, com `umask 077`, extrair `SIAA_SESSION_TOKEN` do ambiente do contêiner
+`banco_eduit_insights-session-api-1` direto para `session_token.tmp` por pipe, conferir uma linha não vazia,
+`chown root:root`, `chmod 600`, `mv` para `session_token`; conferir só a igualdade dos hashes e `stat`. Não
+sobrescrever um arquivo existente.
 
 **Resultado por módulo (linha `publicacao <modulo> <status> http=<código>`):**
 - `ok`: POST aceito e leitura de volta idêntica. Única confirmação.
@@ -261,7 +267,7 @@ Environment, em logs, em documentos ou na linha de comando. Conferência sem exi
   `GET /history` da session-api (só status e hash, sem valores); decidir com o usuário se haverá nova execução.
 - `recusado`, `nao_autorizado`, `incompativel`, `falha`: nada confirmado; rc 1. Não repetir sem diagnóstico.
 
-**Desligar:** remover `SIAA_SESSION_PUBLISH` e `SIAA_SESSION_URL` do Environment (ou `SIAA_SESSION_PUBLISH=0`)
-e fazer Deploy; conferir `printenv SIAA_SESSION_PUBLISH` = `0` e URL vazia. O arquivo `session_token` pode
-ficar: com a publicação desligada ele não é lido.
-
+**Desligar:** nada a fazer no método por processo: ao terminar a prova a publicação não existe mais.
+Conferir `printenv SIAA_SESSION_PUBLISH` = `0` e URL vazia no serviço. O arquivo `session_token` pode ficar:
+com a publicação desligada ele não é lido. (O caminho pelo Environment do serviço, com deploy, continua possível,
+mas não é o adotado.)

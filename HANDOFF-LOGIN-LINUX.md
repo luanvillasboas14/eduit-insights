@@ -1365,3 +1365,36 @@ precedência, sem token, token vazio, HTTP recusado) e 1 do `xclip`. Já existen
 timeout sem reenvio, destino fora da lista e redirecionamento.
 
 **Pendências:** criar o arquivo do token (requisito); push + deploy de `426ab00`; teste dependente de ordem acima.
+
+
+## 41. Marco da publicação única: p7 parou no login remoto, SEM publicação (2026-11-15, 17:43–17:47 UTC)
+
+**Executado (autorizado):** push sem force `7cb3bab..bb0a7ca` (`e2cf434`, `4633a25`, `426ab00`, `bb0a7ca`); deploy único
+(17:43:43) → contêiner **`ea0853275026`** (imagem `c04e06cfbe77`), hashes do `/app` = `bb0a7ca`, Playwright 1.65.1,
+Chromium 158.0.8127.18, supervisor pronto, noVNC em `127.0.0.1:6080`, serviço com `SIAA_SESSION_PUBLISH=0`, URL vazia e
+token ausente do ambiente; volumes e backup preservados; 29 contêineres. Token copiado para
+`/var/lib/siaa-executor-linux/segredos/session_token` pelo procedimento sem exibição (hash igual ao da session-api de
+produção, root, 600, 65 bytes, visível como somente leitura no contêiner). `/availability` (com o token do arquivo, de dentro
+do executor): **`estado=expirada motivo=sessao_expirada`** — não é pausa, desconhecido nem erro; a prova não para nesse estado.
+
+**Conferência do painel preparada:** `painel.eduit.com.br` → `banco_painel_eduit:5001`, consome
+`https://siaa-session-prod.6tqx2r.easypanel.host` com o mesmo token (hash). O painel publicado exige login (o usuário entrou
+no navegador do app); a conferência seria em "Consulta SIAA" (`#siaa_consulta`) com o RGM padrão de `_rgm_autorizado()`
+(final …564, o mesmo das p5/p6). **Não executada** (não houve publicação).
+
+**Prova p7** (`prova_sessao 480`, publicação e URL só no processo via `docker exec -e`), logs `/estado/p7-20261115.*`,
+17:45:13–17:46:36, **rc 1, `parado login nao concluido`**. Pré-checagem só de leitura falhou em ler o estado remoto ("aba AVD
+nao encontrada no CDP" logo depois do deploy) e o encadeamento disparou a prova mesmo assim (lacuna do procedimento; dentro do
+autorizado, que incluía login completo).
+- Ações: link direto aberto, Conectar, senha do recurso 1x, Entrar, Office 365, conta institucional, "Use sua senha", senha
+  SIAA 1x. Sem TOTP.
+- Parada em `aprovar_solicitacao`: `ocr_link metodo_alternativo titulo=sim alvo=nao origem=faixa` em 13 releituras →
+  `parado alvo nao localizado acoes 4`, sem clique. A tela mostra o link como "Não consigo usar meu aplicativo Microsoft
+  Authenticator agora" (duas linhas) e um **número de aprovação**: uma solicitação foi enviada ao Authenticator da conta.
+  **Hipótese (não verificada):** o localizador do link não cobre essa redação/quebra de linha.
+- **Sem coleta e sem publicação** (nenhuma linha `publicacao`): os cookies servidos pela API de produção não foram tocados
+  (continuam os anteriores, `expirada`).
+- Diagnóstico sanitizado preservado: `/estado/diagnostics/p7-20261115-parada-decisao.{png,txt}` (URL e conta cobertas).
+
+**Estado final:** serviço com publicação 0, URL vazia, sem variáveis de publicação no Environment; sem prova ativa; Edge
+remoto parado na tela de aprovação. Critério de aceite **não atingido**. Nenhuma segunda execução nem correção.
