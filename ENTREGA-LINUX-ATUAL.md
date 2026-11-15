@@ -3,9 +3,9 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
-> **Resumo de entrega — 2026-11-15 16:16 UTC. Estado: primeira prova integrada APROVADA no Linux (p5, rc 0). Ainda não é
-> prova de login novo nem de repetibilidade.**
-> As seções 2–11 abaixo são anteriores; onde divergirem, vale este resumo e `HANDOFF-LOGIN-LINUX.md` §31–38.
+> **Resumo de entrega — 2026-11-15 16:35 UTC. Estado: duas provas integradas APROVADAS seguidas no Linux (p5 e p6, rc 0),
+> ambas com o SIAA já autenticado. Ainda não é prova de login novo seguido de coleta nem do clique em Buscar.**
+> As seções 2–11 abaixo são anteriores; onde divergirem, vale este resumo e `HANDOFF-LOGIN-LINUX.md` §31–39.
 >
 > - **Código implantado = origem = `7cb3bab`** (contêiner `61b3801ffedd`, imagem `38186ec184ec`, Playwright 1.65.1,
 >   Chromium 158.0.8127.18, publicação=0; hashes do `/app` conferidos). Correções em uso: hierarquia do menu (`dcf67ef`, §34)
@@ -19,15 +19,20 @@ Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico:
 >   - o **SIAA remoto já estava autenticado**: login de 12,4 s só com link direto, Conectar, senha do recurso 1x e Entrar;
 >     0 ações remotas, nenhum TOTP. **Não prova login novo** (o login completo foi aprovado em separado na p4, §35, e em 13/11).
 >   - as **linhas 200 eram preexistentes** nos dois módulos (`requisicao 200 ja visivel`) e **Buscar não foi clicado**.
->   - **uma única execução**: não prova repetibilidade. Não se sabe se a aba Rede foi achada pelo recorte antigo ou pela
->     releitura da tela inteira (o log não diz).
+>   - não se sabe se a aba Rede foi achada pelo recorte antigo ou pela releitura da tela inteira (o log não diz).
+> - **Repetição p6** (§39), sem deploy, a partir do estado deixado pela p5 (financeiro aberto, Rede filtrada em tesouraria),
+>   depois de pré-checagem só de leitura: 16:31:03–16:32:48 UTC, **104,7 s, rc 0**, nenhuma intervenção, publicação=0.
+>   **Nenhuma ação de autenticação** (sem Conectar, senha ou TOTP). Passagem financeiro → acadêmico → financeiro; acadêmico
+>   `found=sim loaded=sim http=200 login=nao iframes=4`; financeiro `http=200 login=nao vencidos=0 a_vencer=0 pagos=30`.
+>   **Linha 200 preexistente** nos dois módulos (registrada como `requisicao 200 ja visivel`) e **Buscar não clicado**.
 > - **Histórico do dia:** p1–p3 (§33) rc 1; p4 (§35) rc 1 em `financeiro_rede` com login completo aprovado (117,8 s) e
 >   acadêmico validado; causa investigada na §36 (aba Rede não lida no recorte de `_rede`) e corrigida na §37.
 > - **Pendência dos testes:** `clear_clipboard` deixa `xclip -i` em segundo plano herdando o stdout; com saída em pipe os
 >   testes travam (§38). Rodar com saída em arquivo até a correção (`stdout/stderr=DEVNULL`).
 > - **Fora do escopo, sem commit:** `canvas_remote/session_publish.py`, `test_session_publish.py`, `revisao-*`.
-> - **Ainda sem prova ao vivo no Linux:** login completo seguido de coleta na mesma execução com rc 0; clique em Buscar
->   (linha 200 nova) nos dois módulos; repetição em sequência.
+> - **Ainda sem prova ao vivo no Linux:** login remoto completo (expiração do SIAA) seguido de coleta na mesma execução com
+>   rc 0; desconexão do cliente seguida de coleta; clique em Buscar com linha 200 nova observada. Exercitar só quando esses
+>   estados ocorrerem e forem observados numa pré-checagem, sem provocá-los.
 
 ## 1. Objetivo e critério de conclusão
 Autenticar no SIAA (login existente, MFA por TOTP) **e** executar **uma** coleta acadêmica + financeira no

@@ -1300,3 +1300,29 @@ não verificada antes (não presumida).
 plano (órfão, PPid 1) servindo a seleção e herda o stdout do processo pai. Em testes com saída em pipe isso segura o pipe (rodada
 de 15:46 ficou ~14 min presa). Na prova o `xclip` restante só guarda "limpo" (sem dado). Correção futura: `stdout/stderr=DEVNULL`
 no `subprocess.run` do `clear_clipboard`; até lá, rodar testes com saída redirecionada para arquivo.
+
+
+## 39. Repetição p6 a partir do estado da p5: APROVADA (2026-11-15, 16:31:03–16:32:48 UTC, rc 0)
+
+**Pré-checagem só de leitura (16:24 e de novo 16:31:03, imediatamente antes do disparo):** nenhuma prova ativa; uma aba no
+cliente `webclient/avd`, canvas presente, DOM sem "desconectado/reconectar/conectando/sessão encerrada"; classificador remoto
+`siaa_autenticado` sem ambiguidade; SIAA na aba Consulta Alunos - Caf com formulário; sem texto de sessão expirada; Rede aberta com
+filtro `consultaTesouraria.jsf` e a linha do financeiro visível. O disparo só ocorreria com essas condições (não há modo da
+`prova_sessao` que recuse credenciais; a janela entre checagem e disparo foi o mesmo comando). Sem deploy desde a p5; código
+`7cb3bab`, contêiner `61b3801ffedd`.
+
+**Prova** `python -m canvas_remote.prova_sessao 480`, sem wrapper nem preparo, logs `/estado/p6-20261115.{ini,log,rc,fim}`:
+**104,7 s, rc 0**, intervenção externa nenhuma, cliques sem efeito nenhum.
+- **Autenticação: nenhuma ação.** `link direto ja aberto`, canvas presente, `siaa_autenticado`, `login nao reiniciado`, todas as
+  etapas de login `nao_exercitada` (sem Conectar, sem senha do recurso, sem senha SIAA, sem TOTP).
+- Passagem **financeiro (estado da p5) → acadêmico → financeiro**: acadêmico menu 15,7 s, Rede 13,9 s (recuperação `filtro
+  reescrito uma vez`), busca 2,6 s, cópia 9,8 s, consulta `buscar_aluno found=sim loaded=sim http=200 login=nao iframes=4`;
+  financeiro menu 13,8 s, Rede 11,3 s, busca 2,3 s, cópia 10,1 s, consulta `buscar_financeiro_aluno http=200 login=nao
+  vencidos=0 a_vencer=0 pagos=30`. Probes dos dois módulos: cookie=sim, HTTP 200, `provavel_vivo_200_jsf`.
+- **Linha 200: preexistente nos dois módulos**, registrada positivamente (`requisicao 200 ja visivel academico/financeiro`:
+  a etapa de busca viu a linha concluída e retornou **sem clicar em Buscar**).
+- Publicação=0; log sem valores de cookie/cURL; nenhum PNG de diagnóstico.
+
+**O que p5 + p6 comprovam:** coleta integrada com rc 0 duas vezes seguidas com sessão SIAA reaproveitada, incluindo o estado
+deixado por uma execução anterior (Rede aberta em outro módulo). **Não comprovam:** login remoto completo seguido de coleta com
+rc 0 na mesma execução; clique em Buscar com linha 200 nova; desconexão do cliente seguida de coleta.
