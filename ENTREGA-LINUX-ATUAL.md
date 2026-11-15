@@ -3,36 +3,31 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
-> **Resumo de entrega — 2026-11-15. Estado: correção da hierarquia do menu revisada e commitada localmente (`dcf67ef`); sem
-> push, sem deploy, sem validação ao vivo. Não existe execução integrada aprovada no Linux.**
-> As seções 2–11 abaixo são anteriores; onde divergirem, vale este resumo e `HANDOFF-LOGIN-LINUX.md` §31–34.
+> **Resumo de entrega — 2026-11-15 16:16 UTC. Estado: primeira prova integrada APROVADA no Linux (p5, rc 0). Ainda não é
+> prova de login novo nem de repetibilidade.**
+> As seções 2–11 abaixo são anteriores; onde divergirem, vale este resumo e `HANDOFF-LOGIN-LINUX.md` §31–38.
 >
-> - **Origem = `ca9ed28`; local à frente com `dcf67ef` (correção) e o commit de documentação.** Implantado: `afa489e` (contêiner `81abfe17e1dd`, Playwright 1.65.1, Chromium 158,
->   publicação=0) — **sem** a correção abaixo. Commits e deploys: §33.
-> - **Provas integradas (15/11): três, todas rc 1** (§33). Login aprovado nas duas últimas (68–76 s), recuperação de
->   "Desconectado" e botão Verificar por cor exercitados ao vivo; a coleta parou em `academico_menu` nas provas 2 e 3.
->   Resultados de coleta válidos: só os parciais de 14/11 (§31–32).
-> - **Causa geral:** a borda da caixa do OCR não representa o recuo da árvore (começa na seta, no ícone ou no texto conforme
->   a leitura e a seleção).
-> - **Solução atual (§34):** recuo = início do ícone do item, medido nos pixels, para toda linha do menu; linha sem nó não
->   entra (sem hierarquia, sem clique); o clique continua separado, no texto do rótulo (inclusive o do cabeçalho).
-> - **Commitado em `dcf67ef` (`mfa_totp_test/`):** `canvas_remote/collect_flow.py`, `canvas_remote/screen_nav.py`,
->   `test_menu_consultas_ocr.py`; fixture nova `canvas_remote/fixtures/menu_linux/menu_consultas_selecionado_filho_visivel.png`.
-> - **Testes:** 121 OK, offline, no contêiner do executor (cópia `/tmp/ciclo7`): `python -m unittest test_menu_consultas_ocr
->   test_canvas_collector_regressao test_desconectado_e_menu test_menu_copia_ocr`. Quatro asserções da rodada anterior foram
->   ajustadas à nova definição do nó (justificativas na §34).
-> - **Limitações:** limiares medidos só no canvas Linux (fluxo Windows não retestado); linha selecionada mal lida aparece
->   duplicada com o mesmo recuo; fragmento entre linhas pode encerrar um grupo cedo (para sem clicar). Aceitas após revisão
->   independente (§34, itens 5–7): se os cabeçalhos vizinhos perdessem todos o nó, o grupo do Acadêmico se estenderia
->   (hipótese; ambiguidade ainda impede o clique); `test_2` nega `ambiguo` em vez de fixar o valor (não rodado nesta etapa).
+> - **Código implantado = origem = `7cb3bab`** (contêiner `61b3801ffedd`, imagem `38186ec184ec`, Playwright 1.65.1,
+>   Chromium 158.0.8127.18, publicação=0; hashes do `/app` conferidos). Correções em uso: hierarquia do menu (`dcf67ef`, §34)
+>   e âncora da aba Rede com parada diagnosticada (`97d08dd`, §36–37).
+> - **Prova p5** (`python -m canvas_remote.prova_sessao 480`, sem wrapper nem preparo manual; logs `/estado/p5-20261115.*`):
+>   16:13:32–16:15:34 UTC, **121,1 s, rc 0, nenhuma intervenção externa**, publicação=0, log sem valores de cookie/cURL.
+>   - Acadêmico: `buscar_aluno found=sim loaded=sim http=200 login=nao iframes=4`; probe cookie=sim, HTTP 200.
+>   - Financeiro, três consultas: `buscar_financeiro_aluno http=200 login=nao vencidos=0 a_vencer=0 pagos=30`; probe
+>     cookie=sim, HTTP 200.
+> - **Ressalvas da p5 (não generalizar):**
+>   - o **SIAA remoto já estava autenticado**: login de 12,4 s só com link direto, Conectar, senha do recurso 1x e Entrar;
+>     0 ações remotas, nenhum TOTP. **Não prova login novo** (o login completo foi aprovado em separado na p4, §35, e em 13/11).
+>   - as **linhas 200 eram preexistentes** nos dois módulos (`requisicao 200 ja visivel`) e **Buscar não foi clicado**.
+>   - **uma única execução**: não prova repetibilidade. Não se sabe se a aba Rede foi achada pelo recorte antigo ou pela
+>     releitura da tela inteira (o log não diz).
+> - **Histórico do dia:** p1–p3 (§33) rc 1; p4 (§35) rc 1 em `financeiro_rede` com login completo aprovado (117,8 s) e
+>   acadêmico validado; causa investigada na §36 (aba Rede não lida no recorte de `_rede`) e corrigida na §37.
+> - **Pendência dos testes:** `clear_clipboard` deixa `xclip -i` em segundo plano herdando o stdout; com saída em pipe os
+>   testes travam (§38). Rodar com saída em arquivo até a correção (`stdout/stderr=DEVNULL`).
 > - **Fora do escopo, sem commit:** `canvas_remote/session_publish.py`, `test_session_publish.py`, `revisao-*`.
-> - **Próximo passo:** push, um deploy e **uma** `prova_sessao 480`. Ainda sem prova ao vivo: coleta acadêmica e
->   financeira integradas, fechamento de menu, clique em Buscar do financeiro.
->
-> **Revisar primeiro, nesta ordem:** (1) `mfa_totp_test/canvas_remote/screen_nav.py` — `recuo_do_no`, `rotulo_do_cabecalho`,
-> `rotulo_da_linha`, `grupo_expandido`; (2) `mfa_totp_test/canvas_remote/collect_flow.py` — `_menu`, `rotulos_selecionados`,
-> `open_consulta`; (3) `mfa_totp_test/test_menu_consultas_ocr.py` — `HierarquiaPelosPixelsTest` e
-> `SequenciaCompletaNasImagensTest`; (4) `HANDOFF-LOGIN-LINUX.md` §34.
+> - **Ainda sem prova ao vivo no Linux:** login completo seguido de coleta na mesma execução com rc 0; clique em Buscar
+>   (linha 200 nova) nos dois módulos; repetição em sequência.
 
 ## 1. Objetivo e critério de conclusão
 Autenticar no SIAA (login existente, MFA por TOTP) **e** executar **uma** coleta acadêmica + financeira no

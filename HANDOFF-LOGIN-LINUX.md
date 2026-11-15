@@ -1268,3 +1268,35 @@ inteira quando falha, em todos os chamadores — custo de OCR e "aba presente" o
 
 **Limitações:** OCR da aba é instável conforme o conteúdo da tela; o fallback depende da leitura da tela inteira ver o rótulo
 (viu na tela bruta às 15:13). Caminho de `_ensure_recording` e chegada ao sucesso do filtro não cobertos offline.
+
+
+## 38. Prova integrada p5 APROVADA (2026-11-15, 16:13:32–16:15:34 UTC, rc 0)
+
+**Commits e deploy:** `97d08dd` (correção da âncora da Rede, testes e fixture) e `7cb3bab` (docs §35–37); push sem force
+`11c2575..7cb3bab`. Deploy único (EasyPanel, só `banco/siaa-executor-linux`) às 16:12:38; contêiner **`61b3801ffedd`** (imagem
+`38186ec184ec`) pronto às 16:13:02. Conferido: hashes do `/app` = `7cb3bab` (`collect_flow.py f279c55f63aa`, `screen_nav.py
+2a8acbae6eea`, `prova_sessao.py b90d764ae5d3`, `login_actions.py 553d72a6e13e`); Playwright 1.65.1; Chromium 158.0.8127.18;
+supervisor `xvfb/cdp/chrome=pronto`; x11vnc `-localhost -viewonly`, noVNC `127.0.0.1:6080`; `SIAA_SESSION_PUBLISH=0` sem URL/token;
+`/segredos` só leitura; volumes perfil/estado e backup presentes; 29 contêineres.
+
+**Condição inicial:** uma aba no catálogo `windows.cloud.microsoft` (sessão local Microsoft sobreviveu ao deploy); sessão remota
+não verificada antes (não presumida).
+
+**Prova** `python -m canvas_remote.prova_sessao 480`, sem wrapper nem preparo manual, logs `/estado/p5-20261115.{ini,log,rc,fim}`:
+**121,1 s, rc 0**, intervenção externa: nenhuma; cliques sem efeito: nenhum.
+- Login 12,4 s: link direto, Conectar, **senha do recurso 1x**, Entrar; SIAA remoto já autenticado (`login nao reiniciado`,
+  0 ações remotas, nenhum TOTP).
+- Acadêmico: menu 16,7 s, Rede 12,1 s, busca 2,6 s, cópia 9,9 s → cookie=sim, HTTP 200, `provavel_vivo_200_jsf`;
+  `buscar_aluno found=sim loaded=sim http=200 login=nao iframes=4`.
+- Financeiro: menu 12,9 s, confirmação 3,2 s, **Rede 14,3 s ok** (filtro `consultatesouraria.jsf` confirmado), busca 2,7 s,
+  cópia 9,7 s → cookie=sim, HTTP 200, `provavel_vivo_200_jsf`; `buscar_financeiro_aluno http=200 login=nao vencidos=0
+  a_vencer=0 pagos=30` (as três telas validadas por `_consulta_funcional`).
+- **Linha 200: preexistente nos dois módulos** (`requisicao 200 ja visivel academico` / `... financeiro`); Buscar não foi
+  clicado. O clique em Buscar continua não exercitado no Linux.
+- Não há registro no log de qual leitura achou a aba Rede (recorte antigo ou tela inteira): indeterminado se o fallback agiu.
+- Publicação=0; log sem valores de cookie/cURL (só `cookie=sim`). Nenhum PNG de diagnóstico (sem parada).
+
+**Pendência dos testes:** `clear_clipboard` no Linux roda `xclip -selection clipboard -i` com "limpo"; o `xclip` fica em segundo
+plano (órfão, PPid 1) servindo a seleção e herda o stdout do processo pai. Em testes com saída em pipe isso segura o pipe (rodada
+de 15:46 ficou ~14 min presa). Na prova o `xclip` restante só guarda "limpo" (sem dado). Correção futura: `stdout/stderr=DEVNULL`
+no `subprocess.run` do `clear_clipboard`; até lá, rodar testes com saída redirecionada para arquivo.
