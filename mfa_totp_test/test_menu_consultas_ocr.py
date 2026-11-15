@@ -27,7 +27,9 @@ from canvas_remote.screen_nav import (  # noqa: E501
     alvo_filho,
     consultas_in_group,
     grupo_expandido,
+    recuo_do_no,
     rotulo_da_linha,
+    rotulo_do_cabecalho,
 )
 from remoteapp_ocr import OcrLine
 
@@ -304,9 +306,9 @@ class ModuloSelecionadoTest(unittest.TestCase):
         financeiro = cf._closest(linhas, self._FINANCEIRO["menu"], 0, vista.shot_h)
         self.assertTrue(70 <= financeiro.center_x <= 85, financeiro.center_x)
         self.assertTrue(409 <= financeiro.center_y <= 422, financeiro.center_y)
-        self.assertTrue(15 <= financeiro.box_left <= 27, financeiro.box_left)
+        self.assertTrue(29 <= financeiro.box_left <= 33, financeiro.box_left)  # início do ícone
         administrativo = next(linha for linha in linhas if linha.normalized() == "administrativo")
-        self.assertLessEqual(abs(financeiro.box_left - administrativo.box_left), 8)
+        self.assertLessEqual(abs(financeiro.box_left - administrativo.box_left), 2)
 
     def test_limites_dos_dois_grupos_na_captura_real(self) -> None:
         from canvas_remote.screen_nav import _grupo_confirmado
@@ -508,10 +510,10 @@ class CabecalhoSelecionadoLidoPeloPsm6Test(unittest.TestCase):
         _box, linhas, _palavras_lidas = _menu(vista)
         cabecalhos = [linha for linha in linhas if linha.normalized() == "academico"]
         self.assertEqual(len(cabecalhos), 1)  # sem linha duplicada
-        self.assertTrue(15 <= cabecalhos[0].box_left <= 27, cabecalhos[0].box_left)
+        self.assertTrue(29 <= cabecalhos[0].box_left <= 33, cabecalhos[0].box_left)  # início do ícone
         self.assertTrue(60 <= cabecalhos[0].center_x <= 85, cabecalhos[0].center_x)
         administrativo = next(linha for linha in linhas if linha.normalized() == "administrativo")
-        self.assertLessEqual(abs(cabecalhos[0].box_left - administrativo.box_left), 8)
+        self.assertLessEqual(abs(cabecalhos[0].box_left - administrativo.box_left), 2)
 
     def test_grupo_vai_ate_administrativo_e_esta_expandido(self) -> None:
         from canvas_remote.screen_nav import _grupo_confirmado
@@ -549,6 +551,191 @@ class CabecalhoSelecionadoLidoPeloPsm6Test(unittest.TestCase):
         self.assertEqual(len(cliques), 1, cliques)
         self.assertEqual(cliques[0][0], "ponto")
         self.assertTrue(60 <= cliques[0][1] <= 125 and 270 <= cliques[0][2] <= 292, cliques[0])
+
+_FINANCEIRO = cf._MODULES[1]
+_CAB_SELECIONADO = "menu_academico_selecionado.png"            # 1: "Academico" clicado e selecionado
+_CONSULTAS_SELECIONADO = "menu_consultas_selecionado_filho_visivel.png"  # 2: "Consultas" selecionado, filho visivel
+_FIN_SELECIONADO = "menu_financeiro_selecionado.png"            # "Financeiro" clicado e selecionado
+
+
+def _nivel(linhas, texto: str) -> float:
+    achadas = [linha for linha in linhas if texto in linha.normalized()]
+    assert len(achadas) == 1, (texto, [linha.normalized() for linha in linhas])
+    return achadas[0].box_left
+
+
+class HierarquiaPelosPixelsTest(unittest.TestCase):
+    """O recuo de cada item vem do inicio do icone nos pixels, igual para todas as linhas."""
+
+    def test_niveis_iguais_com_e_sem_selecao_nos_tres_recortes(self) -> None:
+        for nome in (_CAB_SELECIONADO, _CONSULTAS_SELECIONADO, _FIN_SELECIONADO):
+            _box, linhas, _p = _menu(_vista(nome))
+            for modulo in ("academico", "administrativo", "central atendimento", "financeiro", "vestibular"):
+                self.assertAlmostEqual(_nivel(linhas, modulo), 31, delta=2, msg=(nome, modulo))
+
+    def test_filhos_e_netos_ficam_um_e_dois_niveis_adentro(self) -> None:
+        _box, linhas, _p = _menu(_vista(_CONSULTAS_SELECIONADO))
+        consultas = [linha for linha in linhas if 270 < linha.center_y < 292]
+        # "Consultas" selecionado: a leitura errada do psm 6 ("consuttas") e a leitura da faixa
+        # azul são da mesma linha da árvore e têm o mesmo recuo.
+        self.assertIn("consultas", [linha.normalized() for linha in consultas])
+        for linha in consultas:
+            self.assertAlmostEqual(linha.box_left, 47, delta=2, msg=linha.normalized())
+        self.assertAlmostEqual(_nivel(linhas, "relatorios"), 47, delta=2)
+        self.assertAlmostEqual(_nivel(linhas, "consulta academica"), 63, delta=2)  # folha, sem seta
+        _box, linhas, _p = _menu(_vista(_CAB_SELECIONADO))
+        self.assertAlmostEqual(_nivel(linhas, "consultas"), 47, delta=2)
+
+    def test_linhas_que_nao_sao_itens_nao_entram(self) -> None:
+        for nome in (_CAB_SELECIONADO, _CONSULTAS_SELECIONADO, _FIN_SELECIONADO):
+            _box, linhas, _p = _menu(_vista(nome))
+            textos = [linha.normalized() for linha in linhas]
+            self.assertFalse([t for t in textos if t in ("acesso", "ambien", "compra", "regime")], (nome, textos))
+            self.assertTrue(all(linha.box_left < 140 for linha in linhas), nome)
+
+    def test_recuo_nao_depende_da_caixa_lida(self) -> None:
+        """A mesma linha com a caixa comecando na seta, no icone ou no texto da o mesmo recuo."""
+        vista = _vista(_CONSULTAS_SELECIONADO)
+        for esquerda in (19, 31, 36, 49):
+            linha = OcrLine("Academico", 80, 265, 60, 13, esquerda, 259, 108, 272)
+            self.assertAlmostEqual(recuo_do_no(vista.bgr, linha, 10, 134), 31, delta=2, msg=esquerda)
+
+    def test_texto_longe_do_no_e_linha_sem_tinta_nao_tem_recuo(self) -> None:
+        vista = _vista(_CONSULTAS_SELECIONADO)
+        painel = OcrLine("Acesso", 397, 381, 40, 9, 377, 377, 417, 386)  # mesma altura de "Administrativo"
+        self.assertIsNone(recuo_do_no(vista.bgr, painel, 10, 134))
+        vazio = OcrLine("x", 60, 600, 40, 9, 40, 596, 80, 605)
+        self.assertIsNone(recuo_do_no(vista.bgr, vazio, 10, 134))
+
+
+class SequenciaCompletaNasImagensTest(unittest.TestCase):
+    """As telas reais da abertura da Consulta Academica, na ordem em que aparecem."""
+
+    def _abrir(self, nome: str, spec: dict):
+        vista = _vista(nome)
+        cliques: list[tuple[str, float, float]] = []
+        with tempfile.TemporaryDirectory() as estado, patch.dict("os.environ", {"SIAA_STATE_DIR": estado}), patch.object(
+            cf, "refresh", return_value=vista
+        ), patch.object(cf, "_pause"), patch.object(cf, "_raise_if_expired"), patch.object(
+            cf, "_form_matches", return_value=False
+        ), patch.object(cf, "wait_refresh", return_value=vista), patch.object(
+            cf, "_module_tab", return_value=None
+        ), patch.object(cf, "_refuse_screen", side_effect=RuntimeError("formulario nao abriu")), patch.object(
+            cf, "click_shot", side_effect=lambda _v, x, y: cliques.append(("ponto", x, y))
+        ), patch.object(
+            cf, "click_line", side_effect=lambda _v, linha, _b: cliques.append(("cabecalho", linha.center_x, linha.center_y))
+        ):
+            with self.assertRaises(RuntimeError) as erro:
+                cf.open_consulta(None, spec, RunLog())
+        return cliques, str(erro.exception)
+
+    def test_1_cabecalho_selecionado_o_proximo_clique_e_consultas(self) -> None:
+        _box, linhas, palavras = _menu(_vista(_CAB_SELECIONADO))
+        self.assertTrue(grupo_expandido(linhas, "academico", _PADROES))
+        self.assertEqual(alvo_filho(linhas, palavras, "academico", _PADROES, _ACADEMICO["child"], cf._CONSULTAS).motivo, "ausente")
+        cliques, motivo = self._abrir(_CAB_SELECIONADO, _ACADEMICO)
+        self.assertEqual(motivo, "item de consulta ausente")  # a tela simulada nao muda depois do clique
+        self.assertEqual(len(cliques), 1, cliques)
+        tipo, x, y = cliques[0]
+        self.assertEqual(tipo, "ponto")
+        self.assertTrue(60 <= x <= 125 and 272 <= y <= 290, cliques[0])  # texto "Consultas"
+
+    def test_2_consultas_selecionado_e_cabecalho_sem_selecao_o_grupo_continua_inteiro(self) -> None:
+        from canvas_remote.screen_nav import _grupo_confirmado
+
+        _box, linhas, palavras = _menu(_vista(_CONSULTAS_SELECIONADO))
+        topo, fim, recuo = _grupo_confirmado(linhas, "academico", _PADROES)
+        self.assertAlmostEqual(recuo, 31, delta=2)
+        self.assertTrue(255 < topo < 275 and 372 < fim < 390, (topo, fim))  # ate "Administrativo"
+        self.assertTrue(grupo_expandido(linhas, "academico", _PADROES))
+        self.assertNotEqual(alvo_consultas(linhas, palavras, "academico", _PADROES, cf._CONSULTAS).motivo, "ambiguo")
+
+    def test_3_filho_visivel_e_clicado_no_texto_uma_vez(self) -> None:
+        _box, linhas, palavras = _menu(_vista(_CONSULTAS_SELECIONADO))
+        filho = alvo_filho(linhas, palavras, "academico", _PADROES, _ACADEMICO["child"], cf._CONSULTAS)
+        self.assertEqual(filho.motivo, "ok")
+        self.assertTrue(82 <= filho.x <= 190 and 318 <= filho.y <= 336, filho.ponto)
+        cliques, motivo = self._abrir(_CONSULTAS_SELECIONADO, _ACADEMICO)
+        self.assertEqual(motivo, "formulario nao abriu")  # a tela simulada nao muda depois do clique
+        self.assertEqual(len(cliques), 1, cliques)
+        self.assertEqual(cliques[0][0], "ponto")
+        self.assertTrue(82 <= cliques[0][1] <= 190 and 318 <= cliques[0][2] <= 336, cliques[0])
+
+    def test_4_financeiro_recolhido_recebe_um_clique_no_texto_do_cabecalho(self) -> None:
+        for nome in (_CAB_SELECIONADO, _CONSULTAS_SELECIONADO):
+            _box, linhas, palavras = _menu(_vista(nome))
+            self.assertFalse(grupo_expandido(linhas, "financeiro", _PADROES), nome)
+            self.assertEqual(alvo_consultas(linhas, palavras, "financeiro", _PADROES, cf._CONSULTAS).motivo, "ausente")
+            cliques, motivo = self._abrir(nome, _FINANCEIRO)
+            self.assertEqual(motivo, "item de consulta ausente", nome)
+            self.assertEqual(len(cliques), 1, (nome, cliques))
+            tipo, x, y = cliques[0]
+            self.assertEqual(tipo, "cabecalho")
+            self.assertTrue(49 <= x <= 106, (nome, x))  # texto "Financeiro", nao o centro da linha fundida
+
+    def test_5_financeiro_aberto_usa_as_proprias_consultas(self) -> None:
+        _box, linhas, palavras = _menu(_vista(_FIN_SELECIONADO))
+        self.assertTrue(grupo_expandido(linhas, "financeiro", _PADROES))
+        alvo = alvo_consultas(linhas, palavras, "financeiro", _PADROES, cf._CONSULTAS)
+        self.assertEqual(alvo.motivo, "ok")
+        self.assertTrue(425 < alvo.y < 440 and 60 < alvo.x < 120, alvo.ponto)
+
+    def test_6_separacao_entre_modulos(self) -> None:
+        """"Consulta Academica" e as "Consultas" do Academico nunca servem ao Financeiro."""
+        for nome in (_CONSULTAS_SELECIONADO, _FIN_SELECIONADO):
+            _box, linhas, palavras = _menu(_vista(nome))
+            alheio = alvo_filho(linhas, palavras, "financeiro", _PADROES, _ACADEMICO["child"], cf._CONSULTAS)
+            self.assertEqual(alheio.motivo, "ausente", nome)
+            proprio = alvo_filho(linhas, palavras, "academico", _PADROES, _ACADEMICO["child"], cf._CONSULTAS)
+            self.assertEqual(proprio.motivo, "ok", nome)
+        _box, linhas, palavras = _menu(_vista(_CONSULTAS_SELECIONADO))
+        self.assertEqual(alvo_consultas(linhas, palavras, "financeiro", _PADROES, cf._CONSULTAS).motivo, "ausente")
+
+    def test_7_sem_hierarquia_nao_ha_clique(self) -> None:
+        with patch.object(cf, "recuo_do_no", return_value=None):
+            cliques, motivo = self._abrir(_CONSULTAS_SELECIONADO, _ACADEMICO)
+        self.assertEqual(cliques, [])
+        self.assertEqual(motivo, "menu do modulo ausente")
+
+    def test_8_duas_consultas_no_grupo_real_nao_clicam(self) -> None:
+        vista = _vista(_CAB_SELECIONADO)
+        box, linhas, palavras = _menu(vista)
+        consultas = next(linha for linha in linhas if "consultas" in linha.normalized())
+        copia = OcrLine(consultas.text, consultas.center_x, consultas.center_y + 17, consultas.width, consultas.height,
+                        consultas.box_left, consultas.box_top + 17, consultas.box_right, consultas.box_bottom + 17)
+        relatorios = [linha for linha in linhas if "relatorios" in linha.normalized()]
+        linhas = [linha for linha in linhas if linha not in relatorios] + [copia]
+        palavras = palavras + [
+            OcrLine(w.text, w.center_x, w.center_y + 17, w.width, w.height, w.box_left, w.box_top + 17, w.box_right, w.box_bottom + 17)
+            for w in palavras
+            if consultas.box_top - 2 <= w.center_y <= consultas.box_bottom + 2
+        ]
+        self.assertEqual(alvo_consultas(linhas, palavras, "academico", _PADROES, cf._CONSULTAS).motivo, "ambiguo")
+        with patch.object(cf, "_menu", return_value=(box, linhas)), patch.object(cf, "read_words", return_value=palavras):
+            cliques, motivo = self._abrir(_CAB_SELECIONADO, _ACADEMICO)
+        self.assertEqual(cliques, [])
+        self.assertEqual(motivo, "item de consulta ambiguo")
+
+
+class RotuloDoCabecalhoTest(unittest.TestCase):
+    def test_linha_fundida_da_o_centro_da_palavra_do_modulo(self) -> None:
+        linha = OcrLine("Financeiro Acesso", 219, 413, 396, 13, 31, 407, 417, 420)
+        palavras = [
+            OcrLine("Financeiro", 76.5, 413, 55, 13, 49, 407, 104, 420),
+            OcrLine("Acesso", 397, 413, 40, 13, 377, 407, 417, 420),
+        ]
+        alvo = rotulo_do_cabecalho(linha, palavras, _FINANCEIRO["menu"])
+        self.assertAlmostEqual(alvo.center_x, 76.5)
+
+    def test_item_selecionado_sem_palavras_usa_a_propria_linha(self) -> None:
+        linha = OcrLine("Financeiro", 77.5, 415.5, 55, 9, 31, 411, 105, 420)
+        self.assertIs(rotulo_do_cabecalho(linha, [], _FINANCEIRO["menu"]), linha)
+
+    def test_linha_fundida_sem_a_palavra_do_modulo_nao_da_ponto(self) -> None:
+        linha = OcrLine("Financeiro Acesso", 219, 413, 396, 13, 31, 407, 417, 420)
+        self.assertIsNone(rotulo_do_cabecalho(linha, [], _FINANCEIRO["menu"]))
+        so_painel = [OcrLine("Acesso", 397, 413, 40, 13, 377, 407, 417, 420)]
+        self.assertIsNone(rotulo_do_cabecalho(linha, so_painel, _FINANCEIRO["menu"]))
 
 if __name__ == "__main__":
     unittest.main()

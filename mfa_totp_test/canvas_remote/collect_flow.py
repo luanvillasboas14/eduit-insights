@@ -67,6 +67,8 @@ from canvas_remote.screen_nav import (
     alvo_consultas,
     alvo_filho,
     grupo_expandido,
+    recuo_do_no,
+    rotulo_do_cabecalho,
     form_module_from_lines,
     identified_from_tabs,
     choose_active_tab,
@@ -170,16 +172,12 @@ def _menu_box(view: View):
     return (0, int(view.shot_h * 0.20), int(view.shot_w * 0.22), int(view.shot_h * 0.92))
 
 
-_GAP_DECORACAO = 8
-
-
 def rotulos_selecionados(bgr, box, shot_w: int, shot_h: int) -> list[OcrLine]:
     """Item selecionado do menu: texto claro numa faixa azul, lido invertido dentro da faixa.
 
     No canvas Linux de 14/11/2026 o psm 6 não leu "Financeiro" depois do clique que o
-    expandiu e selecionou, e o grupo do módulo deixou de existir. O centro e a altura são os
-    do texto lido. A borda esquerda é a do nó (seta e ícone antes da faixa), como nas linhas
-    do psm 6: a faixa azul começa no texto e não diz o recuo do item.
+    expandiu e selecionou. A linha devolvida tem as coordenadas do texto lido; o recuo do
+    item é medido depois, como o de qualquer outra linha (recuo_do_no).
     """
     import cv2
     import numpy as np
@@ -204,40 +202,24 @@ def rotulos_selecionados(bgr, box, shot_w: int, shot_h: int) -> list[OcrLine]:
             )
             if normalize_text(linha.text) and linha.has_box()
         ]
-        if len(lidas) != 1:
-            continue
-        texto = lidas[0]
-        antes = bgr[topo:topo + h, x0:esquerda]
-        ocupadas = (antes.min(axis=2) < 200).any(axis=0) if antes.size else np.zeros(0, bool)
-        no = esquerda
-        vazias = 0
-        for coluna in range(len(ocupadas) - 1, -1, -1):
-            if ocupadas[coluna]:
-                no = x0 + coluna
-                vazias = 0
-            else:
-                vazias += 1
-                if vazias > _GAP_DECORACAO:
-                    break
-        achados.append(
-            OcrLine(
-                texto.text,
-                texto.center_x,
-                texto.center_y,
-                texto.width,
-                texto.height,
-                float(min(no, texto.box_left)),
-                texto.box_top,
-                texto.box_right,
-                texto.box_bottom,
-            )
-        )
+        if len(lidas) == 1:
+            achados.append(lidas[0])
     return achados
 
 
+def _coluna_da_arvore(view: View, box) -> tuple[int, int]:
+    """Faixa horizontal em que ficam seta e ícone dos itens (até cinco níveis)."""
+    return box[0] + 10, box[0] + int(view.shot_w * 0.07)
+
+
 def _menu(view: View):
+    """Linhas do menu que são itens da árvore, com `box_left` = início do nó nos pixels.
+
+    Texto, centro e as demais bordas continuam os do OCR (o clique usa as palavras do
+    rótulo). Linha cujo nó não é encontrado não entra: sem hierarquia não há clique.
+    """
     box = _menu_box(view)
-    lines = [
+    lidas = [
         line
         for line in read_region(view, box, psm=6)
         if line.box_left < view.shot_w * 0.20 and len(normalize_text(line.text)) <= 42
@@ -245,35 +227,36 @@ def _menu(view: View):
     for extra in rotulos_selecionados(view.bgr, box, view.shot_w, view.shot_h):
         if extra.box_left >= view.shot_w * 0.20 or len(normalize_text(extra.text)) > 42:
             continue
-        sobrepostas = [
-            indice
-            for indice, line in enumerate(lines)
-            if line.has_box()
+        rotulo = normalize_text(extra.text)
+        if any(
+            line.has_box()
             and line.box_top - 2 <= extra.center_y <= line.box_bottom + 2
             and line.box_left < extra.box_right
             and extra.box_left < line.box_right
-        ]
-        if not sobrepostas:
-            lines.append(extra)
+            and rotulo in normalize_text(line.text)
+            for line in lidas
+        ):
+            continue  # o psm 6 já leu o mesmo rótulo nessa linha
+        lidas.append(extra)
+    x_inicio, x_fim = _coluna_da_arvore(view, box)
+    lines: list[OcrLine] = []
+    for line in lidas:
+        recuo = recuo_do_no(view.bgr, line, x_inicio, x_fim)
+        if recuo is None:
             continue
-        # O psm 6 também leu o item selecionado, mas a caixa dele pode começar no texto
-        # (15/11/2026: "Acadêmico" em x=36, nó em x=19) e o recuo do grupo sai errado. A
-        # borda do nó, medida na faixa, prevalece na linha que traz o mesmo rótulo.
-        rotulo = normalize_text(extra.text)
-        for indice in sobrepostas:
-            line = lines[indice]
-            if rotulo in normalize_text(line.text) and extra.box_left < line.box_left:
-                lines[indice] = OcrLine(
-                    line.text,
-                    line.center_x,
-                    line.center_y,
-                    line.width,
-                    line.height,
-                    extra.box_left,
-                    line.box_top,
-                    line.box_right,
-                    line.box_bottom,
-                )
+        lines.append(
+            OcrLine(
+                line.text,
+                line.center_x,
+                line.center_y,
+                line.width,
+                line.height,
+                recuo,
+                line.box_top,
+                max(line.box_right, recuo + 1),
+                line.box_bottom,
+            )
+        )
     return box, lines
 
 
@@ -676,8 +659,12 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
             and not clicked_module
             and not grupo_expandido(lines, spec["modulo"], patterns)
         ):
-            # Grupo recolhido (sem filhos visíveis): um clique no cabeçalho, uma vez.
-            click_line(view, module, box)
+            # Grupo recolhido (sem filhos visíveis): um clique no cabeçalho, uma vez, no
+            # texto do rótulo (o centro da linha lida pode cair no painel central).
+            alvo_cabecalho = rotulo_do_cabecalho(module, words, spec["menu"])
+            if alvo_cabecalho is None:
+                _parar_menu(view, log, spec, "cabecalho do modulo sem ponto")
+            click_line(view, alvo_cabecalho, box)
             clicked_module = True
             _pause(0.45, deadline)
             continue

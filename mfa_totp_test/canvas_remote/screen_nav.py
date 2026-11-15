@@ -194,6 +194,79 @@ def rotulo_da_linha(line: OcrLine, words: list[OcrLine]) -> list[OcrLine]:
 # Recuo de um nível da árvore do menu é maior que esta tolerância de OCR.
 _TOLERANCIA_RECUO = 8.0
 
+# Linha da árvore, da esquerda para a direita: seta (só nos nós com filhos), ícone, texto.
+# O ícone começa na mesma coluna em todos os itens de um nível, com ou sem seta e com ou
+# sem seleção (medido nos recortes de 14 e 15/11/2026: 31, 47 e 63 px). A caixa da linha do
+# OCR começa ora na seta, ora no ícone, ora no texto, e por isso não serve de recuo.
+_SETA_MIN, _SETA_MAX = 3, 10  # largura do aglomerado da seta (medido: 4 a 7 px)
+_LACUNA_SETA = 5        # colunas vazias entre a seta e o ícone (medido: 5 e 6 px); os traços do
+#                         ícone de folha ficam a 2 ou 3 px um do outro e não são seta
+_FUNDO = 215            # abaixo disto, em algum canal, a coluna tem tinta
+_ALCANCE_DO_ROTULO = 30  # a caixa da linha lida começa até aqui depois do início do nó
+
+
+def recuo_do_no(bgr, line: OcrLine, x_inicio: int, x_fim: int) -> float | None:
+    """Coluna em que começa o ícone do item desta linha. None quando a linha não é um item.
+
+    Lê só os pixels da faixa de 7 linhas no centro da linha lida, entre x_inicio e x_fim
+    (a coluna da árvore). O primeiro aglomerado é a seta quando é estreito, vem separado e
+    o seguinte é mais largo; nesse caso o nó começa no seguinte. Texto que começa longe do
+    nó encontrado (painel central na mesma altura) não é item da árvore.
+    """
+    if bgr is None or not line.has_box():
+        return None
+    altura, largura = bgr.shape[:2]
+    cy = int(round(line.center_y))
+    y0, y1 = max(0, cy - 3), min(altura, cy + 4)
+    x0, x1 = max(0, int(x_inicio)), min(largura, int(x_fim))
+    if y1 <= y0 or x1 <= x0:
+        return None
+    ocupadas = (bgr[y0:y1, x0:x1].min(axis=2) < _FUNDO).any(axis=0)
+    aglomerados: list[tuple[int, int]] = []
+    coluna, total = 0, len(ocupadas)
+    while coluna < total and len(aglomerados) < 2:
+        if not ocupadas[coluna]:
+            coluna += 1
+            continue
+        inicio = coluna
+        while coluna < total and (ocupadas[coluna] or (coluna + 1 < total and ocupadas[coluna + 1])):
+            coluna += 1
+        aglomerados.append((inicio, coluna - 1))
+    if not aglomerados:
+        return None
+    no = aglomerados[0]
+    if len(aglomerados) == 2:
+        seta, seguinte = aglomerados
+        largura_seta = seta[1] - seta[0] + 1
+        if (
+            _SETA_MIN <= largura_seta <= _SETA_MAX
+            and seguinte[0] - seta[1] - 1 >= _LACUNA_SETA
+            and seguinte[1] - seguinte[0] + 1 > largura_seta
+        ):
+            no = seguinte
+    recuo = float(x0 + no[0])
+    if line.box_left > recuo + _ALCANCE_DO_ROTULO:
+        return None
+    return recuo
+
+
+def rotulo_do_cabecalho(line: OcrLine, words: list[OcrLine], pattern: re.Pattern[str]) -> OcrLine | None:
+    """Texto do cabeçalho do módulo, para o clique. O recuo do nó não entra aqui.
+
+    Uma palavra do rótulo que casa com o módulo dá o ponto. Sem palavras na linha (item
+    selecionado, lido à parte), vale a própria linha quando o texto é só o rótulo. Linha
+    fundida com outro texto e sem a palavra do módulo não dá ponto.
+    """
+    casam = [word for word in rotulo_da_linha(line, words) if pattern.search(normalize_text(word.text))]
+    if len(casam) == 1:
+        return casam[0]
+    if casam:
+        return None
+    tokens = normalize_text(line.text).split()
+    if len(tokens) == 1 and pattern.search(tokens[0]) and line.has_box():
+        return line
+    return None
+
 
 def _grupo_confirmado(
     lines: list[OcrLine],
