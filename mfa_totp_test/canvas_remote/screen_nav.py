@@ -241,8 +241,20 @@ def grupo_expandido(
     if grupo is None:
         return False
     topo, fim, recuo = grupo
+    # Filho fica numa linha abaixo da do cabeçalho. Um resto do painel central lido na
+    # mesma linha do cabeçalho (15/11/2026: "4. Jurid" ao lado de "Financeiro" recolhido)
+    # não é filho.
+    pattern = module_patterns[modulo]
+    bases = [
+        line.box_bottom
+        for line in lines
+        if line.has_box() and _short(line, 24) and line.center_y == topo and pattern.search(normalize_text(line.text))
+    ]
+    base = max(bases) if bases else topo
     return any(
-        line.has_box() and topo < line.center_y < fim and line.box_left > recuo + _TOLERANCIA_RECUO
+        line.has_box()
+        and base + 2 < line.center_y < fim
+        and line.box_left > recuo + _TOLERANCIA_RECUO
         for line in lines
     )
 

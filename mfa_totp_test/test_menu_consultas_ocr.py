@@ -495,5 +495,60 @@ class CabecalhoEHierarquiaTest(unittest.TestCase):
         ]
         self.assertEqual(rotulo_da_linha(linha, palavras), [])
 
+class CabecalhoSelecionadoLidoPeloPsm6Test(unittest.TestCase):
+    """Recorte real da parada de 15/11/2026: "Academico" recem-clicado, expandido e selecionado.
+
+    O psm 6 leu o cabecalho com a caixa so do texto (x=36); o no comeca na seta (x=19).
+    """
+
+    _NOME = "menu_academico_selecionado.png"
+
+    def test_cabecalho_fica_com_a_borda_do_no_e_o_centro_do_texto(self) -> None:
+        vista = _vista(self._NOME)
+        _box, linhas, _palavras_lidas = _menu(vista)
+        cabecalhos = [linha for linha in linhas if linha.normalized() == "academico"]
+        self.assertEqual(len(cabecalhos), 1)  # sem linha duplicada
+        self.assertTrue(15 <= cabecalhos[0].box_left <= 27, cabecalhos[0].box_left)
+        self.assertTrue(60 <= cabecalhos[0].center_x <= 85, cabecalhos[0].center_x)
+        administrativo = next(linha for linha in linhas if linha.normalized() == "administrativo")
+        self.assertLessEqual(abs(cabecalhos[0].box_left - administrativo.box_left), 8)
+
+    def test_grupo_vai_ate_administrativo_e_esta_expandido(self) -> None:
+        from canvas_remote.screen_nav import _grupo_confirmado
+
+        vista = _vista(self._NOME)
+        _box, linhas, _palavras_lidas = _menu(vista)
+        topo, fim, _recuo = _grupo_confirmado(linhas, "academico", _PADROES)
+        self.assertTrue(255 < topo < 275 and 308 < fim < 325, (topo, fim))
+        self.assertTrue(grupo_expandido(linhas, "academico", _PADROES))
+        self.assertFalse(grupo_expandido(linhas, "financeiro", _PADROES))  # recolhido nesta captura
+
+    def test_consultas_do_academico_e_o_alvo_e_o_filho_ainda_nao_existe(self) -> None:
+        vista = _vista(self._NOME)
+        _box, linhas, palavras = _menu(vista)
+        alvo = alvo_consultas(linhas, palavras, "academico", _PADROES, cf._CONSULTAS)
+        self.assertEqual(alvo.motivo, "ok")
+        self.assertTrue(60 <= alvo.x <= 125 and 270 <= alvo.y <= 292, alvo.ponto)
+        filho = alvo_filho(linhas, palavras, "academico", _PADROES, _ACADEMICO["child"], cf._CONSULTAS)
+        self.assertEqual(filho.motivo, "ausente")
+        outro = alvo_consultas(linhas, palavras, "financeiro", _PADROES, cf._CONSULTAS)
+        self.assertEqual(outro.motivo, "ausente")  # "Consultas" do Academico nao serve ao Financeiro
+
+    def test_open_consulta_clica_consultas_uma_vez_e_nao_o_cabecalho(self) -> None:
+        vista = _vista(self._NOME)
+        cliques: list[tuple[str, float, float]] = []
+        with tempfile.TemporaryDirectory() as estado, patch.dict("os.environ", {"SIAA_STATE_DIR": estado}), patch.object(
+            cf, "refresh", return_value=vista
+        ), patch.object(cf, "_pause"), patch.object(cf, "_raise_if_expired"), patch.object(
+            cf, "_form_matches", return_value=False
+        ), patch.object(cf, "click_shot", side_effect=lambda _v, x, y: cliques.append(("ponto", x, y))), patch.object(
+            cf, "click_line", side_effect=lambda _v, linha, _b: cliques.append(("cabecalho", linha.center_x, linha.center_y))
+        ):
+            with self.assertRaisesRegex(RuntimeError, "item de consulta ausente"):  # a tela simulada nao muda
+                cf.open_consulta(None, _ACADEMICO, RunLog())
+        self.assertEqual(len(cliques), 1, cliques)
+        self.assertEqual(cliques[0][0], "ponto")
+        self.assertTrue(60 <= cliques[0][1] <= 125 and 270 <= cliques[0][2] <= 292, cliques[0])
+
 if __name__ == "__main__":
     unittest.main()

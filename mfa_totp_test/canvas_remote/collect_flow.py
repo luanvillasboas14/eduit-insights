@@ -245,15 +245,35 @@ def _menu(view: View):
     for extra in rotulos_selecionados(view.bgr, box, view.shot_w, view.shot_h):
         if extra.box_left >= view.shot_w * 0.20 or len(normalize_text(extra.text)) > 42:
             continue
-        if any(
-            line.has_box()
+        sobrepostas = [
+            indice
+            for indice, line in enumerate(lines)
+            if line.has_box()
             and line.box_top - 2 <= extra.center_y <= line.box_bottom + 2
             and line.box_left < extra.box_right
             and extra.box_left < line.box_right
-            for line in lines
-        ):
+        ]
+        if not sobrepostas:
+            lines.append(extra)
             continue
-        lines.append(extra)
+        # O psm 6 também leu o item selecionado, mas a caixa dele pode começar no texto
+        # (15/11/2026: "Acadêmico" em x=36, nó em x=19) e o recuo do grupo sai errado. A
+        # borda do nó, medida na faixa, prevalece na linha que traz o mesmo rótulo.
+        rotulo = normalize_text(extra.text)
+        for indice in sobrepostas:
+            line = lines[indice]
+            if rotulo in normalize_text(line.text) and extra.box_left < line.box_left:
+                lines[indice] = OcrLine(
+                    line.text,
+                    line.center_x,
+                    line.center_y,
+                    line.width,
+                    line.height,
+                    extra.box_left,
+                    line.box_top,
+                    line.box_right,
+                    line.box_bottom,
+                )
     return box, lines
 
 
