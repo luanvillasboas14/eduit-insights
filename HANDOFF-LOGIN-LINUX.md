@@ -1174,3 +1174,97 @@ Tesseract/cv2; contêiner fora do escopo). A falha 2 fica travada por `test_3` (
 **Estado:** commit local `dcf67ef` (código, testes e fixture) sobre `ca9ed28`; sem push. Implantado = `afa489e` (sem esta
 correção). Fora do escopo e sem commit: `canvas_remote/session_publish.py`, `test_session_publish.py`, `revisao-*`.
 `/tmp/ciclo7` some se o contêiner for recriado.
+
+
+## 35. Deploy de `11c2575` e prova integrada 4 (2026-11-15, 14:49–15:03 UTC; rc 1, parada em `financeiro_rede`)
+
+**Push:** `ca9ed28..11c2575` sem force, sem divergência (origem 0 à frente). **Deploy único** (EasyPanel, só
+`banco/siaa-executor-linux`), disparado 14:49:54; contêiner novo **`720904f34e8b`** (imagem `97bf9e7166cf`) pronto às 14:52:39.
+Conferido: hashes do `/app` iguais a `11c2575` (`collect_flow.py fa407d38b938`, `screen_nav.py 2a8acbae6eea`,
+`prova_sessao.py b90d764ae5d3`, `login_actions.py 553d72a6e13e`); Playwright 1.65.1; Chromium 158.0.8127.18 (CDP
+`/json/version`); Tesseract 5.3.0; supervisor `xvfb/cdp/chrome=pronto`; CDP 9222 só no contêiner; x11vnc `-localhost -viewonly`,
+noVNC `127.0.0.1:6080`; `SIAA_SESSION_PUBLISH=0`, sem URL/token de sessão; `/segredos` somente leitura; volumes perfil, estado e
+backup `siaa-perfil-bkp-20261114-pre158` presentes; 29 contêineres; `restart=no`, `StopTimeout=45`.
+
+**Condição inicial (14:58:59):** uma aba, em `login.microsoftonline.com` (sessão local não autenticada); nenhuma prova em execução.
+
+**Prova:** `python -m canvas_remote.prova_sessao 480` (sem wrapper, sem preparo manual), logs `/estado/p4-20261115.{ini,log,rc,fim}`,
+14:59:10–15:03:09 (239 s), **rc 1**. Intervenção externa: nenhuma.
+- **Login completo aprovado, 117,8 s, 7 ações remotas.** Local: "Use sua senha", senha 1x, método alternativo, código, TOTP 1x.
+  Catálogo → link direto → Conectar → senha do recurso 1x → Entrar. Remoto: Office 365, conta institucional, "Use sua senha",
+  senha SIAA 1x, "Não consigo usar o Authenticator", método de código, TOTP 1x; botão Verificar pelo **plano B por cor**
+  (`pagina=ausente recorte=ausente cor=exato`). Nenhum envio repetido.
+- **Coleta:** aviso "restaurar" fechado; `academico_menu` 23,8 s **ok**; Rede, Buscar e cópia ok; probe acadêmico cookie=sim,
+  HTTP 200, `provavel_vivo_200_jsf`; consulta `buscar_aluno found=sim loaded=sim http=200 login=nao iframes=4`.
+  `financeiro_menu` 26,5 s **ok**; confirmação `formulario=sim aba=financeiro`. **Parada em `financeiro_rede` (10,0 s):
+  `RuntimeError rede ausente`**; diagnóstico do log: `filtro localizado nenhum`, campo do filtro lido com o texto
+  `aigconsultaacademico.jsf`, `ocr_url painel_ausente`. Nenhuma consulta financeira executada.
+- **Primeira prova ao vivo da correção da §34:** os dois menus (cabeçalho, "Consultas", filho) abriram sem parada.
+- Requisição 200 do acadêmico: o log não diz se a linha era nova ou preexistente (Buscar foi clicado nesta execução).
+- Nenhum PNG de diagnóstico gravado nesta parada (só o log; `chrome.log` atualizado). Log sem valores de cookie/cURL (só
+  `cookie=sim/nao`). Aviso inócuo no import: `SyntaxWarning` de `src/session_service.py:346` (`\s` em string JS); sem chamada
+  de publicação.
+- **Hipótese (não provada):** ao abrir a Rede do financeiro, o campo de filtro lido ainda trazia o filtro do acadêmico e o painel
+  de requisições não foi reconhecido (DevTools da aba anterior, ou painel não reaberto na aba do financeiro).
+
+**Estado:** sessão SIAA autenticada no navegador do executor (pode ser reaproveitada); sem segunda execução e sem correção nova.
+
+
+## 36. Investigação de `financeiro_rede` da p4 (2026-11-15, 15:05–15:20 UTC; só leitura, sem clique, sem tecla)
+
+**Fatos:**
+- As linhas `filtro localizado nenhum` e `... texto=aigconsultaacademico.jsf` do log da p4 vêm **antes** de
+  `etapa academico_rede ok`: são da etapa acadêmica. A etapa `financeiro_rede` não imprimiu nada antes de `rede ausente`, então
+  parou numa das saídas silenciosas de `open_rede` (`collect_flow.py`: linhas 1002, 1016 ou 1020 de `11c2575`).
+- I-fin3 (rc 0) começou com o DevTools já aberto na Rede e `_rede` achou o rótulo; imprimiu `texto=consultatesouraria...`.
+- **Estado atual (15:13:35, não é o instante da falha):** aba SIAA "Consulta Alunos - Caf" ativa (`_facts`: financeiro), o mesmo
+  DevTools acoplado, aberto na Rede, filtro ainda `consultaAcademico.jsf` e linhas do acadêmico. As abas do SIAA são internas
+  à página: o DevTools é o mesmo da etapa acadêmica, **não é preciso abri-lo de novo**. `network_panel_open=True`,
+  `classificar=rede_selecionada`, `plano=ja_selecionada`, mas **`_rede(view)=None`**: no recorte de `_rede` (2–96 % da altura)
+  o OCR lê só `X +` onde está a aba Rede selecionada; no recorte da tela inteira lê `“HS Rede X +`. Com o plano
+  `ja_selecionada`, `open_rede` levanta `rede ausente` em silêncio (linha 1020). Reproduzido no estado atual; no instante da
+  falha é compatível (10,0 s, sem nota), não provado.
+- O código não reaproveita coordenadas nem observações do acadêmico (relê tudo); o filtro antigo seria substituído por
+  `_apply_network_filter`, que não chegou a rodar.
+- **Sem PNG:** `_gravar_diagnostico` só é chamado nas paradas do menu (`_salvar_menu`) e na requisição 200 ausente da cópia;
+  `open_rede` levanta `RuntimeError` sem captura e `run()` só registra a etapa.
+- Captura sanitizada (texto fora de uma lista de rótulos de interface coberto): `/estado/diagnostics/p4-estado-atual-20261115T151335Z-sanitizado.png`.
+
+**Correção mínima proposta (não feita):** quando o painel Rede está confirmado pelos controles do filtro e `_rede` falha no seu
+recorte, procurar o rótulo nas linhas da tela inteira já lidas (`page_lines`), com o mesmo critério (topo, metade direita,
+texto curto); e gravar recorte sanitizado + `devtools_note` nas saídas silenciosas de `open_rede`. Teste: fixture sanitizada do
+estado financeiro com o DevTools do acadêmico; `open_rede(filtro financeiro)` sem F12 e sem clique em "Rede", chegando a
+substituir o filtro; e, sem rótulo em nenhum recorte, parada com nota e PNG.
+
+
+## 37. Âncora da aba Rede com fallback e parada com diagnóstico (2026-11-15; local, sem commit, sem deploy, sem prova)
+
+**Correção (`canvas_remote/collect_flow.py`, hash `6700d9955b02`):** `_rede` tenta o recorte antigo (`_rede_no_recorte`, corpo
+inalterado). Só se falhar, relê a tela inteira e, **só com `network_panel_open` verdadeiro nessa leitura**, aceita um rótulo
+"Rede" **único**, no topo (y < 30 %), na metade direita (x > 40 %), texto ≤ 18 (`_rede_no_topo`); dois ou mais → nenhum. As saídas
+silenciosas de `open_rede` (`menu sem rede`, `painel ausente`, `rotulo ausente`) chamam `_parar_rede`: nota
+`<motivo> localizado ...`, recorte sanitizado e `RuntimeError("rede ausente")`, sem clique depois. Recorte (`_recorte_devtools`):
+só com a Rede confirmada; começa no chip "Tudo"/"Fetch" (borda do DevTools, nunca antes de 70 % da largura), vai de 10 % a 35 % da
+altura (antes do cabeçalho da lista: sem linhas nem detalhes), texto lido com dígitos/e-mail/cookie/token coberto; sem painel,
+só a nota.
+
+**Fixture:** `canvas_remote/fixtures/rede_linux/rede_financeiro_com_rede_do_academico.png` (`8ba7e088432a`, LEIAME atualizado),
+captura real de 15:42 UTC sanitizada por região. Na tela bruta o recorte principal de `_rede` não lia a aba (reproduzido 2x);
+qualquer máscara faz o OCR voltar a lê-la — por isso os testes simulam a leitura principal sem o rótulo.
+
+**Testes (`test_rede_ancora_ocr.py`, hash `13fdf8061dd3`, 10 casos):** caminho antigo sem releitura; fallback; dois rótulos;
+rótulo fora do topo/à esquerda; sem controles da Rede; sequência no financeiro com a Rede do acadêmico chega ao filtro (sem F12,
+sem clique na aba, 2 cliques no campo, filtro financeiro digitado; termina em `filtro da rede nao recebeu o texto` porque a tela
+simulada não muda; `_ensure_recording` substituído); sem "Rede" em nenhuma leitura → nota + PNG, zero ação; rótulo ambíguo →
+parada sem ação; recorte começa no DevTools e acaba antes da lista, cobrindo dígitos; sem painel → só nota.
+**150 OK** (72,8 s) no contêiner `720904f34e8b`, cópia `/tmp/ciclo8`: `test_rede_ancora_ocr test_menu_consultas_ocr
+test_canvas_collector_regressao test_desconectado_e_menu test_menu_copia_ocr test_rede_selecao_ocr test_espera_rede
+test_diagnostico_rede`. Observação: um teste de cópia deixa `xclip` órfão segurando o stdout; redirecionar a saída para arquivo.
+
+**Revisão independente (só leitura; solicitado Sonnet, esforço médio; modelo/esforço efetivos não confirmados):** (1) recorte
+podia expor página/detalhes → corrigido (painel obrigatório, início nos chips, fim antes da lista); (2) `_rede` agora relê a tela
+inteira quando falha, em todos os chamadores — custo de OCR e "aba presente" onde antes era None; aceito, só com painel confirmado;
+(3) cobertura → acrescentados testes de sanitização e sem painel; a sequência não roda o `open_rede` acadêmico antes (limitação).
+
+**Limitações:** OCR da aba é instável conforme o conteúdo da tela; o fallback depende da leitura da tela inteira ver o rótulo
+(viu na tela bruta às 15:13). Caminho de `_ensure_recording` e chegada ao sucesso do filtro não cobertos offline.
