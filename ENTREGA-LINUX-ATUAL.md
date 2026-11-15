@@ -7,38 +7,33 @@ Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico:
 > validada no Linux; o financeiro parou em `menu do modulo ausente` (item "Financeiro" selecionado ilegível ao OCR). As seções 7 e 11
 > abaixo estão superadas por §31. Não usar o botão Reconectar: voltar ao catálogo e abrir o link direto.
 
-> **Resumo de entrega — 2026-11-15 00:02 UTC. Estado: código implantado; PROVA INTEGRADA FALHOU (rc 1); sem segunda tentativa.**
+> **Resumo de entrega — 2026-11-15. Estado: duas provas integradas falharam (rc 1); correção do menu commitada; terceira prova pendente.**
 > As seções 2–11 abaixo são anteriores; onde divergirem, vale este resumo e `HANDOFF-LOGIN-LINUX.md` §31–32.
 >
-> **Commits (push sem force, sem divergência; origem = `e2e76ac`):** `67e67b8` login (OCR "código" e botão Verificar por cor),
-> `d903306` coleta (menu do Financeiro selecionado, submenu de cópia, fechamento do menu), `e2e76ac` executor (aba em
-> "Desconectado" → catálogo + link direto). Fora dos commits: `session_publish.py`, seu teste e `revisao-*`.
+> **Commits (push sem force):** `67e67b8` login (OCR "código", botão Verificar por cor); `d903306` coleta (menu do Financeiro
+> selecionado, submenu de cópia, fechamento do menu com foco restrito ao campo do cliente AVD); `e2e76ac` executor (aba em
+> "Desconectado" → catálogo + link direto); `9238115` documentos; **`afa489e`** coleta (recuo do cabeçalho selecionado e
+> grupo recolhido lido como expandido). Fora dos commits: `session_publish.py`, seu teste e `revisao-*`.
 >
-> **Revisão antes do commit:** a salvaguarda de foco foi estreitada: vale o canvas ou, fora do Windows, **só** o campo de captura
-> do cliente AVD (`input_<sessão>_primary`, text, readonly, com o canvas grande `canvas_<sessão>_primary` da mesma sessão);
-> conferido em leitura no DOM real. Testes afetados: `test_desconectado_e_menu` + `test_canvas_collector_regressao`, 52 OK
-> (cópia `/tmp/ciclo5`, idêntica ao commit; some com o contêiner antigo). Antes: 157 OK nas suítes de coleta/login ligadas.
+> **Prova 1 (`/estado/p1/prova-integrada.*`, 15/11 00:00:13 UTC, 17,3 s, rc 1, código `e2e76ac`):** partiu do catálogo logo após o
+> deploy; Conectar, senha do recurso, Entrar; 3 s depois "Sua sessão foi desconectada" → `parado desconectado`. Causa não provada.
 >
-> **Implantado (deploy único, EasyPanel, 23:59 UTC):** contêiner `879a377e67d9`, imagem `5bd395155b21`; `/app` com os hashes do
-> commit `e2e76ac`; Playwright 1.65.1; Chromium 158.0.8127.18; supervisor `xvfb/cdp/chrome=pronto`; CDP com WebSocket;
-> noVNC só `127.0.0.1:6080` (x11vnc `-localhost -viewonly`); `SIAA_SESSION_PUBLISH=0` sem URL/token; volumes de perfil e estado e
-> `/segredos` (somente leitura) os mesmos; 29 contêineres antes e depois.
+> **Prova 2 (`/estado/p2/prova-integrada-2.*`, 15/11 00:18:19 UTC, 97,6 s, rc 1, código `e2e76ac`, sem intervenção):** partiu de
+> "Desconectado". **Aprovado:** recuperação pelo próprio fluxo (catálogo + link direto, 1ª vez ao vivo), recurso, login completo
+> (`siaa_autenticado` em 76,1 s, 7 ações, 1 senha do SIAA, 1 TOTP), início da coleta. **Falhou:** `academico_menu` →
+> `item de consulta ausente`. Causa comprovada no recorte da parada: "Acadêmico" recém-clicado ficou selecionado, o psm 6 leu o
+> cabeçalho com a caixa só do texto (x=36; nó em x=19) e o grupo ficou vazio. Sem dados acadêmicos nem financeiros.
 >
-> **Prova integrada (`python -m canvas_remote.prova_sessao 480`, `/estado/p1/prova-integrada.*`, 00:00:13–00:00:30 UTC, 17,3 s,
-> rc 1):** condição inicial = Chrome recém-criado pelo deploy, aba no catálogo, sessão Microsoft local válida (sem login local).
-> O fluxo abriu o link direto, clicou Conectar, preencheu a senha do recurso (1 envio, aceito) e clicou Entrar; 3 s depois o
-> cliente mostrou **"Desconectado — Sua sessão foi desconectada."** e o fluxo parou em `parado desconectado` (comportamento
-> previsto no meio da execução). Nenhuma credencial do SIAA, nenhum TOTP, nenhuma coleta, nenhuma intervenção manual.
-> **Sem resultado acadêmico nem financeiro nesta prova.** Evidência sanitizada: `/estado/p1/parada-decisao.png` e
-> `p1-pos-parada.png`. **Causa não provada.** Hipótese: a conexão anterior foi cortada pelo deploy 60 s antes e o host recusou/
-> derrubou a nova conexão à sessão remota em transição.
+> **Correção (`afa489e`):** a borda do nó prevalece na linha selecionada lida pelos dois caminhos; filho só conta abaixo da linha
+> do cabeçalho (um resto do painel central fazia o Financeiro recolhido parecer expandido). Testes no Linux, cópia do `/app` +
+> arquivos alterados: `test_menu_consultas_ocr`, `test_desconectado_e_menu`, `test_canvas_collector_regressao`,
+> `test_menu_copia_ocr` — **105 OK** (4 novos sobre o recorte real `menu_academico_selecionado.png`).
 >
-> **Estado deixado:** executor no ar, sem prova ativa, aba em "Desconectado" (o caso que `e2e76ac` trata na entrada, ainda
-> não exercitado ao vivo). Resultados válidos anteriores continuam sendo os parciais de 14/11 (login + acadêmico; financeiro).
+> **Resultados válidos até aqui:** só os parciais de 14/11 (login + acadêmico em `F-prova3`; financeiro em `I-fin3`: vencidos=0,
+> a_vencer=0, pagos=30). Não existe execução integrada aprovada no Linux.
 >
-> **Próximo passo (precisa de autorização):** uma nova execução de `prova_sessao 480` pelo mesmo ponto de entrada; ela parte de
-> "Desconectado" e exercita a recuperação implantada. Pendências sem prova ao vivo: recuperação de "Desconectado", fechamento
-> de menu, clique em Buscar do financeiro, plano B do botão Verificar e a execução integrada em si.
+> **Próximo passo:** deploy de `afa489e` e **uma** `prova_sessao 480`. Sem prova ao vivo: menu com cabeçalho recém-clicado,
+> fechamento de menu, clique em Buscar do financeiro, plano B do botão Verificar.
 
 ## 1. Objetivo e critério de conclusão
 Autenticar no SIAA (login existente, MFA por TOTP) **e** executar **uma** coleta acadêmica + financeira no
