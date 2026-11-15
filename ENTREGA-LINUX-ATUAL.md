@@ -7,33 +7,46 @@ Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico:
 > validada no Linux; o financeiro parou em `menu do modulo ausente` (item "Financeiro" selecionado ilegível ao OCR). As seções 7 e 11
 > abaixo estão superadas por §31. Não usar o botão Reconectar: voltar ao catálogo e abrir o link direto.
 
-> **Resumo de entrega — 2026-11-15. Estado: duas provas integradas falharam (rc 1); correção do menu commitada; terceira prova pendente.**
+> **Resumo de entrega — 2026-11-15 00:36 UTC. Estado: três provas integradas falharam (rc 1); login aprovado nas duas últimas; coleta para no menu acadêmico.**
 > As seções 2–11 abaixo são anteriores; onde divergirem, vale este resumo e `HANDOFF-LOGIN-LINUX.md` §31–32.
 >
-> **Commits (push sem force):** `67e67b8` login (OCR "código", botão Verificar por cor); `d903306` coleta (menu do Financeiro
-> selecionado, submenu de cópia, fechamento do menu com foco restrito ao campo do cliente AVD); `e2e76ac` executor (aba em
-> "Desconectado" → catálogo + link direto); `9238115` documentos; **`afa489e`** coleta (recuo do cabeçalho selecionado e
-> grupo recolhido lido como expandido). Fora dos commits: `session_publish.py`, seu teste e `revisao-*`.
+> **Commits (push sem force; origem = este commit de documentos sobre `afa489e`):** `67e67b8` login; `d903306` coleta (menu
+> selecionado, submenu de cópia, fechamento do menu); `e2e76ac` executor ("Desconectado" → catálogo + link direto); `afa489e`
+> coleta (recuo do cabeçalho selecionado; grupo recolhido lido como expandido); documentos `9238115`, `250e26e`. Fora dos
+> commits: `session_publish.py`, seu teste e `revisao-*`.
 >
-> **Prova 1 (`/estado/p1/prova-integrada.*`, 15/11 00:00:13 UTC, 17,3 s, rc 1, código `e2e76ac`):** partiu do catálogo logo após o
-> deploy; Conectar, senha do recurso, Entrar; 3 s depois "Sua sessão foi desconectada" → `parado desconectado`. Causa não provada.
+> **Implantado (deploy único, 15/11 00:28 UTC):** contêiner `81abfe17e1dd`, imagem `b4f70bbfc3fe`; `/app` com os hashes de
+> `afa489e` (`collect_flow.py 7aa10bd0c406`, `screen_nav.py 46d0881b0502`, `canvas_actions.py 5fbb10fcb00b`,
+> `context_menu.py a8c71019de0a`, `login_actions.py 553d72a6e13e`, `siaa_login_states.py 498400ecabf2`); Playwright 1.65.1;
+> Chromium 158.0.8127.18; supervisor pronto; CDP com WebSocket; noVNC só em `127.0.0.1:6080`; publicação=0 sem URL/token;
+> volumes de perfil/estado, `/segredos` (somente leitura) e backup `siaa-perfil-bkp-20261114-pre158` preservados; 29 contêineres.
 >
-> **Prova 2 (`/estado/p2/prova-integrada-2.*`, 15/11 00:18:19 UTC, 97,6 s, rc 1, código `e2e76ac`, sem intervenção):** partiu de
-> "Desconectado". **Aprovado:** recuperação pelo próprio fluxo (catálogo + link direto, 1ª vez ao vivo), recurso, login completo
-> (`siaa_autenticado` em 76,1 s, 7 ações, 1 senha do SIAA, 1 TOTP), início da coleta. **Falhou:** `academico_menu` →
-> `item de consulta ausente`. Causa comprovada no recorte da parada: "Acadêmico" recém-clicado ficou selecionado, o psm 6 leu o
-> cabeçalho com a caixa só do texto (x=36; nó em x=19) e o grupo ficou vazio. Sem dados acadêmicos nem financeiros.
+> **Provas (todas `python -m canvas_remote.prova_sessao 480`, sem intervenção manual):**
+> - **1** (`/estado/p1`, 00:00:13, 17,3 s, rc 1, `e2e76ac`): 56 s depois de um deploy; caiu 3 s após Entrar (`parado desconectado`).
+> - **2** (`/estado/p2`, 00:18:19, 97,6 s, rc 1, `e2e76ac`): partiu de "Desconectado"; recuperação pelo fluxo e login aprovados
+>   (76,1 s); parou em `academico_menu` (`item de consulta ausente`) com "Acadêmico" recém-clicado e selecionado.
+> - **3** (`/estado/p3/prova-integrada-3.*`, 00:33:01–00:34:37, 95,0 s, rc 1, `afa489e`): condição inicial = aba no catálogo
+>   4 min 20 s depois do deploy (espera deliberada, sem tocar na sessão), sessão Microsoft local válida. **Aprovado:** link
+>   direto, Conectar, senha do recurso (1), Entrar, canvas sem queda; Office365, conta exata, "Use sua senha", senha do SIAA (1),
+>   método de código, TOTP (1) com o botão Verificar achado pelo **plano B por cor** (1ª vez ao vivo); `siaa_autenticado` em
+>   68,4 s, 7 ações; início da coleta (5,8 s). **Falhou:** `academico_menu` 19,5 s → `item de consulta ausente`. Nenhuma
+>   requisição de coleta foi feita: sem cookie, sem probe, **sem dados acadêmicos nem financeiros**.
 >
-> **Correção (`afa489e`):** a borda do nó prevalece na linha selecionada lida pelos dois caminhos; filho só conta abaixo da linha
-> do cabeçalho (um resto do painel central fazia o Financeiro recolhido parecer expandido). Testes no Linux, cópia do `/app` +
-> arquivos alterados: `test_menu_consultas_ocr`, `test_desconectado_e_menu`, `test_canvas_collector_regressao`,
-> `test_menu_copia_ocr` — **105 OK** (4 novos sobre o recorte real `menu_academico_selecionado.png`).
+> **Causa da parada da prova 3 (comprovada offline no recorte `/estado/diagnostics/menu-captura-38-item-de-consulta-ausente.png`,
+> com o código implantado):** o fluxo avançou mais que na prova 2 (cabeçalho e "Consultas" clicados; "Consulta Acadêmica" visível
+> em y≈327). Com a seleção agora em "Consultas", o psm 6 leu o cabeçalho **não selecionado** como `3 academico` com a caixa
+> começando em x=36 (sem a seta do nó, que fica em x≈19). O recuo do grupo virou 35,5, a linha de "Consultas" (x=35) passou a
+> ser o fim do grupo e o filho ficou fora dele. A correção `afa489e` só ajusta a borda do item **selecionado**; a borda esquerda
+> da linha do psm 6 não é um recuo confiável para nenhum cabeçalho.
 >
-> **Resultados válidos até aqui:** só os parciais de 14/11 (login + acadêmico em `F-prova3`; financeiro em `I-fin3`: vencidos=0,
-> a_vencer=0, pagos=30). Não existe execução integrada aprovada no Linux.
+> **Próxima pendência concreta:** em `_menu`/`_grupo_confirmado`, tirar o recuo do nó dos **pixels** (seta/ícone à esquerda do
+> rótulo, a mesma varredura já usada em `rotulos_selecionados`) para todas as linhas do menu, em vez de `box_left` do OCR;
+> testar com os três recortes reais (`menu_financeiro_selecionado.png`, `menu_academico_selecionado.png` e o recorte 38, ainda
+> só no servidor). Depois: deploy e nova prova. Seguem sem prova ao vivo: coleta acadêmica e financeira integradas, fechamento
+> de menu, clique em Buscar do financeiro.
 >
-> **Próximo passo:** deploy de `afa489e` e **uma** `prova_sessao 480`. Sem prova ao vivo: menu com cabeçalho recém-clicado,
-> fechamento de menu, clique em Buscar do financeiro, plano B do botão Verificar.
+> **Resultados válidos de coleta:** só os parciais de 14/11 (`F-prova3`: acadêmico; `I-fin3`: vencidos=0, a_vencer=0, pagos=30).
+> Testes da última correção: 105 OK (menu, desconectado/menu, regressão do coletor, cópia).
 
 ## 1. Objetivo e critério de conclusão
 Autenticar no SIAA (login existente, MFA por TOTP) **e** executar **uma** coleta acadêmica + financeira no
