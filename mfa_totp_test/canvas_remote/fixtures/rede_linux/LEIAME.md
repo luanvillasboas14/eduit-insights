@@ -9,3 +9,13 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   azul) e o OCR não lê nome nem status.
 - `rede_lista_normal.png`: o mesmo estado depois de **um** clique numa área
   vazia da lista (sem fechar a Rede, sem mudar o filtro, sem nova busca).
+- `rede_financeiro_com_rede_do_academico.png`: **captura real da tela inteira**
+  (15/11/2026 15:42 UTC, 1919x838, só leitura, depois da prova p4): Consulta
+  Alunos - Caf aberta, com o DevTools deixado pela etapa acadêmica (Rede
+  aberta, filtro `consultaAcademico.jsf`). Sanitizada por região: barra do
+  navegador e endereço (y < 82), cabeçalho do SIAA com instituição e usuário
+  (x < 1340, y 82–168), linhas da lista da Rede (x ≥ 1345, y 322–776), faixa
+  inferior (y ≥ 776) e qualquer texto lido com dígitos ou e-mail. Na tela
+  **bruta** o recorte de `_rede` não lia a aba "Rede"; depois da sanitização o
+  OCR volta a lê-la, por isso os testes simulam a leitura do recorte principal
+  sem o rótulo.

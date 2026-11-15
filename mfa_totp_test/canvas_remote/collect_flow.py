@@ -139,7 +139,36 @@ def _raise_if_expired(view: View) -> None:
         raise SessionExpired("sessao expirada")
 
 
+def _rede_no_topo(view: View, lines) -> OcrLine | None:
+    """Rótulo "Rede" único no topo da metade direita (aba do DevTools). Dois ou mais: nenhum."""
+    candidatos = [
+        line
+        for line in matching(lines, _REDE)
+        if len(normalize_text(line.text)) <= 18
+        and line.center_y < view.shot_h * 0.30
+        and line.center_x > view.shot_w * 0.40
+    ]
+    return candidatos[0] if len(candidatos) == 1 else None
+
+
 def _rede(view: View):
+    """Aba "Rede" do DevTools.
+
+    15/11/2026 (prova p4): com a Rede do acadêmico aberta sobre a Consulta Alunos - Caf, o
+    OCR deste recorte leu só "X +" no lugar da aba selecionada, e o recorte da tela inteira
+    leu "Rede". Só quando os controles da Rede estão na tela, a tela inteira é relida com a
+    mesma posição e um único rótulo.
+    """
+    achado = _rede_no_recorte(view)
+    if achado is not None:
+        return achado
+    todas = read_region(view, _full_box(view), psm=11)
+    if not network_panel_open(todas):
+        return None
+    return _rede_no_topo(view, todas)
+
+
+def _rede_no_recorte(view: View):
     lines = read_region(view, (0, int(view.shot_h * 0.02), view.shot_w - 2, int(view.shot_h * 0.96)), psm=11)
     redes = [line for line in matching(lines, _REDE) if len(normalize_text(line.text)) <= 18]
     top = [
@@ -941,6 +970,66 @@ def acionar_f12(*, painel_aberto: bool, aba: bool, press, aguardar) -> str:
     return "aberto"
 
 
+_SENSIVEL_DEVTOOLS = re.compile(
+    r"cookie|jsession|ts01|f5_|bigip|authoriz|bearer|curl|token|@|\d{4,}", re.IGNORECASE
+)
+
+
+_INICIO_DOS_TIPOS = ("tudo", "fetch")
+
+
+def _recorte_devtools(view: View, lines):
+    """Barra do DevTools (abas, filtro, tipos, linha do tempo), ou None.
+
+    Só com a Rede confirmada pelos controles (`network_panel_open`). Começa no primeiro tipo
+    ("Tudo"/"Fetch"), que fica na borda esquerda do DevTools, e nunca antes de 70 % da
+    largura: a página do SIAA (usuário) fica fora. Termina antes do cabeçalho da lista: sem
+    linhas de requisição e sem detalhes (cabeçalhos, cookies). Texto lido que pareça dado
+    (dígitos, e-mail, cookie, token) é coberto.
+    """
+    import cv2
+
+    if not network_panel_open(lines):
+        return None
+    tipos = [
+        line
+        for line in lines
+        if line.has_box()
+        and line.center_x > view.shot_w * 0.40
+        and (normalize_text(line.text).split() or [""])[0].startswith(_INICIO_DOS_TIPOS)
+    ]
+    if not tipos:
+        return None
+    x0 = max(int(view.shot_w * 0.70), int(min(line.box_left for line in tipos)) - 12)
+    y0 = int(view.shot_h * 0.10)
+    x1, y1 = view.shot_w, int(view.shot_h * 0.35)
+    recorte = view.bgr[y0:y1, x0:x1].copy()
+    for line in lines:
+        if not line.has_box() or not _SENSIVEL_DEVTOOLS.search(line.text):
+            continue
+        cv2.rectangle(
+            recorte,
+            (int(line.box_left) - x0 - 3, int(line.box_top) - y0 - 3),
+            (int(line.box_right) - x0 + 3, int(line.box_bottom) - y0 + 3),
+            (40, 40, 40),
+            -1,
+        )
+    return recorte
+
+
+def _parar_rede(view: View, log: RunLog, lines, motivo: str) -> None:
+    """Parada de open_rede com nota e recorte sanitizado. Nenhum clique depois disso."""
+    note = f"{motivo.replace(' ', '_')} {devtools_note(lines)}"
+    log.diagnostics.append(note)
+    print(f"filtro {note}", flush=True)
+    _gravar_diagnostico(
+        log,
+        _recorte_devtools(view, lines),
+        f"rede-captura-{view.capture_id}-{motivo.replace(' ', '-')}.png",
+    )
+    raise RuntimeError("rede ausente")
+
+
 def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> View:
     ensure_deadline(deadline)
     dismiss_edge_banners(page, log, deadline)
@@ -999,7 +1088,7 @@ def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> 
         page_lines = read_region(view, _full_box(view), psm=11)
         alvo = _linha_exata(page_lines, "rede")
         if alvo is None:
-            raise RuntimeError("rede ausente")
+            _parar_rede(view, log, page_lines, "menu sem rede")
         click_shot(view, alvo.center_x, alvo.center_y)
         _pause(0.4, deadline)
     if plano != "ja_selecionada":
@@ -1013,11 +1102,11 @@ def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> 
 
         _aguardar_sinal(_ler_painel, dormir=lambda segundos: _pause(segundos, deadline))
     if not panel_open:
-        raise RuntimeError("rede ausente")
+        _parar_rede(view, log, page_lines, "painel ausente")
     if rede is None:
         rede = _rede(view)
     if rede is None:
-        raise RuntimeError("rede ausente")
+        _parar_rede(view, log, page_lines, "rotulo ausente")
     view = _ensure_recording(page, view, rede, log, deadline)
     rede = _rede(view)
     if rede is None:
