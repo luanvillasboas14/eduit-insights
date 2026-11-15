@@ -3,50 +3,36 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
-> **Atualização 2026-11-14 23:01 UTC (ver `HANDOFF-LOGIN-LINUX.md` §31):** autenticação concluída (83,8 s) e coleta acadêmica
-> validada no Linux; o financeiro parou em `menu do modulo ausente` (item "Financeiro" selecionado ilegível ao OCR). As seções 7 e 11
-> abaixo estão superadas por §31. Não usar o botão Reconectar: voltar ao catálogo e abrir o link direto.
-
-> **Resumo de entrega — 2026-11-15 00:36 UTC. Estado: três provas integradas falharam (rc 1); login aprovado nas duas últimas; coleta para no menu acadêmico.**
-> As seções 2–11 abaixo são anteriores; onde divergirem, vale este resumo e `HANDOFF-LOGIN-LINUX.md` §31–32.
+> **Resumo de entrega — 2026-11-15. Estado: correção da hierarquia do menu revisada e commitada localmente (`dcf67ef`); sem
+> push, sem deploy, sem validação ao vivo. Não existe execução integrada aprovada no Linux.**
+> As seções 2–11 abaixo são anteriores; onde divergirem, vale este resumo e `HANDOFF-LOGIN-LINUX.md` §31–34.
 >
-> **Commits (push sem force; origem = este commit de documentos sobre `afa489e`):** `67e67b8` login; `d903306` coleta (menu
-> selecionado, submenu de cópia, fechamento do menu); `e2e76ac` executor ("Desconectado" → catálogo + link direto); `afa489e`
-> coleta (recuo do cabeçalho selecionado; grupo recolhido lido como expandido); documentos `9238115`, `250e26e`. Fora dos
-> commits: `session_publish.py`, seu teste e `revisao-*`.
+> - **Origem = `ca9ed28`; local à frente com `dcf67ef` (correção) e o commit de documentação.** Implantado: `afa489e` (contêiner `81abfe17e1dd`, Playwright 1.65.1, Chromium 158,
+>   publicação=0) — **sem** a correção abaixo. Commits e deploys: §33.
+> - **Provas integradas (15/11): três, todas rc 1** (§33). Login aprovado nas duas últimas (68–76 s), recuperação de
+>   "Desconectado" e botão Verificar por cor exercitados ao vivo; a coleta parou em `academico_menu` nas provas 2 e 3.
+>   Resultados de coleta válidos: só os parciais de 14/11 (§31–32).
+> - **Causa geral:** a borda da caixa do OCR não representa o recuo da árvore (começa na seta, no ícone ou no texto conforme
+>   a leitura e a seleção).
+> - **Solução atual (§34):** recuo = início do ícone do item, medido nos pixels, para toda linha do menu; linha sem nó não
+>   entra (sem hierarquia, sem clique); o clique continua separado, no texto do rótulo (inclusive o do cabeçalho).
+> - **Commitado em `dcf67ef` (`mfa_totp_test/`):** `canvas_remote/collect_flow.py`, `canvas_remote/screen_nav.py`,
+>   `test_menu_consultas_ocr.py`; fixture nova `canvas_remote/fixtures/menu_linux/menu_consultas_selecionado_filho_visivel.png`.
+> - **Testes:** 121 OK, offline, no contêiner do executor (cópia `/tmp/ciclo7`): `python -m unittest test_menu_consultas_ocr
+>   test_canvas_collector_regressao test_desconectado_e_menu test_menu_copia_ocr`. Quatro asserções da rodada anterior foram
+>   ajustadas à nova definição do nó (justificativas na §34).
+> - **Limitações:** limiares medidos só no canvas Linux (fluxo Windows não retestado); linha selecionada mal lida aparece
+>   duplicada com o mesmo recuo; fragmento entre linhas pode encerrar um grupo cedo (para sem clicar). Aceitas após revisão
+>   independente (§34, itens 5–7): se os cabeçalhos vizinhos perdessem todos o nó, o grupo do Acadêmico se estenderia
+>   (hipótese; ambiguidade ainda impede o clique); `test_2` nega `ambiguo` em vez de fixar o valor (não rodado nesta etapa).
+> - **Fora do escopo, sem commit:** `canvas_remote/session_publish.py`, `test_session_publish.py`, `revisao-*`.
+> - **Próximo passo:** push, um deploy e **uma** `prova_sessao 480`. Ainda sem prova ao vivo: coleta acadêmica e
+>   financeira integradas, fechamento de menu, clique em Buscar do financeiro.
 >
-> **Implantado (deploy único, 15/11 00:28 UTC):** contêiner `81abfe17e1dd`, imagem `b4f70bbfc3fe`; `/app` com os hashes de
-> `afa489e` (`collect_flow.py 7aa10bd0c406`, `screen_nav.py 46d0881b0502`, `canvas_actions.py 5fbb10fcb00b`,
-> `context_menu.py a8c71019de0a`, `login_actions.py 553d72a6e13e`, `siaa_login_states.py 498400ecabf2`); Playwright 1.65.1;
-> Chromium 158.0.8127.18; supervisor pronto; CDP com WebSocket; noVNC só em `127.0.0.1:6080`; publicação=0 sem URL/token;
-> volumes de perfil/estado, `/segredos` (somente leitura) e backup `siaa-perfil-bkp-20261114-pre158` preservados; 29 contêineres.
->
-> **Provas (todas `python -m canvas_remote.prova_sessao 480`, sem intervenção manual):**
-> - **1** (`/estado/p1`, 00:00:13, 17,3 s, rc 1, `e2e76ac`): 56 s depois de um deploy; caiu 3 s após Entrar (`parado desconectado`).
-> - **2** (`/estado/p2`, 00:18:19, 97,6 s, rc 1, `e2e76ac`): partiu de "Desconectado"; recuperação pelo fluxo e login aprovados
->   (76,1 s); parou em `academico_menu` (`item de consulta ausente`) com "Acadêmico" recém-clicado e selecionado.
-> - **3** (`/estado/p3/prova-integrada-3.*`, 00:33:01–00:34:37, 95,0 s, rc 1, `afa489e`): condição inicial = aba no catálogo
->   4 min 20 s depois do deploy (espera deliberada, sem tocar na sessão), sessão Microsoft local válida. **Aprovado:** link
->   direto, Conectar, senha do recurso (1), Entrar, canvas sem queda; Office365, conta exata, "Use sua senha", senha do SIAA (1),
->   método de código, TOTP (1) com o botão Verificar achado pelo **plano B por cor** (1ª vez ao vivo); `siaa_autenticado` em
->   68,4 s, 7 ações; início da coleta (5,8 s). **Falhou:** `academico_menu` 19,5 s → `item de consulta ausente`. Nenhuma
->   requisição de coleta foi feita: sem cookie, sem probe, **sem dados acadêmicos nem financeiros**.
->
-> **Causa da parada da prova 3 (comprovada offline no recorte `/estado/diagnostics/menu-captura-38-item-de-consulta-ausente.png`,
-> com o código implantado):** o fluxo avançou mais que na prova 2 (cabeçalho e "Consultas" clicados; "Consulta Acadêmica" visível
-> em y≈327). Com a seleção agora em "Consultas", o psm 6 leu o cabeçalho **não selecionado** como `3 academico` com a caixa
-> começando em x=36 (sem a seta do nó, que fica em x≈19). O recuo do grupo virou 35,5, a linha de "Consultas" (x=35) passou a
-> ser o fim do grupo e o filho ficou fora dele. A correção `afa489e` só ajusta a borda do item **selecionado**; a borda esquerda
-> da linha do psm 6 não é um recuo confiável para nenhum cabeçalho.
->
-> **Próxima pendência concreta:** em `_menu`/`_grupo_confirmado`, tirar o recuo do nó dos **pixels** (seta/ícone à esquerda do
-> rótulo, a mesma varredura já usada em `rotulos_selecionados`) para todas as linhas do menu, em vez de `box_left` do OCR;
-> testar com os três recortes reais (`menu_financeiro_selecionado.png`, `menu_academico_selecionado.png` e o recorte 38, ainda
-> só no servidor). Depois: deploy e nova prova. Seguem sem prova ao vivo: coleta acadêmica e financeira integradas, fechamento
-> de menu, clique em Buscar do financeiro.
->
-> **Resultados válidos de coleta:** só os parciais de 14/11 (`F-prova3`: acadêmico; `I-fin3`: vencidos=0, a_vencer=0, pagos=30).
-> Testes da última correção: 105 OK (menu, desconectado/menu, regressão do coletor, cópia).
+> **Revisar primeiro, nesta ordem:** (1) `mfa_totp_test/canvas_remote/screen_nav.py` — `recuo_do_no`, `rotulo_do_cabecalho`,
+> `rotulo_da_linha`, `grupo_expandido`; (2) `mfa_totp_test/canvas_remote/collect_flow.py` — `_menu`, `rotulos_selecionados`,
+> `open_consulta`; (3) `mfa_totp_test/test_menu_consultas_ocr.py` — `HierarquiaPelosPixelsTest` e
+> `SequenciaCompletaNasImagensTest`; (4) `HANDOFF-LOGIN-LINUX.md` §34.
 
 ## 1. Objetivo e critério de conclusão
 Autenticar no SIAA (login existente, MFA por TOTP) **e** executar **uma** coleta acadêmica + financeira no

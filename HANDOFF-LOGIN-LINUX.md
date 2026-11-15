@@ -1098,3 +1098,79 @@ requisições HTTP novas com o cookie em memória), mas o clique em Buscar do fi
    partes foram provadas em execuções separadas (login + acadêmico em `F-prova3`; financeiro em `I-fin3`).
 5. Ainda não exercitados ao vivo: clique em Buscar do financeiro (ressalva acima), plano B do botão Verificar (§29), e a margem do
    `_UNKNOWN_LIMIT` (20 s) na abertura do Edge remoto (10,7–15,4 s observados).
+
+
+## 33. Commits, dois deploys e três provas integradas sem sucesso (2026-11-14 23:56 – 2026-11-15 00:36 UTC)
+
+**Commits em `feat/executor-linux` (push sem force):** `67e67b8` login (§29); `d903306` coleta (§32 + foco do Escape restrito ao
+campo de captura do cliente AVD `input_<sessão>_primary`, readonly, com o canvas `canvas_<sessão>_primary`; até 2 níveis de
+menu; menu de contexto aberto fechado no início); `e2e76ac` aba em "Desconectado" → catálogo + link direto; `afa489e` recuo do
+cabeçalho selecionado e grupo recolhido lido como expandido (**superado pela §34**); documentos `9238115`, `250e26e`, `ca9ed28`.
+
+**Deploys (EasyPanel, só `banco/siaa-executor-linux`):** 23:59 UTC (`e2e76ac`, contêiner `879a377e67d9`) e 00:28 UTC
+(`afa489e`, contêiner **`81abfe17e1dd`**, imagem `b4f70bbfc3fe`, em uso). Conferido nos dois: hashes do `/app` iguais ao commit,
+Playwright 1.65.1, Chromium 158.0.8127.18, supervisor pronto, CDP, noVNC só em `127.0.0.1:6080`, publicação=0, volumes/segredos/
+backup preservados, 29 contêineres.
+
+**Provas (`python -m canvas_remote.prova_sessao 480`, sem intervenção manual, todas rc 1):**
+| # | Logs | Início (UTC) | Duração | Aprovado | Parada |
+|---|---|---|---|---|---|
+| 1 | `/estado/p1` | 00:00:13 | 17,3 s | link direto, Conectar, senha do recurso | "Sua sessão foi desconectada" 3 s após Entrar (56 s depois do deploy; causa não provada) |
+| 2 | `/estado/p2` | 00:18:19 | 97,6 s | recuperação de "Desconectado" pelo fluxo (1ª vez ao vivo), login (76,1 s) | `academico_menu`: cabeçalho selecionado lido com a caixa no texto |
+| 3 | `/estado/p3` | 00:33:01 | 95,0 s | conexão sem queda, login (68,4 s), botão Verificar pelo plano B por cor (1ª vez ao vivo) | `academico_menu`: cabeçalho **não selecionado** lido com a caixa no ícone (x=36) |
+
+Nenhuma prova chegou a copiar cURL: **sem dados acadêmicos nem financeiros**. Recortes das paradas 2 e 3 em `/estado/diagnostics/`
+(`menu-captura-37-…`, `menu-captura-38-…`), hoje fixtures. Continuam valendo só os resultados parciais de §31–32.
+
+
+## 34. Hierarquia do menu pelos pixels (2026-11-15; commit local `dcf67ef`, sem push, sem deploy, sem validação ao vivo)
+
+**Causa geral (provas 2 e 3):** `_grupo_confirmado`/`_alvo_do_rotulo` usavam `box_left` da linha do OCR como recuo do nó. Essa
+borda começa ora na seta (19–21 px), ora no ícone (31–36), ora no texto (49), conforme a leitura e a seleção; o mesmo cabeçalho
+muda de "nível" de uma captura para outra e o grupo fica vazio ou termina na linha errada.
+
+**Solução:** o recuo é o **início do ícone** do item, medido nos pixels (`screen_nav.recuo_do_no`): faixa de 7 linhas no centro
+da linha lida, primeiros aglomerados de colunas com tinta na coluna da árvore; a seta (3–10 px de largura, seguida de lacuna
+≥ 5 px e de aglomerado mais largo) fica fora. Medido nos recortes: 31 / 47 / 63 px por nível, igual com ou sem seta e com ou
+sem seleção. `collect_flow._menu` troca o `box_left` de toda linha por esse recuo e **descarta** a linha sem nó ou com texto a
+mais de 30 px do nó (painel central): sem hierarquia não há clique. Saiu a exceção do item selecionado (`afa489e`); a leitura
+invertida da faixa azul ficou só para o texto. **Clique separado:** "Consultas" e o filho seguem pelas palavras do rótulo; o
+cabeçalho passa a ser clicado na palavra do módulo (`rotulo_do_cabecalho`), e sem ponto o fluxo para em
+`cabecalho do modulo sem ponto`.
+
+**Arquivos (em `mfa_totp_test/`, hashes LF):** `canvas_remote/collect_flow.py fa407d38b938`, `canvas_remote/screen_nav.py
+2a8acbae6eea`, `test_menu_consultas_ocr.py 51cd5eca4f38`; fixture nova
+`canvas_remote/fixtures/menu_linux/menu_consultas_selecionado_filho_visivel.png` (`cf9e255492d7`, cópia do recorte 38).
+
+**Testes: 121 OK**, offline, no contêiner `81abfe17e1dd`, cópia `/tmp/ciclo7` (= `/app` + os três arquivos e a fixture, hashes
+iguais aos locais): `cd /tmp/ciclo7/mfa_totp_test && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/ciclo7/mfa_totp_test:/app python -m
+unittest test_menu_consultas_ocr test_canvas_collector_regressao test_desconectado_e_menu test_menu_copia_ocr`. Sequência
+coberta nas imagens reais: cabeçalho selecionado → clique em "Consultas"; "Consultas" selecionado com cabeçalho sem seleção →
+grupo inteiro; filho visível → um clique no texto; Financeiro recolhido → um clique no texto do cabeçalho; Financeiro aberto;
+separação entre módulos; sem hierarquia e ambiguidade → zero clique. Demais suítes não rodadas.
+
+**Expectativas alteradas (4 asserções da rodada `afa489e`; nenhuma dos testes que expuseram falhas):** em
+`test_texto_e_no_do_item_selecionado_tem_coordenadas_proprias` e `test_cabecalho_fica_com_a_borda_do_no_e_o_centro_do_texto`,
+`box_left` de 15–27 (borda na seta) para 29–33 (início do ícone) — a definição do nó mudou; e a diferença para
+"Administrativo" de ≤ 8 para ≤ 2 px (mais apertada). Num teste novo, a expectativa de uma só linha na altura de "Consultas"
+foi corrigida para "todas as linhas dessa altura têm o mesmo recuo" (ver limitações).
+
+**Limitações:** (1) limiares (seta, lacuna, coluna da árvore, 30 px) medidos só no canvas Linux; o código é comum ao fluxo
+Windows, não retestado, e outra escala pode invalidá-los; (2) item selecionado mal lido pelo psm 6 ("consuttas") aparece em
+duas linhas com o mesmo recuo — sem ambiguidade nos casos testados; (3) fragmento de texto lido entre duas linhas da árvore
+pode herdar o recuo de um vizinho e encerrar um grupo cedo (efeito: parar sem clicar); (4) nada disto foi exercitado ao vivo.
+
+**Revisão independente (2026-11-15, só leitura; modelo solicitado Sonnet, esforço médio — modelo e esforço efetivos não
+confirmados pelos metadados).** Três achados, nenhum defeito comprovado; aceitos como limitações, sem mudança de código:
+(5) *hipótese, não reproduzida:* como `_menu` descarta a linha sem nó, se os cabeçalhos vizinhos ("Administrativo",
+"Central Atendimento", "Financeiro") deixassem todos de ter nó detectado, o grupo do Acadêmico se estenderia. Atenuante: duas
+"Consultas" no mesmo grupo dão `ambiguo` e zero clique; a dependência da presença da linha já existia antes (linha não lida
+pelo OCR). Não há teste que apague só o cabeçalho vizinho. (6) *improcedente:* a separação no sentido Financeiro aberto →
+Acadêmico já é coberta por `test_6`, porque `alvo_filho("academico")` exige `ok` e uma "Consultas" alheia no grupo daria
+`ambiguo`. (7) *procede, menor:* `test_2` usa `assertNotEqual(..., "ambiguo")`; o valor exato (`ausente` ou `ok`) depende da
+leitura do psm 6 ("consuttas") e não foi fixado, porque o teste não pôde ser rodado nesta etapa (ambiente local sem
+Tesseract/cv2; contêiner fora do escopo). A falha 2 fica travada por `test_3` (filho `ok`, um clique) e pelo recuo de 47 px.
+
+**Estado:** commit local `dcf67ef` (código, testes e fixture) sobre `ca9ed28`; sem push. Implantado = `afa489e` (sem esta
+correção). Fora do escopo e sem commit: `canvas_remote/session_publish.py`, `test_session_publish.py`, `revisao-*`.
+`/tmp/ciclo7` some se o contêiner for recriado.
