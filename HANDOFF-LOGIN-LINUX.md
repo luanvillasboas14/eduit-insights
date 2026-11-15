@@ -857,3 +857,244 @@ para o teste de cópia (passo 3), usar a evidência sintética como indício fav
 do teste na cópia. Em qualquer caso, o pino torna o próximo rebuild reproduzível.
 
 Recursos descartáveis desta tarefa removidos (imagem de teste, volume sintético e diretório no host). Produção intacta.
+
+
+## 28. Pino do Playwright implantado (Chromium 158) com backup do perfil (2026-11-14, verificado)
+
+**Commits (push sem force, sem divergência):** `ff3a56b` (`playwright==1.65.1` nos dois requirements do executor) e
+`4bd7f56` (documentação). Origem em `4bd7f56`.
+
+**Execução (autorizada):**
+1. Imagem 159 preservada com etiqueta própria: `siaa-executor-linux-executor:159-anterior` (`d1f0e0fe2989`).
+2. Parada graciosa só do executor (Stop no EasyPanel): código 143; Chromium, noVNC, x11vnc e Xvfb encerraram com
+   SIGTERM em ordem; o supervisor limpou os `Singleton*`; nenhum contêiner em execução usava o perfil. Outros serviços
+   intactos (29 contêineres em execução antes e depois).
+3. **Backup consistente** com o navegador parado, em volume separado **`siaa-perfil-bkp-20261114-pre158`**
+   (`/var/lib/docker/volumes/siaa-perfil-bkp-20261114-pre158/_data`, rótulos `purpose=backup-perfil-pre-playwright-1.65.1`,
+   `origem=banco_siaa-executor-linux_executor_perfil`): `cp -a` de um contêiner sem rede, origem montada `:ro`. Conferido:
+   379 entradas, 270 arquivos, 0 links, 110.106.195 bytes; hash de conteúdo `1afb87bd237207f7` e hash de modo/dono/tipo/
+   tamanho `8b8cdcf49fa864b2` **iguais** na origem e no backup; nada do conteúdo foi exibido. Material sensível (cookies/
+   tokens): fica só nesse volume, sem exportar; apagar quando o 158 estiver validado.
+4. Deploy no EasyPanel (imagem nova `cd47bdfe1cfc`, contêiner `1e905fcabe89`).
+
+**Verificado no contêiner em execução:** `playwright(pip)=1.65.1`; binário iniciado
+`/root/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome` (pid 42), `--version` e CDP **158.0.8127.18**,
+`webSocketDebuggerUrl` presente; o 158 **abriu o perfil real** (antes tocado pelo 159) sem recusa nem mensagem de
+incompatibilidade; `Last Version` agora 158.0.8127.18, `dono_perfil` = `SingletonLock` = `1e905fcabe89-42`; log do supervisor
+`xvfb=pronto`, `inspecao=novnc_somente_visualizacao`, `cdp=sim`, `chrome=pronto`; `StopTimeout=45`; `SIAA_SESSION_PUBLISH=0`
+sem URL/token; montagens `/perfil` e `/estado` nos mesmos volumes e `/segredos` `rw=false`; flock só no supervisor; `x11vnc
+-localhost -viewonly` e `websockify 6080 → 127.0.0.1:5900`; `docker port` e `ss` só `127.0.0.1:6080`; `vnc.html` 200.
+
+**Não verificado:** que a sessão do SIAA/Microsoft continua válida no perfil (não houve login nem coleta; o login e a coleta
+seguem validados só no 158 anterior). **Recuperação, se algo falhar:** manter o executor parado, restaurar o backup por
+cima do perfil (`cp -a /from/. /to/` com o backup montado `:ro`, sem apagar o volume) e, para voltar ao 159, fixar
+`playwright==1.65.2` ou reetiquetar `siaa-executor-linux-executor:159-anterior` (não foi necessário).
+
+
+## 29. Tentativa de coleta no Linux com Chromium 158 (2026-11-14, 19:18–19:32 UTC; parada antes da coleta)
+
+**Condição inicial (verificada):** executor `1e905fcabe89` no ar (imagem `cd47bdfe1cfc`, código de `4bd7f56`), Playwright
+1.65.1, Chromium 158.0.8127.18, `SIAA_SESSION_PUBLISH=0`, nenhuma prova ativa, túnel local único (pid 4240) com `vnc.html` 200. A
+tela mostrava o login local da Microsoft ("Sign in again… Send notification"); SIAA **não** autenticado. Todas as execuções
+via `docker exec -d` com log/rc em `/estado/coleta5…`/`coleta6…`/`coleta7…` (rc 1 as três).
+
+**Execução 1 (prova integrada, `/app`, 19:19:16–19:20:40, 83,5 s):** camada local (use_senha, senha, alternativa, método de
+código, TOTP, 1 envio de cada), retorno ao Windows App, conectar, login do recurso, Office365, conta exata, "Use sua senha",
+senha do SIAA (1 envio), "Não consigo usar o Authenticator" → `verifique_identidade ambiguo=sim` → `parado estado ambiguo`
+(5 ações; TOTP do recurso não alcançado). **Causa comprovada** (OCR offline da captura de decisão): o `eng` leu "Usar um
+código de verificação" como `usar um cddigo de verificagao`; `classify_login_state` só aceitava `codigo de verificacao|usar um
+codigo`, então marcou o estado ambíguo. **Correção 1** (`siaa_login_states.py`): `_OPCAO_CODIGO` tolera `c\w{1,2}digo` e
+`verifica[cg][ad]o` (só no ramo `verifique_identidade` e no localizador do clique).
+
+**Execução 2 (retomada de ponto intermediário, cópia corrigida em `/tmp/ciclo1`, 19:24:18, 21,8 s):** `verifique_identidade
+ambiguo=nao` → clique em "método de código" → `inserir_codigo` → TOTP gerado e preenchido (1 vez, **não submetido**) →
+`botao verificar ausente`. **Causa** (lado a lado no quadro vivo): o recorte (psm 6, x3) não lê "Verificar" (texto claro em
+azul) mesmo com o botão desenhado normalmente; psm 11 e psm 4 leram no quadro vivo, mas **não** numa cópia mascarada (a
+binarização global depende do conteúdo). **Correção 2** (`login_actions.py`): `botao_verificar_por_cor` como plano B só quando o
+recorte não achou nada: caixa azul **única** na faixa (90–400×24–70 px, preenchimento > 0,6) com o rótulo exato `verificar`/
+`verify` lido invertido dentro da caixa; clique no centro da caixa.
+
+**Testes executados (Linux, cópia temporária; `/app` intacto):** `test_aprovar_solicitacao_ocr.py` 18/18 (inclui 4 de
+`verifique_identidade` e 5 do plano B, com as capturas reais sanitizadas `verifique_identidade.png` e
+`inserir_codigo_botao_azul.png`); `test_login_gate` 8, `test_local_microsoft` 15, `test_prova_sessao` 20 e
+`test_canvas_collector_regressao` 36 OK; `test_canvas_login_actions` 69 com **6 erros iguais aos da base** (já conhecidos).
+
+**Execução 3 (19:29:11, 4,4 s):** `parado tela antiga de inserir codigo`. É uma **salvaguarda existente** (não toquei): ao
+iniciar já em "Inserir código" o fluxo não prova que o código seja desta execução. Alternativa neutra, sem reenviar credencial:
+a seta "←" do cartão volta ao seletor (2 cliques: o 1º caiu ~20 px à esquerda e não fez nada; o 2º, com o alvo medido, voltou
+para `verifique_identidade ambiguo=nao`).
+
+**Bloqueio atual:** a **quarta** tentativa (retomar do seletor, enviando um TOTP novo e clicando Verificar) foi **negada pelo
+classificador de permissões do ambiente** e **não foi iniciada** (nenhum processo, nenhum arquivo `coleta8`). Não contornei.
+Ela estende a autorização de "uma única execução do login existente" (já foram 3 execuções parciais), então precisa de decisão
+sua. **Estado deixado:** executor no ar; Edge remoto no seletor "Verifique sua identidade" (a transação de login pode expirar
+e exigir recomeço, que reenviaria senhas); cópia corrigida em `/tmp/ciclo1` **dentro do contêiner** (some se ele for recriado);
+código corrigido e fixtures **só no repositório local, sem commit** (`siaa_login_states.py`, `login_actions.py`,
+`test_aprovar_solicitacao_ocr.py`, `fixtures/login_linux/verifique_identidade.png` 365.740 B,
+`fixtures/login_linux/inserir_codigo_botao_azul.png` 253.546 B). `/app` segue sem as correções (precisa de commit + deploy).
+
+**Credenciais enviadas nesta tarefa:** camada local: senha e TOTP (1 cada); recurso: senha (1); SIAA: senha (1); TOTP do
+recurso: digitado 1 vez, não submetido. Publicação=0 mantida; nenhuma coleta chegou a rodar, **sem resultados acadêmico/
+financeiro**. Backup do perfil preservado (`siaa-perfil-bkp-20261114-pre158`).
+
+
+## 30. Retomada única autorizada a partir do seletor (2026-11-14, 19:46:40–19:47:21 UTC, 41,1 s; parada, sem coleta)
+
+**Conferência prévia (19:46:24):** aba AVD única; `verifique_identidade ambiguo=nao`; nenhum sinal de expiração, senha ou erro
+no OCR; nenhuma prova/coleta ativa; `publish=0`; cópia `/tmp/ciclo1` idêntica ao local (hash LF `498400ecabf2` e
+`553d72a6e13e`). Cópia corrigida usada; `/app` intacto; log/rc em `/estado/coleta8-20261114T194640Z.*`. Execução **retomada de
+ponto intermediário**, não integrada desde o início.
+
+**O que foi feito (sem valores):** observou `verifique_identidade`; "senha desta sessao nao sera repetida"; **1 clique** em
+"método de código" (1,4 s); a transição foi para `falha_verificacao_conta`; o fluxo clicou **de novo** em "método de código"
+(ação prevista para esse estado) e esperou 30,6 s sem transição (`resultado=expirada`, `parado transicao nao ocorreu`,
+2 ações). **Nenhum TOTP foi gerado, preenchido ou submetido; nenhuma senha foi enviada; nenhum botão Verificar foi clicado; o
+plano B do botão não chegou a ser exercitado.** Código de saída 1.
+
+**Evidência (captura sanitizada da parada):** cartão "Verifique sua identidade" com a mensagem em vermelho **"Problema ao verificar
+sua conta. Tente novamente."** (link "Exibir detalhes", não aberto) e as duas opções; sem campo de código.
+
+**Causa:** não provada. Hipótese, não confirmada: a transação de login iniciada às 19:19–19:20 ficou parada ~26 min e a Microsoft
+recusou a seleção de método por transação expirada/invalidada. Pela autorização ("transação expirada ou continuidade
+insuficiente → parar sem recomeçar o login"), **parei**: não cliquei em "Exibir detalhes", não recomecei o login e não fiz nova
+correção. **Estado deixado:** Edge remoto nessa tela de erro; executor no ar; publicação=0; cópia corrigida ainda em
+`/tmp/ciclo1` (contêiner); correções e fixtures só no repositório local, sem commit.
+
+**Para concluir a coleta** é preciso um **login novo e completo** (camada local, recurso e SIAA: reenvia senhas e TOTPs), de
+preferência com o código corrigido implantado em `/app` (commit + deploy) ou, de novo, pela cópia `/tmp/ciclo1`. Sem resultados
+acadêmico/financeiro. Backup do perfil preservado.
+
+
+## 31. Autenticação concluída e coleta acadêmica validada no Linux; financeiro parou no menu (2026-11-14, 22:04–23:01 UTC)
+
+Arquivos da execução no servidor: `/estado/m9/` (`A-recon`, `B-prova`, `C-watch`, `D-prova2`, `E-watch`, `F-prova3`, cada um com
+`.ini/.log/.rc/.fim`). Código executado: cópia `/tmp/ciclo1` (correções 1–2 da §29; `siaa_login_states.py 498400ecabf2`,
+`login_actions.py 553d72a6e13e`, importações conferidas em `/tmp/ciclo1`); `collect_flow.py` igual ao de `/app` (`bbb6e8e738f5`).
+Playwright 1.65.1, Chromium 158.0.8127.18, `SIAA_SESSION_PUBLISH=0`, sem URL/token. Sem commit, push, deploy ou reinício.
+
+**Fatos, em ordem:**
+1. 22:06 — a aba do Windows App estava em **"Desconectado — sessão atingiu o tempo limite por inatividade"** (botão Reconectar). O
+   fluxo existente para nessa tela (`parado desconectado`); não há tratamento de Reconectar no código.
+2. `A-recon` (22:08): 1 clique em Reconectar (DOM, sem credencial) → diálogo Conectar. `B-prova` (22:09:20, 33,4 s, rc 1): Conectar,
+   senha do recurso (1 envio), canvas **preto só com a barra de idioma**; `parado diagnostico` (20 s de estado desconhecido).
+   A sessão caiu sozinha em < 3 min ("Sua sessão foi desconectada."). `D-prova2` (22:13:52, 30,7 s, rc 1): mesma sequência, mesmo
+   resultado (senha do recurso, 2º envio); caiu de novo ~22:17. **Pelo Reconectar o Edge remoto não é lançado** (2 de 2).
+3. `F-prova3` (22:18:03; **rc 1**, 164,5 s): preparação = 1 navegação da aba desconectada para `https://windows.cloud.microsoft/`
+   (o mesmo endereço usado por `open_direct_link`); o fluxo existente abriu o link direto. Sem login local (sessão Microsoft local
+   ainda válida). Recurso: Conectar, senha (3º envio do dia nesta missão), Entrar. Remoto: Office365, conta exata, "Usar minha
+   senha", senha do SIAA (1), "Não consigo usar o Authenticator", método de código (**correção 1 funcionou ao vivo**), TOTP (1
+   gerado, 1 preenchido, 1 clique Verificar; botão achado por `recorte=exato` — **plano B por cor não foi exercitado**).
+   **`siaa_autenticado` em 83,8 s, 7 ações.**
+4. Coleta (mesma execução, 80,3 s até a parada): `inicio` 4,2 s (aviso "restaurar" fechado), `academico_menu` 23,8 s,
+   `academico_confirmacao` 3,2 s, `academico_rede` 17,2 s, `academico_busca` 5,1 s, `academico_copia` 9,1 s → **acadêmico:
+   cookie=sim, HTTP 200, `provavel_vivo_200_jsf`, autenticado=sim**; `academico_consulta` 7,4 s → **`buscar_aluno` found=sim,
+   loaded=sim, HTTP 200, login=nao, 4 iframes**. É a primeira vez que `copiar cURL`, probe e consulta acadêmica passam no Linux
+   (linha da Rede nova, da busca desta execução). **`financeiro_menu` 9,4 s → `RuntimeError menu do modulo ausente`.**
+   Financeiro: cookie=nao, sem probe, **nenhuma das 3 telas consultada**.
+
+**Conclusões separadas:** autenticação = **concluída**. Coleta = **incompleta** (acadêmico validado; financeiro não iniciado). A
+parada do financeiro **não** indica perda de autenticação (o probe acadêmico da mesma execução deu 200 autenticado).
+
+**Causa da parada do financeiro (comprovada na tela viva, 22:21:56, só leitura):** `open_consulta` clicou no cabeçalho
+"Financeiro" (grupo recolhido); o item ficou **expandido e selecionado** (texto claro em faixa azul) e o psm 6 do Linux deixou de
+ler essa linha; na volta do laço `_closest(lines, spec["menu"])` devolveu `None`. Captura real guardada (não commitada):
+`mfa_totp_test/canvas_remote/fixtures/menu_linux/menu_financeiro_selecionado.png` (recorte do menu, mesmo formato das outras
+fixtures: x 0–422, topo 167; sha256 `1406e697276e…`).
+
+**Correção tentada e NÃO concluída (revertida no repositório; nada dela foi executado ao vivo):** ler o item selecionado pela
+faixa azul com OCR invertido (`rotulos_selecionados` em `_menu`). Na cópia `/tmp/ciclo2` leu "financeiro" (1 teste novo passou;
+os 16 antigos seguiram OK), mas **2 testes novos falharam**, mostrando que não basta: (a) a caixa da faixa azul começa em x=46,
+mais à direita que os filhos (x=37), e `_alvo_do_rotulo` exige filho mais recuado que o cabeçalho; (b) nessa captura
+`read_words` (psm 6) **não devolve palavras** para as linhas "Consultas" e "Rotinas Eventuais" do grupo Financeiro
+(`rotulo=[]`), então `alvo_consultas` daria "ausente" e o laço clicaria de novo no cabeçalho (recolhendo o grupo). Próxima
+correção precisa tratar os dois pontos (recuo do cabeçalho selecionado = recuo real do rótulo; rótulo de "Consultas" sem palavras)
+e ser testada com essa fixture. Rascunho do patch: só no scratchpad da sessão (`menu-selecionado-incompleto.patch`), descartável.
+
+**Credenciais enviadas nesta missão (sem valores):** senha do recurso 3 (uma por conexão, todas aceitas); senha do SIAA 1; TOTP
+do SIAA 1 (aceito). Nenhuma senha/TOTP da camada local. Nenhum envio repetido com resultado incerto. Publicação=0; cookies e cURL
+só em memória; nenhuma chamada de publicação.
+
+**Estado deixado (23:01 UTC):** executor no ar, sem prova ativa, trava livre; aba AVD conectada no momento da última leitura
+(canvas presente, não desconectado), SIAA autenticado às 22:19 com Consulta Acadêmica, DevTools remoto aberto e menu Financeiro
+expandido/selecionado; a sessão remota cai por inatividade (visto: Desconectado). `/app` intacto; `/tmp/ciclo1` intacto;
+`/tmp/ciclo2` = ciclo1 + correção incompleta (não usar). Mudanças locais novas: só a fixture acima e este handoff.
+
+**Para retomar:** (1) se a aba estiver em "Desconectado", **não usar Reconectar**; levar a aba ao catálogo
+(`https://windows.cloud.microsoft/`) e deixar o fluxo abrir o link direto (reenvia senha do recurso; SIAA pode pedir login de
+novo); (2) corrigir o menu do Financeiro selecionado (acima) antes de nova coleta; (3) limite `_UNKNOWN_LIMIT` de 20 s ficou
+justo na abertura do Edge (10,7 s nesta execução, 15,4 s às 19:19) — observação, sem mudança.
+
+
+## 32. Menu do Financeiro corrigido e as três consultas financeiras validadas (validação PARCIAL; 2026-11-14, 23:09–23:21 UTC)
+
+**Natureza da prova:** validação **parcial**, só do módulo financeiro, aproveitando a sessão autenticada às 22:19 (§31). Não houve
+login, nem coleta acadêmica, nem execução ponta a ponta nesta missão. Publicação=0; cookie/cURL só em memória; sem commit, push,
+deploy ou reinício; `session_publish.py` e seu teste intocados.
+
+**Código usado:** cópia nova `/tmp/ciclo3` (= `/tmp/ciclo1` + arquivos abaixo, gerados a partir de `/app` com hash conferido;
+`/tmp/ciclo2` não foi usada). Hashes LF: `collect_flow.py bf4e13052507`, `screen_nav.py af761f2ff9cf`,
+`test_menu_consultas_ocr.py 14e9d3aaca1a`, `test_menu_copia_ocr.py 243b39815bc3`; iguais ao repositório local. Importações
+conferidas em `/tmp/ciclo3` (linha `modulos` de cada log). Logs: `/estado/n1/` (`G-fin`, `H-fin2`, `I-fin3`).
+
+**Correções (locais, sem commit):**
+1. `collect_flow.rotulos_selecionados` + `_menu`: o item selecionado (texto claro em faixa azul) é lido invertido dentro da faixa.
+   O centro e a altura são os do texto lido; a borda esquerda é a do nó (seta/ícone antes da faixa), como nas linhas do psm 6 —
+   a faixa (x=46) não é usada como recuo. Linha já lida pelo psm 6 não é duplicada.
+2. `screen_nav.rotulo_da_linha`: causa real do "Consultas sem rótulo": em linha baixa (9 px) a seta do nó vira um segmento só
+   dela e o ícone (não lido) abre uma lacuna maior que 2,5 alturas; o rótulo era cortado antes de "Consultas". Agora um segmento
+   sem palavra (3 letras) não é o rótulo e vale o seguinte, desde que comece a até 48 px (ou 4 alturas) do início da linha —
+   texto distante (painel central) continua fora.
+3. `screen_nav.grupo_expandido` + `open_consulta`: o cabeçalho do módulo é clicado **no máximo uma vez** e só com o grupo
+   recolhido (sem filho mais recuado visível). Cabeçalho ilegível depois do clique para em `cabecalho do modulo ilegivel apos o
+   clique`; "Consultas"/filho ausentes ganham **uma releitura sem clique** e depois param em `item de consulta ausente`.
+4. `copy_request_bash`: depois do clique único em "Cópia", o submenu é esperado com até 6 releituras de 0,45 s, sem novo clique
+   (`_LEITURAS_SUBMENU`). Causa comprovada na tela: a leitura única após 0,45 s perdeu o submenu, que estava aberto e legível
+   segundos depois (`G-fin`: `submenu bash ausente`).
+
+**Testes (Linux, `/tmp/ciclo3`, 2 ciclos):** `test_menu_consultas_ocr` (16 antigos + 18 novos), `test_canvas_collector_regressao`,
+`test_menu_copia_ocr` (+3) e `test_rede_selecao_ocr`: **96 OK**. Os dois testes que expuseram os defeitos na §31 foram mantidos
+sem alteração e passam. Cobertura nova: fixture real (`menu_financeiro_selecionado.png`): leitura da faixa azul, coordenadas do
+texto e do nó, limites dos grupos Acadêmico (até "Administrativo") e Financeiro (até "Vestibular"), "Consultas" do próprio
+grupo, filho do Acadêmico recusado para o Financeiro; sintéticos: grupo recolhido/expandido, um único clique no cabeçalho,
+cabeçalho ilegível após o clique, "Consultas" ilegível com grupo aberto (zero clique), duas "Consultas" (ambíguo, zero clique),
+filho só em outros grupos (zero clique), rótulo depois da seta/ícone, texto distante não vira rótulo; submenu atrasado, imediato
+e ausente. Outras suítes não foram refeitas.
+
+**Execuções ao vivo (wrapper `/estado/n1/fin.py`: `prova_exclusiva` → `connect_avd` → `_coletar_modulo(financeiro)` →
+`_consulta_funcional("financeiro")`, isto é, uma iteração do laço de `run()`; recusa publicação ≠ 0):**
+- `G-fin` 23:13:32, 46,3 s, **rc 1**: `financeiro_menu` 18,0 s ok (**correção do menu confirmada ao vivo**), confirmação ok
+  (formulário/aba/destaque = financeiro), `financeiro_rede` 12,8 s ok, `financeiro_busca` 2,6 s ok, `financeiro_copia` →
+  `submenu bash ausente` (correção 4).
+- `H-fin2` 23:17:26, 6,0 s, **rc 1**: a preparação chamou `_dismiss_menu` e ele recusou com `foco do canvas nao confirmado`
+  **antes de qualquer tecla** (o elemento ativo da página é `INPUT:text`, não `CANVAS`). Nada foi feito na tela.
+- `I-fin3` 23:19:21, **rc 0**, 48,0 s: preparação manual = 2 teclas Escape (submenu e menu), cada uma só com menu detectado
+  aberto e Rede visível, tela relida após cada tecla. Depois: `financeiro_menu` 5,0 s, `financeiro_confirmacao` 3,5 s,
+  `financeiro_rede` 10,5 s, `financeiro_busca` 6,6 s, `financeiro_copia` 10,9 s → **cookie=sim, HTTP 200,
+  `provavel_vivo_200_jsf`, autenticado=sim**; `financeiro_consulta` 10,5 s → **`buscar_financeiro_aluno` http=200, login=nao,
+  vencidos=0, a_vencer=0, pagos=30**.
+
+**Validação do conteúdo:** `_consulta_funcional` exige, para cada uma das três telas, HTTP 200, estrutura de tela de títulos
+(`_tela_titulos`) e ausência de página de login/sessão expirada; os números são linhas da tabela devolvida (0 em vencidos e a
+vencer é aceito como legítimo; 30 em pagos é a contagem de linhas da resposta, sem conferência de paginação).
+**Ressalva:** nas duas execuções a etapa de busca registrou `requisicao 200 ja visivel financeiro`: a linha 200 de
+`consultaTesouraria.jsf` já estava na Rede e **Buscar não foi clicado**. A validação das consultas não depende dessa linha (são
+requisições HTTP novas com o cookie em memória), mas o clique em Buscar do financeiro segue **não exercitado** no Linux.
+
+**Intervenções manuais desta missão:** 2 teclas Escape (acima). Nenhuma credencial enviada; nenhum Reconectar; nenhuma navegação.
+
+**Estado deixado (23:21 UTC):** executor no ar, sem prova ativa; SIAA autenticado, Consulta Alunos - Caf e DevTools abertos;
+`/app` e `/tmp/ciclo1` intactos. Mudanças locais novas (sem commit): `canvas_remote/collect_flow.py`, `canvas_remote/screen_nav.py`,
+`test_menu_consultas_ocr.py`, `test_menu_copia_ocr.py`, fixture `fixtures/menu_linux/menu_financeiro_selecionado.png`, este handoff.
+
+**Falta para repetir no fluxo oficial sem preparação manual:**
+1. Commit + deploy das alterações locais: MFA (§29: `siaa_login_states.py`, `login_actions.py`, testes e 2 fixtures) e coleta
+   (esta seção: `collect_flow.py`, `screen_nav.py`, 2 testes, 1 fixture). `/app` não tem nenhuma delas.
+2. Tela "Desconectado" no início: o fluxo para (`parado desconectado`). Falta o tratamento que hoje foi manual (§31): com a aba
+   desconectada, ir ao catálogo e abrir o link direto — **não** Reconectar (canvas preto, 2 de 2).
+3. `_dismiss_menu` no Linux: a exigência `activeElement == CANVAS` nunca é satisfeita (o cliente web mantém `INPUT:text`
+   ativo), então um menu de contexto deixado aberto por uma parada não é fechado pelo fluxo. Falta decidir a evidência de foco
+   válida nesse cliente (é salvaguarda; não foi alterada).
+4. Uma execução integrada `prova_sessao` (login + acadêmico + financeiro) com o código final: ainda **não existe** no Linux. As
+   partes foram provadas em execuções separadas (login + acadêmico em `F-prova3`; financeiro em `I-fin3`).
+5. Ainda não exercitados ao vivo: clique em Buscar do financeiro (ressalva acima), plano B do botão Verificar (§29), e a margem do
+   `_UNKNOWN_LIMIT` (20 s) na abertura do Edge remoto (10,7–15,4 s observados).
