@@ -1326,3 +1326,42 @@ filtro `consultaTesouraria.jsf` e a linha do financeiro visível. O disparo só 
 **O que p5 + p6 comprovam:** coleta integrada com rc 0 duas vezes seguidas com sessão SIAA reaproveitada, incluindo o estado
 deixado por uma execução anterior (Rede aberta em outro módulo). **Não comprovam:** login remoto completo seguido de coleta com
 rc 0 na mesma execução; clique em Buscar com linha 200 nova; desconexão do cliente seguida de coleta.
+
+
+## 40. Preparação da publicação assistida pelo Linux (2026-11-15; commit local `426ab00`, sem push, deploy nem publicação)
+
+**Código e configuração (`426ab00`):**
+- `linux/executor/compose.yml`: `SIAA_SESSION_PUBLISH: ${SIAA_SESSION_PUBLISH:-0}` e `SIAA_SESSION_URL: ${SIAA_SESSION_URL:-}`.
+  O token não é referenciado: não chega ao contêiner mesmo se posto no Environment.
+- `canvas_remote/session_publish.py`: com publicação ligada e sem token na configuração, lê `session_token` do diretório de
+  segredos (`SIAA_SECRET_DIR`, mesmo mecanismo de `senha`/`totp`; no Windows não há diretório e nada muda). Desligada, nenhum
+  segredo é lido. Token da configuração vence o arquivo. Leitura de volta com o mesmo JSESSIONID e cabeçalho diferente →
+  `incerto` (antes `divergente`); só o cabeçalho idêntico confirma; nada reenvia POST.
+- `canvas_remote/canvas_actions.py`: `clear_clipboard` com `stdout/stderr=DEVNULL` (o `xclip -i` em segundo plano não segura
+  mais pipes; a limpeza com "limpo" é a mesma).
+
+**Como o EasyPanel entrega variáveis (verificado no host, só nomes):** o Environment vira
+`/etc/easypanel/projects/banco/siaa-executor-linux/code/linux/executor/.env` (hoje só `SIAA_AVD_URL`, `SIAA_LOGIN_ACCOUNT`),
+usado apenas para interpolar `${...}`; o EasyPanel acrescenta `docker-compose.override.yml` (rede `easypanel` externa, sem
+serviços). Renderização do Compose novo (`docker compose config`, pasta temporária, valores fictícios ou mascarados): padrão →
+`PUBLISH='0'`, `URL=''`; ligado → `'1'` e a URL; `.env` real → `'0'`/`''`; token ausente do ambiente nos três.
+
+**API (só leitura, sem autenticação):** `https://siaa-session-prod.6tqx2r.easypanel.host` → Traefik (routers http e https) →
+`http://banco_eduit_insights_session-api:5056/` (interno). `/health` 200, `/session/academico` 401 sem token, certificado
+válido, do PC local e **de dentro do executor** (rede só `banco_siaa-executor-linux_default`; sai pelo endereço público). O
+laboratório `https://banco-siaa-session-https-lab.6tqx2r.easypanel.host` responde igual. A session-api de produção também está
+exposta em HTTP puro `0.0.0.0:5056` no host: não usar.
+
+**Token:** `/segredos` tem só `senha`, `totp`, `vnc.pass`. **Requisito para a execução real:** criar
+`/var/lib/siaa-executor-linux/segredos/session_token` (root, 600, uma linha) com o token da session-api de destino, sem exibir.
+
+**Testes:** contêiner `61b3801ffedd`, cópia `/tmp/ciclo10` (= `/app` + 4 arquivos), sem `SIAA_SECRET_DIR`/URL/token no
+ambiente, saída em arquivo: `test_session_publish test_prova_sessao test_executor_linux test_diagnostico_rede
+test_disponibilidade test_canvas_collector_regressao test_rede_ancora_ocr test_menu_copia_ocr test_espera_rede` → **140, 139 OK,
+1 falha preexistente**: `test_executor_linux.test_modo_autenticado_para_antes_da_coleta` falha também no código-base (`/app`,
+`7cb3bab`) com o mesmo conjunto e passa sozinho nas duas versões (dependência de ordem; hipótese não verificada: cache
+`_PROCESSO` de `session_publish`). Novos: 6 de configuração (desligada sem ler segredo nem enviar, token do arquivo,
+precedência, sem token, token vazio, HTTP recusado) e 1 do `xclip`. Já existentes cobrem confirmação, divergência, incerto,
+timeout sem reenvio, destino fora da lista e redirecionamento.
+
+**Pendências:** criar o arquivo do token (requisito); push + deploy de `426ab00`; teste dependente de ordem acima.

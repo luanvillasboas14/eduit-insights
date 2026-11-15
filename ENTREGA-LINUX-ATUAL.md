@@ -27,9 +27,14 @@ Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico:
 >   **Linha 200 preexistente** nos dois módulos (registrada como `requisicao 200 ja visivel`) e **Buscar não clicado**.
 > - **Histórico do dia:** p1–p3 (§33) rc 1; p4 (§35) rc 1 em `financeiro_rede` com login completo aprovado (117,8 s) e
 >   acadêmico validado; causa investigada na §36 (aba Rede não lida no recorte de `_rede`) e corrigida na §37.
-> - **Pendência dos testes:** `clear_clipboard` deixa `xclip -i` em segundo plano herdando o stdout; com saída em pipe os
->   testes travam (§38). Rodar com saída em arquivo até a correção (`stdout/stderr=DEVNULL`).
-> - **Fora do escopo, sem commit:** `canvas_remote/session_publish.py`, `test_session_publish.py`, `revisao-*`.
+> - **Testes:** `xclip` herdando a saída corrigido em `426ab00` (ainda não implantado). Pendente:
+>   `test_modo_autenticado_para_antes_da_coleta` falha por ordem de execução também no código-base (§40).
+> - **Publicação assistida preparada (§40), sem push, deploy nem publicação:** commit local `426ab00` (Compose com
+>   `SIAA_SESSION_PUBLISH` padrão 0 e `SIAA_SESSION_URL` vindos do Environment; token em `/segredos/session_token`;
+>   mesmo JSESSIONID sem igualdade → `incerto`; `xclip` sem herdar a saída). Destino HTTPS de produção conferido do
+>   executor (`/health` 200, 401 sem token). **Requisito:** criar o arquivo do token. Procedimento, resultados e como
+>   desligar: `linux/executor/ROTEIRO-EASYPANEL.md`, "Publicação assistida". Implantado continua `7cb3bab` (publicação 0).
+> - **Fora do escopo, sem commit:** `revisao-*`.
 > - **Ainda sem prova ao vivo no Linux:** login remoto completo (expiração do SIAA) seguido de coleta na mesma execução com
 >   rc 0; desconexão do cliente seguida de coleta; clique em Buscar com linha 200 nova observada. Exercitar só quando esses
 >   estados ocorrerem e forem observados numa pré-checagem, sem provocá-los.

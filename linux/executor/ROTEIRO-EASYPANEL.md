@@ -2,10 +2,12 @@
 
 Serviço novo. Não reutilize o Compose, os volumes nem o domínio da
 session-api ou do laboratório. A única porta publicada é o noVNC, presa a
-`127.0.0.1:6080` do host (ver "Visualização da tela"). Não defina
-`SIAA_SESSION_TOKEN` nem `SIAA_SESSION_URL`. O Compose já deixa
-`SIAA_SESSION_PUBLISH=0` e repassa `SIAA_AVD_URL` e
-`SIAA_LOGIN_ACCOUNT` a partir do Environment do serviço. Senha e chave
+`127.0.0.1:6080` do host (ver "Visualização da tela"). Nunca defina
+`SIAA_SESSION_TOKEN` no Environment (o token fica em `/segredos/session_token`;
+o Compose não o repassa). O Compose deixa `SIAA_SESSION_PUBLISH=0` por padrão e
+repassa `SIAA_AVD_URL`, `SIAA_LOGIN_ACCOUNT` e, só quando definidos,
+`SIAA_SESSION_PUBLISH` e `SIAA_SESSION_URL` a partir do Environment do serviço
+(ver "Publicação assistida"). Senha e chave
 TOTP não entram nesse Environment.
 
 ## Painel
@@ -151,8 +153,8 @@ Volumes: `banco_siaa-executor-linux_executor_perfil` (`/perfil`) e
 
 **Preservar:** perfil, estado e segredos. Nenhum passo abaixo apaga volume: não use
 `docker volume rm`, `docker rm -v`, `docker system prune`, nem `docker restart`/`docker start` no
-executor. Publicação continua `SIAA_SESSION_PUBLISH=0` (fixo no `compose.yml`); não defina
-`SIAA_SESSION_URL` nem `SIAA_SESSION_TOKEN` no Environment do serviço (só `SIAA_AVD_URL` e
+executor. Publicação continua `SIAA_SESSION_PUBLISH=0` (padrão do `compose.yml`); fora da publicação assistida não defina
+`SIAA_SESSION_PUBLISH`, `SIAA_SESSION_URL` nem `SIAA_SESSION_TOKEN` no Environment do serviço (só `SIAA_AVD_URL` e
 `SIAA_LOGIN_ACCOUNT`).
 
 1. **Deploy normal** pelo EasyPanel (serviço `siaa-executor-linux`, branch `feat/executor-linux`, caminho
@@ -205,7 +207,8 @@ Contêiner `C=banco_siaa-executor-linux-executor-1` (o nome pode mudar se o Easy
   (o contêiner anterior não tinha o campo). Se o EasyPanel regravar o compose e mostrar outro valor,
   ajuste no painel.
 - **Publicação = 0:** `docker exec $C printenv SIAA_SESSION_PUBLISH` mostra `0`;
-  `docker exec $C sh -c 'printenv SIAA_SESSION_URL SIAA_SESSION_TOKEN; echo rc=$?'` mostra só `rc=1`.
+  `docker exec $C sh -c 'test -z "$SIAA_SESSION_URL" && echo url_vazia; printenv SIAA_SESSION_TOKEN; echo rc=$?'`
+  mostra `url_vazia` e `rc=1` (a partir de `426ab00` a variável da URL existe, vazia).
 - **Montagens preservadas:**
   `docker inspect --format '{{range .Mounts}}{{.Destination}} rw={{.RW}} vol={{.Name}} origem={{.Source}}{{println}}{{end}}' $C`
   mostra `/perfil` e `/estado` com os volumes `banco_siaa-executor-linux_executor_perfil` e
@@ -227,3 +230,38 @@ Contêiner `C=banco_siaa-executor-linux-executor-1` (o nome pode mudar se o Easy
   `ss -ltn | grep -E ':(6080|9222|5900)\b'` mostra só `127.0.0.1:6080` (nada em `0.0.0.0` nem em 9222/5900).
 - **Parada ordenada (opcional, só em janela de manutenção):** `docker stop $C` leva poucos segundos,
   o contêiner sai com código 143, e no próximo deploy não há recusa.
+
+## Publicação assistida (a partir de `426ab00`)
+
+Uma execução, com o usuário presente. Só o destino de produção ou o laboratório, exatamente como em
+`canvas_remote/prova_sessao.py` (`_URL_PRODUCAO_PUBLICACAO`, `_LAB_PUBLISH_URL`), em HTTPS. Endereço público
+de produção: `https://siaa-session-prod.6tqx2r.easypanel.host` (Traefik → `http://banco_eduit_insights_session-api:5056`,
+interno). Nunca usar o HTTP do IP na porta 5056.
+
+**Como as variáveis chegam:** o Environment do serviço vira `code/linux/executor/.env`, usado só para
+interpolar `${...}` no `compose.yml`. Variável que o `compose.yml` não referencia não chega ao contêiner.
+
+**Token:** arquivo `session_token` em `/var/lib/siaa-executor-linux/segredos/` (montado em `/segredos`,
+somente leitura), uma linha, dono root, modo 600, com o mesmo valor de `SIAA_SESSION_TOKEN` da session-api de
+destino. Sem o arquivo (ou vazio) a prova recusa a publicação antes de abrir o navegador. Não colocar o token no
+Environment, em logs, em documentos ou na linha de comando. Conferência sem exibir:
+`test -s /var/lib/siaa-executor-linux/segredos/session_token && stat -c '%U %a %s' ...`.
+
+**Ligar (uma vez):** no Environment do serviço acrescentar `SIAA_SESSION_PUBLISH=1` e
+`SIAA_SESSION_URL=https://siaa-session-prod.6tqx2r.easypanel.host` (sem barra final); Deploy; conferir
+`docker exec $C printenv SIAA_SESSION_PUBLISH` = `1` e a URL; pré-checagem só de leitura; uma
+`python -m canvas_remote.prova_sessao 480` em segundo plano com log em `/estado`.
+
+**Resultado por módulo (linha `publicacao <modulo> <status> http=<código>`):**
+- `ok`: POST aceito e leitura de volta idêntica. Única confirmação.
+- `divergente`: a leitura de volta tem outro JSESSIONID (ou nenhum): há outra sessão gravada. Não reenviar.
+- `incerto`: leitura de volta indisponível, ou mesmo JSESSIONID com cabeçalho diferente (pode ser renovação do
+  keepalive ou outro publicador; não comprova origem). **Nunca reenviar automaticamente.** Registrar como
+  inconclusivo; verificar o efeito pelo painel (consulta de um RGM: encontrado, sem página de login) e o
+  `GET /history` da session-api (só status e hash, sem valores); decidir com o usuário se haverá nova execução.
+- `recusado`, `nao_autorizado`, `incompativel`, `falha`: nada confirmado; rc 1. Não repetir sem diagnóstico.
+
+**Desligar:** remover `SIAA_SESSION_PUBLISH` e `SIAA_SESSION_URL` do Environment (ou `SIAA_SESSION_PUBLISH=0`)
+e fazer Deploy; conferir `printenv SIAA_SESSION_PUBLISH` = `0` e URL vazia. O arquivo `session_token` pode
+ficar: com a publicação desligada ele não é lido.
+
