@@ -31,6 +31,7 @@ VNC_PID=
 WS_PID=
 CHROME_PID=
 ABRIR_PID=
+RENOV_PID=
 ABRIU=0
 ENCERRANDO=0
 
@@ -41,6 +42,7 @@ registrar_pids() {
     echo "x11vnc=$VNC_PID"
     echo "websockify=$WS_PID"
     echo "chrome=$CHROME_PID"
+    echo "renovador=$RENOV_PID"
   } >"$ESTADO/executor.pids.tmp" && mv "$ESTADO/executor.pids.tmp" "$ESTADO/executor.pids"
 }
 
@@ -51,6 +53,8 @@ encerrar_tudo() {
   ENCERRANDO=1
   trap '' TERM INT
   echo "encerrando o executor (orcamento ${GRACE_TOTAL}s)"
+  # O renovador primeiro: ele encerra a prova em curso antes de o Chromium sair.
+  [ -n "$RENOV_PID" ] && parar_processo "$RENOV_PID" "$RENOV_GRACE" "renovador"
   [ -n "$ABRIR_PID" ] && parar_processo "$ABRIR_PID" "$ABRIR_GRACE" "abrir_chrome.sh"
   # O PID pode ter sido gravado por abrir_chrome.sh antes de o supervisor lê-lo; só vale se
   # este supervisor chegou a lançá-lo (o arquivo foi removido no início deste boot).
@@ -142,8 +146,21 @@ fi
 registrar_pids
 echo "chrome=pronto pid=$CHROME_PID"
 
-# Acompanha os dois processos essenciais. noVNC e x11vnc são só inspeção: avisam e seguem.
+# Renovador (pull da session-api), só com SIAA_RENOVACAO=1. Padrão ausente = não sobe.
+# Sem o fd da trava (iniciar_filho). A saída fica em $ESTADO/renovador.log.
+if [ "${SIAA_RENOVACAO:-}" = 1 ]; then
+  iniciar_filho "$ESTADO/renovador.log" python -m canvas_remote.renovador
+  RENOV_PID=$FILHO_PID
+  registrar_pids
+  echo "renovador=iniciado pid=$RENOV_PID"
+else
+  echo "renovador=desligado"
+fi
+
+# Acompanha os dois processos essenciais. noVNC, x11vnc e o renovador não são essenciais:
+# avisam e seguem.
 avisou_vnc=0
+avisou_renov=0
 while :; do
   if ! pid_vivo "$XVFB_PID"; then
     echo "falha: o Xvfb encerrou (pid $XVFB_PID)"
@@ -158,6 +175,10 @@ while :; do
       echo "aviso: a inspecao (x11vnc/websockify) encerrou; o executor segue sem ela"
       avisou_vnc=1
     fi
+  fi
+  if [ "$avisou_renov" = 0 ] && [ -n "$RENOV_PID" ] && ! pid_vivo "$RENOV_PID"; then
+    echo "aviso: o renovador encerrou (ver $ESTADO/renovador.log); o executor segue sem ele"
+    avisou_renov=1
   fi
   dormir 1
 done

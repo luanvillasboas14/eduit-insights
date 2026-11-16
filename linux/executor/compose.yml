@@ -9,8 +9,8 @@ services:
     shm_size: 1gb
     restart: "no"
     # Encerramento ordenado do supervisor (sessao_virtual.sh). Pior caso, com cada processo
-    # ignorando o SIGTERM: abrir_chrome 4 s + Chromium 14 s + noVNC 4 s + x11vnc 4 s + Xvfb 5 s
-    # = 31 s (GRACE_TOTAL em lib_sessao.sh). O caso normal leva poucos segundos. Sem isto o
+    # ignorando o SIGTERM: renovador 6 s + abrir_chrome 4 s + Chromium 14 s + noVNC 4 s +
+    # x11vnc 4 s + Xvfb 5 s = 37 s (GRACE_TOTAL em lib_sessao.sh). O caso normal leva poucos segundos. Sem isto o
     # Docker espera 10 s e mata o Chromium antes de ele soltar as travas do perfil.
     stop_grace_period: 45s
     environment:
@@ -19,6 +19,11 @@ services:
       # passa pelo Environment: fica em /segredos/session_token.
       SIAA_SESSION_PUBLISH: ${SIAA_SESSION_PUBLISH:-0}
       SIAA_SESSION_URL: ${SIAA_SESSION_URL:-}
+      # Renovador (pull da session-api; ver linux/executor/RENOVACAO.md). Desligado por
+      # padrão: só sobe com SIAA_RENOVACAO=1 no Environment do serviço. A publicação
+      # continua 0 no serviço; o renovador liga publicação e URL de produção só no processo
+      # filho da prova. O token vem de /segredos/session_token, nunca do Environment.
+      SIAA_RENOVACAO: ${SIAA_RENOVACAO:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos
