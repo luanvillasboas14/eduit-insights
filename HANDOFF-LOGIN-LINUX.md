@@ -1913,3 +1913,78 @@ separada); executor, login e publicação não tocados nesta missão (publicaç�
   `/session/*` ou `/test`; painel sem acesso ao SIAA nos logs. Keepalive manteve 3 min em ping JSF (18:46:44 … 18:58:48),
   sem avisos.
 - Não alterados: agenda (versão 1: seg–sáb 07:30–23:51, 180 s), keepalive, executor, login e publicação (permanente 0).
+
+## 54. Renovação automática implantada; renovação assistida aprovada; automático ativado (2026-11-16, 20:33–20:52 UTC)
+
+**Implantado (merge + deploy, nesta ordem):**
+- API + keepalive: PR luanvillasboas14/eduit-insights#8 → merge `1362232` (20:34:42) → **um** Deploy do Compose
+  `banco/eduit_insights` (sem deploy automático; histórico conferido antes): imagens 20:35:07, contêineres ~20:35:20.
+  sha256 em `/app` = `origin/main` nos três (`renovacao.py d8ac5b98ad11`, `session_keepalive.py 2b1a9d0ca4a5`,
+  `session_service.py 5b63f9adcab4`, `conexao.py e9845d24c128`, `session_jsf.py 4daf2351d3ad`); `pip freeze` igual
+  (`9b28c06b…`); comandos, portas, montagens e nomes de variáveis iguais. Renovação `desativada` (`ativa=false`, v0);
+  agenda preservada (v1, seg–sáb 07:30–23:51, 180 s); keepalive grava `sondas` (versão do cookie sondada).
+- Executor: PR #7 (docs) → `6403d62`; PR #9 (renovador) → `6dff6ee` em `feat/executor-linux`. Environment do serviço:
+  acrescentado só `SIAA_RENOVACAO=1` (salvar não implanta); **um** Deploy → imagem 20:38:08, contêiner `023313f18f11`.
+  sha256 de `renovador.py 1ae239bc3ed7`, `prova_sessao.py`, `session_publish.py`, `login_actions.py` (sem a trava local
+  de MFA herdado), `collect_flow.py`, `sessao_virtual.sh`, `lib_sessao.sh` = branch. Serviço e processo `renovador` com
+  `SIAA_SESSION_PUBLISH=0`, `SIAA_SESSION_URL` vazio (URL fixa de produção no código; token de `/segredos/session_token`);
+  montagens iguais (`/segredos` ro). Supervisor: `renovador=iniciado`; API viu o executor sondando.
+- Painel: PR mfpi1209/dcz-crm-sync#135 → merge `6c0104d` (20:39:09) → workflow `43951996777` success → contêiner
+  `c009e56fd774` (20:39:49); sha256 = `origin/master`.
+- Recuperação: imagens `:pre-renovacao` (session-api `a7a68b697744`, keepalive `86b505c62a40`, insights-api
+  `d5042807f8e3`, executor `d2c03c985fbc`, painel `809265d7adf2`), além de `:pre-agenda`, `:pre-jsf`, `:pre-vinculo`.
+  Desligar: "Desativar renovação automática"/"Suspender" na página, ou remover `SIAA_RENOVACAO` do Environment do
+  executor + Deploy. Ver `linux/executor/RENOVACAO.md`.
+
+**Renovação assistida ("Renovar agora", manual) — APROVADA:**
+- Um clique, uma confirmação (o diálogo nativo é fechado automaticamente pelo navegador embutido; a confirmação foi
+  aceita uma única vez por interceptação de um uso, com o texto registrado: envio de credenciais e substituição das
+  sessões). Um `POST /renovacao/solicitar` (201, 20:41:11); **uma execução** `rn-a2be71a4fda453ac160f8544ac5ed1fc`,
+  atribuída 20:41:20, `concluida` 20:45:46, rc 0, 265,5 s, sem prazo excedido nem encerramento pela API.
+- Login: local (senha + TOTP do cofre, 1x cada) e remoto (Office 365, `senha_siaa`, TOTP 1x às 20:43:03); login concluído
+  t=108 s. Sem MFA herdado.
+- Validação: acadêmico 200 `provavel_vivo_200_jsf`, consulta `found=sim loaded=sim http=200 iframes=4`; financeiro 200,
+  consulta 0 vencidos · 0 a vencer · 30 pagos.
+- **Publicação confirmada** nos dois (acadêmico `vinculo=publicacao`; financeiro `vinculo=sonda_da_publicacao`); **sessão
+  validada** sim nos dois (campos distintos no painel). Novos ids de publicação: `be52a8d3…` e `26e5b561…`, `consistente=true`.
+  Um único `POST /session/<mod>` por módulo. Log da execução sem valores (0 JSESSIONID/TS01/cURL/Bearer/ViewState).
+- Painel mostrou progresso e resultado (Concluída, Manual, gatilho "Acadêmico e Financeiro · Pedido manual", 4 min,
+  login OK, resultado por módulo). Consulta nova no painel (RGM …564): "Buscar" = captura 32 (cache, 15:01); "Consultar
+  SIAA agora" → `?refresh=1` 200, **captura nova 33** (17:47 BRT), "SIAA online", financeiro 0 · 0 · 30.
+
+**Ativação:** "Ativar renovação automática" pela página (uma confirmação) às 20:48:05 → `config ativa=true, versao=1,
+suspensa=false`. Observado até 20:51:42: sem episódio, `proxima_acao=nenhuma`, 10 sondagens do executor sem atribuição,
+keepalive com ping ok nas sessões novas; só 1 execução no histórico. Status `concluida/renovacao_ok` por 30 min após a
+renovação, depois `monitorando`.
+
+**Pendências:**
+- O disparo automático por **expiração natural** ainda não foi observado ao vivo (não foi provocada expiração nem alterada a
+  agenda).
+- Cosmético no painel: a mensagem "Renovação solicitada. O executor assume em instantes." permanece após o fim.
+- Progresso exibido pode ir de `credenciais_enviadas` para `login_remoto` (a marcação de credencial é conservadora e
+  inclui o login local); não afeta decisões.
+- Painel e executor compartilham o token da session-api (token próprio do executor seria mais seguro).
+- `test_modo_autenticado_para_antes_da_coleta` já falhava na branch implantada (não relacionado).
+- Publicação permanente do serviço do executor = 0; trava local de MFA herdado e `revisao-*` seguem fora.
+
+**Estado operacional ao encerrar a rodada (2026-11-16 ~20:55 UTC):**
+- **Renovação automática: ATIVA** (`config ativa=true, versao=1, suspensa=false`), monitorando; dispara só dentro da agenda,
+  sem pausa manual, com expiração confirmada pelo keepalive sobre o cookie atual; uma tentativa automática por episódio.
+- **Agenda:** segunda a sábado, 07:30–23:51, America/Sao_Paulo, intervalo 180 s (domingo e fora da janela: sem keepalive
+  periódico e sem renovação automática). Não alterada nesta rodada.
+- **Renovação assistida: APROVADA** (execução `rn-a2be71a…`, detalhes acima).
+- **Disparo por expiração natural: AINDA NÃO OBSERVADO** ao vivo (nenhuma expiração forçada).
+- **Desativar ou suspender pelo painel** (painel → pasta TI → "Conexão SIAA" → card "Renovação automática", só admin):
+  "Desativar renovação automática" (desliga o automático; "Renovar agora" continua possível) ou "Suspender novas
+  renovações" (impede novas automáticas; não interrompe execução em andamento). Desligamento total do renovador: remover
+  `SIAA_RENOVACAO` do Environment de `banco/siaa-executor-linux` e fazer um Deploy.
+- **Onde ver resultado e diagnóstico de falha:**
+  - Painel "Conexão SIAA": estado, motivo, episódio/bloqueio, última execução (login, coleta, publicação confirmada, sessão
+    validada por módulo, erro sanitizado, próxima ação) e histórico de renovações.
+  - session-api: `GET /renovacao/status` e `GET /renovacao/execucoes` (token); estado em `cookies/renovacao_estado.json`,
+    execuções em `cookies/renovacao_execucoes.jsonl` (volume `banco_eduit_insights_cookies`).
+  - Executor: `/estado/renovador.log` (eventos do renovador) e `/estado/renovacao/<execucao_id>.log` (saída sanitizada da
+    prova; últimos 30), volume `banco_siaa-executor-linux_executor_estado`.
+  - Falha, resultado incerto ou interrupção bloqueiam o episódio: revisar o log da execução antes de "Liberar nova
+    tentativa". Não repetir com publicação incerta/divergente.
+- Acompanhamento do Claude encerrado nesta rodada; serviços de produção e renovador seguem rodando normalmente.
