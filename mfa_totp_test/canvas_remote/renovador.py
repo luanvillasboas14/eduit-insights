@@ -1,0 +1,985 @@
+"""Renovador do executor Linux: puxa trabalho da session-api e roda a prova p10.
+
+Contrato: docs/CONTRATO-RENOVACAO-SIAA.md (seção "Executor"), repositório da session-api.
+
+- Só sobe com SIAA_RENOVACAO=1. Desligado por padrão.
+- Só faz requisições de saída à URL de produção permitida (a mesma da publicação),
+  com o token de /segredos/session_token. Nenhuma outra URL é aceita.
+- A cada ~30 s: testa a trava `prova.lock` sem segurá-la e chama `sondar`. Só com
+  `acao=renovar` roda `python -m canvas_remote.prova_sessao 480` com publicação ligada
+  apenas no ambiente do processo filho.
+- Nunca repete a prova sozinho, nunca reenvia POST de publicação, senha ou TOTP.
+- Execução aberta encontrada ao subir não é reexecutada: vira `interrompida`.
+- Logs e requisições só carregam valores de listas fixas, ids `rn-<hex>`, códigos HTTP e
+  nomes de tipo de exceção. Nunca token, cookie, URL ou mensagem de exceção.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Iterable
+
+MODULOS = ("academico", "financeiro")
+PRAZO_PROVA_S = 480
+# A API declara `interrompida` (prazo_excedido) em atribuição + 600 s. O prazo duro local
+# (480 + 30 = 510 s, contado desde o recebimento de `renovar`) mais o encerramento ordenado do
+# filho (no máximo 8 + 4 + 2 = 14 s) e o `concluir` terminam antes disso (~525 s).
+MARGEM_PRAZO_S = 30
+INTERVALO_SONDAGEM_S = 30.0
+HEARTBEAT_S = 20.0
+TIMEOUT_HTTP = (3.0, 5.0)
+# Encerramento do filho: SIGINT (KeyboardInterrupt, roda os finally da prova), SIGTERM, SIGKILL.
+ESPERA_SIGINT_S = 8.0
+ESPERA_SIGTERM_S = 4.0
+ESPERA_SIGKILL_S = 2.0
+# No SIGTERM do supervisor o orçamento é curto (RENOV_GRACE em lib_sessao.sh).
+ESPERA_SIGINT_SAIDA_S = 2.0
+ESPERA_SIGKILL_SAIDA_S = 1.0
+LOGS_GUARDADOS = 30
+# Ids já iniciados por este executor (persistidos): uma reentrega de `sondar` nunca roda duas vezes.
+IDS_GUARDADOS = 200
+
+ETAPAS = (
+    "preparacao",
+    "navegador",
+    "login_local",
+    "login_remoto",
+    "credenciais_enviadas",
+    "autenticado",
+    "coleta_academico",
+    "coleta_financeiro",
+    "publicacao",
+    "finalizando",
+)
+ERROS = frozenset(
+    {
+        "prova_ja_ativa",
+        "preparacao_recusada",
+        "disponibilidade_bloqueia",
+        "navegador_falhou",
+        "login_falhou",
+        "mfa_herdado_ou_ambiguo",
+        "conta_divergente",
+        "autenticacao_recusada",
+        "politica_inesperada",
+        "coleta_falhou",
+        "publicacao_incerta",
+        "prazo_excedido",
+        "saida_inesperada",
+        "desconhecido",
+    }
+)
+ESTADOS_CONCLUIR = frozenset({"concluida", "falhou", "incerta", "cancelada"})
+_ID_EXECUCAO = re.compile(r"^rn-[0-9a-f]{6,64}$")
+_ID_EXECUTOR = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _agora_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _log(mensagem: str) -> None:
+    """Só texto montado aqui, de partes fixas. Nunca valores vindos de fora."""
+    print(f"{_agora_iso()} renovador {mensagem}", flush=True)
+
+
+def id_execucao_valido(valor) -> bool:
+    return isinstance(valor, str) and _ID_EXECUCAO.match(valor) is not None
+
+
+# ---------------------------------------------------------------------------------------
+# Configuração
+
+
+def url_api() -> str:
+    """A mesma URL de produção permitida para a publicação. Não há outra fonte."""
+    from canvas_remote.prova_sessao import (
+        _URL_PRODUCAO_PUBLICACAO,
+        urls_de_publicacao_permitidas,
+    )
+
+    if _URL_PRODUCAO_PUBLICACAO not in urls_de_publicacao_permitidas():
+        raise RuntimeError("url de producao recusada")
+    return _URL_PRODUCAO_PUBLICACAO
+
+
+def token_api() -> str:
+    """Token do arquivo session_token no diretório de segredos (função existente)."""
+    from canvas_remote.session_publish import _token_do_arquivo
+    from secret_files import diretorio_segredos
+
+    return _token_do_arquivo(diretorio_segredos())
+
+
+def diretorio_renovacao() -> Path:
+    from canvas_remote.trava_executor import diretorio_estado
+
+    return diretorio_estado() / "renovacao"
+
+
+def gravar_atomico(caminho: Path, texto: str) -> None:
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    tmp = caminho.with_name(f".{caminho.name}.{os.getpid()}.tmp")
+    fd = os.open(str(tmp), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, texto.encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp, caminho)
+
+
+def id_executor(diretorio: Path) -> str:
+    """Id estável do executor, persistido no volume de estado."""
+    caminho = diretorio / "executor_id"
+    try:
+        atual = caminho.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        atual = ""
+    if _ID_EXECUTOR.match(atual):
+        return atual
+    novo = secrets.token_hex(16)
+    gravar_atomico(caminho, novo + "\n")
+    return novo
+
+
+def ambiente_filho(base: dict[str, str] | None = None) -> dict[str, str]:
+    """Publicação ligada e URL de produção só no filho. O ambiente do pai não muda."""
+    env = dict(os.environ if base is None else base)
+    env["SIAA_SESSION_PUBLISH"] = "1"
+    env["SIAA_SESSION_URL"] = url_api()
+    # O token vem só do arquivo de segredos, lido pelo próprio filho.
+    env.pop("SIAA_SESSION_TOKEN", None)
+    env.pop("SIAA_RENOVACAO", None)
+    env["PYTHONUNBUFFERED"] = "1"
+    return env
+
+
+def trava_prova_livre() -> bool:
+    """Testa `prova.lock` sem bloquear e solta na hora. Não segura a trava."""
+    from canvas_remote.trava_executor import adquirir, caminho_prova, liberar
+
+    try:
+        fd = adquirir(caminho_prova(), "prova ja ativa")
+    except RuntimeError:
+        return False
+    except OSError:
+        return False
+    liberar(fd)
+    return True
+
+
+# ---------------------------------------------------------------------------------------
+# Cliente da session-api
+
+
+class ApiRenovacao:
+    """POSTs do executor. Devolve None em qualquer falha; registra só tipo e código HTTP."""
+
+    def __init__(self, base: str, token: str, post: Callable | None = None, timeout=TIMEOUT_HTTP):
+        self._base = base.rstrip("/")
+        self._token = token
+        self._post = post
+        self._timeout = timeout
+
+    def _enviar(self, rota: str, corpo: dict, nome: str):
+        post = self._post
+        if post is None:
+            import requests
+
+            post = requests.post
+        try:
+            resposta = post(
+                self._base + rota,
+                json=corpo,
+                headers={"Authorization": f"Bearer {self._token}"},
+                timeout=self._timeout,
+                allow_redirects=False,
+            )
+        except Exception as exc:  # noqa: BLE001 - só o tipo é registrado
+            _log(f"api {nome} falha={type(exc).__name__}")
+            return None
+        codigo = int(getattr(resposta, "status_code", 0) or 0)
+        return codigo, resposta
+
+    @staticmethod
+    def _json(resposta) -> dict | None:
+        try:
+            corpo = resposta.json()
+        except Exception:  # noqa: BLE001
+            return None
+        return corpo if isinstance(corpo, dict) else None
+
+    def sondar(self, executor_id: str, trava_livre: bool) -> dict | None:
+        r = self._enviar(
+            "/renovacao/executor/sondar",
+            {"executor_id": executor_id, "trava_livre": bool(trava_livre)},
+            "sondar",
+        )
+        if r is None:
+            return None
+        codigo, resposta = r
+        if codigo != 200:
+            _log(f"api sondar http={codigo}")
+            return None
+        corpo = self._json(resposta)
+        if corpo is None or corpo.get("acao") not in ("nenhuma", "renovar"):
+            _log("api sondar resposta_incompativel")
+            return None
+        if corpo["acao"] == "renovar" and not id_execucao_valido(corpo.get("execucao_id")):
+            _log("api sondar execucao_id_invalido")
+            return None
+        return corpo
+
+    def progresso(self, execucao_id: str, etapa: str) -> str:
+        """`ok`, `encerrada` (409 execucao_encerrada ou 404 execucao_desconhecida: a API não
+        tem mais esta execução ativa) ou `falha` (rede, 5xx, outro código: só registra)."""
+        if etapa not in ETAPAS or not id_execucao_valido(execucao_id):
+            return "falha"
+        r = self._enviar(f"/renovacao/executor/{execucao_id}/progresso", {"etapa": etapa}, "progresso")
+        if r is None:
+            return "falha"
+        codigo, resposta = r
+        if 200 <= codigo < 300:
+            return "ok"
+        _log(f"api progresso http={codigo}")
+        if codigo == 404:
+            return "encerrada"
+        if codigo == 409 and (self._json(resposta) or {}).get("error") == "execucao_encerrada":
+            return "encerrada"
+        return "falha"
+
+    def _final(self, rota: str, corpo: dict, nome: str) -> str:
+        """`ok`, `recusado` ou `tentar`.
+
+        `recusado` = 4xx definitivo (409 execucao_encerrada/execucao_nao_atribuida, 404
+        execucao_desconhecida, 400): repetir não muda nada. `tentar` = rede, 5xx (inclui 503
+        estado_ilegivel), 401, 408, 429: o estado local fica até a API aceitar ou recusar de vez.
+        """
+        r = self._enviar(rota, corpo, nome)
+        if r is None:
+            return "tentar"
+        codigo = r[0]
+        if 200 <= codigo < 300:
+            return "ok"
+        _log(f"api {nome} http={codigo}")
+        if 400 <= codigo < 500 and codigo not in (401, 408, 429):
+            return "recusado"
+        return "tentar"
+
+    def concluir(self, execucao_id: str, corpo: dict) -> str:
+        return self._final(f"/renovacao/executor/{execucao_id}/concluir", corpo, "concluir")
+
+    def interrompida(self, execucao_id: str, motivo: str) -> str:
+        if motivo not in ("reinicio_executor", "prazo_excedido"):
+            raise ValueError("motivo fora da lista")
+        return self._final(
+            f"/renovacao/executor/{execucao_id}/interrompida", {"motivo": motivo}, "interrompida"
+        )
+
+
+# ---------------------------------------------------------------------------------------
+# Leitura da saída da prova
+
+_PREFIXO = re.compile(r"^(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\s+)?(?:t=[\d.]+s\s+)?")
+_CREDENCIAL = re.compile(
+    r"^acao (?:senha|totp|entrar|entrar_preenchido)\b|^acao preencher senha|^acao clicar entrar no recurso"
+)
+_COLETA = re.compile(
+    r"^(academico|financeiro)(?: coleta [\d.]+s)? \| cookie=(\S+) \| http=(\S+) \| ([^|]+?) \| autenticado=(\S+)$"
+)
+_CONSULTA = re.compile(r"^(academico|financeiro) consulta buscar_\S+ .*\bhttp=200\b.*\blogin=nao\b")
+_PUBLICACAO = re.compile(r"^publicacao (academico|financeiro) (\S+) http=\S+(.*)$")
+
+_PREPARACAO = (
+    "publicacao diferente de 0",
+    "link ausente",
+    "link invalido",
+    "conta ausente",
+    "cofre senha ausente",
+    "cofre totp ausente",
+    "configuracao de publicacao recusada",
+    "ate ausente",
+    "ate desconhecido",
+)
+_DISPONIBILIDADE = ("disponibilidade desconhecida", "pausa do siaa", "pausa controlada")
+_NAVEGADOR = ("cdp indisponivel", "launcher do chrome falhou")
+
+# Paradas do login (login_actions, local_microsoft, resource_connect), da mais específica para
+# a mais geral. Todas viram `falhou`; as quatro primeiras exigem intervenção humana.
+_PARADAS_LOGIN = (
+    (
+        "mfa_herdado_ou_ambiguo",
+        ("tela antiga de inserir codigo", "tela antiga de mfa", "estado ambiguo"),
+    ),
+    (
+        "conta_divergente",
+        ("conta divergente", "outro endereco confirmado", "endereco em varios alvos", "conta esperada ausente"),
+    ),
+    (
+        "autenticacao_recusada",
+        (
+            "solicitacao negada",
+            "credencial rejeitada",
+            "erro de codigo",
+            "transacao de autenticacao invalida",
+            "desafio expirado",
+        ),
+    ),
+    (
+        "politica_inesperada",
+        (
+            "aprovacao obrigatoria",
+            "metodo local nao suportado",
+            "estado nao suportado",
+            "tela de erro",
+            "tela de recurso nao suportada",
+        ),
+    ),
+)
+# Sinal (não parada) de transação de MFA herdada: a prova encontrou a tela depois da senha.
+_SINAL_MFA_HERDADO = "senha desta sessao nao sera repetida"
+
+_MAPA_PUBLICACAO = {
+    "ok": "ok",
+    "incerto": "incerto",
+    "divergente": "divergente",
+    "incompativel": "incompativel",
+    "recusado": "nao_publicada",
+    "nao_autorizado": "nao_publicada",
+    "falha": "nao_publicada",
+}
+
+
+def _vinculo(status: str, resto: str) -> str | None:
+    """Vínculo do contrato a partir da linha de publicação (linha_publicacao)."""
+    if status == "ok":
+        # Sem `vinculo=` a leitura de volta foi idêntica ao que este executor publicou.
+        return "sonda_da_publicacao" if "vinculo=sonda_da_publicacao" in resto else "publicacao"
+    if status == "divergente" and "motivo=substituida_por_outra_escrita" in resto:
+        return "substituida"
+    if status == "incerto" and "motivo=vinculo_indeterminado" in resto:
+        return "indeterminado"
+    return None
+
+
+def limpar_linha(linha: str) -> str:
+    return _PREFIXO.sub("", linha.strip())
+
+
+def etapa_da_linha(linha: str) -> str | None:
+    """Etapa do contrato que uma linha conhecida da prova indica. None se nenhuma."""
+    texto = limpar_linha(linha)
+    if _CREDENCIAL.match(texto):
+        return "credenciais_enviadas"
+    if texto == "abrindo chrome dedicado" or texto.startswith("chrome "):
+        return "navegador"
+    # `login remoto` é a marca da prova no início de login_actions.execute, que começa pela
+    # autenticação local e pelo recurso do Windows App: por isso vale login_local.
+    if texto == "login remoto" or texto == "autenticacao microsoft local" or texto.startswith("observado recurso"):
+        return "login_local"
+    if (
+        texto.startswith("canvas remoto ja visivel")
+        or texto.startswith("inicio captura canvas")
+        or texto.startswith("acao clicar entrar com office365")
+    ):
+        return "login_remoto"
+    if texto == "login concluido":
+        return "autenticado"
+    if texto == "coleta e consultas" or texto.startswith("confirmacao modulo=academico"):
+        return "coleta_academico"
+    if texto.startswith("confirmacao modulo=financeiro"):
+        return "coleta_financeiro"
+    if texto == "validacao" or texto.startswith("publicacao "):
+        return "publicacao"
+    return None
+
+
+# Ordem de avanço do progresso. `credenciais_enviadas` tem a mesma ordem de `login_local`:
+# no Linux a senha do recurso e o login Microsoft local enviam credencial antes do canvas
+# remoto, e `login_remoto` ainda deve aparecer depois. Uma etapa nunca volta para trás.
+_ORDEM_ETAPA = {
+    "preparacao": 0,
+    "navegador": 1,
+    "login_local": 2,
+    "credenciais_enviadas": 2,
+    "login_remoto": 3,
+    "autenticado": 4,
+    "coleta_academico": 5,
+    "coleta_financeiro": 6,
+    "publicacao": 7,
+    "finalizando": 8,
+}
+
+
+def etapa_avanca(atual: str, nova: str) -> bool:
+    if nova == atual:
+        return False
+    if _ORDEM_ETAPA[nova] > _ORDEM_ETAPA[atual]:
+        return True
+    return nova == "credenciais_enviadas" and atual == "login_local"
+
+
+def credenciais_na_linha(linha: str) -> bool:
+    return _CREDENCIAL.match(limpar_linha(linha)) is not None
+
+
+def _paradas(textos: Iterable[str]) -> list[str]:
+    saida = []
+    for texto in textos:
+        if texto.startswith("parado "):
+            motivo = texto[len("parado ") :]
+            motivo = re.sub(r" acoes \d+$", "", motivo)
+            saida.append(motivo)
+    return saida
+
+
+def _erro_de_login(textos: list[str], paradas: list[str]) -> str:
+    alvo = " | ".join(paradas)
+    for erro, chaves in _PARADAS_LOGIN:
+        if any(chave in alvo for chave in chaves):
+            return erro
+    if any(_SINAL_MFA_HERDADO in t for t in textos):
+        return "mfa_herdado_ou_ambiguo"
+    return "login_falhou"
+
+
+@dataclass
+class Resultado:
+    estado: str
+    login: str
+    modulos: dict
+    erro: str | None
+    credenciais_enviadas: bool
+    duracao_ms: int = 0
+
+    def corpo(self) -> dict:
+        return {
+            "estado": self.estado,
+            "login": self.login,
+            "modulos": self.modulos,
+            "erro": self.erro,
+            "credenciais_enviadas": self.credenciais_enviadas,
+            "duracao_ms": int(self.duracao_ms),
+        }
+
+
+def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido: bool = False) -> Resultado:
+    """Traduz a saída da prova para o corpo de `concluir`. Puro: sem rede nem arquivo."""
+    textos = [limpar_linha(l) for l in linhas if l and l.strip()]
+    paradas = _paradas(textos)
+    credenciais = any(_CREDENCIAL.match(t) for t in textos)
+    login_iniciado = "login remoto" in textos
+    login_ok = "login concluido" in textos
+    fase_publicacao = "validacao" in textos
+    sessao_expirada = "diagnostico sessao expirada" in textos
+
+    coleta: dict[str, tuple[str, int | None]] = {}
+    consulta: set[str] = set()
+    publicacao: dict[str, tuple[str, str | None]] = {}
+    for t in textos:
+        m = _COLETA.match(t)
+        if m:
+            modulo, _cookie, http, _classe, autenticado = m.groups()
+            codigo = int(http) if http.isdigit() else None
+            estado_coleta = "ok" if autenticado == "sim" else "falhou"
+            # A linha de validação repete a de coleta; uma falha nunca é apagada por repetição.
+            if coleta.get(modulo, ("",))[0] != "falhou":
+                coleta[modulo] = (estado_coleta, codigo)
+            continue
+        m = _CONSULTA.match(t)
+        if m:
+            consulta.add(m.group(1))
+            continue
+        m = _PUBLICACAO.match(t)
+        if m:
+            modulo, status, resto = m.groups()
+            publicacao[modulo] = (_MAPA_PUBLICACAO.get(status, "incerto"), _vinculo(status, resto))
+
+    esperados = set() if sessao_expirada else {m for m in consulta if coleta.get(m, ("",))[0] == "ok"}
+    modulos: dict[str, dict] = {}
+    for modulo in MODULOS:
+        estado_coleta, http = coleta.get(modulo, ("nao_executada", None))
+        if modulo in publicacao:
+            pub, vinculo = publicacao[modulo]
+        elif modulo in esperados and fase_publicacao:
+            # O POST pode ter saído sem a linha de resultado: não é possível afirmar nada.
+            pub, vinculo = "incerto", None
+        elif estado_coleta == "ok":
+            pub, vinculo = "nao_publicada", None
+        else:
+            pub, vinculo = "nao_executada", None
+        if estado_coleta == "nao_executada":
+            validada = None
+        else:
+            validada = estado_coleta == "ok" and modulo in consulta
+        modulos[modulo] = {
+            "coleta": estado_coleta,
+            "http": http,
+            "publicacao": pub,
+            "vinculo": vinculo,
+            "sessao_validada": validada,
+        }
+
+    if login_ok:
+        login = "ok"
+    elif login_iniciado:
+        login = "falhou"
+    else:
+        login = "nao_executado"
+
+    def r(estado: str, erro: str | None) -> Resultado:
+        # Depois de credencial enviada não existe `cancelada`.
+        if estado == "cancelada" and credenciais:
+            estado = "incerta"
+        return Resultado(estado, login, modulos, erro, credenciais)
+
+    if "prova ja ativa" in paradas:
+        return r("cancelada", "prova_ja_ativa")
+    pub_incerta = any(m["publicacao"] not in ("ok", "nao_publicada", "nao_executada") for m in modulos.values())
+    pub_falhou = any(publicacao.get(m, ("ok",))[0] != "ok" for m in publicacao)
+    if prazo_excedido:
+        if credenciais or login_ok or publicacao:
+            return r("incerta", "prazo_excedido")
+        return r("falhou", "prazo_excedido")
+    if pub_incerta or pub_falhou:
+        return r("incerta", "publicacao_incerta")
+    tudo_ok = (
+        rc == 0
+        and login_ok
+        and all(modulos[m]["coleta"] == "ok" for m in MODULOS)
+        and all(modulos[m]["publicacao"] == "ok" for m in MODULOS)
+        and all(modulos[m]["sessao_validada"] is True for m in MODULOS)
+    )
+    if tudo_ok:
+        return r("concluida", None)
+    if rc == 0:
+        # rc 0 sem as duas publicações confirmadas não deveria ocorrer: não afirmar nada.
+        return r("incerta", "saida_inesperada")
+    if any(p in _PREPARACAO for p in paradas):
+        return r("falhou", "preparacao_recusada")
+    if any(p in _DISPONIBILIDADE for p in paradas):
+        return r("cancelada", "disponibilidade_bloqueia")
+    if any(p in _NAVEGADOR for p in paradas):
+        return r("falhou", "navegador_falhou")
+    if login_iniciado and not login_ok:
+        return r("falhou", _erro_de_login(textos, paradas))
+    if login_ok:
+        return r("falhou", "coleta_falhou")
+    if rc is None or rc not in (0, 1):
+        return r("falhou", "saida_inesperada")
+    return r("falhou", "desconhecido")
+
+
+# ---------------------------------------------------------------------------------------
+# Execução
+
+
+@dataclass
+class Dependencias:
+    api: ApiRenovacao
+    diretorio: Path
+    executor_id: str
+    trava_livre: Callable[[], bool] = trava_prova_livre
+    iniciar: Callable | None = None  # (argv, env) -> processo tipo Popen
+    env_base: dict | None = None
+    agora: Callable[[], float] = time.monotonic
+    prazo_total_s: float = PRAZO_PROVA_S + MARGEM_PRAZO_S
+    heartbeat_s: float = HEARTBEAT_S
+    espera_sigint_s: float = ESPERA_SIGINT_S
+    espera_sigterm_s: float = ESPERA_SIGTERM_S
+    espera_sigkill_s: float = ESPERA_SIGKILL_S
+
+
+def comando_prova() -> list[str]:
+    return [sys.executable, "-m", "canvas_remote.prova_sessao", str(PRAZO_PROVA_S)]
+
+
+def _iniciar_padrao(argv: list[str], env: dict[str, str]):
+    kwargs = dict(
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        close_fds=True,
+    )
+    if os.name == "posix":
+        # Sessão própria: um SIGINT do terminal do supervisor não chega à prova; o renovador
+        # sinaliza só este PID (o Chromium do supervisor nunca é sinalizado daqui).
+        kwargs["start_new_session"] = True
+    return subprocess.Popen(argv, **kwargs)
+
+
+class Renovador:
+    def __init__(self, dep: Dependencias):
+        self.dep = dep
+        self.parar = threading.Event()
+        self._filho = None
+
+    # -- estado local ------------------------------------------------------------------
+    @property
+    def caminho_atual(self) -> Path:
+        return self.dep.diretorio / "atual.json"
+
+    def ler_atual(self) -> dict | None:
+        try:
+            dados = json.loads(self.caminho_atual.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, UnicodeError):
+            # Ilegível mas presente: tratado como execução aberta sem id utilizável.
+            return {"execucao_id": None, "fase": "ilegivel"}
+        return dados if isinstance(dados, dict) else {"execucao_id": None, "fase": "ilegivel"}
+
+    def gravar_atual(self, dados: dict) -> None:
+        gravar_atomico(self.caminho_atual, json.dumps(dados, ensure_ascii=True, sort_keys=True))
+
+    @property
+    def caminho_executadas(self) -> Path:
+        return self.dep.diretorio / "executadas"
+
+    def ja_executada(self, execucao_id: str) -> bool:
+        atual = self.ler_atual()
+        if atual is not None and atual.get("execucao_id") == execucao_id:
+            return True
+        try:
+            ids = self.caminho_executadas.read_text(encoding="utf-8").split()
+        except (OSError, UnicodeError):
+            return False
+        return execucao_id in ids
+
+    def registrar_executada(self, execucao_id: str) -> None:
+        try:
+            ids = self.caminho_executadas.read_text(encoding="utf-8").split()
+        except (OSError, UnicodeError):
+            ids = []
+        ids = [i for i in ids if id_execucao_valido(i) and i != execucao_id] + [execucao_id]
+        gravar_atomico(self.caminho_executadas, "\n".join(ids[-IDS_GUARDADOS:]) + "\n")
+
+    def limpar_atual(self) -> None:
+        try:
+            self.caminho_atual.unlink()
+        except FileNotFoundError:
+            pass
+
+    # -- pendência (reinício ou conclusão não entregue) --------------------------------
+    def resolver_pendente(self) -> bool:
+        """True quando não há (mais) pendência local e o laço pode pedir trabalho."""
+        atual = self.ler_atual()
+        if atual is None:
+            return True
+        execucao_id = atual.get("execucao_id")
+        if not id_execucao_valido(execucao_id):
+            _log("pendente ilegivel; arquivo local removido sem informar a api")
+            self.limpar_atual()
+            return True
+        if atual.get("fase") == "concluindo" and isinstance(atual.get("resultado"), dict):
+            situacao = self.dep.api.concluir(execucao_id, atual["resultado"])
+            nome = "concluir"
+        else:
+            # Uma prova anterior ainda viva (mesmo contêiner) segura prova.lock: espera.
+            if not self.dep.trava_livre():
+                _log(f"pendente {execucao_id} aguardando prova anterior terminar")
+                return False
+            situacao = self.dep.api.interrompida(execucao_id, "reinicio_executor")
+            nome = "interrompida"
+        if situacao == "tentar":
+            _log(f"pendente {execucao_id} {nome} nao entregue; nova tentativa depois")
+            return False
+        _log(f"pendente {execucao_id} {nome} {'entregue' if situacao == 'ok' else 'recusado_pela_api'}")
+        self.limpar_atual()
+        return True
+
+    # -- um ciclo ----------------------------------------------------------------------
+    def ciclo(self) -> str:
+        if not self.resolver_pendente():
+            return "pendente"
+        livre = bool(self.dep.trava_livre())
+        resposta = self.dep.api.sondar(self.dep.executor_id, livre)
+        if resposta is None:
+            return "api_indisponivel"
+        if resposta.get("acao") != "renovar":
+            return "nenhuma"
+        if not livre:
+            # O contrato diz que a API nunca atribui com trava ocupada. Não roda.
+            _log("api atribuiu com trava ocupada; ignorado")
+            return "ignorado"
+        execucao_id = resposta["execucao_id"]
+        if self.ja_executada(execucao_id):
+            # Reentrega da mesma atribuição: esta execução já foi iniciada aqui. Não roda de novo.
+            _log(f"execucao {execucao_id} reentregue; ja iniciada, ignorada")
+            return "reentrega"
+        return self.executar(execucao_id)
+
+    def executar(self, execucao_id: str) -> str:
+        dep = self.dep
+        inicio = dep.agora()
+        dep.diretorio.mkdir(parents=True, exist_ok=True)
+        estado_local = {
+            "execucao_id": execucao_id,
+            "pid": None,
+            "inicio": _agora_iso(),
+            "fase": "iniciando",
+        }
+        self.gravar_atual(estado_local)
+        self.registrar_executada(execucao_id)
+        _log(f"execucao {execucao_id} iniciada")
+        etapa_atual = ETAPAS[0]
+        encerrada_na_api = dep.api.progresso(execucao_id, etapa_atual) == "encerrada"
+        ultimo_envio = dep.agora()
+        caminho_log = dep.diretorio / f"{execucao_id}.log"
+        linhas: list[str] = []
+        credenciais = False
+        excedeu = False
+        abandonada = False
+        avisou_encerrada = False
+        rc: int | None = None
+
+        iniciar = dep.iniciar or _iniciar_padrao
+        try:
+            proc = iniciar(comando_prova(), ambiente_filho(dep.env_base))
+        except Exception as exc:  # noqa: BLE001
+            _log(f"execucao {execucao_id} filho nao iniciou falha={type(exc).__name__}")
+            proc = None
+        if proc is None:
+            resultado = Resultado("falhou", "nao_executado", resultado_da_prova([], None).modulos,
+                                  "saida_inesperada", False, 0)
+            return self._concluir(execucao_id, estado_local, resultado)
+
+        self._filho = proc
+        estado_local.update(pid=getattr(proc, "pid", None), fase="em_execucao")
+        self.gravar_atual(estado_local)
+
+        fila: queue.Queue = queue.Queue()
+
+        def ler() -> None:
+            try:
+                for linha in proc.stdout:
+                    fila.put(linha)
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                fila.put(None)
+
+        leitor = threading.Thread(target=ler, name="renovador-saida", daemon=True)
+        leitor.start()
+        fim_saida = False
+        with open(caminho_log, "a", encoding="utf-8", errors="replace") as log:
+            try:
+                os.chmod(caminho_log, 0o600)
+            except OSError:
+                pass
+            while True:
+                try:
+                    linha = fila.get(timeout=0.5)
+                except queue.Empty:
+                    linha = ""
+                if linha is None:
+                    fim_saida = True
+                elif linha:
+                    log.write(linha if linha.endswith("\n") else linha + "\n")
+                    log.flush()
+                    linhas.append(linha.rstrip("\n"))
+                    if credenciais_na_linha(linha):
+                        credenciais = True
+                    etapa = etapa_da_linha(linha)
+                    if etapa is not None and etapa_avanca(etapa_atual, etapa):
+                        etapa_atual = etapa
+                        if dep.api.progresso(execucao_id, etapa) == "encerrada":
+                            encerrada_na_api = True
+                        ultimo_envio = dep.agora()
+                if dep.agora() - ultimo_envio >= dep.heartbeat_s:
+                    if dep.api.progresso(execucao_id, etapa_atual) == "encerrada":
+                        encerrada_na_api = True
+                    ultimo_envio = dep.agora()
+                if encerrada_na_api and not avisou_encerrada:
+                    avisou_encerrada = True
+                    if credenciais or ETAPAS.index(etapa_atual) >= ETAPAS.index("credenciais_enviadas"):
+                        # Credencial já saiu: interromper no meio do MFA é pior. A prova conclui
+                        # e o `concluir` vira relato tardio na API.
+                        _log(f"execucao {execucao_id} encerrada na api depois das credenciais; prova segue")
+                    else:
+                        # Execução fantasma: a API já encerrou e nenhuma credencial saiu.
+                        _log(f"execucao {execucao_id} encerrada na api antes das credenciais; prova interrompida")
+                        abandonada = True
+                        encerrar_filho(proc, dep.espera_sigint_s, dep.espera_sigterm_s, dep.espera_sigkill_s)
+                        leitor.join(timeout=1.0)
+                        while True:
+                            try:
+                                resto = fila.get_nowait()
+                            except queue.Empty:
+                                break
+                            if resto:
+                                log.write(resto if resto.endswith("\n") else resto + "\n")
+                                linhas.append(resto.rstrip("\n"))
+                                credenciais = credenciais or credenciais_na_linha(resto)
+                        break
+                if fim_saida and proc.poll() is not None:
+                    break
+                if self.parar.is_set():
+                    # Encerramento do supervisor: para o filho e deixa atual.json aberto; no
+                    # próximo boot vira `interrompida` (reinicio_executor).
+                    _log(f"execucao {execucao_id} encerramento do executor; prova interrompida")
+                    encerrar_filho(proc, ESPERA_SIGINT_SAIDA_S, 0.0, ESPERA_SIGKILL_SAIDA_S)
+                    self._filho = None
+                    return "encerrado"
+                if dep.agora() - inicio >= dep.prazo_total_s:
+                    excedeu = True
+                    _log(f"execucao {execucao_id} prazo excedido; encerrando a prova")
+                    encerrar_filho(proc, dep.espera_sigint_s, dep.espera_sigterm_s, dep.espera_sigkill_s)
+                    # Junta o que ainda estiver na fila (sem esperar mais).
+                    leitor.join(timeout=1.0)
+                    while True:
+                        try:
+                            resto = fila.get_nowait()
+                        except queue.Empty:
+                            break
+                        if resto:
+                            log.write(resto if resto.endswith("\n") else resto + "\n")
+                            linhas.append(resto.rstrip("\n"))
+                    break
+            rc = proc.poll()
+            log.write(
+                f"renovador rc={rc} prazo_excedido={'sim' if excedeu else 'nao'} "
+                f"encerrada_na_api={'sim' if encerrada_na_api else 'nao'}\n"
+            )
+        self._filho = None
+        if etapa_atual != "finalizando" and not encerrada_na_api:
+            dep.api.progresso(execucao_id, "finalizando")
+        resultado = resultado_da_prova(linhas, rc, prazo_excedido=excedeu)
+        resultado.credenciais_enviadas = resultado.credenciais_enviadas or credenciais
+        if abandonada and not resultado.credenciais_enviadas:
+            # Relato tardio de uma execução que a API já encerrou: sem credencial, nada publicado.
+            resultado.estado, resultado.erro = "cancelada", None
+        if resultado.estado == "cancelada" and resultado.credenciais_enviadas:
+            resultado.estado = "incerta"
+        resultado.duracao_ms = int((dep.agora() - inicio) * 1000)
+        _log(
+            f"execucao {execucao_id} rc={rc} estado={resultado.estado} erro={resultado.erro or '-'} "
+            f"credenciais={'sim' if resultado.credenciais_enviadas else 'nao'}"
+        )
+        podar_logs(dep.diretorio)
+        return self._concluir(execucao_id, estado_local, resultado)
+
+    def _concluir(self, execucao_id: str, estado_local: dict, resultado: Resultado) -> str:
+        corpo = resultado.corpo()
+        # Primeiro registra localmente: se a API não responder, a conclusão é reenviada depois
+        # (nunca a prova).
+        estado_local.update(fase="concluindo", resultado=corpo)
+        self.gravar_atual(estado_local)
+        situacao = self.dep.api.concluir(execucao_id, corpo)
+        if situacao == "tentar":
+            _log(f"execucao {execucao_id} concluir nao entregue; nova tentativa depois")
+            return resultado.estado
+        self.limpar_atual()
+        return resultado.estado
+
+    # -- laço --------------------------------------------------------------------------
+    def rodar(self, intervalo: float = INTERVALO_SONDAGEM_S) -> int:
+        _log(f"ativo executor={self.dep.executor_id[:8]}")
+        while not self.parar.is_set():
+            try:
+                self.ciclo()
+            except Exception as exc:  # noqa: BLE001 - laço não morre por um ciclo
+                _log(f"ciclo falha={type(exc).__name__}")
+            self.parar.wait(intervalo)
+        _log("encerrado")
+        return 0
+
+
+def encerrar_filho(proc, espera_sigint: float, espera_sigterm: float, espera_sigkill: float) -> None:
+    """SIGINT (finally da prova roda), depois SIGTERM e por fim SIGKILL. Só este PID."""
+
+    def esperar(segundos: float) -> bool:
+        try:
+            proc.wait(timeout=max(0.0, segundos))
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+        except Exception:  # noqa: BLE001
+            return proc.poll() is not None
+
+    if proc.poll() is not None:
+        return
+    sinal_int = getattr(signal, "SIGINT", None)
+    if os.name == "posix" and sinal_int is not None:
+        try:
+            proc.send_signal(sinal_int)
+        except OSError:
+            pass
+        if esperar(espera_sigint):
+            return
+    if espera_sigterm > 0:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        if esperar(espera_sigterm):
+            return
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    esperar(espera_sigkill)
+
+
+def podar_logs(diretorio: Path, guardar: int = LOGS_GUARDADOS) -> None:
+    try:
+        logs = sorted(diretorio.glob("rn-*.log"), key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return
+    for antigo in logs[:-guardar] if len(logs) > guardar else []:
+        try:
+            antigo.unlink()
+        except OSError:
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    if os.environ.get("SIAA_RENOVACAO", "").strip() != "1":
+        _log("desligado (SIAA_RENOVACAO diferente de 1)")
+        return 0
+    try:
+        base = url_api()
+    except RuntimeError:
+        _log("recusa url de producao fora da lista")
+        return 2
+    token = token_api()
+    if not token:
+        _log("recusa token ausente em session_token")
+        return 2
+    diretorio = diretorio_renovacao()
+    diretorio.mkdir(parents=True, exist_ok=True)
+    renovador = Renovador(
+        Dependencias(api=ApiRenovacao(base, token), diretorio=diretorio, executor_id=id_executor(diretorio))
+    )
+
+    def ao_sinal(_numero, _quadro) -> None:
+        renovador.parar.set()
+
+    # Handlers próprios (não SIG_IGN): o filho recebe SIGINT/SIGTERM com o padrão depois do
+    # exec, então a prova vira KeyboardInterrupt no SIGINT mesmo que o shell de fundo do
+    # supervisor tenha ignorado o SIGINT para este processo.
+    signal.signal(signal.SIGTERM, ao_sinal)
+    signal.signal(signal.SIGINT, ao_sinal)
+    return renovador.rodar()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

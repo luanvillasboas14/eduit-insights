@@ -35,7 +35,10 @@ AUX_GRACE=${SIAA_AUX_GRACE:-2}
 XVFB_GRACE=${SIAA_XVFB_GRACE:-3}
 ABRIR_GRACE=2
 KILL_ESPERA=2
-GRACE_TOTAL=$(( (ABRIR_GRACE + KILL_ESPERA) + (CHROME_GRACE + KILL_ESPERA) + 2 * (AUX_GRACE + KILL_ESPERA) + (XVFB_GRACE + KILL_ESPERA) ))
+# Renovador (só com SIAA_RENOVACAO=1): no SIGTERM ele encerra a prova em curso (SIGINT 2 s,
+# SIGKILL 1 s) e sai. Conta no orçamento mesmo desligado, para o pior caso não depender dele.
+RENOV_GRACE=4
+GRACE_TOTAL=$(( (RENOV_GRACE + KILL_ESPERA) + (ABRIR_GRACE + KILL_ESPERA) + (CHROME_GRACE + KILL_ESPERA) + 2 * (AUX_GRACE + KILL_ESPERA) + (XVFB_GRACE + KILL_ESPERA) ))
 
 so_digitos() {
   case $1 in
