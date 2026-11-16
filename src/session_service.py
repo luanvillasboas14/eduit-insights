@@ -379,6 +379,99 @@ def conexao_pausa_manual():
 
 
 # ---------------------------------------------------------------------------
+# Renovação automática (contrato em docs/CONTRATO-RENOVACAO-SIAA.md).
+# Nada aqui chama o SIAA nem aciona o executor: o executor só puxa trabalho.
+# ---------------------------------------------------------------------------
+
+_PARAMS_EXECUCOES = {"limite", "antes", "token"}
+
+
+def _renovacao(chamada):
+    """Executa a chamada do módulo ``renovacao`` e traduz ``Recusa`` em resposta."""
+    err = _check_auth()
+    if err:
+        return err
+    from src import renovacao
+
+    try:
+        resultado = chamada(renovacao)
+    except renovacao.Recusa as exc:
+        return jsonify(exc.corpo), exc.http
+    if isinstance(resultado, tuple):
+        http, corpo = resultado
+        return jsonify(corpo), http
+    return jsonify(resultado)
+
+
+@app.route("/renovacao/status", methods=["GET"])
+def renovacao_status():
+    return _renovacao(lambda r: r.status())
+
+
+@app.route("/renovacao/execucoes", methods=["GET"])
+def renovacao_execucoes():
+    def chamada(r):
+        extras = sorted(set(request.args) - _PARAMS_EXECUCOES)
+        if extras:
+            raise r.Recusa(400, "parametro: nao permitido")
+        bruto = (request.args.get("limite") or "").strip()
+        limite = r.EXECUCOES_LIMITE_PADRAO
+        if bruto:
+            if not re.fullmatch(r"\d{1,3}", bruto) or not 1 <= int(bruto) <= r.EXECUCOES_LIMITE_MAX:
+                raise r.Recusa(400, f"limite: inteiro 1..{r.EXECUCOES_LIMITE_MAX}")
+            limite = int(bruto)
+        antes = None
+        bruto_antes = (request.args.get("antes") or "").strip()
+        if bruto_antes:
+            antes = r.parse_iso(bruto_antes)
+            if antes is None:
+                raise r.Recusa(400, "antes: data ISO 8601 com fuso")
+        return r.execucoes(limite=limite, antes=antes)
+
+    return _renovacao(chamada)
+
+
+@app.route("/renovacao/config", methods=["PUT"])
+def renovacao_config():
+    return _renovacao(lambda r: r.salvar_config(_corpo_json()))
+
+
+@app.route("/renovacao/suspensao", methods=["POST"])
+def renovacao_suspensao():
+    return _renovacao(lambda r: r.salvar_suspensao(_corpo_json()))
+
+
+@app.route("/renovacao/solicitar", methods=["POST"])
+def renovacao_solicitar():
+    return _renovacao(lambda r: r.solicitar(_corpo_json()))
+
+
+@app.route("/renovacao/liberar", methods=["POST"])
+def renovacao_liberar():
+    return _renovacao(lambda r: r.liberar(_corpo_json()))
+
+
+@app.route("/renovacao/executor/sondar", methods=["POST"])
+def renovacao_executor_sondar():
+    return _renovacao(lambda r: r.sondar(_corpo_json()))
+
+
+@app.route("/renovacao/executor/<execucao_id>/progresso", methods=["POST"])
+def renovacao_executor_progresso(execucao_id: str):
+    return _renovacao(lambda r: r.progresso(execucao_id, _corpo_json()))
+
+
+@app.route("/renovacao/executor/<execucao_id>/concluir", methods=["POST"])
+def renovacao_executor_concluir(execucao_id: str):
+    return _renovacao(lambda r: r.concluir(execucao_id, _corpo_json()))
+
+
+@app.route("/renovacao/executor/<execucao_id>/interrompida", methods=["POST"])
+def renovacao_executor_interrompida(execucao_id: str):
+    return _renovacao(lambda r: r.interrompida(execucao_id, _corpo_json()))
+
+
+# ---------------------------------------------------------------------------
 # Página de semeadura manual
 # ---------------------------------------------------------------------------
 

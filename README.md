@@ -197,6 +197,18 @@ SIAA). Contrato: `docs/CONTRATO-CONEXAO-SIAA.md`. A agenda **não** cobre a
 sonda da publicação, o teste manual, o `insights-api` nem o painel (ver
 `AGENTS.md`, "Agenda e status da conexão SIAA").
 
+**Renovação automática (desligada por padrão).** A session-api decide quando
+renovar as sessões e guarda o estado em `cookies/renovacao_estado.json` e
+`cookies/renovacao_execucoes.jsonl`; o executor Linux só busca trabalho
+(`POST /renovacao/executor/sondar`) e informa progresso e resultado. O
+automático só dispara com `config.ativa`, sem suspensão, com a agenda aberta,
+sem pausa manual e com evidência fresca de `sessao_expirada` registrada pelo
+keepalive — uma tentativa por episódio; falha, resultado incerto ou interrupção
+bloqueiam até "Liberar nova tentativa". O painel lê `GET /renovacao/status` e
+`GET /renovacao/execucoes` (não consultam o SIAA) e controla por
+`PUT /renovacao/config`, `POST /renovacao/suspensao`, `POST /renovacao/solicitar`
+e `POST /renovacao/liberar`. Contrato: `docs/CONTRATO-RENOVACAO-SIAA.md`.
+
 **Semeadura inicial** (antes do keep-alive funcionar, faça login manual):
 
 Acesse `http://<servidor-de-sessao>:5056/?token=<seu-token>`, escolha o módulo,

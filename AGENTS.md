@@ -442,6 +442,67 @@ Arquivos-chave:
   continua; fechar a janela por horas tende a deixar a sessão cair por
   inatividade, e a reabertura só detecta, não renova). Sem deploy nesta etapa.
 
+### 2026-11-16 — Renovação automática: decisão e estado na session-api
+
+- Modelo: Claude Opus 5.5
+- Decisão: a session-api decide e guarda o estado da renovação; o executor
+  Linux só **puxa** trabalho por HTTPS de saída (`POST /renovacao/executor/sondar`)
+  e informa progresso/resultado. Módulo novo `src/renovacao.py`; rotas novas em
+  `src/session_service.py` (`/renovacao/status`, `/execucoes`, `/config`,
+  `/suspensao`, `/solicitar`, `/liberar` e `/renovacao/executor/...`), mesmo
+  token. Contrato: `docs/CONTRATO-RENOVACAO-SIAA.md` (seção "Ajustes" registra
+  os esclarecimentos). Rotas antigas, `/availability` e o formato de
+  `/conexao/*` não mudam; o keepalive não sabe da renovação (só passa a gravar,
+  no status interno, o hash da versão sondada — ver correções abaixo).
+- Persistência no volume `cookies`: `renovacao_estado.json` (sob a trava
+  própria `.renovacao.lock`, RLock + fcntl/msvcrt, mkstemp+replace, `versao`
+  para 409) e `renovacao_execucoes.jsonl` (uma linha por mudança de estado,
+  só campos públicos, ~2000 linhas). Padrão sem arquivo: `ativa=false`.
+  Arquivo corrompido: **falha fechada** (não atribui nada, status `bloqueada`/
+  `estado_ilegivel`); só PUT config/POST suspensão reparam, com corte de
+  evidência no instante do reparo.
+- Regra do automático (tudo sob a trava, no instante da atribuição): config
+  ativa e não suspensa; agenda aberta (ou inativa) e legível; sem pausa manual;
+  disponibilidade não `pausa`/`desconhecido`; evidência `sessao_expirada` do
+  keepalive fresca (`≤ 2*intervalo + 60 s`), com worker `ativo` e `em ≥
+  ativo_desde`; episódio não bloqueado e com 0 tentativas; nenhuma execução
+  ativa. Rede/5xx/visão expirada/inconclusivo/403/status antigo não disparam.
+  Nada por duração presumida. Dois módulos = um episódio = uma execução.
+- Episódio com id estável (`ep-` + hash do instante da primeira evidência),
+  persistido; termina com os dois módulos `disponivel` depois dele ou com
+  renovação `concluida` (corte impede reabrir com evidência velha).
+  `falhou`/`incerta`/`interrompida` bloqueiam até "Liberar"; `cancelada` sem
+  credenciais devolve a tentativa.
+- Execuções: `pendente` (só manual) → `atribuida` (lease 90 s) → `em_execucao`
+  (heartbeat ≤ 120 s; teto início + 600 s) → final. Prazos avaliados em toda
+  leitura/sondagem, sem thread. `pedido_id` idempotente; 409 com execução ativa.
+  Janela que fecha durante não interrompe: registra `janela_fechou_durante`.
+- Manual: decisão humana; ignora ativa, **suspensão** (suspensão bloqueia só o
+  automático), agenda e bloqueio; respeita execução ativa, pausa manual e
+  disponibilidade desconhecida; não conta como tentativa automática; se falhar
+  com episódio aberto, bloqueia o episódio.
+- Alternativas descartadas: thread/timer na API para prazos (avaliação
+  preguiçosa basta e sobrevive a reinício); disparo por duração da sessão
+  (8/12 h); API empurrar comando ao executor (sem socket/SSH, só pull);
+  cancelar pela API uma execução já atribuída quando a janela fecha (o executor
+  pode já estar no login).
+- Correções da revisão independente (mesmo dia): (A/B) a evidência
+  `sessao_expirada` passou a ser amarrada à versão do cookie sondada — o
+  keepalive grava, só no status interno (`sondas`), o hash da versão lida antes
+  da sonda e o início do ciclo; a API exige hash == versão atual do arquivo e
+  início do ciclo > corte. Ciclo em voo durante a publicação ou a re-semeadura
+  não reabre episódio nem dispara após Liberar/Ativar/Retomar. Formato público
+  de `/conexao/*` inalterado (testado). (D) no máximo 3 canceladas automáticas
+  por episódio (depois `cancelamentos_repetidos`) e 300 s de espera entre uma
+  cancelada e a próxima atribuição. (E) reentrega reinicia `inicio`/lease.
+  (F) evidência com `em > agora + 60 s` recusada. Defesa: `cancelada` depois
+  de etapa ≥ `autenticado` vira `falhou`/`saida_inesperada` (não devolve a
+  tentativa). Alternativa descartada: corte só por horário (não distingue o
+  ciclo em voo da sonda legítima sobre o cookie novo).
+- Não comprovado: integração com o executor real e o painel (feitos em
+  paralelo contra o contrato). Sem deploy, sem commit nesta etapa; testes só
+  offline (`tests/test_renovacao.py`).
+
 ## Convenções
 
 - Responder/registrar em português.
