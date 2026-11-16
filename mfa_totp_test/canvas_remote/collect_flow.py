@@ -80,6 +80,7 @@ from canvas_remote.session_publish import (
     candidatos_publicaveis,
     capture_publish_config,
     cookie_para_publicar,
+    linha_publicacao,
     publish_validated,
 )
 from remoteapp_ocr import OcrLine, normalize_text
@@ -2031,8 +2032,7 @@ def run(
         publicar = candidatos_publicaveis(aceitos, failed)
         try:
             for result in publish_validated(publicar, config=config):
-                http = "-" if result.http is None else str(result.http)
-                print(f"publicacao {result.module} {result.status} http={http}", flush=True)
+                print(linha_publicacao(result), flush=True)
                 publish_ok = publish_ok and result.status == "ok"
             if failed is None and len(publicar) != 2:
                 publish_ok = False

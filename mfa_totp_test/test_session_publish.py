@@ -22,8 +22,15 @@ from canvas_remote.collect_flow import (
 from canvas_remote.session_publish import (
     PublishConfig,
     candidatos_publicaveis,
+    MOTIVO_HTTP,
+    MOTIVO_INCOMPATIVEL,
+    MOTIVO_JSESSIONID_DIFERENTE,
+    MOTIVO_MESMO_JSESSIONID,
+    MOTIVO_TRANSPORTE,
+    PublishResult,
     capture_publish_config,
     cookie_para_publicar,
+    linha_publicacao,
     publish_validated,
 )
 from src import session_store
@@ -322,6 +329,125 @@ class SessionPublishTest(unittest.TestCase):
             erro="configuracao de publicacao recusada",
         )
         self.assertEqual(collect_run("http://127.0.0.1:9", publish_config=config), 1)
+
+
+class MotivoDoIncertoTest(unittest.TestCase):
+    """Cada `incerto` diz por quê, com motivo fixo e código HTTP, sem valores."""
+
+    _HEADER = "JSESSIONID=segredo-jsid-enviado; TS01=segredo-ts-enviado"
+    _LIDO = "JSESSIONID=segredo-jsid-enviado; TS01=segredo-ts-lido"
+    _SENSIVEIS = (
+        "segredo-jsid-enviado",
+        "segredo-ts-enviado",
+        "segredo-ts-lido",
+        "segredo-da-excecao",
+        "corpo-secreto",
+        _TOKEN,
+        "Bearer",
+        "JSESSIONID",
+        "TS01",
+    )
+
+    def setUp(self) -> None:
+        self.config = PublishConfig(enabled=True, url="https://session.test", token=_TOKEN)
+        self.posts = 0
+        self.gets = 0
+
+    def _post_ok(self, url, json, headers, timeout, verify, allow_redirects):
+        import json as _json
+
+        self.posts += 1
+        corpo = {"ok": True, "module": "financeiro", "length": len(json["cookie"])}
+        return _Resposta(200, _json.dumps(corpo))
+
+    def _publicar(self, get, post=None) -> PublishResult:
+        def contar(*args, **kwargs):
+            self.gets += 1
+            return get(*args, **kwargs)
+
+        results = publish_validated(
+            {"financeiro": self._HEADER}, config=self.config, post=post or self._post_ok, get=contar
+        )
+        self.assertEqual(len(results), 1)
+        self.assertLessEqual(self.posts, 1)
+        self.assertEqual(self.gets, 1)
+        return results[0]
+
+    def _sem_valores(self, result: PublishResult) -> str:
+        linha = linha_publicacao(result)
+        for texto in (linha, repr(result)):
+            for valor in self._SENSIVEIS:
+                self.assertNotIn(valor, texto)
+        return linha
+
+    def test_falha_de_transporte_na_leitura(self) -> None:
+        def get(*_a, **_k):
+            raise requests.ConnectionError("segredo-da-excecao " + self._HEADER)
+
+        result = self._publicar(get)
+        self.assertEqual((result.status, result.http, result.motivo, result.http_leitura),
+                         ("incerto", 200, MOTIVO_TRANSPORTE, None))
+        self.assertEqual(
+            self._sem_valores(result),
+            "publicacao financeiro incerto http=200 motivo=leitura_falha_transporte leitura_http=-",
+        )
+
+    def test_http_inesperado_na_leitura_guarda_o_codigo(self) -> None:
+        for code in (500, 302, 404):
+            with self.subTest(code=code):
+                self.posts = self.gets = 0
+                result = self._publicar(lambda *_a, **_k: _Resposta(code, "corpo-secreto"))
+                self.assertEqual((result.status, result.motivo, result.http_leitura),
+                                 ("incerto", MOTIVO_HTTP, code))
+                self.assertIn(f"leitura_http={code}", self._sem_valores(result))
+
+    def test_resposta_incompativel_na_leitura(self) -> None:
+        import json as _json
+
+        corpos = (
+            "<html>corpo-secreto</html>",
+            "nao-json corpo-secreto",
+            _json.dumps({"module": "academico", "cookie": self._HEADER}),
+            _json.dumps({"module": "financeiro", "cookie": 123}),
+        )
+        for corpo in corpos:
+            with self.subTest(corpo=corpo[:12]):
+                self.posts = self.gets = 0
+                result = self._publicar(lambda *_a, **_k: _Resposta(200, corpo))
+                self.assertEqual((result.status, result.motivo, result.http_leitura),
+                                 ("incerto", MOTIVO_INCOMPATIVEL, 200))
+                self._sem_valores(result)
+
+    def test_mesmo_jsessionid_com_cabecalho_diferente(self) -> None:
+        import json as _json
+
+        corpo = _json.dumps({"module": "financeiro", "cookie": self._LIDO})
+        result = self._publicar(lambda *_a, **_k: _Resposta(200, corpo))
+        self.assertEqual((result.status, result.motivo, result.http_leitura),
+                         ("incerto", MOTIVO_MESMO_JSESSIONID, 200))
+        self._sem_valores(result)
+
+    def test_timeout_no_envio_e_jsessionid_diferente_continua_incerto(self) -> None:
+        import json as _json
+
+        def post(*_a, **_k):
+            self.posts += 1
+            raise requests.Timeout("segredo-da-excecao")
+
+        corpo = _json.dumps({"module": "financeiro", "cookie": "JSESSIONID=outro-segredo-jsid"})
+        result = self._publicar(lambda *_a, **_k: _Resposta(200, corpo), post=post)
+        self.assertEqual((result.status, result.http, result.motivo), ("incerto", None, MOTIVO_JSESSIONID_DIFERENTE))
+        self.assertNotIn("outro-segredo-jsid", self._sem_valores(result))
+
+    def test_status_sem_incerto_mantem_a_linha_anterior(self) -> None:
+        self.assertEqual(linha_publicacao(PublishResult("academico", "ok", 200)), "publicacao academico ok http=200")
+        self.assertEqual(linha_publicacao(PublishResult("financeiro", "falha")), "publicacao financeiro falha http=-")
+
+    def test_motivo_fora_da_lista_nao_e_impresso(self) -> None:
+        result = PublishResult("financeiro", "incerto", 200, "JSESSIONID=segredo-jsid-enviado")
+        linha = linha_publicacao(result)
+        self.assertIn("motivo=nao_registrado", linha)
+        self.assertNotIn("segredo-jsid-enviado", linha)
 
 
 class ConfiguracaoDaPublicacaoTest(unittest.TestCase):

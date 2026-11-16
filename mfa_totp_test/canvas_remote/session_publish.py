@@ -30,9 +30,42 @@ class PublishConfig:
 
 @dataclass(frozen=True)
 class PublishResult:
+    """`motivo` e `http_leitura` só explicam um `incerto`; nunca carregam valores."""
+
     module: str
     status: str
     http: int | None = None
+    motivo: str = ""
+    http_leitura: int | None = None
+
+
+# Motivos padronizados de `incerto`. Só constantes: nada da resposta entra aqui.
+MOTIVO_TRANSPORTE = "leitura_falha_transporte"
+MOTIVO_HTTP = "leitura_http_inesperado"
+MOTIVO_INCOMPATIVEL = "leitura_resposta_incompativel"
+MOTIVO_MESMO_JSESSIONID = "mesmo_jsessionid_cabecalho_diferente"
+MOTIVO_JSESSIONID_DIFERENTE = "jsessionid_diferente_apos_timeout"
+MOTIVOS = frozenset(
+    {MOTIVO_TRANSPORTE, MOTIVO_HTTP, MOTIVO_INCOMPATIVEL, MOTIVO_MESMO_JSESSIONID, MOTIVO_JSESSIONID_DIFERENTE}
+)
+
+
+@dataclass(frozen=True)
+class _Leitura:
+    resultado: str
+    motivo: str = ""
+    http: int | None = None
+
+
+def linha_publicacao(result: PublishResult) -> str:
+    """Linha de log da publicação. Só módulo, status, códigos HTTP e motivo padronizado."""
+    http = "-" if result.http is None else str(result.http)
+    linha = f"publicacao {result.module} {result.status} http={http}"
+    if result.status == "incerto":
+        motivo = result.motivo if result.motivo in MOTIVOS else "nao_registrado"
+        leitura = "-" if result.http_leitura is None else str(result.http_leitura)
+        linha += f" motivo={motivo} leitura_http={leitura}"
+    return linha
 
 
 def effective_publish_flag() -> str:
@@ -186,25 +219,31 @@ def _post_one(base, module, header, token, post, get, timeout) -> PublishResult:
     resultado = _interpretar(response, module, header)
     if resultado.status != "ok":
         return resultado
-    confirmacao = _confirmar(base, module, header, token, get, timeout)
-    if confirmacao == "igual":
+    leitura = _confirmar(base, module, header, token, get, timeout)
+    if leitura.resultado == "igual":
         return resultado
-    if confirmacao == "divergente":
+    if leitura.resultado == "divergente":
         return PublishResult(module, "divergente", resultado.http)
-    return PublishResult(module, "incerto", resultado.http)
+    motivo = leitura.motivo
+    if leitura.resultado == "ausente":
+        motivo = MOTIVO_HTTP
+    return PublishResult(module, "incerto", resultado.http, motivo, leitura.http)
 
 
 def _apos_timeout(base, module, header, token, get, timeout) -> PublishResult:
     """A resposta pode ter se perdido depois da gravação. Não reenvia."""
-    confirmacao = _confirmar(base, module, header, token, get, timeout)
-    if confirmacao == "igual":
+    leitura = _confirmar(base, module, header, token, get, timeout)
+    if leitura.resultado == "igual":
         return PublishResult(module, "ok")
-    if confirmacao == "ausente":
+    if leitura.resultado == "ausente":
         return PublishResult(module, "falha")
-    return PublishResult(module, "incerto")
+    motivo = leitura.motivo
+    if leitura.resultado == "divergente":
+        motivo = MOTIVO_JSESSIONID_DIFERENTE
+    return PublishResult(module, "incerto", None, motivo, leitura.http)
 
 
-def _confirmar(base, module, header, token, get, timeout) -> str:
+def _confirmar(base, module, header, token, get, timeout) -> _Leitura:
     import requests
 
     sender = get or requests.get
@@ -218,25 +257,25 @@ def _confirmar(base, module, header, token, get, timeout) -> str:
             allow_redirects=False,
         )
     except (requests.RequestException, TimeoutError, OSError):
-        return "indeterminado"
+        return _Leitura("indeterminado", MOTIVO_TRANSPORTE)
     code = int(getattr(response, "status_code", 0) or 0)
     if code == 404:
-        return "ausente"
+        return _Leitura("ausente", MOTIVO_HTTP, code)
     if code != 200:
-        return "indeterminado"
+        return _Leitura("indeterminado", MOTIVO_HTTP, code or None)
     body = _json_de(response)
     if body is None:
-        return "indeterminado"
+        return _Leitura("indeterminado", MOTIVO_INCOMPATIVEL, code)
     stored = body.get("cookie")
     if not isinstance(stored, str) or body.get("module") != module:
-        return "indeterminado"
+        return _Leitura("indeterminado", MOTIVO_INCOMPATIVEL, code)
     if stored.strip() == header:
-        return "igual"
+        return _Leitura("igual", "", code)
     enviado = jsessionid_value(header)
     lido = jsessionid_value(stored)
     if enviado and enviado == lido:
-        return "sem_origem"
-    return "divergente"
+        return _Leitura("sem_origem", MOTIVO_MESMO_JSESSIONID, code)
+    return _Leitura("divergente", "", code)
 
 
 def _interpretar(response, module: str, header: str) -> PublishResult:
