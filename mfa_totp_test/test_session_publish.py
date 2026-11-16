@@ -26,7 +26,10 @@ from canvas_remote.session_publish import (
     MOTIVO_INCOMPATIVEL,
     MOTIVO_JSESSIONID_DIFERENTE,
     MOTIVO_MESMO_JSESSIONID,
+    MOTIVO_SONDA_TROCOU_JSESSIONID,
+    MOTIVO_SUBSTITUIDA,
     MOTIVO_TRANSPORTE,
+    MOTIVO_VINCULO_INDETERMINADO,
     PublishResult,
     capture_publish_config,
     cookie_para_publicar,
@@ -389,7 +392,7 @@ class MotivoDoIncertoTest(unittest.TestCase):
                          ("incerto", 200, MOTIVO_TRANSPORTE, None))
         self.assertEqual(
             self._sem_valores(result),
-            "publicacao financeiro incerto http=200 motivo=leitura_falha_transporte leitura_http=-",
+            "publicacao financeiro incerto http=200 motivo=leitura_falha_transporte leitura_http=- sonda_api=ausente",
         )
 
     def test_http_inesperado_na_leitura_guarda_o_codigo(self) -> None:
@@ -443,11 +446,173 @@ class MotivoDoIncertoTest(unittest.TestCase):
         self.assertEqual(linha_publicacao(PublishResult("academico", "ok", 200)), "publicacao academico ok http=200")
         self.assertEqual(linha_publicacao(PublishResult("financeiro", "falha")), "publicacao financeiro falha http=-")
 
+    def _api_com_sonda(self, sonda: dict, regravar):
+        """Imita a session-api de produção: grava o POST, sonda e talvez regrave antes da resposta."""
+        import json as _json
+
+        estado = {}
+
+        def post(url, json, headers, timeout, verify, allow_redirects):
+            self.posts += 1
+            estado["arquivo"] = json["cookie"]
+            if regravar is not None:
+                estado["arquivo"] = regravar(json["cookie"])
+            corpo = {"ok": True, "module": "financeiro", "length": len(json["cookie"]), "sonda": sonda}
+            return _Resposta(200, _json.dumps(corpo))
+
+        def get(*_a, **_k):
+            return _Resposta(200, _json.dumps({"module": "financeiro", "cookie": estado["arquivo"]}))
+
+        return post, get
+
+    def test_regravacao_pela_sonda_da_api_fica_incerta_e_registrada(self) -> None:
+        rotacionar = lambda h: h.replace("segredo-ts-enviado", "segredo-ts-lido")
+        post, get = self._api_com_sonda({"alive": True, "status": 200, "classe": "disponivel", "adiado": None}, rotacionar)
+        result = self._publicar(get, post=post)
+        self.assertEqual((result.status, result.motivo, result.sonda_api),
+                         ("incerto", MOTIVO_MESMO_JSESSIONID, "disponivel"))
+        self.assertEqual(self.posts, 1)
+        self.assertTrue(self._sem_valores(result).endswith("sonda_api=disponivel"))
+
+    def test_sonda_que_acrescenta_cookie_tambem_nao_confirma(self) -> None:
+        post, get = self._api_com_sonda({"alive": True, "classe": "disponivel"}, lambda h: h + "; f5_cspm=segredo-ts-lido")
+        result = self._publicar(get, post=post)
+        self.assertEqual((result.status, result.motivo), ("incerto", MOTIVO_MESMO_JSESSIONID))
+
+    def test_sonda_sem_regravacao_confirma_pela_igualdade(self) -> None:
+        post, get = self._api_com_sonda({"alive": True, "classe": "disponivel"}, None)
+        result = self._publicar(get, post=post)
+        self.assertEqual(result.status, "ok")
+        self.assertEqual(linha_publicacao(result), "publicacao financeiro ok http=200")
+
+    def test_sonda_com_outro_jsessionid_continua_divergente(self) -> None:
+        trocar = lambda _h: "JSESSIONID=outro-segredo-jsid; TS01=segredo-ts-lido"
+        post, get = self._api_com_sonda({"alive": True, "classe": "disponivel"}, trocar)
+        result = self._publicar(get, post=post)
+        self.assertEqual(result.status, "divergente")
+
+    def test_classe_da_sonda_fora_da_lista_nao_e_impressa(self) -> None:
+        post, get = self._api_com_sonda({"classe": "JSESSIONID=segredo-jsid-enviado"}, lambda h: h + "; x=1")
+        result = self._publicar(get, post=post)
+        self.assertIn("sonda_api=outra", self._sem_valores(result))
+        adiada, get2 = self._api_com_sonda({"alive": True, "classe": "pausa", "adiado": True}, lambda h: h + "; x=1")
+        self.posts = self.gets = 0
+        self.assertEqual(self._publicar(get2, post=adiada).sonda_api, "pausa")
+
     def test_motivo_fora_da_lista_nao_e_impresso(self) -> None:
         result = PublishResult("financeiro", "incerto", 200, "JSESSIONID=segredo-jsid-enviado")
         linha = linha_publicacao(result)
         self.assertIn("motivo=nao_registrado", linha)
         self.assertNotIn("segredo-jsid-enviado", linha)
+
+
+class ContratoDeVinculoTest(unittest.TestCase):
+    """API com recibo e vínculo (contrato proposto). Estado simulado; cookies fictícios."""
+
+    _HEADER = "JSESSIONID=segredo-jsid; TS01=segredo-ts-enviado"
+
+    def setUp(self) -> None:
+        self.config = PublishConfig(enabled=True, url="https://session.test", token=_TOKEN)
+        self.posts = 0
+        self.ids: list[str] = []
+
+    def _api(self, *, depois_do_post=None, recibo=None, vinculo=None):
+        import hashlib
+        import json as _json
+
+        h = lambda t: hashlib.sha256(t.strip().encode("utf-8")).hexdigest()
+        estado = {}
+
+        def post(url, json, headers, timeout, verify, allow_redirects):
+            self.posts += 1
+            self.ids.append(json.get("publicacao_id"))
+            estado.update(cookie=json["cookie"], id=json["publicacao_id"], origem="publicacao")
+            if depois_do_post:
+                depois_do_post(estado)
+            corpo = {"ok": True, "module": "financeiro", "length": len(json["cookie"]),
+                     "sonda": {"alive": True, "classe": "disponivel"},
+                     "publicacao": {"id": json["publicacao_id"], "gravada": True, "hash_recebido": h(json["cookie"])}}
+            if recibo:
+                corpo["publicacao"].update(recibo)
+            return _Resposta(200, _json.dumps(corpo))
+
+        def get(*_a, **_k):
+            meta = {"publicacao_id": estado["id"], "origem": estado["origem"], "hash": h(estado["cookie"]),
+                    "consistente": True}
+            if vinculo:
+                meta.update(vinculo)
+            return _Resposta(200, _json.dumps({"module": "financeiro", "cookie": estado["cookie"], "publicacao": meta}))
+
+        return post, get
+
+    def _publicar(self, post, get):
+        results = publish_validated({"financeiro": self._HEADER}, config=self.config, post=post, get=get)
+        self.assertEqual(self.posts, 1)
+        linha = linha_publicacao(results[0])
+        for valor in ("segredo-jsid", "segredo-ts", _TOKEN):
+            self.assertNotIn(valor, linha)
+        return results[0], linha
+
+    @staticmethod
+    def _sonda_rotaciona(estado):
+        estado.update(cookie=estado["cookie"].replace("segredo-ts-enviado", "segredo-ts-novo"), origem="sonda")
+
+    def test_regravacao_pela_sonda_vinculada_confirma(self) -> None:
+        post, get = self._api(depois_do_post=self._sonda_rotaciona)
+        result, linha = self._publicar(post, get)
+        self.assertEqual((result.status, result.vinculo), ("ok", "sonda_da_publicacao"))
+        self.assertEqual(linha, "publicacao financeiro ok http=200 vinculo=sonda_da_publicacao")
+        self.assertRegex(self.ids[0], r"^[0-9a-f]{32}$")
+
+    def test_outra_escrita_com_mesmo_jsessionid_e_substituicao(self) -> None:
+        def outra(estado):
+            estado.update(cookie="JSESSIONID=segredo-jsid; TS01=outro", id="b" * 32, origem="publicacao")
+
+        post, get = self._api(depois_do_post=outra)
+        result, linha = self._publicar(post, get)
+        self.assertEqual((result.status, result.motivo), ("divergente", MOTIVO_SUBSTITUIDA))
+        self.assertTrue(linha.endswith("motivo=substituida_por_outra_escrita"))
+
+    def test_vinculo_inconsistente_nao_confirma(self) -> None:
+        post, get = self._api(depois_do_post=self._sonda_rotaciona, vinculo={"hash": "0" * 64})
+        result, _ = self._publicar(post, get)
+        self.assertEqual((result.status, result.motivo), ("incerto", MOTIVO_VINCULO_INDETERMINADO))
+        post, get = self._api(depois_do_post=self._sonda_rotaciona, vinculo={"consistente": False})
+        self.posts = 0
+        self.assertEqual(self._publicar(post, get)[0].status, "incerto")
+
+    def test_sonda_que_troca_jsessionid_nao_confirma(self) -> None:
+        def troca(estado):
+            estado.update(cookie="JSESSIONID=outro-segredo; TS01=x", origem="sonda")
+
+        post, get = self._api(depois_do_post=troca)
+        result, _ = self._publicar(post, get)
+        self.assertEqual((result.status, result.motivo), ("incerto", MOTIVO_SONDA_TROCOU_JSESSIONID))
+
+    def test_vinculo_da_propria_publicacao_sem_sonda_e_conteudo_diferente_nao_confirma(self) -> None:
+        def muda(estado):
+            estado.update(cookie=estado["cookie"] + "; extra=1")
+
+        post, get = self._api(depois_do_post=muda)
+        self.assertEqual(self._publicar(post, get)[0].status, "incerto")
+
+    def test_recibo_que_nao_corresponde_ao_envio_e_incompativel(self) -> None:
+        for recibo in ({"hash_recebido": "0" * 64}, {"id": "c" * 32}, {"gravada": False}):
+            with self.subTest(recibo=list(recibo)[0]):
+                self.posts = 0
+                post, get = self._api(recibo=recibo)
+                self.assertEqual(self._publicar(post, get)[0].status, "incompativel")
+
+    def test_timeout_no_post_confirma_pelo_vinculo_sem_reenviar(self) -> None:
+        post_real, get = self._api(depois_do_post=self._sonda_rotaciona)
+
+        def post(*args, **kwargs):
+            post_real(*args, **kwargs)
+            raise requests.Timeout("segredo-ts-enviado")
+
+        result, linha = self._publicar(post, get)
+        self.assertEqual((result.status, result.vinculo), ("ok", "sonda_da_publicacao"))
+        self.assertEqual(linha, "publicacao financeiro ok http=- vinculo=sonda_da_publicacao")
 
 
 class ConfiguracaoDaPublicacaoTest(unittest.TestCase):

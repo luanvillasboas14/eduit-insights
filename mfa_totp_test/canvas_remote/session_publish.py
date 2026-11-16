@@ -6,8 +6,10 @@ Authorization: Bearer e JSON {"cookie": header}. Não grava arquivo local.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import uuid
 from dataclasses import dataclass
 from typing import Mapping
 from urllib.parse import urlsplit
@@ -37,6 +39,8 @@ class PublishResult:
     http: int | None = None
     motivo: str = ""
     http_leitura: int | None = None
+    sonda_api: str = ""
+    vinculo: str = ""
 
 
 # Motivos padronizados de `incerto`. Só constantes: nada da resposta entra aqui.
@@ -45,8 +49,26 @@ MOTIVO_HTTP = "leitura_http_inesperado"
 MOTIVO_INCOMPATIVEL = "leitura_resposta_incompativel"
 MOTIVO_MESMO_JSESSIONID = "mesmo_jsessionid_cabecalho_diferente"
 MOTIVO_JSESSIONID_DIFERENTE = "jsessionid_diferente_apos_timeout"
+MOTIVO_SUBSTITUIDA = "substituida_por_outra_escrita"
+MOTIVO_VINCULO_INDETERMINADO = "vinculo_indeterminado"
+MOTIVO_SONDA_TROCOU_JSESSIONID = "sonda_trocou_jsessionid"
+# A session-api de produção sonda o SIAA dentro do POST e, com a sessão viva, regrava o
+# arquivo (cookies rotacionados, um nome por cookie). Só a classe da sonda é registrada.
+SONDAS_API = frozenset(
+    {"disponivel", "sessao_expirada", "http_403", "inconclusivo", "indisponivel_siaa", "falha",
+     "pausa", "desconhecido", "ausente"}
+)
 MOTIVOS = frozenset(
-    {MOTIVO_TRANSPORTE, MOTIVO_HTTP, MOTIVO_INCOMPATIVEL, MOTIVO_MESMO_JSESSIONID, MOTIVO_JSESSIONID_DIFERENTE}
+    {
+        MOTIVO_TRANSPORTE,
+        MOTIVO_HTTP,
+        MOTIVO_INCOMPATIVEL,
+        MOTIVO_MESMO_JSESSIONID,
+        MOTIVO_JSESSIONID_DIFERENTE,
+        MOTIVO_SUBSTITUIDA,
+        MOTIVO_VINCULO_INDETERMINADO,
+        MOTIVO_SONDA_TROCOU_JSESSIONID,
+    }
 )
 
 
@@ -61,10 +83,15 @@ def linha_publicacao(result: PublishResult) -> str:
     """Linha de log da publicação. Só módulo, status, códigos HTTP e motivo padronizado."""
     http = "-" if result.http is None else str(result.http)
     linha = f"publicacao {result.module} {result.status} http={http}"
+    if result.status == "ok" and result.vinculo == "sonda_da_publicacao":
+        linha += " vinculo=sonda_da_publicacao"
+    if result.status == "divergente" and result.motivo in MOTIVOS:
+        linha += f" motivo={result.motivo}"
     if result.status == "incerto":
         motivo = result.motivo if result.motivo in MOTIVOS else "nao_registrado"
         leitura = "-" if result.http_leitura is None else str(result.http_leitura)
-        linha += f" motivo={motivo} leitura_http={leitura}"
+        sonda = "-" if not result.sonda_api else result.sonda_api if result.sonda_api in SONDAS_API else "outra"
+        linha += f" motivo={motivo} leitura_http={leitura} sonda_api={sonda}"
     return linha
 
 
@@ -203,47 +230,52 @@ def _post_one(base, module, header, token, post, get, timeout) -> PublishResult:
 
     sender = post or requests.post
     url = base.rstrip("/") + f"/session/{module}"
+    publicacao_id = uuid.uuid4().hex
     try:
         response = sender(
             url,
-            json={"cookie": header},
+            json={"cookie": header, "publicacao_id": publicacao_id},
             headers={"Authorization": f"Bearer {token}"},
             timeout=timeout,
             verify=True,
             allow_redirects=False,
         )
     except (requests.Timeout, TimeoutError):
-        return _apos_timeout(base, module, header, token, get, timeout)
+        return _apos_timeout(base, module, header, token, get, timeout, publicacao_id)
     except requests.RequestException:
         return PublishResult(module, "falha")
-    resultado = _interpretar(response, module, header)
+    resultado = _interpretar(response, module, header, publicacao_id)
     if resultado.status != "ok":
         return resultado
-    leitura = _confirmar(base, module, header, token, get, timeout)
+    leitura = _confirmar(base, module, header, token, get, timeout, publicacao_id)
     if leitura.resultado == "igual":
         return resultado
+    if leitura.resultado == "vinculada":
+        return PublishResult(module, "ok", resultado.http, sonda_api=resultado.sonda_api, vinculo="sonda_da_publicacao")
     if leitura.resultado == "divergente":
-        return PublishResult(module, "divergente", resultado.http)
+        return PublishResult(module, "divergente", resultado.http, leitura.motivo)
     motivo = leitura.motivo
     if leitura.resultado == "ausente":
         motivo = MOTIVO_HTTP
-    return PublishResult(module, "incerto", resultado.http, motivo, leitura.http)
+    return PublishResult(module, "incerto", resultado.http, motivo, leitura.http, resultado.sonda_api)
 
 
-def _apos_timeout(base, module, header, token, get, timeout) -> PublishResult:
+def _apos_timeout(base, module, header, token, get, timeout, publicacao_id="") -> PublishResult:
     """A resposta pode ter se perdido depois da gravação. Não reenvia."""
-    leitura = _confirmar(base, module, header, token, get, timeout)
+    leitura = _confirmar(base, module, header, token, get, timeout, publicacao_id)
     if leitura.resultado == "igual":
         return PublishResult(module, "ok")
+    if leitura.resultado == "vinculada":
+        return PublishResult(module, "ok", vinculo="sonda_da_publicacao")
     if leitura.resultado == "ausente":
         return PublishResult(module, "falha")
     motivo = leitura.motivo
     if leitura.resultado == "divergente":
-        motivo = MOTIVO_JSESSIONID_DIFERENTE
+        motivo = leitura.motivo or MOTIVO_JSESSIONID_DIFERENTE
     return PublishResult(module, "incerto", None, motivo, leitura.http)
 
 
-def _confirmar(base, module, header, token, get, timeout) -> _Leitura:
+def _confirmar(base, module, header, token, get, timeout, publicacao_id="") -> _Leitura:
     import requests
 
     sender = get or requests.get
@@ -269,16 +301,38 @@ def _confirmar(base, module, header, token, get, timeout) -> _Leitura:
     stored = body.get("cookie")
     if not isinstance(stored, str) or body.get("module") != module:
         return _Leitura("indeterminado", MOTIVO_INCOMPATIVEL, code)
-    if stored.strip() == header:
+    stored = stored.strip()
+    if stored == header:
         return _Leitura("igual", "", code)
     enviado = jsessionid_value(header)
     lido = jsessionid_value(stored)
+    vinculo = body.get("publicacao")
+    if isinstance(vinculo, dict) and publicacao_id:
+        # Contrato com vínculo: a API diz, da mesma leitura, de qual publicação a
+        # versão atual descende. O hash amarra o registro ao conteúdo devolvido.
+        consistente = vinculo.get("consistente") is True and vinculo.get("hash") == _hash(stored)
+        if not consistente:
+            motivo = MOTIVO_MESMO_JSESSIONID if enviado and enviado == lido else ""
+            if motivo:
+                return _Leitura("sem_origem", MOTIVO_VINCULO_INDETERMINADO, code)
+            return _Leitura("divergente", "", code)
+        if vinculo.get("publicacao_id") != publicacao_id:
+            return _Leitura("divergente", MOTIVO_SUBSTITUIDA, code)
+        if vinculo.get("origem") == "sonda":
+            if enviado and enviado == lido:
+                return _Leitura("vinculada", "", code)
+            return _Leitura("sem_origem", MOTIVO_SONDA_TROCOU_JSESSIONID, code)
+        return _Leitura("sem_origem", MOTIVO_VINCULO_INDETERMINADO, code)
     if enviado and enviado == lido:
         return _Leitura("sem_origem", MOTIVO_MESMO_JSESSIONID, code)
     return _Leitura("divergente", "", code)
 
 
-def _interpretar(response, module: str, header: str) -> PublishResult:
+def _hash(header: str) -> str:
+    return hashlib.sha256(header.strip().encode("utf-8")).hexdigest()
+
+
+def _interpretar(response, module: str, header: str, publicacao_id: str = "") -> PublishResult:
     code = int(getattr(response, "status_code", 0) or 0)
     if code == 401:
         return PublishResult(module, "nao_autorizado", code)
@@ -292,7 +346,27 @@ def _interpretar(response, module: str, header: str) -> PublishResult:
         or body.get("length") != len(header)
     ):
         return PublishResult(module, "incompativel", code)
-    return PublishResult(module, "ok", code)
+    recibo = body.get("publicacao")
+    if recibo is not None and (
+        not isinstance(recibo, dict)
+        or recibo.get("id") != publicacao_id
+        or recibo.get("gravada") is not True
+        or recibo.get("hash_recebido") != _hash(header)
+    ):
+        # A API com recibo não gravou exatamente o que foi enviado com este id.
+        return PublishResult(module, "incompativel", code)
+    return PublishResult(module, "ok", code, sonda_api=_classe_da_sonda(body))
+
+
+def _classe_da_sonda(body: dict) -> str:
+    """Classe da sonda que a API rodou no POST. `ausente` se a API não informou."""
+    sonda = body.get("sonda")
+    if not isinstance(sonda, dict):
+        return "ausente"
+    if sonda.get("adiado"):
+        return sonda.get("classe") if sonda.get("classe") in {"pausa", "desconhecido"} else "pausa"
+    classe = sonda.get("classe")
+    return classe if isinstance(classe, str) and classe in SONDAS_API else "outra"
 
 
 def _json_de(response) -> dict | None:
