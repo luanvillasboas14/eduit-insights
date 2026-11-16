@@ -3,6 +3,13 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
+> **Estado em 2026-11-16 (consolidado; §43–45 do handoff).** Prova p8 com publicação no processo, código `40f72c4`:
+> login remoto completo e todas as consultas válidas (acadêmico carregado; financeiro 0 vencidos · 0 a vencer · 30 pagos).
+> Publicação **acadêmica confirmada**; **financeira inconclusiva** (`incerto`, sem reenvio, motivo não registrado na p8).
+> **Painel validado por consulta ao vivo** (captura nova 29), o que prova o funcionamento, não a origem da sessão financeira.
+> **rc 1 original da p8 preservado.** Implantado: `40f72c4` (publicação 0 no serviço). Só local, sem push: `bc92797` (motivo
+> padronizado do `incerto`, §45) e o commit de documentação seguinte. Local sem commit: trava de MFA herdado (§42).
+
 > **Resumo de entrega — 2026-11-15 16:35 UTC. Estado: duas provas integradas APROVADAS seguidas no Linux (p5 e p6, rc 0),
 > ambas com o SIAA já autenticado. Ainda não é prova de login novo seguido de coleta nem do clique em Buscar.**
 > As seções 2–11 abaixo são anteriores; onde divergirem, vale este resumo e `HANDOFF-LOGIN-LINUX.md` §31–39.
@@ -54,9 +61,27 @@ Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico:
 > - **Código implantado vs. local:** implantado = **`bb0a7ca`** (contêiner `ea0853275026`, publicação 0 no serviço). Só local
 >   (commits sem push): **`5e0d58e`** (link do Authenticator) e o commit de documentação seguinte. O executor em produção
 >   ainda tem a regra antiga do link e pararia da mesma forma na tela de aprovação.
+> - **Marco da publicação, rodada de 16/11 00:47–01:06 UTC (§42): BLOQUEADO antes da prova.** Push `bb0a7ca..40f72c4` e
+>   deploy (contêiner `dc95d567c084`, código `40f72c4`, publicação 0). A prova **não** foi disparada: a tela remota só é vista
+>   depois de conectar, e o código implantado retomaria a "Aprovar solicitação" deixada pela p7 (proibido). Trava preparada
+>   **localmente, sem commit, não implantada**: `tela_de_mfa_herdada` para na primeira leitura remota de uma etapa pós-senha.
+>   Novos testes OK; 6 erros preexistentes em `test_canvas_login_actions` (não são aprovação). Sem credenciais enviadas, sem
+>   publicação; API de produção segue `expirada`.
+> - **Código implantado vs. local (atualizado):** implantado = **`40f72c4`** (inclui `5e0d58e`). Só local, sem commit: a trava
+>   de MFA herdado (`login_actions.py` e 2 testes).
+> - **Prova p8 com publicação (§43), 16/11 02:32:53–02:36:00 UTC, código `40f72c4`: rc 1 — PARCIAL.** Login remoto completo
+>   (7 ações, TOTP 1x; link do Authenticator localizado). Acadêmico e as três consultas financeiras **válidos** pelo conteúdo;
+>   linha 200 **nova** no acadêmico, preexistente no financeiro. Publicação: **acadêmico confirmado (`ok`)**, **financeiro
+>   `incerto`** (sem reenvio). Painel **não conferido**. Serviço segue com publicação 0. Observação prévia da tela remota:
+>   login inicial do SIAA (a tela herdada da p7 não existia).
+> - **Classificação do `incerto` (§44):** **funcionamento confirmado** — o painel consultou o SIAA ao vivo às 02:41 UTC
+>   (`?refresh=1`, captura nova 29) com as sessões servidas pela API: acadêmico e financeiro (0/0/30) sem login. **Publicação:**
+>   acadêmico confirmado; financeiro com **origem inconclusiva** (o `/history` só tem ciclos do keepalive: expirado 02:34:37 →
+>   vivo 02:37:38, sem escrita registrada entre o POST e a leitura de volta). rc 1 da p8 mantido.
 > - **Fora do escopo, sem commit:** `revisao-*`.
-> - **Ainda sem prova ao vivo no Linux:** login remoto completo (expiração do SIAA) seguido de coleta na mesma execução com
->   rc 0; desconexão do cliente seguida de coleta; clique em Buscar com linha 200 nova observada. Exercitar só quando esses
+> - **Ainda sem prova ao vivo no Linux:** login remoto completo seguido de coleta **e publicação confirmada nos dois módulos**
+>   na mesma execução com rc 0 (a p8 fez login completo, consultas válidas e linha 200 nova no acadêmico, mas terminou rc 1
+>   pelo financeiro `incerto`); desconexão do cliente seguida de coleta. Exercitar só quando esses
 >   estados ocorrerem e forem observados numa pré-checagem, sem provocá-los.
 
 ## 1. Objetivo e critério de conclusão

@@ -1398,3 +1398,134 @@ autorizado, que incluía login completo).
 
 **Estado final:** serviço com publicação 0, URL vazia, sem variáveis de publicação no Environment; sem prova ativa; Edge
 remoto parado na tela de aprovação. Critério de aceite **não atingido**. Nenhuma segunda execução nem correção.
+
+
+## 42. Marco da publicação: BLOQUEADO antes da prova (2026-11-16, 00:47–01:06 UTC); trava offline para MFA herdado
+
+**Executado (autorizado):** push sem force `bb0a7ca..40f72c4` (`5e0d58e`, `40f72c4`). O Git Credential Manager pedia login
+interativo; o fetch/push usou `gh auth git-credential` só no comando (sem mudar configuração, sem exibir token). Deploy único às
+00:59:44 → contêiner **`dc95d567c084`** (imagem `ed0826b4b378`), pronto 00:59:59: hashes do `/app` = `40f72c4`
+(`login_actions.py 705966c5ecd2`, `siaa_login_states.py 6c6851b53145`, `session_publish.py bba8f5738531`), Playwright 1.65.1,
+Chromium 158.0.8127.18, Tesseract 5.3.0, supervisor pronto, noVNC `127.0.0.1:6080`, `SIAA_SESSION_PUBLISH=0`, URL vazia, token
+fora do ambiente, `session_token` presente, `/segredos` só leitura, volumes e backup preservados, 29 contêineres. (Um primeiro
+clique em Deploy foi recusado pelo navegador por mudança de tamanho da página; o acompanhamento esperou ~8 min por um deploy que
+não existia. Um único deploy ocorreu.)
+
+**Por que a prova não foi disparada (fato do código):** a aba do executor estava no catálogo (`windows.cloud.microsoft/`); a tela
+remota só é visível depois de Conectar + senha do recurso. Se o Edge remoto ainda estiver na "Aprovar solicitação" deixada pela p7
+(~7 h antes), o código implantado a trata como transação em curso (`_SENHA_JA_ENVIADA` → "senha desta sessao nao sera repetida")
+e clica no link do método alternativo — **retomaria a transação da p7**, proibido pela instrução. Só `inserir_codigo` era recusada
+na abertura (`tela_de_codigo_restaurada`); estados de expiração (`transacao_invalida`, `tempo_limite`…) fazem o fluxo parar: não
+há caminho automático de reinício. `/availability` não foi consultado nesta rodada (a prova não seria disparada).
+
+**Correção preparada (local, sem commit, NÃO implantada):** `canvas_remote/login_actions.py`: `tela_de_mfa_herdada(estado)` =
+estado em `_SENHA_JA_ENVIADA` (`aprovar_solicitacao`, `verifique_identidade`, `falha_verificacao_conta`, `inserir_codigo`); na
+**primeira leitura remota** desses estados a execução para com `parado tela antiga de mfa <estado>` e diagnóstico, antes de
+qualquer ação remota. Muda o comportamento do §30 (retomada intermediária autorizada) — intencional. Testes:
+`TelaRestauradaTest.test_primeira_tela_depois_da_senha_e_transacao_herdada` e
+`LinkSemNaoTest.test_tela_deixada_pela_p7_e_recusada_na_abertura` (captura real da p7 classificada `aprovar_solicitacao` →
+recusada). Contêiner `dc95d567c084`, cópia `/tmp/ciclo12`: `test_aprovar_solicitacao_ocr`, `test_canvas_login_actions`,
+`test_prova_sessao` → novos OK; **6 erros preexistentes** de `test_canvas_login_actions` (iguais no código-base; fixture ausente em
+`_imagem_sanitizada`), não contam como aprovação.
+
+**Estado final:** serviço com publicação 0; nenhuma prova executada nesta rodada; nenhuma credencial enviada; cookies da API de
+produção não tocados (continuam `expirada` desde 17:44). Implantado = `40f72c4` (com a correção do link `5e0d58e`, sem a trava).
+
+**Próximo passo:** (1) commit + push + deploy da trava; (2) reinício normal da autenticação remota fora do fluxo automático (o
+usuário fecha o Edge remoto ou encerra a sessão AVD pelo próprio Windows App), para que a próxima conexão abra o SIAA do início;
+(3) uma `prova_sessao 480` com publicação só no processo — com a trava, uma tela herdada faz a prova parar sem ação remota.
+
+
+## 43. Observação da tela remota e prova p8 com publicação: rc 1, financeiro INCERTO (2026-11-16)
+
+**Observação autorizada (01:06:49–01:07:20 UTC, `/estado/obs-20261116.*`):** funções do próprio fluxo (`open_direct_link`,
+`settle_after_local`, `open_resource`) sem `drive`: link direto, Conectar, senha do recurso 1x, Entrar no recurso; depois só
+leitura → **`entrar_office365`** (login inicial do SIAA, "Boas-vindas", aviso "Restaurar páginas" do Edge remoto). A tela herdada
+da p7 **não** apareceu (hipótese não confirmada). Captura sanitizada: `/estado/diagnostics/observacao-20261116.png`. A trava local
+de MFA herdado (§42) foi revisada (só a primeira leitura remota, antes de `drive`; transições da própria execução não afetadas) e
+**não** foi usada nem implantada.
+
+**Pré-checagem (02:32:32–02:32:40):** sem prova ativa; `/availability` com o token do arquivo = `expirada`; tela remota
+`entrar_office365` sem ambiguidade; cliente conectado. Código implantado `40f72c4` (contêiner `dc95d567c084`).
+
+**Prova p8** (`prova_sessao 480`, `-e SIAA_SESSION_PUBLISH=1 -e SIAA_SESSION_URL=https://siaa-session-prod.6tqx2r.easypanel.host`
+só no processo), `/estado/p8-20261116.*`, 02:32:53–02:36:00 UTC, **rc 1** (`parado coleta nao concluida`), intervenção externa
+nenhuma.
+- **Login remoto completo (50,7 s, 7 ações):** Entrar com Office365, conta institucional, Use sua senha, senha SIAA 1x, "Não
+  consigo usar o Authenticator" (link localizado — correção `5e0d58e` exercitada ao vivo), método de código, **TOTP 1x**.
+- **Acadêmico:** `buscar_aluno found=sim loaded=sim http=200 login=nao iframes=4`; probe cookie=sim, HTTP 200. **Linha 200
+  nova** (sem `requisicao 200 ja visivel academico`; Buscar clicado e linha encontrada depois) — primeira vez no Linux.
+- **Financeiro:** `buscar_financeiro_aluno http=200 login=nao vencidos=0 a_vencer=0 pagos=30`; probe cookie=sim, HTTP 200. Linha
+  200 preexistente (`ja visivel financeiro`).
+- **Publicação:** `publicacao academico ok http=200` (POST aceito e leitura de volta idêntica = **confirmada**);
+  `publicacao financeiro incerto http=200` (POST aceito; a leitura de volta não foi idêntica ou não pôde ser lida — o log não
+  distingue; sem origem comprovada). **Sem reenvio, sem restauração.** A API de produção passou a servir o cookie acadêmico desta
+  prova; o conteúdo servido para o financeiro é indeterminado.
+- Log sem valores de cookie/cURL (só `cookie=sim`). Sem PNG (não houve parada de interface).
+
+**Painel "Consulta SIAA": não conferido** (parada por resultado incerto, conforme a instrução).
+
+**Estado final:** serviço com publicação 0, URL vazia; sem prova ativa; SIAA remoto autenticado no Edge do executor.
+
+**Próximo passo (decisão do usuário):** conferir o efeito no painel (RGM …564, acadêmico e financeiro) e/ou ler o `/history` da
+session-api (só status e hash) para classificar o incerto do financeiro, sem reenviar.
+
+
+## 44. Classificação do `incerto` financeiro da p8 (2026-11-16, 02:39–02:42 UTC; sem POST, login, coleta ou deploy)
+
+**`GET /history` da session-api** (token do arquivo, de dentro do executor; só horário, módulo, status, estado, nomes
+rotacionados e hash curto do arquivo). O histórico registra só os ciclos do keepalive (a cada ~3 min), **não** os POSTs.
+- Até **02:34:37**: `academico 302 sessao_expirada hash 4d2267b1`, `financeiro 302 sessao_expirada hash 7b40717b` (fixos desde
+  pelo menos 01:52).
+- POSTs da p8: ~02:35:5x (fim da prova 02:36:00).
+- **02:37:38** (ciclo seguinte): `academico 200 disponivel hash 318526e1`, `financeiro 200 disponivel hash 09be74ae`,
+  0 rotacionados.
+- Nenhum ciclo do keepalive entre o POST financeiro e a leitura de volta imediata: o histórico **não explica** a diferença por
+  renovação do keepalive, nem registra outra escrita.
+
+**Painel "Consulta SIAA"** (navegador do app, sessão do usuário; RGM das provas, final …564):
+- "Buscar" → `GET /api/siaa/aluno/<rgm>` 200 com `siaa_consultado=false`, captura 27 de 10/11 13:41 (cache; descartado como
+  evidência).
+- "Consultar SIAA agora" (02:41:28) → `GET /api/siaa/aluno/<rgm>?refresh=1` 200: `siaa_consultado=true`, `refresh_status=ok`,
+  "Consulta online ao SIAA realizada automaticamente.", **captura nova 29** (15/11 23:41 BRT = 02:41 UTC); acadêmico "Em Curso";
+  financeiro 0 vencidos · 0 a vencer · 30 pagos (titulos_count 30); sem página de login. (A consulta ao vivo grava a captura no
+  Supabase, como no uso normal do painel.)
+
+**Conclusões (separadas):**
+- **Funcionamento: SIM.** O painel consultou o SIAA ao vivo usando as sessões atualmente servidas pela API, acadêmico e financeiro,
+  sem login; coerente com o keepalive `200 disponivel` às 02:37:38 nos dois módulos.
+- **Confirmação da publicação:** acadêmico **confirmado** pela p8 (`ok`). Financeiro: **origem inconclusiva**. Indício forte, não
+  prova: o financeiro servido passou de expirado (02:34:37) a vivo (02:37:38) e a única escrita conhecida no intervalo é o POST
+  da p8 (aceito, comprimento igual). O histórico não registra POSTs, então outra escrita não pode ser excluída; a leitura de volta
+  não foi idêntica (ou não foi lida) e o log não diz qual. **rc 1 da p8 mantido.**
+
+## 45. Consolidação da p8 e motivo padronizado do `incerto` (2026-11-16; commit local `bc92797`, sem push, deploy ou execução real)
+
+**Estado consolidado da p8 (§43–44), sem reinterpretação:**
+- Login remoto **completo** (7 ações, TOTP 1x) e **todas as consultas válidas** pelo conteúdo: acadêmico `found=sim loaded=sim
+  http=200 login=nao iframes=4`; financeiro, três telas, `0 vencidos · 0 a vencer · 30 pagos`.
+- Publicação **acadêmica confirmada** (`ok`, leitura de volta idêntica).
+- Publicação **financeira inconclusiva** (`incerto`, sem reenvio). O log da p8 não registrou o motivo, e ele **não** será
+  reconstruído: o `/history` não tem POSTs nem explica a diferença.
+- **Painel validado por consulta ao vivo** (`?refresh=1`, 02:41:28 UTC, **captura nova 29**, acadêmico e financeiro 0/0/30, sem
+  login). Isso prova o funcionamento com as sessões servidas, **não** a origem da sessão financeira.
+- **rc 1 original da p8 preservado.**
+
+**Melhoria de diagnóstico (`bc92797`, só código e testes; não implantada):** `PublishResult` ganha `motivo` e `http_leitura`, e a
+linha de log passa a ser `publicacao <modulo> incerto http=<POST> motivo=<motivo> leitura_http=<GET>` (as demais linhas não mudam).
+Motivos fixos:
+- `leitura_falha_transporte`: exceção no GET de leitura de volta (a mensagem da exceção não é registrada);
+- `leitura_http_inesperado`: GET diferente de 200, com o código (inclui 404 depois de um POST aceito);
+- `leitura_resposta_incompativel`: 200 sem JSON, com módulo trocado ou sem `cookie` texto;
+- `mesmo_jsessionid_cabecalho_diferente`: mesmo `JSESSIONID`, cabeçalho diferente (rotação ou outra escrita: continua sem
+  origem);
+- `jsessionid_diferente_apos_timeout`: o POST deu timeout e a leitura mostra outro `JSESSIONID`.
+Um motivo fora da lista sai como `nao_registrado`. Status (`ok`, `divergente`, `incerto`, `falha`, ...) e a ausência de reenvio
+seguem iguais; a session-api não mudou.
+
+**Testes:** 66 OK (`test_session_publish`, `test_disponibilidade`, `test_prova_sessao`, `test_diagnostico_rede`), offline, em
+contêiner descartável `docker run --rm --network none` da imagem do executor, com `/app` copiado para `/tmp/t` e só os três
+arquivos sobrepostos. Os 7 testes novos cobrem cada motivo, o código HTTP e a ausência de cookies, token, `Bearer`, nomes de
+cookie, corpo e mensagem de exceção na linha e no `repr` do resultado.
+
+**Fora destes commits:** a trava de MFA herdado (§42) segue **local, sem commit e não implantada**; `revisao-*` intactos.
