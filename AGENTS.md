@@ -342,6 +342,61 @@ Arquivos-chave:
 - Fluxo final de re-seed: rodar o `.ps1` no remoto → colar 1x na página
   (`http://168.231.99.126:5056/?token=...`) → Testar → Semear.
 
+### 2026-11-16 — Ping AJAX JSF opcional no keepalive (modo `jsf`, desligado)
+
+- Modelo: Claude Opus 5.5
+- Decisão: o keepalive ganha o modo `jsf` (`SIAA_KEEPALIVE_MODO=jsf` ou
+  `--modo jsf`), **desligado por padrão**; o GET de página continua o padrão e
+  os dois modos nunca rodam no mesmo ciclo. Mecanismo adaptado de
+  `mfpi1209/keepalive-siaa` (`scripts/siaa.mjs`): POST AJAX vazio
+  (`javax.faces.partial.execute=@none`, `render=@none`, `Faces-Request:
+  partial/ajax`) com o ViewState mais recente. Não foram trazidos Postgres,
+  fila, agenda aleatória nem UI. Intervalo inalterado (180 s).
+- Fluxo por módulo: sem visão guardada para o JSESSIONID atual, o ciclo é um
+  GET da página protegida (mesmo critério de sessão do modo GET) que extrai o
+  formulário esperado e o ViewState **de dentro dele**; nos ciclos seguintes o
+  ciclo é só o POST. Uma requisição por módulo por ciclo (duas só quando o
+  ping volta com visão expirada e o mesmo ciclo refaz o GET inicial).
+- Formulários (sem presumir igualdade entre módulos): acadêmico `formPrincipal`
+  (cliente `siaa_http_client`); financeiro `form` (capturas de
+  `consultaTesouraria.jsf` de 2026-06-29; o cliente não faz POST JSF nesse
+  módulo). Se o formulário esperado não estiver na página, o módulo segue
+  tocado pelo GET inicial (motivo `formulario_ausente`), sem adivinhar outro.
+- Persistência: `.<mod>.jsf_view.json` {form_id, action, referer, view_state,
+  jsessionid_sha, atualizado_em}, no diretório dos cookies (permissão
+  restrita, nunca logado, não lido pela API). A visão só é usada se o sha do
+  JSESSIONID bater com o cookie vigente. `commit_jsf_result` grava cookie e
+  visão juntos, sob a trava do módulo, só sobre a versão lida no início
+  (CAS): publicação, semeadura ou sonda da API durante o ping vencem e a
+  resposta antiga é descartada. Cookie inalterado não é regravado (vínculo da
+  publicação intacto); cookie rotacionado é gravado como sonda e herda o
+  vínculo pelo CAS.
+- Classificação do ping (timeout 10 s conexão / 30 s leitura): HTTP 200
+  sozinho não confirma. `disponivel` exige partial-response com ViewState novo
+  e sem erro/redirect/login. `sessao_expirada`: redirect HTTP ou `<redirect>`
+  JSF para login/`access_denied`, ou marcas de login no corpo (inclusive
+  CDATA; frases como "sessão expirou" só contam em página HTML e depois da
+  checagem de ViewExpired). `visao_expirada`: ViewExpiredException — **não** é
+  falta de login: nada da resposta é aceito (nem um JSESSIONID novo), a visão
+  é descartada e o mesmo ciclo refaz o GET inicial com o cookie gravado; esse
+  GET decide a sessão e a disponibilidade (inclusive a reserva de pausa).
+  `inconclusivo`: resposta incompatível, sem ViewState, redirect JSF
+  não-login, outro erro JSF; visão descartada, GET no ciclo seguinte.
+  `indisponivel_siaa`: timeout, rede, 5xx (visão mantida).
+- Revisão independente (2 agentes Sonnet, só leitura): sem bloqueador.
+  Corrigidos antes do commit: ViewExpired com texto "sessão expirou" virava
+  `sessao_expirada`; visão expirada em pausa reagendava a pausa como
+  `inconclusivo`; visão validada só depois de gravar o cookie; formulário em
+  comentário HTML; `;jsessionid=` na action guardada; `<redirect>` para
+  `login.jsf`. Aceitos: disponibilidade aplicada antes do commit (igual ao
+  GET); `--once` sem trava de instância; status "Tudo certo" também com
+  `inconclusivo` (texto do modo GET mantido).
+- Não comprovado: que o POST `@none` prolongue a sessão mais que o GET (nem
+  que algum dos dois reinicie a inatividade); o formulário do financeiro ao
+  vivo; o comportamento no corte diário observado ~06:00 UTC. Medir antes de
+  trocar o padrão.
+- Validação ao vivo e volta ao GET: ver README, seção "Modo JSF do keepalive".
+
 ## Convenções
 
 - Responder/registrar em português.
