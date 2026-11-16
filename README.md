@@ -187,6 +187,16 @@ AJAX `execute=@none` com o ViewState mais recente (detalhes em `AGENTS.md`,
 Voltar ao GET: remover `--modo jsf` (ou a variável) e implantar. Os arquivos
 `.<mod>.jsf_view.json` são ignorados no modo GET e podem ficar.
 
+**Agenda e pausa manual do keepalive.** O keepalive relê a cada ≤10 s a agenda
+(`cookies/conexao_agenda.json`) e a pausa manual (`cookies/conexao_pausa.json`),
+gravadas pela session-api (`PUT /conexao/agenda`, `POST /conexao/pausa-manual`).
+Sem agenda (padrão) nada muda. Fora da janela ou em pausa manual o keepalive
+não faz requisição ao SIAA; ao reabrir faz uma verificação imediata. Status e
+histórico: `GET /conexao/status` e `GET /conexao/historico` (não consultam o
+SIAA). Contrato: `docs/CONTRATO-CONEXAO-SIAA.md`. A agenda **não** cobre a
+sonda da publicação, o teste manual, o `insights-api` nem o painel (ver
+`AGENTS.md`, "Agenda e status da conexão SIAA").
+
 **Semeadura inicial** (antes do keep-alive funcionar, faça login manual):
 
 Acesse `http://<servidor-de-sessao>:5056/?token=<seu-token>`, escolha o módulo,

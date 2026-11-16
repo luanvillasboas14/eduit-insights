@@ -397,6 +397,51 @@ Arquivos-chave:
   trocar o padrão.
 - Validação ao vivo e volta ao GET: ver README, seção "Modo JSF do keepalive".
 
+### 2026-11-16 — Agenda e status da conexão SIAA
+
+- Modelo: Claude Opus 5.5
+- Decisão: implementar no backend o contrato `docs/CONTRATO-CONEXAO-SIAA.md`
+  (seção "Ajustes" registra os esclarecimentos). Módulo novo `src/conexao.py`
+  (agenda, pausa manual, janelas, status, eventos); `run_forever` do keepalive
+  passa a ser um laço de ticks (≤10 s) do `Agendador`; session-api ganha
+  `GET /conexao/status`, `GET /conexao/historico`, `GET/PUT /conexao/agenda` e
+  `POST /conexao/pausa-manual`, com o mesmo token. Rotas antigas,
+  `/availability` e o TSV `keepalive_history.tsv` não mudam.
+- Persistência no volume `cookies`: `conexao_agenda.json` e
+  `conexao_pausa.json` (gravados pela API sob a trava `.conexao.lock`,
+  mkstemp+replace, `versao` para 409), `conexao_status.json` (só o keepalive,
+  atômico, a cada tick) e `conexao_eventos.jsonl` (só o keepalive, campos do
+  contrato, corte em 3000 linhas a cada 50 anexos). Sem arquivo: agenda
+  inativa (operação de sempre). Arquivo corrompido: tratado como inativo,
+  keepalive segue, `ilegivel: true` no status.
+- Laço: a cada tick lê agenda e pausa; pausa manual ou agenda ativa e fechada →
+  nenhuma requisição ao SIAA (cookies e visão JSF ficam como estão); senão
+  `executar_ciclo` quando vence o intervalo (`agenda.intervalo_s` ou o do
+  comando). Fechada→aberta ou fim da pausa: uma verificação imediata
+  (`origem=reabertura`); primeiro ciclo após subir: `inicio`. Sem login
+  automático; expirada → `precisa_renovacao=true`. Uma thread, sem laços
+  paralelos; trava de instância, `_write_status`, TSV e linha impressa mantidos.
+  Fuso America/Sao_Paulo via `zoneinfo`, com reserva fixa UTC−3 se a imagem
+  não tiver a base de fusos (o Brasil não tem horário de verão desde 2019).
+- Auditoria — chamadas ao SIAA que ficam **fora** da agenda e da pausa manual:
+  - sonda síncrona do `POST /session/<mod>` (publicação/semeadura,
+    `keepalive_once` direto);
+  - `POST /session/<mod>/test` (`probe_cookie`);
+  - `python -m src.session_keepalive --once` (uso manual);
+  - consultas do `insights-api` / `src/demo.py` (`siaa_http_client`);
+  - outro repositório, painel `dcz-crm-sync`: "Consultar SIAA agora" e jobs
+    como Matérias dos Alunos (estes consultam `/availability` antes, que **não**
+    reflete a agenda nem a pausa manual).
+  Decisão: **não** bloquear essas chamadas manuais nesta etapa; o status lista
+  `fora_da_agenda` no JSON. A agenda controla só o keepalive: não há promessa
+  de "zero tráfego ao SIAA fora do horário".
+- Alternativas descartadas: thread separada para a agenda (dois laços tocando
+  o SIAA); reiniciar o contêiner para aplicar a agenda; pausa manual via
+  `/availability` (misturaria pausa humana com pausa por indisponibilidade).
+- Não comprovado: efeito da janela fechada sobre a sessão (o teto do Entra
+  continua; fechar a janela por horas tende a deixar a sessão cair por
+  inatividade, e a reabertura só detecta, não renova). Sem deploy nesta etapa.
+
 ## Convenções
 
 - Responder/registrar em português.
