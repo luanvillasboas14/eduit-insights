@@ -10,6 +10,28 @@ Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico:
 > **rc 1 original da p8 preservado.** Implantado: `40f72c4` (publicação 0 no serviço). Só local, sem push: `bc92797` (motivo
 > padronizado do `incerto`, §45) e o commit de documentação seguinte. Local sem commit: trava de MFA herdado (§42).
 
+> **Missão noturna 16/11 05:00–05:35 UTC (§49): BLOQUEADA antes do deploy.** Commits revisados e enviados: API `582c971`
+> (PR luanvillasboas14/eduit-insights#4, sem merge), executor `0099978` (`feat/executor-linux`). Testes: API 65 OK, cliente 78
+> OK; 3 revisões independentes sem bloqueador (1 defeito achado e corrigido). Bloqueio: o Deploy do Compose `eduit_insights`
+> recria também o `insights-api` (fora da autorização). Nada implantado, nenhuma prova; produção inalterada (API `4c397e7`,
+> executor `51164aa`, publicação 0). Decisão pendente: aceitar a recriação do `insights-api` ou separar o Compose.
+
+> **Solução proposta (§48, offline, sem commit):** contrato de publicação vinculada na session-api (`main 4c397e7`):
+> `publicacao_id` + registro `{id, origem, hash}` sob a trava; a sonda herda o vínculo só pelo CAS; o cliente confirma pela
+> leitura idêntica ou pelo vínculo consistente da sonda. Outra escrita → `divergente`, mesmo com o mesmo `JSESSIONID`. API 42 OK,
+> cliente 78 OK, ponta a ponta OK; retrocompatível. Requer deploy da API (session-api + keepalive) e depois do executor.
+
+> **Causa do `incerto` financeiro (§47, comprovada offline):** a session-api de produção sonda o SIAA **dentro do POST** e
+> regrava o arquivo com os cookies da sonda antes da leitura de volta; qualquer cookie auxiliar alterado gera
+> `mesmo_jsessionid_cabecalho_diferente`. Variante exata da p8/p9 sem evidência. Correção local só de diagnóstico
+> (`sonda_api=` na linha do `incerto`), sem commit. Confirmar de verdade exige mudança na API.
+
+> **Atualização 2026-11-16 04:37 UTC (§46).** Implantado **`51164aa`** (contêiner `9328e6d09c9c`, publicação 0). Prova **p9**
+> com publicação no processo: login local e remoto completos (TOTP 1x cada), acadêmico e financeiro válidos (0/0/30);
+> publicação **acadêmica confirmada**, financeira **`incerto` — `mesmo_jsessionid_cabecalho_diferente`, leitura HTTP 200**
+> (sem reenvio). Painel: consulta ao vivo com **captura nova 30** (Buscar = cache 29). **rc 1 mantido.** Trava de MFA herdado
+> segue local, fora do build.
+
 > **Resumo de entrega — 2026-11-15 16:35 UTC. Estado: duas provas integradas APROVADAS seguidas no Linux (p5 e p6, rc 0),
 > ambas com o SIAA já autenticado. Ainda não é prova de login novo seguido de coleta nem do clique em Buscar.**
 > As seções 2–11 abaixo são anteriores; onde divergirem, vale este resumo e `HANDOFF-LOGIN-LINUX.md` §31–39.

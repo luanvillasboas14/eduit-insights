@@ -1529,3 +1529,228 @@ arquivos sobrepostos. Os 7 testes novos cobrem cada motivo, o código HTTP e a a
 cookie, corpo e mensagem de exceção na linha e no `repr` do resultado.
 
 **Fora destes commits:** a trava de MFA herdado (§42) segue **local, sem commit e não implantada**; `revisao-*` intactos.
+
+## 46. Marco p9 com publicação: rc 1, financeiro INCERTO com motivo registrado (2026-11-16, 04:26–04:37 UTC)
+
+**Push e deploy (autorizados):** fetch sem divergência (origem `40f72c4`, nada a puxar); push sem force `40f72c4..51164aa`
+(`bc92797`, `51164aa`). Um deploy do `siaa-executor-linux`, clique confirmado pelo indicador "Deploy service" às ~04:26:50;
+contêiner `dc95d567c084` → **`9328e6d09c9c`** às 04:29:28 (imagem `84860bb920f3`). Hashes do `/app` = `51164aa`
+(`session_publish.py 886b725a19f1`, `collect_flow.py 1cf41dc7f425`, `login_actions.py 705966c5ecd2`, `siaa_login_states.py
+6c6851b53145`); `tela_de_mfa_herdada` ausente (trava local fora do build); Playwright 1.65.1, Chromium 158.0.8127.18, Tesseract
+5.3.0; Xvfb, x11vnc, websockify e Chromium ativos; `SIAA_SESSION_PUBLISH=0`, URL vazia, token fora do ambiente, `session_token`
+presente; 29 contêineres.
+
+**Pré-checagem:** `/availability` (token do arquivo) = `disponivel` às 04:30:10. Navegador reiniciado pelo deploy, sem aba AVD.
+Observação (`/estado/obs2-20261116.log`, rc 2, nenhuma ação): o cliente estava na **autenticação Microsoft local** — página de
+início ("sign in again after a certain time period", pedido ao telefone ainda não enviado, "Use your password instead"). Tela
+remota não observável sem login local; último estado remoto conhecido = SIAA autenticado ao fim da p8, sem transação de MFA
+pendente. Enquadrado como "login inicial: pode seguir".
+
+**Prova p9** (`prova_sessao 480`, `-e SIAA_SESSION_PUBLISH=1 -e SIAA_SESSION_URL=https://siaa-session-prod.6tqx2r.easypanel.host`
+só no processo), `/estado/p9-20261116.*`, 04:31:09–04:35:18 UTC (248,6 s), **rc 1** (`parado coleta nao concluida`),
+intervenção externa nenhuma.
+- **Login local completo:** Use sua senha, senha 1x, "Não consigo usar o Authenticator", método de código, **TOTP 1x**; link
+  direto, Conectar, senha do recurso 1x, Entrar no recurso.
+- **Login remoto completo (7 ações):** tela inicial `entrar_office365` sem ambiguidade; Office365, conta institucional, Use sua
+  senha, senha SIAA 1x, `aprovar_solicitacao` → "Não consigo usar o Authenticator", método de código, **TOTP 1x**; concluído aos
+  101,6 s. Aviso "restaurar" fechado.
+- **Acadêmico:** `buscar_aluno found=sim loaded=sim http=200 login=nao iframes=4`; cookie=sim, HTTP 200, autenticado. Linha 200
+  nova (sem `ja visivel academico`).
+- **Financeiro:** `buscar_financeiro_aluno http=200 login=nao vencidos=0 a_vencer=0 pagos=30`; cookie=sim, HTTP 200. Linha 200
+  preexistente (`requisicao 200 ja visivel financeiro`).
+- **Publicação:** `publicacao academico ok http=200` (**confirmada**, leitura de volta idêntica);
+  `publicacao financeiro incerto http=200 motivo=mesmo_jsessionid_cabecalho_diferente leitura_http=200`: POST aceito, leitura de
+  volta 200 com o **mesmo `JSESSIONID`** e cabeçalho diferente (rotação de outros cookies ou outra escrita: a origem não é
+  comprovada). **Sem reenvio, sem repetição.**
+- Log: só `cookie=sim` (4×); a única ocorrência de "jsessionid" é o nome do motivo; nenhum cURL, `TS01` ou `Bearer`.
+
+**Painel "Consulta SIAA"** (RGM …564): "Buscar" → `siaa_consultado=false`, captura 29 (cache da p8). "Consultar SIAA agora" →
+`?refresh=1` 200, `siaa_consultado=true`, `refresh_status=ok`, **captura nova 30** (16/11 01:36 BRT = 04:36 UTC), acadêmico "Em
+Curso", financeiro 0 vencidos · 0 a vencer · 30 pagos, sem login.
+
+**Conclusões (separadas):**
+- **Funcionamento: SIM** — consultas válidas na prova e consulta ao vivo do painel com as sessões servidas.
+- **Publicação:** acadêmico **confirmado**; financeiro **inconclusivo** (`mesmo_jsessionid_cabecalho_diferente`). O motivo
+  é compatível com a rotação de `TS01`/`f5_cspm` pelo keepalive entre o POST e a leitura, mas isso **não** foi verificado
+  (`/history` não consultado nesta rodada). **rc 1 da p9 mantido.**
+- Hipótese repetida nas duas provas (p8 e p9): o financeiro, cuja linha 200 era preexistente, é o que não confirma; não comprovado.
+
+**Estado final (04:37:10):** serviço com publicação 0, URL vazia; nenhuma prova ativa; contêiner `9328e6d09c9c`; SIAA remoto
+autenticado. Documentos atualizados sem commit.
+
+## 47. Causa da diferença de cabeçalho no `incerto` financeiro (2026-11-16; investigação offline, sem prova, POST real ou deploy)
+
+**Rastreamento (código):**
+1. **Executor envia** `extract_cookie_header(cURL)` (`collect_flow.py:1371` → `log.held_cookie` → `cookie_para_publicar`, só
+   `strip`). Mesmo caminho para acadêmico e financeiro.
+2. **API (POST)** aplica `extract_cookie_header` de novo; para um cabeçalho já extraído ela é idempotente (troca `\r\n`/espaços
+   por um espaço e tira aspas das pontas, coisas que o primeiro passe já fez). O `length` igual devolvido no POST da p8 e da p9
+   é coerente com isso.
+3. **Gravação:** `save_module_cookies` (strip + escrita atômica).
+4. **GET:** `read_text().strip()`, `{module, cookie, length}`.
+5. **Comparação no executor:** `stored.strip() == header`; igualdade exata ou `incerto`/`divergente`.
+
+**Fato decisivo:** a session-api de **produção** não roda o código deste branch (hashes `session_service.py 7cfdbc3264f0`,
+`session_store.py 5fcd5b351c7b`, `session_keepalive.py b1114f8dddc0` ≠ locais). Nela, `POST /session/<mod>`, depois de gravar,
+chama `liberar_sonda` e **`session_keepalive.keepalive_once(module)` de forma síncrona**. Com a sessão viva, a sonda faz um GET
+ao SIAA e **regrava o arquivo** via `commit_probe_result` com `_header_do_jar`: um nome por cookie, ordem do jar, valores de
+`Set-Cookie` do host vencem a semente e nomes novos vão para o fim. A resposta do POST traz `sonda` (alive, status, classe,
+adiado), que o executor não registrava. A sonda do POST **não** entra no `/history` (só `executar_ciclo` grava histórico).
+
+**Evidência da p9 (metadados):** log da API: `POST /session/financeiro` 04:35:17 → `GET` 04:35:18, sem outra requisição entre eles;
+keepalive agendado em 04:32:37 e 04:35:38 (fora da janela); o keepalive rotaciona `TS01e4b73b` em ciclos alternados nos dois
+módulos. Mesmo padrão na p8 (POST/GET 02:35:59). Hoje, só pelos nomes: os dois arquivos têm 6 nomes e nenhum duplicado; no
+financeiro `f5_cspm` é o **último** nome e no acadêmico, o primeiro.
+
+**Reprodução offline (comprovada):** contêiner descartável `--network none` da **imagem da session-api de produção**; rota real
+POST/GET pelo cliente de teste do Flask; `keepalive_once` real com o GET ao SIAA simulado (200 JSF); cookies e token fictícios;
+comparação real do executor (`session_publish.py` local). Resultados:
+- sem `Set-Cookie` → arquivo igual → `ok` (o padrão do acadêmico);
+- TS01 rotacionado pelo host → `incerto mesmo_jsessionid_cabecalho_diferente`;
+- cookie novo do host (acrescentado ao fim) → `incerto` (idem);
+- nome duplicado no envio (deduplicado pela sonda) → `incerto` (idem);
+- ordem diferente com os mesmos valores → `ok`.
+
+**Causa comprovada (mecanismo):** a API de produção substitui o cabeçalho publicado pelo resultado da própria sonda antes da leitura
+de volta; quando a sonda muda qualquer cookie auxiliar, a leitura de volta difere com o mesmo `JSESSIONID`. **Não é** o keepalive
+agendado nem a normalização de `extract_cookie_header`.
+**Onde falta evidência:** qual das variantes ocorreu na p8/p9 (rotação, cookie novo — compatível com `f5_cspm` no fim — ou nome
+duplicado). O cabeçalho enviado não é guardado e o campo `sonda` do POST não era registrado. Também não se sabe por que o acadêmico
+não mudou (hipótese: a sonda do acadêmico não recebeu `Set-Cookie`).
+
+**Correção local (sem commit, não implantada):** diagnóstico apenas, sem aceitar mais nada como confirmado. `PublishResult.sonda_api`
+guarda a classe da sonda informada no POST (lista fixa: `disponivel`, `sessao_expirada`, `http_403`, `inconclusivo`,
+`indisponivel_siaa`, `falha`, `pausa`, `desconhecido`, `ausente`; fora dela, `outra`). A linha do `incerto` ganha
+`sonda_api=<classe>`. Igualdade exata continua exigida; outro `JSESSIONID` continua `divergente`; sem reenvio. 5 testes novos, 1
+ajustado: regravação com rotação e com cookie acrescentado ficam `incerto` com `sonda_api=disponivel`; sonda sem regravação é
+`ok`; outro `JSESSIONID` é `divergente`; classe fora da lista (inclusive com texto de cookie) sai como `outra`. **71 OK** offline
+(`test_session_publish`, `test_disponibilidade`, `test_prova_sessao`, `test_diagnostico_rede`), contêiner descartável sem rede da
+imagem do executor. A reprodução repetida com o cliente alterado mostra `sonda_api=disponivel` nos cinco cenários.
+
+**Confirmação de verdade exige a API** (decisão pendente, outro serviço): por exemplo, o POST devolver o hash da versão gravada
+antes da sonda e se a sonda regravou a partir dela (CAS sobre essa versão). Assim o executor confirmaria a origem sem aceitar
+"mesmo `JSESSIONID`". Alternativa: a API não sondar dentro do POST de publicação.
+
+Estado: nenhuma prova, publicação, login ou POST real; publicação 0; trava de MFA herdado intocada (fora desta tarefa).
+
+## 48. Contrato de publicação vinculada (proposta; 2026-11-16; offline, sem commit, deploy ou publicação real)
+
+**Código da session-api implantada:** repositório `luanvillasboas14/eduit-insights`, branch **`main`**, commit **`4c397e7`**
+(2026-11-12 13:01 BRT; contêineres `banco_eduit_insights-session-api-1` e `-keepalive-1` iniciados 16:05 UTC). Batem com
+`origin/main`: `session_service.py 7cfdbc3264f0`, `session_store.py 5fcd5b351c7b`, `session_keepalive.py b1114f8dddc0`,
+`session_situacao.py 2e1641e82858`, `Dockerfile fb707dbdb3f8`, `docker-compose.yml cfb5c2df7fd1`. O branch do executor **não**
+é o código da API.
+
+**Contrato (aditivo, retrocompatível):**
+- POST `/session/<mod>`: corpo aceita `publicacao_id` opcional (32 hex minúsculos; ausente → a API gera um; inválido → 400
+  sem gravar). A
+  gravação e um registro de vínculo `.<mod>.publicacao.json` = `{publicacao_id, origem, hash}` acontecem sob a mesma trava do
+  módulo. A resposta mantém `ok`, `module`, `length` e `sonda` e acrescenta `publicacao`:
+  - `id`, `gravada: true`, `hash_recebido` (sha256 do que foi gravado): **publicação aceita e gravada** com o conteúdo
+    exato enviado;
+  - `sonda_validou`: **sessão validada pela sonda** (alive, `disponivel`, não adiada);
+  - `versao_atual {hash, origem}` e `vinculo`: `publicacao` (o conteúdo ainda é o gravado), `sonda_da_publicacao` (a sonda
+    regravou a partir dele), `substituida` (outra escrita) ou `indeterminado` (registro sem correspondência).
+- GET `/session/<mod>` acrescenta `publicacao {publicacao_id, origem, hash, consistente}`, lido junto com o cookie na mesma
+  leitura travada: **versão atual ainda vinculada** ou não.
+- Herança do vínculo: uma gravação da sonda (CAS com `expected`) herda o `publicacao_id` **só** se o registro anterior tiver
+  `hash == sha256(versão-base)`. Qualquer outra gravação (outra publicação, semeadura manual, `demo.py`, coletor) troca ou anula o
+  vínculo. Conteúdo trocado fora da trava, ou keepalive antigo que não atualiza o registro, deixa `consistente=false`. Sem
+  valores: só ids, origens e hashes sha256.
+
+**Regra do cliente (executor):** envia um `publicacao_id` novo por POST (nunca reenvia).
+- Recibo presente que não corresponde (id, `gravada` ou `hash_recebido` ≠ sha256 do enviado) → `incompativel`.
+- Leitura idêntica → `ok`.
+- Vínculo consistente (hash do registro = sha256 do cookie devolvido), mesmo id, `origem=sonda` e mesmo `JSESSIONID` → `ok`
+  `vinculo=sonda_da_publicacao`.
+- Outro id → `divergente motivo=substituida_por_outra_escrita`, **mesmo com o mesmo `JSESSIONID`**.
+- Vínculo inconsistente: com o mesmo `JSESSIONID` → `incerto vinculo_indeterminado`; com outro `JSESSIONID` → `divergente`
+  (como hoje: a versão vigente é outra sessão; nunca há reenvio). Sonda que trocou o `JSESSIONID` → `incerto
+  sonda_trocou_jsessionid`.
+- Sem campo `publicacao` (API atual) → comportamento de antes (`incerto` com motivo).
+- Timeout no POST → a mesma leitura pelo id confirma ou não, sem reenviar.
+
+**Testes (offline, cookies e token fictícios, contêineres descartáveis `--network none`):**
+- API (imagem da session-api de produção, `src/` do worktree): **42 OK** (13 novos em `tests/test_publicacao_vinculada.py`):
+  rotação, cookie novo e duplicado mantêm o vínculo; sonda sem mudança; falha de rede e 302 da sonda preservam a gravação da
+  publicação; escrita durante a sonda → `substituida`; outra publicação depois; sonda sobre versão alheia não herda; CAS com base
+  antiga recusado; arquivo trocado fora da trava → inconsistente; cliente antigo recebe os mesmos campos e um id gerado; id
+  inválido → 400 sem gravar; falha ao gravar o registro → vínculo `indeterminado` (não 500); sem valores nas respostas.
+- Cliente (imagem do executor): **78 OK** (`test_session_publish` com `ContratoDeVinculoTest`, 7 novos; `test_disponibilidade`,
+  `test_prova_sessao`, `test_diagnostico_rede`).
+- Ponta a ponta (cliente real × rotas reais): com a API nova, rotação, cookie novo, duplicado e timeout+rotação → `ok
+  vinculo=sonda_da_publicacao`; falha da sonda → `ok`; escrita concorrente, inclusive com mesmo `JSESSIONID` → `divergente
+  substituida_por_outra_escrita`. Com a API atual (`main 4c397e7`): os mesmos casos dão `incerto` como antes (retrocompatível).
+
+**O que muda (pendente, separado):**
+- `eduit-insights` `main` → worktree `C:\Users\Fabio Villas Boas\DEV\eduit-insights-session-api-publicacao`, branch local
+  `feat/session-api-publicacao-vinculada` (sem commit): `src/session_store.py`, `src/session_service.py`,
+  `tests/test_publicacao_vinculada.py`. Serviço: Compose `banco/eduit_insights` (session-api **e** keepalive, mesmo volume
+  `cookies`; os dois precisam do código novo para a sonda agendada manter o vínculo).
+- Executor (`feat/executor-linux`, sem commit): `mfa_totp_test/canvas_remote/session_publish.py`,
+  `mfa_totp_test/test_session_publish.py` (inclui o diagnóstico `sonda_api` da §47). Serviço: `banco/siaa-executor-linux`.
+- Ordem segura: API primeiro (o cliente atual a ignora), depois o executor.
+
+**Revisão independente (subagente Sonnet, só leitura):** nenhum caminho confirma `ok` sem vínculo, e mesmo `JSESSIONID` sozinho
+nunca confirma. Pontos acatados e corrigidos: (a) falha ao gravar o registro depois do conteúdo virava 500 → agora o registro é
+removido e a leitura sai `indeterminado`; (b) id inválido trocado em silêncio levava a `incompativel` com o conteúdo já gravado →
+agora 400 antes de gravar. Ponto não acatado: tornar `incerto` a leitura inconsistente com **outro** `JSESSIONID`. Ela segue
+`divergente` (a sessão vigente comprovadamente não é a publicada; o cliente não reenvia). Riscos aceitos: um portador do token
+pode reutilizar um id (o cliente gera `uuid4` por publicação; endurecer depois, recusando id existente com hash diferente, se
+necessário); a cadeia de sondas herda o vínculo indefinidamente (desejado); `str(exc)` da sonda no POST é preexistente. Ponta a
+ponta repetido depois das correções: mesmos resultados.
+
+## 49. Missão noturna da publicação vinculada: BLOQUEADA antes do deploy da API (2026-11-16, 05:00–05:35 UTC)
+
+**Resultado: bloqueado (parcial).** Código revisado, testado, commitado e enviado; **nada implantado e nenhuma prova** porque o
+deploy da API recriaria um serviço fora da autorização.
+
+**Bloqueio (fato):** no EasyPanel, `banco/eduit_insights` é um Compose único (origem `git@github.com:eduit-ead/eduit-insights.git`,
+que redireciona para `luanvillasboas14/eduit-insights`, branch `main`) com **três** serviços, todos com `build: .`: `keepalive`,
+`session-api` **e `insights-api`** (contêineres `banco_eduit_insights-*-1`, imagens de 12/11 16:05: session-api `a2d1278368b6`,
+keepalive `597fc549b5a0`, insights-api `d79c64dbd2f2`). O botão Deploy é do Compose inteiro; as abas por serviço só mostram logs.
+Um deploy reconstrói a imagem a partir do `src/` novo e recria também o `insights-api`, fora da autorização. Pela regra da missão,
+parei antes do acionamento. Também não implantei o executor nem rodei a prova: a ordem autorizada era API primeiro, e sem a API
+nova a prova repetiria o `incerto`. Não foi possível verificar se há deploy automático no push (a API de webhooks exige escopo
+admin), por isso a `main` **não** foi alterada.
+
+**Commits (todos revisados; push sem force, origem conferida antes):**
+- API `582c971` em `feat/session-api-publicacao-vinculada` (base `main 4c397e7`), PR
+  https://github.com/luanvillasboas14/eduit-insights/pull/4 **aberto, sem merge**. Arquivos: `src/session_store.py`,
+  `src/session_service.py`, `tests/test_publicacao_vinculada.py`, `tests/test_publicacao_adversa.py`.
+- Executor `0099978` em `feat/executor-linux` (`51164aa..0099978`): `session_publish.py`, `test_session_publish.py`. Não implantado
+  (executor em produção segue `51164aa`, contêiner `9328e6d09c9c`).
+- Documentação: este commit.
+
+**Revisão independente (3 agentes Sonnet; modelo efetivo não verificável além do pedido):**
+- API, concorrência e persistência: nenhum bloqueador. Confirmados: leitura de cookie e registro sob a mesma trava e mesma
+  normalização; falha ou reinício entre as gravações deixa inconsistente (exceção aceitável: republicar o **mesmo** conteúdo e
+  cair antes do registro mantém o id antigo; a confirmação continua só por leitura idêntica); concorrência com mesmo `JSESSIONID`
+  → `substituida`; keepalive antigo durante a transição → inconsistente (falha segura; o vínculo volta na próxima publicação).
+  Escritores diretos (`browser_cookie_importer.py`, `siaa_http_client.py`) só deixam o registro inconsistente.
+- Cliente e compatibilidade: nenhum bloqueador; `ok` só por leitura idêntica ou vínculo completo; cliente novo × API antiga =
+  comportamento anterior (só a linha de `incerto` ganha `sonda_api`); cliente antigo × API nova funciona; timeout sem reenvio;
+  "publicação confirmada" (status) separada de "sessão validada pela sonda" (`sonda_api`).
+- Testes adversos (23, arquivo próprio): **1 defeito real** — `publicacao_id` com `\n` final era aceito (`$` em `re.match`);
+  corrigido com `fullmatch` antes do commit.
+
+**Testes (offline, dados fictícios):** API **65 OK** na imagem da session-api de produção (`--network none`, trava `fcntl`, 6
+threads concorrentes); 36 OK localmente (Windows) nas duas suítes novas. Cliente **78 OK** na imagem do executor. Ponta a ponta
+(§48) repetido após as correções da revisão anterior com os mesmos resultados.
+
+**Estado dos serviços (inalterado nesta missão):** session-api/keepalive/insights-api em `main 4c397e7`; executor `51164aa`,
+publicação permanente 0; nenhuma prova executada; nenhuma credencial enviada; nenhum volume, imagem ou evidência apagado.
+
+**Procedimento de implantação e recuperação (para quando houver decisão):**
+1. Antes: `docker tag banco_eduit_insights-session-api:latest banco_eduit_insights-session-api:pre-vinculo` (idem keepalive e
+   insights-api) para preservar as imagens; conferir `/availability` e ausência de prova.
+2. Decidir o `insights-api`: aceitar sua recriação no deploy do Compose (ele roda o mesmo `src/`; a mudança não toca nas rotas dele),
+   ou separar os serviços no Compose antes. Só então fazer merge do PR #4 e um Deploy do Compose; confirmar o disparo pela troca
+   dos contêineres e os hashes do `/app/src` = `582c971`.
+3. Compatibilidade: com o executor atual (`51164aa`), publicar continua igual; os arquivos `.<mod>.publicacao.json` são ignorados
+   pelo código antigo, então a reversão não precisa apagá-los.
+4. Recuperação: reverter o merge na `main` e fazer Deploy (ou `docker tag ...:pre-vinculo ...:latest` + recriar só os dois
+   serviços, se o usuário aceitar fora do EasyPanel). Nenhum cookie precisa ser exportado; o keepalive antigo continua lendo o
+   mesmo arquivo de cookie.
+5. Depois: deploy do executor (`0099978`) e uma `prova_sessao 480` com publicação só no processo; esperado `publicacao <mod> ok`
+   (com `vinculo=sonda_da_publicacao` quando a sonda regravar), mais a consulta nova no painel.
