@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import re
 import time
+import uuid
 
 from flask import Flask, jsonify, request
 
@@ -122,13 +123,10 @@ def session_get(module: str):
         return err
     if not session_store.is_valid_module(module):
         return jsonify({"error": f"modulo invalido: {module!r}"}), 400
-    fp = session_store.COOKIE_FILES[module]
-    if not fp.exists():
-        return jsonify({"error": "nao semeado"}), 404
-    cookie = fp.read_text(encoding="utf-8").strip()
+    cookie, vinculo = session_store.read_module_state(module)
     if not cookie:
         return jsonify({"error": "nao semeado"}), 404
-    return jsonify({"module": module, "cookie": cookie, "length": len(cookie)})
+    return jsonify({"module": module, "cookie": cookie, "length": len(cookie), "publicacao": vinculo})
 
 
 @app.route("/session/<module>", methods=["POST"])
@@ -146,8 +144,12 @@ def session_post(module: str):
     if not session_store.jsessionid_value(cookie):
         return jsonify({"error": 'cookie deve conter JSESSIONID (cole o header Cookie ou o "Copiar como cURL")'}), 400
 
+    pedido = data.get("publicacao_id")
+    if pedido is not None and not session_store.publicacao_id_valido(pedido):
+        return jsonify({"error": "publicacao_id deve ter 32 caracteres hexadecimais minusculos"}), 400
+    publicacao_id = pedido or uuid.uuid4().hex
     try:
-        session_store.save_module_cookies(module, cookie)
+        session_store.save_module_cookies(module, cookie, publicacao_id=publicacao_id)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -165,7 +167,38 @@ def session_post(module: str):
         except Exception as exc:  # a publicacao ja ocorreu; a sonda e melhor esforco
             sonda = {"alive": None, "status": 0, "classe": "falha", "error": str(exc)}
 
-    return jsonify({"ok": True, "module": module, "length": len(cookie), "sonda": sonda})
+    _conteudo, atual = session_store.read_module_state(module)
+    return jsonify(
+        {
+            "ok": True,
+            "module": module,
+            "length": len(cookie),
+            "sonda": sonda,
+            "publicacao": _publicacao(publicacao_id, cookie, sonda, atual),
+        }
+    )
+
+
+def _publicacao(publicacao_id: str, cookie: str, sonda: dict | None, atual: dict) -> dict:
+    """Recibo da publicação: o que foi gravado, o que a sonda fez e de onde vem a versão atual."""
+    if not atual.get("consistente"):
+        vinculo = "indeterminado"
+    elif atual.get("publicacao_id") != publicacao_id:
+        vinculo = "substituida"
+    elif atual.get("origem") == "sonda":
+        vinculo = "sonda_da_publicacao"
+    else:
+        vinculo = "publicacao"
+    return {
+        "id": publicacao_id,
+        "gravada": True,
+        "hash_recebido": session_store.hash_cookie(cookie),
+        "sonda_validou": bool(
+            sonda and sonda.get("alive") is True and sonda.get("classe") == "disponivel" and not sonda.get("adiado")
+        ),
+        "versao_atual": {"hash": atual.get("hash"), "origem": atual.get("origem")},
+        "vinculo": vinculo,
+    }
 
 
 @app.route("/session/<module>/test", methods=["POST"])

@@ -9,9 +9,11 @@ sessao via Playwright (src/session_collector.py).
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import os
+import re
 import sys
 import tempfile
 import uuid
@@ -67,11 +69,49 @@ def read_module_cookies(module: str) -> str:
         return _read_unlocked(module)
 
 
+_PUBLICACAO_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def publicacao_id_valido(valor) -> bool:
+    return isinstance(valor, str) and bool(_PUBLICACAO_ID.fullmatch(valor))
+
+
+def hash_cookie(cookie_header: str) -> str:
+    """sha256 do header como é guardado. Identifica a versão sem expor valores."""
+    return hashlib.sha256((cookie_header or "").strip().encode("utf-8")).hexdigest()
+
+
+def read_module_state(module: str) -> tuple[str, dict]:
+    """Conteúdo e vínculo da mesma leitura, sob a trava do módulo.
+
+    O vínculo diz de qual publicação a versão atual descende (``publicacao_id``),
+    se ela é a gravação da publicação ou uma regravação da sonda (``origem``) e
+    se o registro corresponde ao conteúdo (``consistente``). Nunca contém valores.
+    """
+    module = (module or "").strip().lower()
+    if not is_valid_module(module):
+        raise ValueError(
+            f"module deve ser um de {VALID_MODULES}, recebido: {module!r}"
+        )
+    with _module_lock(module):
+        conteudo = _read_unlocked(module).strip()
+        meta = _read_meta_unlocked(module)
+    atual = hash_cookie(conteudo) if conteudo else ""
+    consistente = bool(conteudo) and meta.get("hash") == atual
+    return conteudo, {
+        "publicacao_id": meta.get("publicacao_id") if consistente else None,
+        "origem": meta.get("origem") if consistente else None,
+        "hash": atual or None,
+        "consistente": consistente,
+    }
+
+
 def save_module_cookies(
     module: str,
     cookie_header: str,
     *,
     expected: str | None = None,
+    publicacao_id: str | None = None,
 ) -> Path:
     """Grava o header Cookie do módulo.
 
@@ -91,10 +131,51 @@ def save_module_cookies(
     target = COOKIE_FILES[module]
     target.parent.mkdir(parents=True, exist_ok=True)
     with _module_lock(module):
-        if expected is not None and _read_unlocked(module) != expected:
+        base = _read_unlocked(module)
+        if expected is not None and base != expected:
             raise SessionReplaced(module)
+        meta = _meta_da_gravacao(module, base, expected, publicacao_id)
+        meta["hash"] = hash_cookie(cookie_header)
         _replace_unlocked(target, cookie_header)
+        try:
+            _replace_unlocked(_meta_path(module), json.dumps(meta))
+        except OSError:
+            # O conteúdo já foi gravado. Sem registro novo, a leitura sai
+            # inconsistente (vínculo indeterminado) em vez de falsa.
+            try:
+                _meta_path(module).unlink()
+            except OSError:
+                pass
     return target
+
+
+def _meta_da_gravacao(module: str, base: str, expected: str | None, publicacao_id: str | None) -> dict:
+    """Vínculo da nova versão.
+
+    A sonda (gravação com ``expected``) herda o vínculo só se o registro anterior
+    corresponder exatamente à versão-base que ela comparou. Qualquer outra
+    gravação sem ``publicacao_id`` rompe o vínculo.
+    """
+    if expected is not None:
+        anterior = _read_meta_unlocked(module)
+        if base.strip() and anterior.get("hash") == hash_cookie(base) and anterior.get("publicacao_id"):
+            return {"publicacao_id": anterior["publicacao_id"], "origem": "sonda"}
+        return {"publicacao_id": None, "origem": "sonda"}
+    if publicacao_id_valido(publicacao_id):
+        return {"publicacao_id": publicacao_id, "origem": "publicacao"}
+    return {"publicacao_id": None, "origem": "manual"}
+
+
+def _meta_path(module: str) -> Path:
+    return COOKIE_FILES[module].parent / f".{module}.publicacao.json"
+
+
+def _read_meta_unlocked(module: str) -> dict:
+    try:
+        data = json.loads(_meta_path(module).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def commit_probe_result(module: str, new_header: str, original: str) -> bool:
