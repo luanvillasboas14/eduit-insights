@@ -1966,3 +1966,25 @@ renovação, depois `monitorando`.
 - Painel e executor compartilham o token da session-api (token próprio do executor seria mais seguro).
 - `test_modo_autenticado_para_antes_da_coleta` já falhava na branch implantada (não relacionado).
 - Publicação permanente do serviço do executor = 0; trava local de MFA herdado e `revisao-*` seguem fora.
+
+**Estado operacional ao encerrar a rodada (2026-11-16 ~20:55 UTC):**
+- **Renovação automática: ATIVA** (`config ativa=true, versao=1, suspensa=false`), monitorando; dispara só dentro da agenda,
+  sem pausa manual, com expiração confirmada pelo keepalive sobre o cookie atual; uma tentativa automática por episódio.
+- **Agenda:** segunda a sábado, 07:30–23:51, America/Sao_Paulo, intervalo 180 s (domingo e fora da janela: sem keepalive
+  periódico e sem renovação automática). Não alterada nesta rodada.
+- **Renovação assistida: APROVADA** (execução `rn-a2be71a…`, detalhes acima).
+- **Disparo por expiração natural: AINDA NÃO OBSERVADO** ao vivo (nenhuma expiração forçada).
+- **Desativar ou suspender pelo painel** (painel → pasta TI → "Conexão SIAA" → card "Renovação automática", só admin):
+  "Desativar renovação automática" (desliga o automático; "Renovar agora" continua possível) ou "Suspender novas
+  renovações" (impede novas automáticas; não interrompe execução em andamento). Desligamento total do renovador: remover
+  `SIAA_RENOVACAO` do Environment de `banco/siaa-executor-linux` e fazer um Deploy.
+- **Onde ver resultado e diagnóstico de falha:**
+  - Painel "Conexão SIAA": estado, motivo, episódio/bloqueio, última execução (login, coleta, publicação confirmada, sessão
+    validada por módulo, erro sanitizado, próxima ação) e histórico de renovações.
+  - session-api: `GET /renovacao/status` e `GET /renovacao/execucoes` (token); estado em `cookies/renovacao_estado.json`,
+    execuções em `cookies/renovacao_execucoes.jsonl` (volume `banco_eduit_insights_cookies`).
+  - Executor: `/estado/renovador.log` (eventos do renovador) e `/estado/renovacao/<execucao_id>.log` (saída sanitizada da
+    prova; últimos 30), volume `banco_siaa-executor-linux_executor_estado`.
+  - Falha, resultado incerto ou interrupção bloqueiam o episódio: revisar o log da execução antes de "Liberar nova
+    tentativa". Não repetir com publicação incerta/divergente.
+- Acompanhamento do Claude encerrado nesta rodada; serviços de produção e renovador seguem rodando normalmente.
