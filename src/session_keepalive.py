@@ -32,6 +32,7 @@ from src.siaa_http_client import (
     ENDPOINT,
     FIN_BASE,
     GET_EXTRA_HEADERS,
+    _ajax_headers,
     _load_cookie_header,
 )
 from src import session_store
@@ -181,8 +182,12 @@ def keepalive_once(
     jitter_minutos: float | None = None,
     jitter=None,
     transport=None,
+    modo: str = "get",
 ) -> dict:
     """Executa uma sonda de keep-alive para o módulo indicado.
+
+    ``modo="get"`` (padrão) é o GET de página de sempre. ``modo="jsf"`` faz o
+    ping AJAX JSF (ver ``_ciclo_jsf``); os dois nunca rodam no mesmo ciclo.
 
     Carrega o cookie atual, cria uma session isolada, faz um GET leve e,
     se a sessão ainda estiver viva, captura os cookies rotacionados e
@@ -246,6 +251,20 @@ def keepalive_once(
     session = requests.Session()
     session.headers.update(BROWSER_BASE_HEADERS)
     _seed_jar(session, header_original)
+
+    if modo == "jsf":
+        return _ciclo_jsf(
+            module,
+            session,
+            url,
+            versao_original,
+            original_values,
+            reserva,
+            agora,
+            jitter_minutos,
+            geracao,
+            transport,
+        )
 
     # --- GET de prova ---
     try:
@@ -401,6 +420,229 @@ def _apos_sonda(
     }
 
 
+def _rotacionados(session: requests.Session, url: str, original_values: dict[str, str]) -> tuple[str, list[str]]:
+    new_header = _header_do_jar(session, urlsplit(url).hostname or "")
+    gravados = {
+        nome.strip(): valor.strip()
+        for parte in new_header.split(";")
+        if "=" in parte
+        for nome, _, valor in [parte.partition("=")]
+    }
+    rotated = [
+        nome
+        for nome, valor in gravados.items()
+        if nome in original_values and valor != original_values[nome]
+    ]
+    return new_header, rotated
+
+
+def _motivo_descarte(module: str, versao_original: str) -> str:
+    """Por que o resultado não foi aplicado: outra escrita no cookie ou mudança de disponibilidade."""
+    if session_store.read_module_cookies(module) != versao_original:
+        return "substituida"
+    return "disponibilidade_mudou"
+
+
+def _resultado_jsf(module: str, classe: str, status, motivo: str, etapa: str, **extra) -> dict:
+    return {
+        "module": module,
+        "alive": classe == "disponivel",
+        "status": status,
+        "rotated": [],
+        "classe": classe,
+        "persisted": False,
+        "modo": "jsf",
+        "etapa": etapa,
+        "motivo": motivo,
+        **extra,
+    }
+
+
+def _ciclo_jsf(
+    module: str,
+    session: requests.Session,
+    url: str,
+    versao_original: str,
+    original_values: dict[str, str],
+    reserva,
+    agora: int,
+    jitter_minutos: float,
+    geracao: int,
+    transport,
+) -> dict:
+    """Um ciclo do modo JSF: uma única requisição por módulo.
+
+    Sem visão guardada para a sessão atual (JSESSIONID), o ciclo é o GET
+    inicial da página protegida, que confirma a sessão como no modo GET e
+    guarda formulário e ViewState. Com visão, o ciclo é só o POST AJAX
+    ``execute=@none``. Cookie e visão são gravados juntos e só sobre a versão
+    lida no início (CAS): publicação ou semeadura durante o ping vence.
+    """
+    from src import session_jsf as jsf
+
+    guardada = session_store.read_jsf_view(module, versao_original)
+    if not guardada:
+        return _jsf_get_inicial(
+            module, session, url, versao_original, original_values,
+            reserva, agora, jitter_minutos, geracao, transport,
+        )
+    visao = jsf.Visao(
+        form_id=str(guardada["form_id"]),
+        action=str(guardada["action"]),
+        referer=str(guardada.get("referer") or url),
+        view_state=str(guardada["view_state"]),
+    )
+    if visao.form_id != jsf.FORMULARIOS[module] or not jsf._action_valida(module, visao.action):
+        return _jsf_get_inicial(
+            module, session, url, versao_original, original_values,
+            reserva, agora, jitter_minutos, geracao, transport,
+        )
+
+    headers = {**_ajax_headers(), "Referer": visao.referer}
+    try:
+        resp = session.post(
+            visao.action,
+            data=jsf.corpo_do_ping(visao),
+            headers=headers,
+            timeout=jsf.TIMEOUT_PING,
+            allow_redirects=False,
+        )
+    except requests.Timeout:
+        res = jsf.ResultadoPing(jsf.INDISPONIVEL, "timeout", 0)
+    except requests.RequestException:
+        res = jsf.ResultadoPing(jsf.INDISPONIVEL, "rede", 0)
+    else:
+        res = jsf.classificar_ping(resp.status_code, dict(resp.headers), resp.text)
+
+    if res.classe in (jsf.INDISPONIVEL, jsf.SESSAO_EXPIRADA):
+        # Mesmo tratamento do GET: não grava cookie nem visão.
+        if res.classe == jsf.SESSAO_EXPIRADA:
+            log.warning("[%s] Ping JSF: sessão expirada (%s, status=%s).", module, res.motivo, res.status)
+        else:
+            log.error("[%s] Ping JSF sem resposta útil do SIAA (%s).", module, res.motivo)
+        _pausa_confirmada(module, reserva, agora, jitter_minutos, res.classe, geracao, versao_original)
+        return _resultado_jsf(module, res.classe, res.status, res.motivo, "ping")
+
+    if res.classe != jsf.DISPONIVEL:
+        # Visão expirada ou resposta inconclusiva: não é falta de login. Nada
+        # da resposta é aceito (nem cookie) e a visão é descartada.
+        novo_jsid = any(c.name == "JSESSIONID" for c in session.cookies if c.value != original_values.get("JSESSIONID"))
+        log.warning(
+            "[%s] Ping JSF %s (%s, status=%s%s); a visão será refeita por GET.",
+            module, res.classe, res.motivo, res.status,
+            ", com JSESSIONID novo na resposta" if novo_jsid else "",
+        )
+        if res.classe == jsf.VISAO_EXPIRADA:
+            # O GET inicial decide, já neste ciclo, se a sessão vale (e conclui
+            # a reserva de pausa, se houver). Jar novo, semeado da versão
+            # gravada: nenhum cookie da resposta expirada é usado.
+            if not session_store.commit_jsf_result(module, "", versao_original, None):
+                return _resultado_jsf(module, res.classe, res.status, "substituida", "ping", alive=False)
+            limpa = requests.Session()
+            limpa.headers.update(BROWSER_BASE_HEADERS)
+            _seed_jar(limpa, versao_original.strip())
+            resultado = _jsf_get_inicial(
+                module, limpa, url, versao_original, original_values,
+                reserva, agora, jitter_minutos, geracao, transport,
+            )
+            resultado["visao_expirada"] = True
+            resultado["jsessionid_novo"] = novo_jsid
+            return resultado
+        _pausa_confirmada(
+            module, reserva, agora, jitter_minutos,
+            jsf.classe_para_disponibilidade(res.classe), geracao, versao_original,
+        )
+        session_store.commit_jsf_result(module, "", versao_original, None)
+        return _resultado_jsf(
+            module, res.classe, res.status, res.motivo, "ping",
+            alive=False, jsessionid_novo=novo_jsid,
+        )
+
+    new_header, rotated = _rotacionados(session, url, original_values)
+    if not _pausa_confirmada(module, reserva, agora, jitter_minutos, "disponivel", geracao, versao_original):
+        motivo = _motivo_descarte(module, versao_original)
+        log.warning("[%s] Ping descartado (%s)", module, motivo)
+        return _resultado_jsf(module, "disponivel", res.status, motivo, "ping", rotated=rotated)
+    nova = {
+        "form_id": visao.form_id,
+        "action": visao.action,
+        "referer": visao.referer,
+        "view_state": res.view_state,
+        "atualizado_em": agora,
+    }
+    if not session_store.commit_jsf_result(module, new_header, versao_original, nova):
+        log.warning("[%s] Ping descartado: a sessão foi substituída durante o ping", module)
+        return _resultado_jsf(module, "disponivel", res.status, "substituida", "ping", rotated=rotated)
+    return _resultado_jsf(module, "disponivel", res.status, res.motivo, "ping", rotated=rotated, persisted=True)
+
+
+def _jsf_get_inicial(
+    module: str,
+    session: requests.Session,
+    url: str,
+    versao_original: str,
+    original_values: dict[str, str],
+    reserva,
+    agora: int,
+    jitter_minutos: float,
+    geracao: int,
+    transport,
+) -> dict:
+    """GET da página protegida: confirma a sessão (critério do modo GET) e abre a visão."""
+    from src import session_jsf as jsf
+    from src.session_situacao import situacao_operacional
+
+    try:
+        if transport is not None:
+            resp = transport(url)
+        else:
+            resp = session.get(
+                url,
+                headers={**GET_EXTRA_HEADERS},
+                timeout=60,
+                allow_redirects=False,
+            )
+    except requests.RequestException:
+        log.error("[%s] Falha de rede no GET inicial do modo JSF", module)
+        _pausa_confirmada(module, reserva, agora, jitter_minutos, "indisponivel_siaa", geracao, versao_original)
+        return _resultado_jsf(module, "indisponivel_siaa", 0, "rede", "get_inicial")
+
+    status = resp.status_code
+    classe = situacao_operacional(status, dict(resp.headers), resp.text, module=module)
+    if classe != "disponivel":
+        if classe == "sessao_expirada":
+            log.warning("[%s] Sessão expirada por evidência de login (status=%d).", module, status)
+        _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao_original)
+        return _resultado_jsf(module, classe, status, "get_inicial", "get_inicial")
+
+    visao, motivo = jsf.extrair_visao(module, resp.text, url)
+    new_header, rotated = _rotacionados(session, url, original_values)
+    if not _pausa_confirmada(module, reserva, agora, jitter_minutos, "disponivel", geracao, versao_original):
+        motivo = _motivo_descarte(module, versao_original)
+        log.warning("[%s] Sonda descartada (%s)", module, motivo)
+        return _resultado_jsf(module, "disponivel", status, motivo, "get_inicial", rotated=rotated)
+    nova = None
+    if visao is None:
+        # A sessão foi confirmada pelo GET, mas sem o formulário esperado não
+        # há como pingar: o módulo segue tocado por GET a cada ciclo.
+        log.warning("[%s] Modo JSF sem visão (%s); ciclo feito pelo GET inicial.", module, motivo)
+    else:
+        nova = {
+            "form_id": visao.form_id,
+            "action": visao.action,
+            "referer": visao.referer,
+            "view_state": visao.view_state,
+            "atualizado_em": agora,
+        }
+    if not session_store.commit_jsf_result(module, new_header, versao_original, nova):
+        log.warning("[%s] Sonda descartada: a sessão foi substituída durante a prova", module)
+        return _resultado_jsf(module, "disponivel", status, "substituida", "get_inicial", rotated=rotated)
+    return _resultado_jsf(
+        module, "disponivel", status, motivo or "visao_aberta", "get_inicial",
+        rotated=rotated, persisted=bool(nova or rotated),
+    )
+
+
 def probe_cookie(module: str, cookie_header: str) -> dict:
     """Sonda a validade de um cookie SEM gravar nada. Retorna {module, alive, status}.
 
@@ -530,6 +772,10 @@ def _rotulo_estado(resultado: dict) -> str:
         return "sessao expirada"
     if classe == "http_403":
         return "403 isolado"
+    if classe == "visao_expirada":
+        return "visao JSF expirada"
+    if classe == "inconclusivo":
+        return "inconclusivo"
     if resultado.get("alive"):
         return "VIVO"
     return "falha"
@@ -581,6 +827,7 @@ def executar_ciclo(
     agora_ms: int | None = None,
     jitter=None,
     transport=None,
+    modo: str = "get",
 ) -> list[dict]:
     """Um ciclo real do worker. O jitter padrão varia; os testes podem injetá-lo."""
     resultados: list[dict] = []
@@ -595,9 +842,10 @@ def executar_ciclo(
                 agora_ms=agora_ms,
                 jitter=jitter,
                 transport=transport,
+                modo=modo,
             )
         except Exception as exc:
-            log.error("[%s] Erro inesperado na sonda: %s", module, exc)
+            log.error("[%s] Erro inesperado na sonda: %s", module, type(exc).__name__)
             resultado = {
                 "module": module,
                 "alive": False,
@@ -611,7 +859,21 @@ def executar_ciclo(
     return resultados
 
 
-def run_forever(interval_seconds: int = 300) -> None:
+MODOS = ("get", "jsf")
+
+
+def modo_configurado(valor: str | None = None) -> str:
+    """Modo do worker: ``SIAA_KEEPALIVE_MODO`` (get|jsf). Ausente ou inválido = get."""
+    bruto = (os.environ.get("SIAA_KEEPALIVE_MODO", "") if valor is None else valor).strip().lower()
+    if not bruto:
+        return "get"
+    if bruto not in MODOS:
+        log.warning("SIAA_KEEPALIVE_MODO inválido; usando o modo get.")
+        return "get"
+    return bruto
+
+
+def run_forever(interval_seconds: int = 300, modo: str = "get") -> None:
     """Loop infinito de keep-alive para ambos os módulos.
 
     A cada `interval_seconds` chama `keepalive_once` para `academico` e
@@ -620,15 +882,16 @@ def run_forever(interval_seconds: int = 300) -> None:
     """
     inicio = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     log.info(
-        "Keep-alive iniciado (intervalo=%ds, módulos=%s)",
+        "Keep-alive iniciado (intervalo=%ds, modo=%s, módulos=%s)",
         interval_seconds,
+        modo,
         list(session_store.VALID_MODULES),
     )
     ciclos = 0
     primeira_morte: str | None = None
     while True:
         ciclos += 1
-        resultados = executar_ciclo()
+        resultados = executar_ciclo(modo=modo)
 
         # Registra o instante da primeira queda detectada
         if primeira_morte is None and any(r.get("classe") == "sessao_expirada" for r in resultados):
@@ -640,10 +903,13 @@ def run_forever(interval_seconds: int = 300) -> None:
         partes: list[str] = []
         for r in resultados:
             estado = r.get("classe") or ("vivo" if r["alive"] else "falha")
-            partes.append(
+            parte = (
                 f"{r['module']} {estado} status={r['status']} "
                 f"rotacionados={len(r['rotated'])}"
             )
+            if r.get("modo") == "jsf":
+                parte += f" jsf={r.get('etapa')}:{r.get('motivo')}"
+            partes.append(parte)
         print(f"{ts} " + " | ".join(partes), flush=True)
 
         _write_status(
@@ -683,12 +949,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Executa um único ciclo para todos os módulos e sai.",
     )
+    parser.add_argument(
+        "--modo",
+        choices=MODOS,
+        default=None,
+        help="get (padrão) ou jsf. Sem a opção, vale SIAA_KEEPALIVE_MODO.",
+    )
     args = parser.parse_args(argv)
+    modo = args.modo or modo_configurado()
 
     if args.once:
         resultados: list[dict] = []
         for module in session_store.VALID_MODULES:
-            resultado = keepalive_once(module)
+            resultado = keepalive_once(module, modo=modo)
             resultados.append(resultado)
             print(
                 f"[{module}] alive={resultado['alive']} "
@@ -708,7 +981,7 @@ def main(argv: list[str] | None = None) -> int:
         log.warning("Outra instância do keep-alive já está ativa; encerrando.")
         return 0
 
-    run_forever(interval_seconds=args.interval)
+    run_forever(interval_seconds=args.interval, modo=modo)
     return 0
 
 
