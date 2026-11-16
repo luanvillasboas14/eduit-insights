@@ -1754,3 +1754,68 @@ publicação permanente 0; nenhuma prova executada; nenhuma credencial enviada; 
    mesmo arquivo de cookie.
 5. Depois: deploy do executor (`0099978`) e uma `prova_sessao 480` com publicação só no processo; esperado `publicacao <mod> ok`
    (com `vinculo=sonda_da_publicacao` quando a sonda regravar), mais a consulta nova no painel.
+
+## 50. Publicação vinculada implantada e prova p10 (2026-11-16, 13:54–14:23 UTC)
+
+**Resultado: concluída.** API e executor implantados com o contrato da §48; prova p10 **rc 0**, as duas publicações
+**confirmadas** (financeiro pelo vínculo), painel validado por consulta nova ao vivo.
+
+**Antes do merge (fatos):** `main` = `4c397e7` (= produção). Diff do PR #4: só `src/session_store.py`, `src/session_service.py` e
+dois arquivos de teste; sem Dockerfile, compose ou requirements. O `insights-api` (`python run.py --serve`, porta 5057→5055, sem
+montagem) só usa `save_module_cookies(module, cookies)`, compatível. `pip freeze` igual nos três serviços (md5 `9b28c06b…`).
+Imagens preservadas com a tag `:pre-vinculo`: session-api `a2d1278368b6`, keepalive `597fc549b5a0`, insights-api
+`d79c64dbd2f2`, executor `84860bb920f3`. Volume `banco_eduit_insights_cookies` intocado.
+
+**Merge e deploy da API:** PR luanvillasboas14/eduit-insights#4 com `--match-head-commit 582c971` → merge `6b144be` (13:56:36).
+Sem deploy automático (~90 s de vigilância: contêineres, imagens e histórico do EasyPanel inalterados). Meu clique em Deploy foi
+barrado pelo controle de permissões da sessão (não executou; nada contornado). O usuário acionou **um** Deploy do Compose:
+imagens novas 14:10:35 (session-api `8ab5a7ae55fa`, keepalive `9a82d338a2c7`, insights-api `2c7ac35cb3d8`), contêineres
+recriados 14:10:47. Verificado: sha256 de `session_store.py 7d6f5c511ceb`, `session_service.py 6a5661180442`,
+`session_keepalive.py b1114f8dddc0`, `demo.py 906293b5d908`, `run.py d7847446b847`, `Dockerfile fb707dbdb3f8`,
+`requirements-server.txt 9decdf6c1151` = `origin/main 6b144be` nos três; `pip freeze` inalterado; comando, portas, montagens e
+nomes de variáveis iguais aos anteriores; sem erro nos logs. `/health` 200 (local e HTTPS), insights-api 200, painel no ar. Antes
+da prova o vínculo saía `consistente=false` (esperado: nenhum registro ainda) e as sessões estavam expiradas desde ~06:00.
+
+**Executor:** um Deploy de `siaa-executor-linux` (o primeiro clique por coordenada não registrou: 20 s sem entrada no histórico
+nem build; o segundo, pelo botão, disparou). Histórico: um único deploy novo (`7db58c1`, contém `0099978`); imagem `d2c03c985fbc`
+14:13:36, contêiner `cfdeb88c4c33`. Hashes de `session_publish.py b476ebbd9faa`, `collect_flow.py 1cf41dc7f425`,
+`login_actions.py 705966c5ecd2` (versão commitada, **sem** a trava local de MFA herdado), `prova_sessao.py b90d764ae5d3` =
+branch. Montagens iguais; `SIAA_SESSION_PUBLISH=0`, `SIAA_SESSION_URL` vazia no serviço.
+
+**Pré-prova:** `/availability` = `expirada / sessao_expirada` (não é pausa, desconhecido nem erro). Chrome recém-recriado na raiz
+do Windows App (`windows.cloud.microsoft`, camada `conexao_recurso`): login inicial, sem MFA pendente.
+
+**Prova p10** (`prova_sessao 480`, publicação só no processo, destino HTTPS de produção; 14:15:01–14:19:38, 275,7 s, **rc 0**):
+- Local: sessão do perfil ainda válida (Conectar, senha do recurso, Entrar). Remoto: Office 365, conta, "Use sua senha", senha,
+  "Aprovar solicitação" → "Não consigo usar o Authenticator" → método de código → **um** TOTP. SIAA autenticado em t=94 s.
+- Acadêmico: coleta 200 `provavel_vivo_200_jsf`; `found=sim loaded=sim http=200 iframes=4`.
+- Financeiro: coleta 200 `provavel_vivo_200_jsf`; 0 vencidos · 0 a vencer · 30 pagos, sem login.
+- **`publicacao academico ok http=200`** e **`publicacao financeiro ok http=200 vinculo=sonda_da_publicacao`**.
+- Sem cliques sem efeito, sem intervenção externa; log sem valores (só `cookie=sim` 4×; 0 ocorrências de JSESSIONID/TS01/cURL/
+  Bearer).
+
+**Publicação confirmada × sessão validada (separados):**
+- Publicação confirmada: o executor leu de volta o próprio `publicacao_id` nos dois módulos (acadêmico idêntico; financeiro
+  regravado pela sonda com vínculo consistente, mesmo id e mesmo `JSESSIONID`).
+- Sessão validada: probes do executor 200 JSF; depois, GET da API: acadêmico e financeiro `consistente=true`, `origem=sonda`
+  (ids `c28d10ca…`/`a90f90ce…`); keepalive 14:19:52 `disponivel` 200 nos dois, herdando o vínculo; `/availability` =
+  `disponivel`.
+
+**Fato inesperado (não foi a prova):** log da session-api, via proxy (10.11.0.6): `POST /session/academico/test` 14:17:37,
+`POST /session/financeiro/test` 14:18:25, `POST /session/academico` e `/financeiro` 14:18:27. O executor não chama `/test`
+(quem chama é a página de semeadura da API ou `session_curl_diag.py`), e às 14:18:25 a prova ainda não coletara o financeiro.
+Padrão compatível com uso manual da página (Testar, Testar, Semear os dois). Autor não identificado. Essas gravações foram
+substituídas pelas publicações do executor (14:19:37/38), confirmadas pelo próprio id.
+
+**Painel "Consulta SIAA"** (RGM …564): "Buscar" → `siaa_consultado=false`, "Última consulta 16/11 01:36" (captura 30 da p9;
+cache). "Consultar SIAA agora" → `?refresh=1` 200, `siaa_consultado=true`, `refresh_status=ok`, **captura nova 31** (16/11
+11:22 BRT = 14:22 UTC), acadêmico "Em Curso", financeiro 0 · 0 · 30, sem login.
+
+**Estado final:** session-api/keepalive/insights-api em `6b144be`; executor `7db58c1` (cliente `0099978`), publicação permanente
+**0**; nenhuma prova ativa; nenhum volume, imagem, backup ou evidência apagado; nenhum serviço fora desses tocado.
+
+**Recuperação:** API → reverter `6b144be` na `main` + Deploy do Compose, ou `docker tag banco_eduit_insights-<svc>:pre-vinculo
+...:latest` e recriar; os `.<mod>.publicacao.json` são ignorados pelo código antigo. Executor → Deploy de `51164aa` ou a tag
+`:pre-vinculo`.
+
+**Pendências:** identificar quem semeou pela página às 14:17–14:18; local sem commit: trava de MFA herdado (§42) e `revisao-*`.
