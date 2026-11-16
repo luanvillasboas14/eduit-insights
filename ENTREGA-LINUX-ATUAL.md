@@ -10,7 +10,7 @@ Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico:
 > **rc 1 original da p8 preservado.** Implantado: `40f72c4` (publicação 0 no serviço). Só local, sem push: `bc92797` (motivo
 > padronizado do `incerto`, §45) e o commit de documentação seguinte. Local sem commit: trava de MFA herdado (§42).
 
-> **Missão noturna 16/11 05:00–05:35 UTC (§49): BLOQUEADA antes do deploy.** Commits revisados e enviados: API `582c971`
+> **Missão noturna 16/11 05:00–05:08 UTC (§49): BLOQUEADA antes do deploy.** Commits revisados e enviados: API `582c971`
 > (PR luanvillasboas14/eduit-insights#4, sem merge), executor `0099978` (`feat/executor-linux`). Testes: API 65 OK, cliente 78
 > OK; 3 revisões independentes sem bloqueador (1 defeito achado e corrigido). Bloqueio: o Deploy do Compose `eduit_insights`
 > recria também o `insights-api` (fora da autorização). Nada implantado, nenhuma prova; produção inalterada (API `4c397e7`,

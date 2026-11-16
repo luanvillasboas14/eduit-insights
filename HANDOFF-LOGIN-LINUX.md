@@ -1700,7 +1700,7 @@ pode reutilizar um id (o cliente gera `uuid4` por publicação; endurecer depois
 necessário); a cadeia de sondas herda o vínculo indefinidamente (desejado); `str(exc)` da sonda no POST é preexistente. Ponta a
 ponta repetido depois das correções: mesmos resultados.
 
-## 49. Missão noturna da publicação vinculada: BLOQUEADA antes do deploy da API (2026-11-16, 05:00–05:35 UTC)
+## 49. Missão noturna da publicação vinculada: BLOQUEADA antes do deploy da API (2026-11-16, 05:00–05:08 UTC)
 
 **Resultado: bloqueado (parcial).** Código revisado, testado, commitado e enviado; **nada implantado e nenhuma prova** porque o
 deploy da API recriaria um serviço fora da autorização.
