@@ -21,7 +21,7 @@ import random
 import socket
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 import requests
@@ -836,6 +836,7 @@ def executar_ciclo(
         if pausa_ativa:
             resultados.append(_adiado(module))
             continue
+        t0 = time.monotonic()
         try:
             resultado = keepalive_once(
                 module,
@@ -853,6 +854,8 @@ def executar_ciclo(
                 "rotated": [],
                 "classe": "falha",
             }
+        # Duração por módulo (só para o status estruturado; o TSV não muda).
+        resultado["duracao_ms"] = int((time.monotonic() - t0) * 1000)
         resultados.append(resultado)
         if session_store.bloqueia_acao_automatica():
             pausa_ativa = True
@@ -873,32 +876,185 @@ def modo_configurado(valor: str | None = None) -> str:
     return bruto
 
 
-def run_forever(interval_seconds: int = 300, modo: str = "get") -> None:
-    """Loop infinito de keep-alive para ambos os módulos.
+TICK_MAX_S = 10
+_EVENTOS_CORTE_A_CADA = 50
 
-    A cada `interval_seconds` chama `keepalive_once` para `academico` e
-    `financeiro`, loga uma linha concisa com timestamp e dorme. Exceções
-    de rede não derrubam o loop.
+
+class Agendador:
+    """Decide, a cada tick (≤10 s), se o worker toca o SIAA.
+
+    Lê agenda e pausa manual (arquivos locais, barato) em todo tick:
+    pausa manual ou agenda ativa e fechada -> nenhuma requisição; senão roda
+    ``executar_ciclo`` quando o intervalo vence (``agenda.intervalo_s`` ou o do
+    comando). Ao reabrir (fechada->aberta ou fim da pausa manual) faz uma
+    verificação imediata com ``origem=reabertura``; o primeiro ciclo após subir
+    é ``origem=inicio``. Uma única thread, sem laços paralelos. Tempo injetável
+    (``relogio``) e ciclo injetável (``ciclo``) para testes.
     """
-    inicio = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    log.info(
-        "Keep-alive iniciado (intervalo=%ds, modo=%s, módulos=%s)",
-        interval_seconds,
-        modo,
-        list(session_store.VALID_MODULES),
-    )
-    ciclos = 0
-    primeira_morte: str | None = None
-    while True:
-        ciclos += 1
-        resultados = executar_ciclo(modo=modo)
 
-        # Registra o instante da primeira queda detectada
-        if primeira_morte is None and any(r.get("classe") == "sessao_expirada" for r in resultados):
-            primeira_morte = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            log.warning("*** PRIMEIRA QUEDA DA SESSÃO detectada em %s ***", primeira_morte)
+    def __init__(self, interval_seconds: int, modo: str, *, relogio=None, ciclo=None) -> None:
+        from src import conexao
 
-        # Linha de status concisa com timestamp
+        self._cx = conexao
+        self.intervalo_comando = int(interval_seconds)
+        self.modo = modo
+        self.relogio = relogio or conexao.agora_utc
+        self._ciclo = ciclo or (lambda: executar_ciclo(modo=self.modo))
+        self.iniciado_em = self.relogio()
+        self.inicio_txt = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.ciclos = 0
+        self.primeira_morte: str | None = None
+        self.estado_worker: str | None = None
+        self.origem_pendente: str | None = "inicio"
+        self.ultimo_fim: datetime | None = None
+        self.ativo_desde: datetime | None = None
+        self.avisos: list[str] = []
+        self._sem_requisicao = {m: None for m in session_store.VALID_MODULES}
+        self._anexos = 0
+        anterior = conexao.ler_status() or {}
+        salvos = anterior.get("modulos") if isinstance(anterior.get("modulos"), dict) else {}
+        self.modulos: dict[str, dict] = {}
+        for m in session_store.VALID_MODULES:
+            base = conexao.modulo_vazio()
+            dados = salvos.get(m) if isinstance(salvos.get(m), dict) else {}
+            for chave in base:
+                if chave in dados:
+                    base[chave] = dados[chave]
+            base["proxima_execucao"] = None
+            self.modulos[m] = base
+        try:
+            conexao.anexar_eventos([], cortar=True)
+        except Exception as exc:
+            log.debug("Não foi possível cortar os eventos: %s", type(exc).__name__)
+
+    # --- leitura da configuração ---------------------------------------------
+
+    def _config(self):
+        cx = self._cx
+        try:
+            agenda, ag_il = cx.ler_agenda()
+        except Exception:
+            agenda, ag_il = cx.agenda_padrao(), True
+        try:
+            pausa, pa_il = cx.ler_pausa()
+        except Exception:
+            pausa, pa_il = cx.pausa_padrao(), True
+        avisos = [nome for nome, flag in (("agenda_ilegivel", ag_il), ("pausa_ilegivel", pa_il)) if flag]
+        if avisos != self.avisos:
+            if avisos:
+                log.warning("Configuração da conexão ilegível (%s); tratada como inativa.", ",".join(avisos))
+            self.avisos = avisos
+        return agenda, pausa
+
+    # --- persistência ----------------------------------------------------------
+
+    def _anexar(self, eventos: list[dict]) -> None:
+        if not eventos:
+            return
+        self._anexos += 1
+        try:
+            self._cx.anexar_eventos(eventos, cortar=self._anexos % _EVENTOS_CORTE_A_CADA == 0)
+        except Exception as exc:
+            log.debug("Não foi possível anexar eventos: %s", type(exc).__name__)
+
+    def _gravar(self, agora: datetime, intervalo: int) -> None:
+        cx = self._cx
+        status = {
+            "worker": {
+                "visto_em": cx.iso(agora),
+                "iniciado_em": cx.iso(self.iniciado_em),
+                "modo": self.modo,
+                "intervalo_s": intervalo,
+                "avisos": list(self.avisos),
+            },
+            "estado_worker": self.estado_worker,
+            "ativo_desde": cx.iso(self.ativo_desde),
+            "modulos": self.modulos,
+        }
+        try:
+            cx.gravar_status(status)
+        except Exception as exc:
+            log.debug("Não foi possível gravar o status estruturado: %s", type(exc).__name__)
+
+    # --- laço -------------------------------------------------------------------
+
+    def tick(self) -> dict:
+        cx = self._cx
+        agora = self.relogio()
+        agenda, pausa = self._config()
+        intervalo = int(agenda.get("intervalo_s") or self.intervalo_comando)
+
+        if pausa["ativa"]:
+            estado = "pausa_manual"
+        elif not cx.janela_aberta(agenda, agora):
+            estado = "fora_da_agenda"
+        else:
+            estado = "ativo"
+
+        if estado != "ativo":
+            if estado != self.estado_worker:
+                motivo = "pausa_manual" if estado == "pausa_manual" else "janela_fechada"
+                self._anexar([
+                    {"em": cx.iso(agora, ms=True), "modulo": m, "classe": estado, "motivo": motivo,
+                     "modo": None, "origem": None}
+                    for m in session_store.VALID_MODULES
+                ])
+                self._sem_requisicao = {m: estado for m in session_store.VALID_MODULES}
+                ate = cx.iso(cx.proxima_mudanca(agenda, agora)) if estado == "fora_da_agenda" else None
+                print(
+                    f"{datetime.now().strftime('%H:%M:%S')} {estado}: sem requisicoes ao SIAA"
+                    + (f" (proxima mudanca {ate})" if ate else ""),
+                    flush=True,
+                )
+            self.estado_worker = estado
+            for dados in self.modulos.values():
+                dados["proxima_execucao"] = None
+            self._gravar(agora, intervalo)
+            return {"acao": estado, "dormir": TICK_MAX_S}
+
+        if self.estado_worker in ("pausa_manual", "fora_da_agenda"):
+            self.origem_pendente = "reabertura"
+            self.ultimo_fim = None
+        if self.estado_worker != "ativo":
+            self.ativo_desde = agora
+        self.estado_worker = "ativo"
+
+        if self.ultimo_fim is not None and agora < self.ultimo_fim:
+            # Relógio voltou (NTP/VM): não esperar o relógio alcançar o passado.
+            self.ultimo_fim = None
+        if self.ultimo_fim is not None:
+            vence = self.ultimo_fim + timedelta(seconds=intervalo)
+            if agora < vence:
+                for dados in self.modulos.values():
+                    dados["proxima_execucao"] = cx.iso(vence)
+                self._gravar(agora, intervalo)
+                falta = (vence - agora).total_seconds()
+                return {"acao": "aguardando", "dormir": max(0.5, min(TICK_MAX_S, falta))}
+
+        origem = self.origem_pendente or "agendada"
+        self.origem_pendente = None
+        try:
+            resultados = self._ciclo()
+        except Exception:
+            # Falha fora das sondas: conta como ciclo feito para não repetir
+            # a cada tick (o próximo vem só depois do intervalo).
+            self.ultimo_fim = self.relogio()
+            raise
+        fim = self.relogio()
+        self.ultimo_fim = fim
+        self.ciclos += 1
+        self._depois_do_ciclo(resultados)
+        self._registrar(resultados, fim, origem, intervalo)
+        self._gravar(fim, intervalo)
+        return {"acao": "ciclo", "origem": origem, "resultados": resultados,
+                "dormir": max(0.5, min(TICK_MAX_S, intervalo))}
+
+    def _depois_do_ciclo(self, resultados: list[dict]) -> None:
+        """Saídas de sempre: queda, linha impressa, status texto e histórico TSV."""
+        if self.primeira_morte is None and any(r.get("classe") == "sessao_expirada" for r in resultados):
+            self.primeira_morte = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            log.warning("*** PRIMEIRA QUEDA DA SESSÃO detectada em %s ***", self.primeira_morte)
+
         ts = datetime.now().strftime("%H:%M:%S")
         partes: list[str] = []
         for r in resultados:
@@ -913,11 +1069,89 @@ def run_forever(interval_seconds: int = 300, modo: str = "get") -> None:
         print(f"{ts} " + " | ".join(partes), flush=True)
 
         _write_status(
-            resultados, inicio=inicio, ciclos=ciclos, primeira_morte=primeira_morte,
+            resultados, inicio=self.inicio_txt, ciclos=self.ciclos, primeira_morte=self.primeira_morte,
         )
-        _append_history(resultados, ciclos=ciclos)
+        _append_history(resultados, ciclos=self.ciclos)
 
-        time.sleep(interval_seconds)
+    def _modo_usado(self, r: dict) -> str:
+        if self.modo != "jsf":
+            return "get"
+        return "jsf" if r.get("etapa") == "ping" else "get_fallback"
+
+    def _registrar(self, resultados: list[dict], fim: datetime, origem: str, intervalo: int) -> None:
+        cx = self._cx
+        em = cx.iso(fim, ms=True)
+        proxima = cx.iso(fim + timedelta(seconds=intervalo))
+        eventos = []
+        for r in resultados:
+            m = r.get("module")
+            if m not in self.modulos:
+                continue
+            dados = self.modulos[m]
+            dados["proxima_execucao"] = proxima
+            if r.get("adiado"):
+                if self._sem_requisicao.get(m) != "adiado":
+                    motivo = "pausa_indisponibilidade" if r.get("classe") == "pausa" else "disponibilidade_desconhecida"
+                    eventos.append({"em": em, "modulo": m, "classe": "adiado", "motivo": motivo,
+                                    "modo": None, "origem": origem})
+                    self._sem_requisicao[m] = "adiado"
+                continue
+            self._sem_requisicao[m] = None
+            classe = r.get("classe") or ("disponivel" if r.get("alive") else "falha")
+            modo_usado = self._modo_usado(r)
+            if r.get("motivo"):
+                motivo = r["motivo"]
+            else:
+                motivo = "get_ok" if classe == "disponivel" else classe
+            status_http = r.get("status")
+            ev = cx.evento(
+                em=em, modulo=m, classe=classe, motivo=motivo,
+                etapa=r.get("etapa") or "get", modo=modo_usado,
+                status_http=status_http if type(status_http) is int else None,
+                duracao_ms=r.get("duracao_ms"), origem=origem,
+            )
+            eventos.append(ev)
+            ultimo = dict(ev)
+            ultimo.pop("modulo", None)
+            dados["ultimo_resultado"] = ultimo
+            dados["ultima_verificacao"] = cx.iso(fim)
+            dados["modo_usado"] = modo_usado
+            dados["precisa_renovacao"] = ev["classe"] == "sessao_expirada"
+            if ev["classe"] == "disponivel":
+                dados["ultima_confirmacao"] = cx.iso(fim)
+        self._anexar(eventos)
+
+
+def run_forever(
+    interval_seconds: int = 300,
+    modo: str = "get",
+    *,
+    relogio=None,
+    dormir=time.sleep,
+    max_ticks: int | None = None,
+) -> None:
+    """Loop de keep-alive para ambos os módulos, governado por agenda e pausa.
+
+    A cada tick (≤10 s) o ``Agendador`` decide se roda ``executar_ciclo``.
+    Com agenda inativa e sem pausa manual o comportamento é o de sempre: um
+    ciclo a cada ``interval_seconds``. Exceções não derrubam o loop.
+    """
+    log.info(
+        "Keep-alive iniciado (intervalo=%ds, modo=%s, módulos=%s)",
+        interval_seconds,
+        modo,
+        list(session_store.VALID_MODULES),
+    )
+    agendador = Agendador(interval_seconds, modo, relogio=relogio)
+    ticks = 0
+    while max_ticks is None or ticks < max_ticks:
+        ticks += 1
+        try:
+            resposta = agendador.tick()
+        except Exception as exc:
+            log.error("Erro inesperado no tick do keep-alive: %s", type(exc).__name__)
+            resposta = {"dormir": TICK_MAX_S}
+        dormir(resposta["dormir"])
 
 
 def main(argv: list[str] | None = None) -> int:

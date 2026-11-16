@@ -291,6 +291,94 @@ def history():
 
 
 # ---------------------------------------------------------------------------
+# Conexão SIAA: status, histórico, agenda e pausa manual
+# (contrato em docs/CONTRATO-CONEXAO-SIAA.md). Nada aqui chama o SIAA.
+# ---------------------------------------------------------------------------
+
+@app.route("/conexao/status", methods=["GET"])
+def conexao_status():
+    err = _check_auth()
+    if err:
+        return err
+    from src import conexao
+
+    return jsonify(conexao.status_publico())
+
+
+@app.route("/conexao/historico", methods=["GET"])
+def conexao_historico():
+    err = _check_auth()
+    if err:
+        return err
+    from src import conexao
+
+    modulo = (request.args.get("modulo") or "").strip() or None
+    if modulo is not None and not session_store.is_valid_module(modulo):
+        return jsonify({"error": "modulo: deve ser academico ou financeiro"}), 400
+    bruto = (request.args.get("limite") or "").strip()
+    if bruto:
+        if not re.fullmatch(r"\d{1,4}", bruto) or not 1 <= int(bruto) <= conexao.HISTORICO_LIMITE_MAX:
+            return jsonify({"error": f"limite: inteiro 1..{conexao.HISTORICO_LIMITE_MAX}"}), 400
+        limite = int(bruto)
+    else:
+        limite = conexao.HISTORICO_LIMITE_PADRAO
+    antes = None
+    bruto_antes = (request.args.get("antes") or "").strip()
+    if bruto_antes:
+        antes = conexao.parse_iso(bruto_antes)
+        if antes is None:
+            return jsonify({"error": "antes: data ISO 8601 com fuso"}), 400
+    return jsonify(conexao.historico(modulo=modulo, limite=limite, antes=antes))
+
+
+def _corpo_json():
+    if not request.is_json:
+        return None
+    return request.get_json(silent=True)
+
+
+@app.route("/conexao/agenda", methods=["GET", "PUT"])
+def conexao_agenda():
+    err = _check_auth()
+    if err:
+        return err
+    from src import conexao
+
+    if request.method == "GET":
+        agenda, ilegivel = conexao.ler_agenda()
+        return jsonify({"agenda": conexao.agenda_publica(agenda, ilegivel, calculos=False)})
+    corpo = _corpo_json()
+    if not isinstance(corpo, dict):
+        return jsonify({"error": "corpo: deve ser um objeto JSON"}), 400
+    try:
+        nova = conexao.salvar_agenda(corpo)
+    except conexao.EntradaInvalida as exc:
+        return jsonify({"error": str(exc)}), 400
+    except conexao.ConflitoVersao as exc:
+        return jsonify({"error": "versao", "atual": exc.atual}), 409
+    return jsonify({"agenda": conexao.agenda_publica(nova, False)})
+
+
+@app.route("/conexao/pausa-manual", methods=["POST"])
+def conexao_pausa_manual():
+    err = _check_auth()
+    if err:
+        return err
+    from src import conexao
+
+    corpo = _corpo_json()
+    if not isinstance(corpo, dict):
+        return jsonify({"error": "corpo: deve ser um objeto JSON"}), 400
+    try:
+        nova = conexao.salvar_pausa(corpo)
+    except conexao.EntradaInvalida as exc:
+        return jsonify({"error": str(exc)}), 400
+    except conexao.ConflitoVersao as exc:
+        return jsonify({"error": "versao", "atual": exc.atual}), 409
+    return jsonify({"pausa_manual": conexao.pausa_publica(nova, False)})
+
+
+# ---------------------------------------------------------------------------
 # Página de semeadura manual
 # ---------------------------------------------------------------------------
 
