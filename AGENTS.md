@@ -448,6 +448,58 @@ Arquivos-chave:
   A comparação exata da conta e o envio único de senha e TOTP continuam
   iguais. Sem deploy, sem login e com publicação 0.
 
+### 2026-11-16 — Renovador do executor (pull, desligado por padrão)
+
+- Modelo: Claude Opus 5.5
+- Decisão: `canvas_remote/renovador.py`, filho de `sessao_virtual.sh` só com
+  `SIAA_RENOVACAO=1` (padrão ausente). A cada 30 s testa `prova.lock` sem
+  segurá-la e chama `POST /renovacao/executor/sondar` (contrato
+  `CONTRATO-RENOVACAO-SIAA.md` da session-api). Com `renovar`, grava
+  `/estado/renovacao/atual.json` (atômico), roda
+  `python -m canvas_remote.prova_sessao 480` com `SIAA_SESSION_PUBLISH=1` e a
+  URL de produção só no ambiente do filho (o serviço continua com publicação
+  0), envia `progresso` (mudança de etapa e heartbeat de 20 s) e `concluir`.
+  A URL da API é `_URL_PRODUCAO_PUBLICACAO` de `prova_sessao` (nenhuma outra);
+  o token vem de `/segredos/session_token` por `_token_do_arquivo`. O fluxo de
+  autenticação, coleta e publicação não foi alterado.
+- Resultado: lido das linhas que a prova já imprime (`login concluido`,
+  `<mod> coleta … | http=… | classe | autenticado=…`, `<mod> consulta …`,
+  `publicacao <mod> <status> …`, `parado <motivo>`). Publicação confirmada
+  (`publicacao=ok`) e sessão validada (coleta 200 + consulta 200 sem login) são
+  campos distintos. Qualquer publicação diferente de `ok`, ou a falta da linha
+  depois de `validacao`, vira `incerta`. Paradas de intervenção viram `falhou`
+  com `mfa_herdado_ou_ambiguo`, `conta_divergente`, `autenticacao_recusada` ou
+  `politica_inesperada`. `parado prova ja ativa` → `cancelada`. Depois de
+  credencial enviada nunca há `cancelada`.
+- Prazo duro: 510 s (480 + 30) desde o `renovar`; ao estourar, SIGINT (os
+  `finally` da prova rodam, 8 s), SIGTERM (4 s) e SIGKILL (2 s) só no PID da
+  prova; o `concluir` chega antes dos 600 s da API (atribuição + 600 →
+  `interrompida`). Primeiro `progresso` logo após o `renovar`; heartbeat 20 s
+  (a API interrompe com 90 s de lease ou 120 s sem progresso). Com credencial enviada, login concluído
+  ou alguma publicação → `incerta`/`prazo_excedido`; sem nada disso →
+  `falhou`/`prazo_excedido` (não `cancelada`: uma prova que passa do próprio
+  prazo é anomalia e `cancelada` não bloqueia, o que repetiria o travamento a
+  cada sondagem).
+- Reinício: `atual.json` aberto ao subir → `interrompida` (`reinicio_executor`),
+  sem reexecutar; sem API, mantém o arquivo e não pede trabalho. `concluir` não
+  entregue fica guardado em `atual.json` e é reenviado (nunca a prova).
+  Rede/5xx (inclui 503 `estado_ilegivel`)/401 → tenta de novo; 409/404/400 →
+  definitivo, limpa o local. Reentrega de `sondar` com id já iniciado
+  (`atual.json` ou `/estado/renovacao/executadas`) é ignorada.
+- Execução fantasma: `progresso` respondido com 409 `execucao_encerrada` ou
+  404 (a API já encerrou a execução) antes de qualquer credencial → a prova é
+  encerrada (SIGINT/SIGTERM/SIGKILL só no PID) e o renovador relata
+  `cancelada` como relato tardio, sem nova tentativa. Depois de credencial
+  enviada a prova NÃO é interrompida (cortar o MFA no meio é pior): conclui e
+  relata (a API guarda como `relato_tardio`).
+- Alternativas descartadas: API empurrar comando (exigiria endpoint de entrada
+  ou socket Docker); renovador segurar `prova.lock` (a prova já a adquire e a
+  prova manual precisa continuar possível); repetir a prova sozinho.
+- Impacto: `renovador.py`, `test_renovador.py`, `sessao_virtual.sh` (iniciar e
+  encerrar o filho, primeiro na ordem), `lib_sessao.sh` (orçamento de
+  encerramento 37 s), `compose.yml` (`SIAA_RENOVACAO`), `RENOVACAO.md`. Sem
+  deploy, sem login real e com publicação 0 no serviço.
+
 ## Convenções
 
 - Responder/registrar em português.
