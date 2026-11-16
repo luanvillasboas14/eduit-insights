@@ -1819,3 +1819,28 @@ cache). "Consultar SIAA agora" → `?refresh=1` 200, `siaa_consultado=true`, `re
 `:pre-vinculo`.
 
 **Pendências:** identificar quem semeou pela página às 14:17–14:18; local sem commit: trava de MFA herdado (§42) e `revisao-*`.
+
+## 51. Ping AJAX JSF implantado no keepalive (2026-11-16, 17:49–18:02 UTC)
+
+**Resultado: concluído; os dois módulos passaram no ping real.**
+
+- Código: PR luanvillasboas14/eduit-insights#5 (`736ec0c` ping JSF, `2a8ed3e` docs, `6432d58` compose liga `--modo jsf` só
+  no keepalive), merge `d7504a1` (17:51:04, `--match-head-commit`). Sem deploy automático; **um** Deploy do Compose
+  `banco/eduit_insights` às ~17:51:30 (imagens 17:51:42, contêineres recriados 17:51:55).
+- Preservado antes: imagens `:pre-jsf` (session-api `8ab5a7ae55fa`, keepalive `9a82d338a2c7`, insights-api `2c7ac35cb3d8`);
+  continuam as `:pre-vinculo`. Volume de cookies intocado.
+- Verificado: sha256 de `session_jsf.py 4daf2351d3ad`, `session_keepalive.py 107c1168b5b1`, `session_store.py 90681b306cad`,
+  `session_service.py 6a5661180442`, `demo.py 906293b5d908`, `docker-compose.yml 09b6d71ecf7e`,
+  `requirements-server.txt 9decdf6c1151` = `origin/main d7504a1` nos três; `pip freeze` igual (md5 `9b28c06b…`); comandos,
+  montagens e nomes de variáveis iguais, exceto o keepalive com `--modo jsf` (intervalo 180 s, um único loop).
+- Ping real (sessão da p10, sem login nem publicação):
+  - 17:51:57 GET inicial `visao_aberta` nos dois (acadêmico `formPrincipal`; financeiro `form` — confirmado ao vivo);
+  - 17:54:58, 17:57:58, 18:00:59: `jsf=ping:ping_ok` nos dois (três consecutivos), HTTP 200, `TS01*` rotacionado em
+    ciclos alternados; nenhum WARNING/ERROR no keepalive.
+  - Vínculo preservado: `GET /session/<mod>` com os mesmos ids da p10 (`c28d10ca…`, `a90f90ce…`), `origem=sonda`,
+    `consistente=true`; `/availability` `disponivel`. Visões `.<mod>.jsf_view.json` com permissão 600 (sem valores aqui).
+- Saúde: `/health` 200 (local e HTTPS), insights-api 200, logs sem erro.
+- Painel (RGM …564): "Buscar" = cache (captura 31, 11:22 BRT); "Consultar SIAA agora" → `?refresh=1` 200 em 9,5 s,
+  **captura nova 32** (16/11 15:01 BRT = 18:01 UTC), acadêmico "Em Curso", financeiro 0 · 0 · 30, "SIAA online".
+- Não comprovado: se o ping prolonga a sessão mais que o GET. Medir pelo histórico (próximo corte ~06:00 UTC).
+- Volta ao GET: remover `--modo jsf` do `docker-compose.yml` (commit + Deploy), ou `docker tag ...:pre-jsf ...:latest`.
