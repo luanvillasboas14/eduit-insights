@@ -1754,3 +1754,162 @@ publicação permanente 0; nenhuma prova executada; nenhuma credencial enviada; 
    mesmo arquivo de cookie.
 5. Depois: deploy do executor (`0099978`) e uma `prova_sessao 480` com publicação só no processo; esperado `publicacao <mod> ok`
    (com `vinculo=sonda_da_publicacao` quando a sonda regravar), mais a consulta nova no painel.
+
+## 50. Publicação vinculada implantada e prova p10 (2026-11-16, 13:54–14:23 UTC)
+
+**Resultado: concluída.** API e executor implantados com o contrato da §48; prova p10 **rc 0**, as duas publicações
+**confirmadas** (financeiro pelo vínculo), painel validado por consulta nova ao vivo.
+
+**Antes do merge (fatos):** `main` = `4c397e7` (= produção). Diff do PR #4: só `src/session_store.py`, `src/session_service.py` e
+dois arquivos de teste; sem Dockerfile, compose ou requirements. O `insights-api` (`python run.py --serve`, porta 5057→5055, sem
+montagem) só usa `save_module_cookies(module, cookies)`, compatível. `pip freeze` igual nos três serviços (md5 `9b28c06b…`).
+Imagens preservadas com a tag `:pre-vinculo`: session-api `a2d1278368b6`, keepalive `597fc549b5a0`, insights-api
+`d79c64dbd2f2`, executor `84860bb920f3`. Volume `banco_eduit_insights_cookies` intocado.
+
+**Merge e deploy da API:** PR luanvillasboas14/eduit-insights#4 com `--match-head-commit 582c971` → merge `6b144be` (13:56:36).
+Sem deploy automático (~90 s de vigilância: contêineres, imagens e histórico do EasyPanel inalterados). Meu clique em Deploy foi
+barrado pelo controle de permissões da sessão (não executou; nada contornado). O usuário acionou **um** Deploy do Compose:
+imagens novas 14:10:35 (session-api `8ab5a7ae55fa`, keepalive `9a82d338a2c7`, insights-api `2c7ac35cb3d8`), contêineres
+recriados 14:10:47. Verificado: sha256 de `session_store.py 7d6f5c511ceb`, `session_service.py 6a5661180442`,
+`session_keepalive.py b1114f8dddc0`, `demo.py 906293b5d908`, `run.py d7847446b847`, `Dockerfile fb707dbdb3f8`,
+`requirements-server.txt 9decdf6c1151` = `origin/main 6b144be` nos três; `pip freeze` inalterado; comando, portas, montagens e
+nomes de variáveis iguais aos anteriores; sem erro nos logs. `/health` 200 (local e HTTPS), insights-api 200, painel no ar. Antes
+da prova o vínculo saía `consistente=false` (esperado: nenhum registro ainda) e as sessões estavam expiradas desde ~06:00.
+
+**Executor:** um Deploy de `siaa-executor-linux` (o primeiro clique por coordenada não registrou: 20 s sem entrada no histórico
+nem build; o segundo, pelo botão, disparou). Histórico: um único deploy novo (`7db58c1`, contém `0099978`); imagem `d2c03c985fbc`
+14:13:36, contêiner `cfdeb88c4c33`. Hashes de `session_publish.py b476ebbd9faa`, `collect_flow.py 1cf41dc7f425`,
+`login_actions.py 705966c5ecd2` (versão commitada, **sem** a trava local de MFA herdado), `prova_sessao.py b90d764ae5d3` =
+branch. Montagens iguais; `SIAA_SESSION_PUBLISH=0`, `SIAA_SESSION_URL` vazia no serviço.
+
+**Pré-prova:** `/availability` = `expirada / sessao_expirada` (não é pausa, desconhecido nem erro). Chrome recém-recriado na raiz
+do Windows App (`windows.cloud.microsoft`, camada `conexao_recurso`): login inicial, sem MFA pendente.
+
+**Prova p10** (`prova_sessao 480`, publicação só no processo, destino HTTPS de produção; 14:15:01–14:19:38, 275,7 s, **rc 0**):
+- Local: sessão do perfil ainda válida (Conectar, senha do recurso, Entrar). Remoto: Office 365, conta, "Use sua senha", senha,
+  "Aprovar solicitação" → "Não consigo usar o Authenticator" → método de código → **um** TOTP. SIAA autenticado em t=94 s.
+- Acadêmico: coleta 200 `provavel_vivo_200_jsf`; `found=sim loaded=sim http=200 iframes=4`.
+- Financeiro: coleta 200 `provavel_vivo_200_jsf`; 0 vencidos · 0 a vencer · 30 pagos, sem login.
+- **`publicacao academico ok http=200`** e **`publicacao financeiro ok http=200 vinculo=sonda_da_publicacao`**.
+- Sem cliques sem efeito, sem intervenção externa; log sem valores (só `cookie=sim` 4×; 0 ocorrências de JSESSIONID/TS01/cURL/
+  Bearer).
+
+**Publicação confirmada × sessão validada (separados):**
+- Publicação confirmada: o executor leu de volta o próprio `publicacao_id` nos dois módulos (acadêmico idêntico; financeiro
+  regravado pela sonda com vínculo consistente, mesmo id e mesmo `JSESSIONID`).
+- Sessão validada: probes do executor 200 JSF; depois, GET da API: acadêmico e financeiro `consistente=true`, `origem=sonda`
+  (ids `c28d10ca…`/`a90f90ce…`); keepalive 14:19:52 `disponivel` 200 nos dois, herdando o vínculo; `/availability` =
+  `disponivel`.
+
+**Fato inesperado (não foi a prova):** log da session-api, via proxy (10.11.0.6): `POST /session/academico/test` 14:17:37,
+`POST /session/financeiro/test` 14:18:25, `POST /session/academico` e `/financeiro` 14:18:27. O executor não chama `/test`
+(quem chama é a página de semeadura da API ou `session_curl_diag.py`), e às 14:18:25 a prova ainda não coletara o financeiro.
+Padrão compatível com uso manual da página (Testar, Testar, Semear os dois). Autor não identificado. Essas gravações foram
+substituídas pelas publicações do executor (14:19:37/38), confirmadas pelo próprio id.
+
+**Painel "Consulta SIAA"** (RGM …564): "Buscar" → `siaa_consultado=false`, "Última consulta 16/11 01:36" (captura 30 da p9;
+cache). "Consultar SIAA agora" → `?refresh=1` 200, `siaa_consultado=true`, `refresh_status=ok`, **captura nova 31** (16/11
+11:22 BRT = 14:22 UTC), acadêmico "Em Curso", financeiro 0 · 0 · 30, sem login.
+
+**Estado final:** session-api/keepalive/insights-api em `6b144be`; executor `7db58c1` (cliente `0099978`), publicação permanente
+**0**; nenhuma prova ativa; nenhum volume, imagem, backup ou evidência apagado; nenhum serviço fora desses tocado.
+
+**Recuperação:** API → reverter `6b144be` na `main` + Deploy do Compose, ou `docker tag banco_eduit_insights-<svc>:pre-vinculo
+...:latest` e recriar; os `.<mod>.publicacao.json` são ignorados pelo código antigo. Executor → Deploy de `51164aa` ou a tag
+`:pre-vinculo`.
+
+**Pendências:** identificar quem semeou pela página às 14:17–14:18; local sem commit: trava de MFA herdado (§42) e `revisao-*`.
+
+## 51. Ping AJAX JSF implantado no keepalive (2026-11-16, 17:49–18:02 UTC)
+
+**Resultado: concluído; os dois módulos passaram no ping real.**
+
+- Código: PR luanvillasboas14/eduit-insights#5 (`736ec0c` ping JSF, `2a8ed3e` docs, `6432d58` compose liga `--modo jsf` só
+  no keepalive), merge `d7504a1` (17:51:04, `--match-head-commit`). Sem deploy automático; **um** Deploy do Compose
+  `banco/eduit_insights` às ~17:51:30 (imagens 17:51:42, contêineres recriados 17:51:55).
+- Preservado antes: imagens `:pre-jsf` (session-api `8ab5a7ae55fa`, keepalive `9a82d338a2c7`, insights-api `2c7ac35cb3d8`);
+  continuam as `:pre-vinculo`. Volume de cookies intocado.
+- Verificado: sha256 de `session_jsf.py 4daf2351d3ad`, `session_keepalive.py 107c1168b5b1`, `session_store.py 90681b306cad`,
+  `session_service.py 6a5661180442`, `demo.py 906293b5d908`, `docker-compose.yml 09b6d71ecf7e`,
+  `requirements-server.txt 9decdf6c1151` = `origin/main d7504a1` nos três; `pip freeze` igual (md5 `9b28c06b…`); comandos,
+  montagens e nomes de variáveis iguais, exceto o keepalive com `--modo jsf` (intervalo 180 s, um único loop).
+- Ping real (sessão da p10, sem login nem publicação):
+  - 17:51:57 GET inicial `visao_aberta` nos dois (acadêmico `formPrincipal`; financeiro `form` — confirmado ao vivo);
+  - 17:54:58, 17:57:58, 18:00:59: `jsf=ping:ping_ok` nos dois (três consecutivos), HTTP 200, `TS01*` rotacionado em
+    ciclos alternados; nenhum WARNING/ERROR no keepalive.
+  - Vínculo preservado: `GET /session/<mod>` com os mesmos ids da p10 (`c28d10ca…`, `a90f90ce…`), `origem=sonda`,
+    `consistente=true`; `/availability` `disponivel`. Visões `.<mod>.jsf_view.json` com permissão 600 (sem valores aqui).
+- Saúde: `/health` 200 (local e HTTPS), insights-api 200, logs sem erro.
+- Painel (RGM …564): "Buscar" = cache (captura 31, 11:22 BRT); "Consultar SIAA agora" → `?refresh=1` 200 em 9,5 s,
+  **captura nova 32** (16/11 15:01 BRT = 18:01 UTC), acadêmico "Em Curso", financeiro 0 · 0 · 30, "SIAA online".
+- Não comprovado: se o ping prolonga a sessão mais que o GET. Medir pelo histórico (próximo corte ~06:00 UTC).
+- Volta ao GET: remover `--modo jsf` do `docker-compose.yml` (commit + Deploy), ou `docker tag ...:pre-jsf ...:latest`.
+
+## 52. Agenda e página "Conexão SIAA" implantadas; agenda ativada (2026-11-16, 18:31–18:45 UTC)
+
+**Implantado**
+- API: PR luanvillasboas14/eduit-insights#6 (`673c0f6` agenda/pausa/status, `188e2f6` docs/contrato), merge `41c176e`
+  (18:31:41, `--match-head-commit`). Sem deploy automático; **um** Deploy do Compose `banco/eduit_insights` (o 1º clique
+  ficou fora da área visível e não disparou — conferido; o 2º disparou): imagens 18:34:29, contêineres recriados ~18:34:40.
+  sha256 em `/app` = `origin/main 41c176e` nos três (`conexao.py e9845d24c128`, `session_keepalive.py 51a7a73060e8`,
+  `session_service.py 5f80251e1aae`, `session_jsf.py 4daf2351d3ad`, `session_store.py 90681b306cad`); `pip freeze` igual
+  (`9b28c06b…`); comandos, portas, montagens e nomes de variáveis iguais (keepalive `--interval 180 --modo jsf`).
+- Painel: PR mfpi1209/dcz-crm-sync#133 (`f97940d` página, `e38aba8` docs), merge `7448e9d` (18:35:30) → workflow
+  `43930437705` success (build GHCR + webhook EasyPanel) → contêiner `banco_painel_eduit` com imagem `8e1bb96e826f`
+  (18:36:12); sha256 dos arquivos = `7448e9d`; `SIAA_SESSION_URL`/`SIAA_SESSION_TOKEN` presentes; sem erros.
+- Recuperação: API `banco_eduit_insights-<svc>:pre-agenda` (session-api `b72392f5ffe4`, keepalive `8c1601a968f2`,
+  insights-api `4eafa89f57ef`; também `:pre-jsf`, `:pre-vinculo`); painel `ghcr.io/mfpi1209/dcz-crm-sync:pre-conexao`
+  (`c69123061733`) ou revert do merge na `master` (implanta sozinho). Apagar `conexao_agenda.json` não é necessário: o
+  código antigo o ignora; para desligar a agenda basta desmarcar "Agenda ativa".
+
+**Agenda salva (pela página, como admin, 18:37:57 UTC)**: `ativa=true`, dias `[0..5]` (seg–sáb; domingo fora), 07:30–23:51,
+America/Sao_Paulo, `intervalo_s=180`, `versao=1`. Persistida em `cookies/conexao_agenda.json` (modo 600). Resposta do servidor:
+`aberta_agora=true`, `proxima_mudanca=2026-11-17T02:51:00Z` (23:51 BRT). Worker leu (status `intervalo_s=180`).
+
+**Limites (relógio simulado; contêiner descartável `--network none`, agenda salva copiada; relógio do servidor intocado):**
+seg 07:29:59 fechada / 07:30:00 aberta; 23:50:59 aberta / 23:51:00 fechada (próxima: ter 07:30); sáb 23:51 → próxima seg
+07:30; dom 07:30, 12:00, 23:59:59 fechada. Worker simulado sáb 23:45 → seg 07:40: 2 ciclos antes das 23:51, **0** ciclos
+com a janela fechada, primeiro ciclo seg 07:30:00 `origem=reabertura`. A agenda real não foi alterada para fabricar
+abertura/fechamento; a suspensão real só ocorrerá às 23:51 BRT de hoje (não observada nesta missão).
+
+**Pings após ativar (dentro da janela):** 18:40:43 e 18:43:44 `jsf=ping:ping_ok` nos dois módulos (antes: 18:34:41
+início do worker e 18:37:42). Cookies e visões intactos; vínculo da p10 preservado (`consistente=true`).
+
+**Página (admin, sessão existente):** status por módulo (Válida, última confirmação/verificação, próxima execução em BRT,
+modo "Ping JSF", último resultado com HTTP e duração), worker, agenda ("Aberta agora", "Fecha em 23:51"), pausa manual e o
+aviso fixo "Estas chamadas não obedecem à agenda nem à pausa manual" (sonda da publicação, Testar, consultas manuais e jobs do
+painel). Sessão expirada mostra "precisa de renovação", sem login automático. Abrir/atualizar a página: session-api recebeu só
+`/conexao/*` (11 status, 3 histórico, 1 PUT) e nenhum `/session/*` ou `/test`; keepalive tocou o SIAA só nos horários
+agendados. Acesso não-admin: 403 coberto por teste; não testado ao vivo com usuário não-admin.
+
+**Defeito encontrado e corrigido (não implantado):** o histórico era lido só ao abrir a página (polling atualizava só o
+status; o botão Atualizar recarregava). Correção `7b7361a` em PR mfpi1209/dcz-crm-sync#134 (merge implanta) — aguarda
+aprovação.
+
+**Testes:** API 133 OK (local e imagem de produção sem rede); painel 24 OK; revisão independente sem bloqueador (corrigidos
+antes do merge: relógio que volta, exceção no ciclo repetindo a cada tick, aviso de agenda ilegível na página).
+
+**Pendências:** merge do #134; observar o fechamento real às 23:51 BRT e a reabertura às 07:30 de terça (e domingo
+inteiro fechado); medir efeito do ping vs GET na duração da sessão; jobs/consultas manuais continuam fora da agenda (decisão
+separada); executor, login e publicação não tocados nesta missão (publicação permanente 0).
+
+## 53. Histórico da página "Conexão SIAA" com atualização automática (2026-11-16, 18:50–19:01 UTC)
+
+**Resultado: implantado e validado ao vivo.**
+- Revisão: PR mfpi1209/dcz-crm-sync#134 (`7b7361a`) sobre a `master` atual `7448e9d`; diff restrito a
+  `static/js/conexao_siaa.js` (+15/−6): polling recarrega em silêncio a 1ª página do histórico, exceto depois de
+  "Carregar mais"; "Atualizar" volta à 1ª página. Sem outras mudanças.
+- Testes: suíte do painel 24 OK; `node --check` OK; harness Node isolado (DOM e `csFetch` simulados, sem rede): polling traz
+  eventos novos, paginação preservada (paginado → polling só lê status), Atualizar reinicia, só `/status` e `/historico`.
+  O mesmo harness falha na `master` anterior (`csPoll` inexistente), confirmando que cobre o defeito.
+- Merge `b6dc804` (18:56:29, `--match-head-commit`) → workflow `43934095371` success → contêiner `banco_painel_eduit` com
+  imagem `809265d7adf2` (18:57:23); `conexao_siaa.js` servido = `origin/master` (`e75d08d9fabd`). Recuperação:
+  `ghcr.io/mfpi1209/dcz-crm-sync:pre-historico` (`8e1bb96e826f`) ou revert do merge.
+- Ao vivo (admin): página aberta 18:58:09 UTC com 16 eventos (mais recente 15:55:47 BRT); sem clique, às 18:59:35 a tabela
+  tinha 18 eventos com o ciclo de 15:58:48 no topo. Trava da paginação: com o estado "já paginou", o polling leu o status
+  (4→5) e não recarregou o histórico (4→4, 18 linhas mantidas); "Atualizar" liberou de novo. Paginação real com
+  "Carregar mais" não exercitada ao vivo (18 eventos < limite mínimo 25); coberta pelo harness.
+- Polling: session-api desde 18:57 recebeu só `GET /conexao/status` (7) e `GET /conexao/historico` (5); nenhum
+  `/session/*` ou `/test`; painel sem acesso ao SIAA nos logs. Keepalive manteve 3 min em ping JSF (18:46:44 … 18:58:48),
+  sem avisos.
+- Não alterados: agenda (versão 1: seg–sáb 07:30–23:51, 180 s), keepalive, executor, login e publicação (permanente 0).

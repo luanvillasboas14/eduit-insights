@@ -3,6 +3,13 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
+> **Publicação vinculada em produção — 16/11 14:23 UTC (§50).** API `6b144be` (merge do PR #4; session-api, keepalive e
+> insights-api recriados num único Deploy, código e dependências conferidos) e executor `7db58c1` (cliente `0099978`). Prova
+> **p10 rc 0**: login remoto completo (1 TOTP), acadêmico e financeiro válidos (0/0/30); **publicação confirmada nos dois**
+> (financeiro `vinculo=sonda_da_publicacao`); sessão validada pela sonda e pelo keepalive (`disponivel`). Painel: consulta ao
+> vivo, captura nova 31. Publicação permanente 0. Imagens anteriores em `:pre-vinculo`. Atenção: semeadura manual externa
+> pela página da API às 14:18 (autor não identificado), substituída pela publicação do executor.
+
 > **Estado em 2026-11-16 (consolidado; §43–45 do handoff).** Prova p8 com publicação no processo, código `40f72c4`:
 > login remoto completo e todas as consultas válidas (acadêmico carregado; financeiro 0 vencidos · 0 a vencer · 30 pagos).
 > Publicação **acadêmica confirmada**; **financeira inconclusiva** (`incerto`, sem reenvio, motivo não registrado na p8).
