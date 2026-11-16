@@ -837,6 +837,14 @@ def executar_ciclo(
             resultados.append(_adiado(module))
             continue
         t0 = time.monotonic()
+        # Versão sondada (só o hash, só para o status interno): lida ANTES da
+        # sonda; se uma publicação acontecer no meio, o hash fica o antigo e a
+        # evidência é recusada pela renovação (direção segura).
+        try:
+            atual = session_store.read_module_cookies(module).strip()
+            versao_hash = session_store.hash_cookie(atual) if atual else None
+        except Exception:
+            versao_hash = None
         try:
             resultado = keepalive_once(
                 module,
@@ -856,6 +864,7 @@ def executar_ciclo(
             }
         # Duração por módulo (só para o status estruturado; o TSV não muda).
         resultado["duracao_ms"] = int((time.monotonic() - t0) * 1000)
+        resultado["versao_hash"] = versao_hash
         resultados.append(resultado)
         if session_store.bloqueia_acao_automatica():
             pausa_ativa = True
@@ -909,11 +918,18 @@ class Agendador:
         self.ultimo_fim: datetime | None = None
         self.ativo_desde: datetime | None = None
         self.avisos: list[str] = []
+        # Por módulo: hash da versão do cookie sondada, início do ciclo e o ``em``
+        # do resultado. Só no arquivo de status interno (nunca no status público,
+        # nos eventos ou no histórico); a renovação amarra a evidência a ele.
+        self.sondas: dict[str, dict] = {}
         self._sem_requisicao = {m: None for m in session_store.VALID_MODULES}
         self._anexos = 0
         anterior = conexao.ler_status() or {}
         salvos = anterior.get("modulos") if isinstance(anterior.get("modulos"), dict) else {}
         self.modulos: dict[str, dict] = {}
+        sondas = anterior.get("sondas") if isinstance(anterior.get("sondas"), dict) else {}
+        self.sondas = {m: dict(v) for m, v in sondas.items()
+                       if m in session_store.VALID_MODULES and isinstance(v, dict)}
         for m in session_store.VALID_MODULES:
             base = conexao.modulo_vazio()
             dados = salvos.get(m) if isinstance(salvos.get(m), dict) else {}
@@ -970,6 +986,7 @@ class Agendador:
             "estado_worker": self.estado_worker,
             "ativo_desde": cx.iso(self.ativo_desde),
             "modulos": self.modulos,
+            "sondas": self.sondas,
         }
         try:
             cx.gravar_status(status)
@@ -1033,6 +1050,7 @@ class Agendador:
 
         origem = self.origem_pendente or "agendada"
         self.origem_pendente = None
+        inicio_ciclo = agora
         try:
             resultados = self._ciclo()
         except Exception:
@@ -1044,7 +1062,7 @@ class Agendador:
         self.ultimo_fim = fim
         self.ciclos += 1
         self._depois_do_ciclo(resultados)
-        self._registrar(resultados, fim, origem, intervalo)
+        self._registrar(resultados, fim, origem, intervalo, inicio_ciclo)
         self._gravar(fim, intervalo)
         return {"acao": "ciclo", "origem": origem, "resultados": resultados,
                 "dormir": max(0.5, min(TICK_MAX_S, intervalo))}
@@ -1078,7 +1096,8 @@ class Agendador:
             return "get"
         return "jsf" if r.get("etapa") == "ping" else "get_fallback"
 
-    def _registrar(self, resultados: list[dict], fim: datetime, origem: str, intervalo: int) -> None:
+    def _registrar(self, resultados: list[dict], fim: datetime, origem: str, intervalo: int,
+                   inicio: datetime | None = None) -> None:
         cx = self._cx
         em = cx.iso(fim, ms=True)
         proxima = cx.iso(fim + timedelta(seconds=intervalo))
@@ -1114,6 +1133,12 @@ class Agendador:
             ultimo = dict(ev)
             ultimo.pop("modulo", None)
             dados["ultimo_resultado"] = ultimo
+            versao_hash = r.get("versao_hash")
+            self.sondas[m] = {
+                "hash_versao": versao_hash if isinstance(versao_hash, str) and len(versao_hash) == 64 else None,
+                "inicio_ciclo": cx.iso(inicio or fim, ms=True),
+                "em": em,
+            }
             dados["ultima_verificacao"] = cx.iso(fim)
             dados["modo_usado"] = modo_usado
             dados["precisa_renovacao"] = ev["classe"] == "sessao_expirada"

@@ -1,0 +1,1134 @@
+"""Renovação automática das sessões SIAA: decisão, estado e execuções (session-api).
+
+A session-api decide e guarda o estado; o executor Linux só **puxa** trabalho
+(``POST /renovacao/executor/sondar``) e informa progresso e resultado. Nada
+aqui faz requisição ao SIAA nem aciona o executor: a única entrada de
+evidência é o status estruturado que o keepalive já grava
+(``conexao_status.json``), e a disponibilidade de ``/availability``.
+
+Arquivos (diretório dos cookies, volume ``cookies``):
+    renovacao_estado.json      — config, episódio, execução atual/última (atômico, sob ``.renovacao.lock``)
+    renovacao_execucoes.jsonl  — uma linha por mudança de estado de execução (sanitizada, limitada)
+
+Sem thread: prazos (lease, heartbeat, prazo total, pendente esquecida) são
+avaliados em toda leitura e sondagem, sob a trava. Estado ilegível falha
+FECHADO: nenhuma atribuição, nenhuma escrita além do reparo explícito.
+
+Contrato: ``docs/CONTRATO-RENOVACAO-SIAA.md`` (seção "Ajustes").
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import sys
+import tempfile
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from src import conexao, session_store
+
+# ---------------------------------------------------------------------------
+# Constantes do contrato
+# ---------------------------------------------------------------------------
+
+LEASE_S = 90                 # atribuida sem nenhum progresso
+HEARTBEAT_MAX_S = 120        # em_execucao sem heartbeat
+PRAZO_S = 480                # prazo da prova (devolvido ao executor)
+FOLGA_PRAZO_S = 120          # inicio + 480 + 120 -> interrompida
+PENDENTE_MAX_S = 600         # manual pendente que nenhum executor pegou -> cancelada
+FRESCOR_FOLGA_S = 60         # evidência fresca: agora - em <= 2*intervalo + 60
+FUTURO_MAX_S = 60            # evidência com em > agora + 60 s é recusada (relógio)
+CANCELADAS_MAX = 3           # canceladas automáticas por episódio antes de bloquear
+ESPERA_APOS_CANCELADA_S = 300
+EXIBIR_CONCLUIDA_S = 1800    # estado "concluida" no status por 30 min após o fim
+EXECUCOES_MAX_LINHAS = 2000
+PEDIDOS_MAX = 100
+EXECUCOES_LIMITE_PADRAO = 20
+EXECUCOES_LIMITE_MAX = 100
+INTERVALO_PADRAO_S = 300
+
+CONFIRMACAO = "substituir_sessoes"
+MODULOS = tuple(session_store.VALID_MODULES)
+
+ESTADOS_ATIVOS = ("pendente", "atribuida", "em_execucao")
+ESTADOS_FINAIS = ("concluida", "falhou", "incerta", "cancelada", "interrompida")
+ESTADOS_EXECUCAO = ESTADOS_ATIVOS + ESTADOS_FINAIS
+ESTADOS_BLOQUEIAM = ("falhou", "incerta", "interrompida")
+ESTADOS_CONCLUIR = ("concluida", "falhou", "incerta", "cancelada")
+TIPOS = ("automatica", "manual")
+
+ETAPAS = (
+    "preparacao", "navegador", "login_local", "login_remoto", "credenciais_enviadas",
+    "autenticado", "coleta_academico", "coleta_financeiro", "publicacao", "finalizando",
+)
+ERROS_EXECUTOR = (
+    "prova_ja_ativa", "preparacao_recusada", "disponibilidade_bloqueia", "navegador_falhou",
+    "login_falhou", "mfa_herdado_ou_ambiguo", "conta_divergente", "autenticacao_recusada",
+    "politica_inesperada", "coleta_falhou", "publicacao_incerta", "prazo_excedido",
+    "saida_inesperada", "desconhecido",
+)
+# Atribuídos só pela própria API (ver "Ajustes" do contrato).
+ERROS_API = ("nao_atribuida", "lease_expirado", "sem_heartbeat", "reinicio_executor", "pausa_manual")
+ERROS = ERROS_EXECUTOR + ERROS_API
+ERROS_INTERVENCAO = ("mfa_herdado_ou_ambiguo", "conta_divergente", "autenticacao_recusada", "politica_inesperada")
+ERROS_LOGIN = ("login_falhou",) + ERROS_INTERVENCAO
+MOTIVOS_INTERROMPIDA = ("reinicio_executor", "prazo_excedido")
+
+LOGIN = ("ok", "falhou", "nao_executado")
+COLETA = ("ok", "falhou", "nao_executada")
+PUBLICACAO = ("ok", "incerto", "divergente", "incompativel", "nao_publicada", "nao_executada")
+PUBLICACAO_INCERTA = ("incerto", "divergente", "incompativel")
+VINCULOS = ("publicacao", "sonda_da_publicacao", "substituida", "indeterminado")
+CAMPOS_MODULO = ("coleta", "http", "publicacao", "vinculo", "sessao_validada")
+
+ESTADOS_STATUS = ("desativada", "aguardando_agenda", "monitorando", "em_execucao", "concluida", "bloqueada", "falhou")
+PROXIMAS_ACOES = ("nenhuma", "aguardar", "revisar_e_liberar", "intervencao_humana", "renovacao_manual")
+BLOQUEIO_MOTIVOS = ("falha_login", "falha_execucao", "resultado_incerto", "execucao_interrompida",
+                    "cancelamentos_repetidos")
+ETAPA_AUTENTICADO = ETAPAS.index("autenticado")
+
+_EXEC_ID_RE = re.compile(r"^rn-[0-9a-f]{32}$")
+_EP_ID_RE = re.compile(r"^ep-[0-9a-f]{16}$")
+_PEDIDO_RE = re.compile(r"^[0-9a-f]{32}$")
+_EXECUTOR_RE = re.compile(r"^[0-9a-f]{8,64}$")
+
+_THREAD_LOCK = threading.RLock()
+
+
+class Recusa(Exception):
+    """Resposta de erro pronta: ``http`` e corpo JSON só com campos de lista fixa."""
+
+    def __init__(self, http: int, erro: str, **extra) -> None:
+        super().__init__(erro)
+        self.http = http
+        self.corpo = {"error": erro, **extra}
+
+
+def agora_utc() -> datetime:
+    return conexao.agora_utc()
+
+
+iso = conexao.iso
+parse_iso = conexao.parse_iso
+
+
+def _agora(agora: datetime | None) -> datetime:
+    return (agora or agora_utc()).astimezone(timezone.utc)
+
+
+# ---------------------------------------------------------------------------
+# Arquivos, trava e gravação atômica
+# ---------------------------------------------------------------------------
+
+def _dir() -> Path:
+    return session_store.COOKIES_DIR
+
+
+def estado_path() -> Path:
+    return _dir() / "renovacao_estado.json"
+
+
+def execucoes_path() -> Path:
+    return _dir() / "renovacao_execucoes.jsonl"
+
+
+@contextmanager
+def _renovacao_lock():
+    """Trava entre processos e entre threads (mesmo padrão de ``conexao``)."""
+    with _THREAD_LOCK:
+        path = _dir() / ".renovacao.lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            try:
+                fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
+                os.write(fd, b"\0")
+                os.close(fd)
+            except FileExistsError:
+                pass
+        handle = open(path, "r+b")
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
+
+
+# ---------------------------------------------------------------------------
+# Estado persistido
+# ---------------------------------------------------------------------------
+
+def config_padrao() -> dict:
+    return {"ativa": False, "suspensa": False, "versao": 0, "atualizada_em": None}
+
+
+def estado_padrao() -> dict:
+    return {
+        "config": config_padrao(),
+        "episodio": None,
+        "execucao_atual": None,
+        "ultima_execucao": None,
+        "ultima_renovacao_ok": None,
+        "executor": {"visto_em": None, "trava_livre": None},
+        "corte_evidencia": None,   # evidência com em <= corte não abre episódio
+        "pedidos": {},             # pedido_id -> execucao_id (idempotência do manual)
+    }
+
+
+def _iso_ou_none(valor) -> bool:
+    return valor is None or parse_iso(valor) is not None
+
+
+def _checar(cond: bool) -> None:
+    if not cond:
+        raise ValueError("estado")
+
+
+def _validar_execucao(ex) -> None:
+    _checar(isinstance(ex, dict))
+    _checar(isinstance(ex.get("id"), str) and bool(_EXEC_ID_RE.match(ex["id"])))
+    _checar(ex.get("tipo") in TIPOS and ex.get("estado") in ESTADOS_EXECUCAO)
+    _checar(parse_iso(ex.get("criada_em")) is not None)
+    for chave in ("inicio", "fim", "_atribuida_em", "_heartbeat_em"):
+        _checar(_iso_ou_none(ex.get(chave)))
+    g = ex.get("gatilho")
+    _checar(isinstance(g, dict) and g.get("motivo") in ("sessao_expirada", "manual"))
+    _checar(isinstance(g.get("modulos"), list) and all(m in MODULOS for m in g["modulos"]))
+    _checar(type(ex.get("janela_fechou_durante")) is bool and type(ex.get("credenciais_enviadas")) is bool)
+    _checar(ex.get("login") in LOGIN and (ex.get("erro") is None or ex.get("erro") in ERROS))
+    _checar(isinstance(ex.get("modulos"), dict) and set(ex["modulos"]) == set(MODULOS))
+    _checar(ex.get("episodio_id") is None or bool(_EP_ID_RE.match(str(ex.get("episodio_id")))))
+    _checar(ex.get("proxima_acao") in PROXIMAS_ACOES)
+    _checar(ex.get("_etapa_max") is None or (type(ex.get("_etapa_max")) is int and 0 <= ex["_etapa_max"] < len(ETAPAS)))
+
+
+def _validar_estado(dados) -> dict:
+    """Estrutura completa ou ValueError (arquivo tratado como ilegível)."""
+    _checar(isinstance(dados, dict))
+    cfg = dados.get("config")
+    _checar(isinstance(cfg, dict))
+    _checar(type(cfg.get("ativa")) is bool and type(cfg.get("suspensa")) is bool)
+    _checar(type(cfg.get("versao")) is int and cfg["versao"] >= 0 and _iso_ou_none(cfg.get("atualizada_em")))
+    ep = dados.get("episodio")
+    if ep is not None:
+        _checar(isinstance(ep, dict) and bool(_EP_ID_RE.match(str(ep.get("id")))))
+        _checar(parse_iso(ep.get("desde")) is not None and ep.get("motivo") == "sessao_expirada")
+        _checar(isinstance(ep.get("modulos"), list) and all(m in MODULOS for m in ep["modulos"]))
+        _checar(type(ep.get("tentativas_automaticas")) is int and ep["tentativas_automaticas"] >= 0)
+        _checar(type(ep.get("bloqueado")) is bool)
+        _checar(ep.get("bloqueio_motivo") is None or ep.get("bloqueio_motivo") in BLOQUEIO_MOTIVOS)
+        _checar(_iso_ou_none(ep.get("liberado_em")))
+        ep.setdefault("canceladas_automaticas", 0)
+        ep.setdefault("ultima_cancelada_em", None)
+        _checar(type(ep["canceladas_automaticas"]) is int and ep["canceladas_automaticas"] >= 0)
+        _checar(_iso_ou_none(ep["ultima_cancelada_em"]))
+    atual = dados.get("execucao_atual")
+    if atual is not None:
+        _validar_execucao(atual)
+        _checar(atual["estado"] in ESTADOS_ATIVOS)
+    ultima = dados.get("ultima_execucao")
+    if ultima is not None:
+        _validar_execucao(ultima)
+        _checar(ultima["estado"] in ESTADOS_FINAIS)
+    _checar(_iso_ou_none(dados.get("ultima_renovacao_ok")) and _iso_ou_none(dados.get("corte_evidencia")))
+    exe = dados.get("executor")
+    _checar(isinstance(exe, dict) and _iso_ou_none(exe.get("visto_em")))
+    _checar(exe.get("trava_livre") is None or type(exe.get("trava_livre")) is bool)
+    ped = dados.get("pedidos")
+    _checar(isinstance(ped, dict))
+    _checar(all(_PEDIDO_RE.match(k) and isinstance(v, str) and _EXEC_ID_RE.match(v) for k, v in ped.items()))
+    estado = estado_padrao()
+    estado.update({k: dados[k] for k in estado if k in dados})
+    return estado
+
+
+def _ler_estado_unlocked() -> tuple[dict, bool]:
+    """(estado, ilegivel). Ausente = padrão (desativada). Ilegível = padrão + flag."""
+    path = estado_path()
+    if not path.is_file():
+        return estado_padrao(), False
+    try:
+        return _validar_estado(json.loads(path.read_text(encoding="utf-8"))), False
+    except (OSError, ValueError, TypeError, AttributeError):
+        return estado_padrao(), True
+
+
+def _gravar_estado(estado: dict) -> None:
+    conexao.gravar_json_atomico(estado_path(), estado)
+
+
+def ler_estado() -> tuple[dict, bool]:
+    with _renovacao_lock():
+        return _ler_estado_unlocked()
+
+
+# ---------------------------------------------------------------------------
+# Registro das execuções (jsonl)
+# ---------------------------------------------------------------------------
+
+def execucao_publica(ex: dict | None) -> dict | None:
+    if ex is None:
+        return None
+    return {k: v for k, v in ex.items() if not k.startswith("_")}
+
+
+def _anexar_execucoes(execs: list[dict], agora: datetime) -> None:
+    if not execs:
+        return
+    path = execucoes_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        for ex in execs:
+            linha = {**execucao_publica(ex), "registrado_em": iso(agora, ms=True)}
+            fh.write(json.dumps(linha, ensure_ascii=True, sort_keys=True) + "\n")
+    try:
+        linhas = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    if len(linhas) > EXECUCOES_MAX_LINHAS + 200:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+        try:
+            os.write(fd, ("\n".join(linhas[-EXECUCOES_MAX_LINHAS:]) + "\n").encode("utf-8"))
+            os.fsync(fd)
+            os.close(fd)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+
+def _ler_execucoes_registradas() -> dict[str, dict]:
+    """Última versão registrada de cada execução (linhas inválidas são ignoradas)."""
+    path = execucoes_path()
+    if not path.is_file():
+        return {}
+    try:
+        linhas = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    por_id: dict[str, dict] = {}
+    for linha in linhas:
+        try:
+            bruto = json.loads(linha)
+            bruto.pop("registrado_em", None)
+            _validar_execucao({**bruto, "_atribuida_em": None, "_heartbeat_em": None})
+        except (ValueError, TypeError, AttributeError):
+            continue
+        por_id[bruto["id"]] = bruto
+    return por_id
+
+
+# ---------------------------------------------------------------------------
+# Observação do keepalive (só leitura de arquivos locais; nunca o SIAA)
+# ---------------------------------------------------------------------------
+
+def observar(agora: datetime) -> dict:
+    """Recorte do status da conexão usado pelas regras. Falha -> tudo bloqueia."""
+    try:
+        st = conexao.status_publico(agora)
+        bruto = conexao.ler_status() or {}
+        agenda = st["agenda"]
+        pausa = st["pausa_manual"]
+        intervalo = st["worker"].get("intervalo_s") or agenda.get("intervalo_s") or INTERVALO_PADRAO_S
+        sondas = bruto.get("sondas") if isinstance(bruto, dict) and isinstance(bruto.get("sondas"), dict) else {}
+        modulos = {}
+        for m in MODULOS:
+            ur = (st["modulos"].get(m) or {}).get("ultimo_resultado") or {}
+            sonda = sondas.get(m) if isinstance(sondas.get(m), dict) else {}
+            hash_sonda = sonda.get("hash_versao")
+            try:
+                hash_atual = session_store.read_module_state(m)[1].get("hash")
+            except Exception:
+                hash_atual = None
+            modulos[m] = {
+                "classe": ur.get("classe"),
+                "em": parse_iso(ur.get("em")),
+                "sonda_em": parse_iso(sonda.get("em")),
+                "inicio_ciclo": parse_iso(sonda.get("inicio_ciclo")),
+                "hash_sonda": hash_sonda if isinstance(hash_sonda, str) and hash_sonda else None,
+                "hash_atual": hash_atual or None,
+            }
+        return {
+            "ok": True,
+            "agenda_ativa": bool(agenda.get("ativa")),
+            "agenda_aberta": bool(agenda.get("aberta_agora")),
+            "agenda_ilegivel": bool(agenda.get("ilegivel")),
+            "pausa_ativa": bool(pausa.get("ativa")),
+            "pausa_ilegivel": bool(pausa.get("ilegivel")),
+            "disponibilidade": st["disponibilidade"].get("estado") or "desconhecido",
+            "ativo_desde": parse_iso(bruto.get("ativo_desde")) if isinstance(bruto, dict) else None,
+            "estado_worker": bruto.get("estado_worker") if isinstance(bruto, dict) else None,
+            "intervalo": int(intervalo),
+            "modulos": modulos,
+        }
+    except Exception:
+        return {
+            "ok": False, "agenda_ativa": False, "agenda_aberta": False, "agenda_ilegivel": True,
+            "pausa_ativa": False, "pausa_ilegivel": True, "disponibilidade": "desconhecido",
+            "ativo_desde": None, "estado_worker": None, "intervalo": INTERVALO_PADRAO_S,
+            "modulos": {m: {"classe": None, "em": None, "sonda_em": None, "inicio_ciclo": None,
+                            "hash_sonda": None, "hash_atual": None} for m in MODULOS},
+        }
+
+
+def _episodio_id(desde: datetime) -> str:
+    return "ep-" + hashlib.sha256(iso(desde, ms=True).encode("ascii")).hexdigest()[:16]
+
+
+def _evidencia_valida(d: dict, estado: dict, agora: datetime) -> bool:
+    """``sessao_expirada`` amarrada à versão ATUAL do cookie e a um ciclo iniciado depois do corte.
+
+    O keepalive grava (só no status interno) o hash da versão sondada e o início
+    do ciclo. Um ciclo em voo durante uma publicação/re-semeadura sondou a versão
+    antiga: o hash não confere e a evidência é recusada. ``em`` no futuro
+    (relógio voltou / keepalive parado) também é recusado.
+    """
+    em = d.get("em")
+    if d.get("classe") != "sessao_expirada" or em is None:
+        return False
+    if (em - agora).total_seconds() > FUTURO_MAX_S:
+        return False
+    if d.get("sonda_em") is None or d["sonda_em"] != em:
+        return False
+    if not d.get("hash_sonda") or d["hash_sonda"] != d.get("hash_atual"):
+        return False
+    inicio = d.get("inicio_ciclo")
+    corte = parse_iso(estado.get("corte_evidencia"))
+    if inicio is None or (corte is not None and inicio <= corte):
+        return False
+    return True
+
+
+def _evidencia_fresca(obs: dict, agora: datetime, ep: dict, estado: dict) -> bool:
+    """Algum módulo com evidência válida, fresca, depois da abertura e do início do episódio."""
+    ativo_desde = obs["ativo_desde"]
+    if ativo_desde is None or obs["estado_worker"] != "ativo":
+        return False
+    desde = parse_iso(ep["desde"])
+    limite = 2 * obs["intervalo"] + FRESCOR_FOLGA_S
+    for d in obs["modulos"].values():
+        em = d["em"]
+        if not _evidencia_valida(d, estado, agora):
+            continue
+        if em < ativo_desde or em < desde:
+            continue
+        if (agora - em).total_seconds() <= limite:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Transições
+# ---------------------------------------------------------------------------
+
+def _modulos_vazios() -> dict:
+    return {
+        m: {"coleta": "nao_executada", "http": None, "publicacao": "nao_executada", "vinculo": None,
+            "sessao_validada": None}
+        for m in MODULOS
+    }
+
+
+def _nova_execucao(tipo: str, modulos: list[str], motivo: str, agora: datetime, episodio_id: str | None) -> dict:
+    return {
+        "id": "rn-" + secrets.token_hex(16),
+        "tipo": tipo,
+        "estado": "pendente",
+        "gatilho": {"modulos": sorted(modulos), "motivo": motivo},
+        "criada_em": iso(agora, ms=True),
+        "inicio": None,
+        "fim": None,
+        "duracao_ms": None,
+        "ultimo_progresso": None,
+        "janela_fechou_durante": False,
+        "login": "nao_executado",
+        "modulos": _modulos_vazios(),
+        "erro": None,
+        "proxima_acao": "aguardar",
+        "episodio_id": episodio_id,
+        "credenciais_enviadas": False,
+        "relato_tardio": None,
+        "_executor_id": None,
+        "_pedido_id": None,
+        "_atribuida_em": None,
+        "_heartbeat_em": None,
+        "_etapa_max": None,
+    }
+
+
+def _proxima_acao_execucao(ex: dict) -> str:
+    estado = ex["estado"]
+    if estado in ESTADOS_ATIVOS:
+        return "aguardar"
+    if estado in ("concluida", "cancelada"):
+        return "nenhuma"
+    if estado == "falhou" and ex.get("erro") in ERROS_INTERVENCAO:
+        return "intervencao_humana"
+    return "revisar_e_liberar"
+
+
+def _motivo_bloqueio(ex: dict) -> str:
+    if ex["estado"] == "incerta":
+        return "resultado_incerto"
+    if ex["estado"] == "interrompida":
+        return "execucao_interrompida"
+    return "falha_login" if ex.get("erro") in ERROS_LOGIN or ex.get("login") == "falhou" else "falha_execucao"
+
+
+def _encerrar_episodio(estado: dict, instante: datetime) -> None:
+    estado["episodio"] = None
+    corte = parse_iso(estado.get("corte_evidencia"))
+    if corte is None or instante > corte:
+        estado["corte_evidencia"] = iso(instante, ms=True)
+
+
+def _atribuir(ex: dict, executor_id: str, agora: datetime) -> None:
+    ex["estado"] = "atribuida"
+    ex["inicio"] = iso(agora, ms=True)
+    ex["_executor_id"] = executor_id
+    ex["_atribuida_em"] = iso(agora, ms=True)
+    ex["proxima_acao"] = "aguardar"
+
+
+def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datetime,
+               duracao_ms: int | None = None) -> None:
+    ex["estado"] = novo
+    ex["erro"] = erro
+    ex["fim"] = iso(agora, ms=True)
+    if duracao_ms is not None:
+        ex["duracao_ms"] = duracao_ms
+    else:
+        base = parse_iso(ex.get("inicio")) or parse_iso(ex["criada_em"])
+        ex["duracao_ms"] = max(0, int((agora - base).total_seconds() * 1000))
+    ex["proxima_acao"] = _proxima_acao_execucao(ex)
+    estado["execucao_atual"] = None
+    estado["ultima_execucao"] = ex
+    ep = estado.get("episodio")
+    if novo in ESTADOS_BLOQUEIAM and ep is not None:
+        # Qualquer falha com episódio aberto bloqueia: sem repetição automática.
+        ep["bloqueado"] = True
+        ep["bloqueio_motivo"] = _motivo_bloqueio(ex)
+    elif novo == "cancelada" and ep is not None and ex["tipo"] == "automatica" and ex.get("episodio_id") == ep["id"]:
+        # Devolve a tentativa, com teto e espera: availability transitória ou trava
+        # ocupada não podem gerar atribuições automáticas sem fim.
+        ep["tentativas_automaticas"] = max(0, ep["tentativas_automaticas"] - 1)
+        ep["canceladas_automaticas"] = ep.get("canceladas_automaticas", 0) + 1
+        ep["ultima_cancelada_em"] = iso(agora, ms=True)
+        if ep["canceladas_automaticas"] >= CANCELADAS_MAX:
+            ep["bloqueado"] = True
+            ep["bloqueio_motivo"] = "cancelamentos_repetidos"
+    if novo == "concluida":
+        estado["ultima_renovacao_ok"] = ex["fim"]
+        _encerrar_episodio(estado, agora)
+
+
+def _expirar(estado: dict, obs: dict, agora: datetime) -> None:
+    ex = estado.get("execucao_atual")
+    if ex is None:
+        return
+    if ex["estado"] in ("atribuida", "em_execucao") and obs["agenda_ativa"] and not obs["agenda_aberta"]:
+        ex["janela_fechou_durante"] = True
+    criada = parse_iso(ex["criada_em"])
+    if ex["estado"] == "pendente":
+        if (agora - criada).total_seconds() > PENDENTE_MAX_S:
+            _finalizar(estado, ex, "cancelada", "nao_atribuida", agora)
+        return
+    inicio = parse_iso(ex.get("inicio")) or criada
+    if (agora - inicio).total_seconds() > PRAZO_S + FOLGA_PRAZO_S:
+        _finalizar(estado, ex, "interrompida", "prazo_excedido", agora)
+        return
+    if ex["estado"] == "atribuida":
+        atribuida = parse_iso(ex.get("_atribuida_em")) or inicio
+        if (agora - atribuida).total_seconds() > LEASE_S:
+            _finalizar(estado, ex, "interrompida", "lease_expirado", agora)
+        return
+    batida = parse_iso(ex.get("_heartbeat_em")) or inicio
+    if (agora - batida).total_seconds() > HEARTBEAT_MAX_S:
+        _finalizar(estado, ex, "interrompida", "sem_heartbeat", agora)
+
+
+def _atualizar_episodio(estado: dict, obs: dict, agora: datetime) -> None:
+    mods = obs["modulos"]
+    expirados = {m: d["em"] for m, d in mods.items() if _evidencia_valida(d, estado, agora)}
+    ep = estado.get("episodio")
+    if ep is None:
+        corte = parse_iso(estado.get("corte_evidencia"))
+        validos = {m: em for m, em in expirados.items() if corte is None or em > corte}
+        if validos:
+            desde = min(validos.values())
+            estado["episodio"] = {
+                "id": _episodio_id(desde),
+                "desde": iso(desde, ms=True),
+                "modulos": sorted(validos),
+                "motivo": "sessao_expirada",
+                "tentativas_automaticas": 0,
+                "bloqueado": False,
+                "bloqueio_motivo": None,
+                "liberado_em": None,
+                "canceladas_automaticas": 0,
+                "ultima_cancelada_em": None,
+            }
+        return
+    desde = parse_iso(ep["desde"])
+    novos = {m for m, em in expirados.items() if em >= desde} - set(ep["modulos"])
+    if novos:
+        ep["modulos"] = sorted(set(ep["modulos"]) | novos)
+    if estado.get("execucao_atual") is not None:
+        return  # não encerra no meio de uma execução
+    validos = [mods[m]["em"] for m in MODULOS if mods[m]["classe"] == "disponivel" and mods[m]["em"] and mods[m]["em"] > desde]
+    if len(validos) == len(MODULOS):
+        _encerrar_episodio(estado, max(validos))
+
+
+def _manter(estado: dict, obs: dict, agora: datetime) -> None:
+    _expirar(estado, obs, agora)
+    _atualizar_episodio(estado, obs, agora)
+
+
+def _elegivel_automatica(estado: dict, obs: dict, agora: datetime) -> tuple[bool, str]:
+    cfg = estado["config"]
+    if estado.get("execucao_atual") is not None:
+        return False, "execucao_ativa"
+    if not cfg["ativa"]:
+        return False, "config_inativa"
+    if cfg["suspensa"]:
+        return False, "suspensa"
+    if not obs["ok"] or obs["agenda_ilegivel"] or obs["pausa_ilegivel"]:
+        return False, "configuracao_ilegivel"
+    if not obs["agenda_aberta"]:
+        return False, "janela_fechada"
+    if obs["pausa_ativa"]:
+        return False, "pausa_manual"
+    if obs["disponibilidade"] == "pausa":
+        return False, "disponibilidade_pausa"
+    if obs["disponibilidade"] not in ("disponivel", "expirada"):
+        return False, "disponibilidade_desconhecida"
+    ep = estado.get("episodio")
+    if ep is None:
+        return False, "sem_evidencia"
+    if ep["bloqueado"]:
+        return False, "episodio_bloqueado"
+    if ep["tentativas_automaticas"] > 0:
+        return False, "tentativa_consumida"
+    cancelada = parse_iso(ep.get("ultima_cancelada_em"))
+    if cancelada is not None and (agora - cancelada).total_seconds() < ESPERA_APOS_CANCELADA_S:
+        return False, "espera_apos_cancelamento"
+    if not _evidencia_fresca(obs, agora, ep, estado):
+        return False, "evidencia_nao_fresca"
+    return True, "aguardando_executor"
+
+
+def _chave_registro(ex: dict | None):
+    if ex is None:
+        return None
+    return (ex["estado"], ex["janela_fechou_durante"], ex.get("relato_tardio"))
+
+
+class _Tx:
+    def __init__(self, estado: dict, obs: dict, ilegivel: bool) -> None:
+        self.estado = estado
+        self.obs = obs
+        self.ilegivel = ilegivel
+        self.reparar = False
+
+
+def _execs(estado: dict) -> dict[str, dict]:
+    return {ex["id"]: ex for ex in (estado.get("execucao_atual"), estado.get("ultima_execucao")) if ex}
+
+
+@contextmanager
+def _transacao(agora: datetime, *, exigir_legivel: bool = True):
+    """Lê, aplica prazos e episódio, entrega ao chamador e grava se mudou (sob a trava)."""
+    with _renovacao_lock():
+        estado, ilegivel = _ler_estado_unlocked()
+        if ilegivel and exigir_legivel:
+            raise Recusa(503, "estado_ilegivel")
+        obs = observar(agora)
+        antes = json.dumps(estado, sort_keys=True)
+        registros = {i: _chave_registro(ex) for i, ex in _execs(estado).items()}
+        tx = _Tx(estado, obs, ilegivel)
+        if not ilegivel:
+            _manter(estado, obs, agora)
+        try:
+            yield tx
+        finally:
+            if not tx.ilegivel or tx.reparar:
+                if json.dumps(tx.estado, sort_keys=True) != antes or tx.reparar:
+                    _gravar_estado(tx.estado)
+                mudadas = [ex for i, ex in _execs(tx.estado).items() if registros.get(i) != _chave_registro(ex)]
+                mudadas.sort(key=lambda ex: ex["estado"] in ESTADOS_ATIVOS)  # final antes do novo
+                _anexar_execucoes(mudadas, agora)
+
+
+# ---------------------------------------------------------------------------
+# Validação de entrada
+# ---------------------------------------------------------------------------
+
+def _objeto(corpo, permitidos: tuple[str, ...], obrigatorios: tuple[str, ...]) -> dict:
+    if not isinstance(corpo, dict):
+        raise Recusa(400, "corpo: deve ser um objeto JSON")
+    extras = sorted(set(corpo) - set(permitidos))
+    if extras:
+        raise Recusa(400, f"{_campo_seguro(extras[0])}: campo nao permitido")
+    for campo in obrigatorios:
+        if campo not in corpo:
+            raise Recusa(400, f"{campo}: obrigatorio")
+    return corpo
+
+
+def _campo_seguro(nome) -> str:
+    texto = str(nome)
+    return texto if re.fullmatch(r"[a-z_]{1,40}", texto) else "campo"
+
+
+def _versao(corpo: dict) -> int:
+    versao = corpo.get("versao")
+    if type(versao) is not int or versao < 0:
+        raise Recusa(400, "versao: inteiro obrigatorio")
+    return versao
+
+
+def _booleano(corpo: dict, campo: str) -> bool:
+    valor = corpo.get(campo)
+    if type(valor) is not bool:
+        raise Recusa(400, f"{campo}: deve ser booleano")
+    return valor
+
+
+def validar_id_execucao(execucao_id: str) -> str:
+    if not isinstance(execucao_id, str) or not _EXEC_ID_RE.match(execucao_id):
+        raise Recusa(400, "execucao_id: formato rn-<32 hex>")
+    return execucao_id
+
+
+# ---------------------------------------------------------------------------
+# Status público
+# ---------------------------------------------------------------------------
+
+def _validada_depois(obs: dict, instante: datetime | None) -> bool:
+    if instante is None:
+        return False
+    return all(
+        obs["modulos"][m]["classe"] == "disponivel" and obs["modulos"][m]["em"] and obs["modulos"][m]["em"] > instante
+        for m in MODULOS
+    )
+
+
+def _resumo(estado: dict, obs: dict, agora: datetime) -> tuple[str, str, str]:
+    """(estado, motivo_estado, proxima_acao) do status."""
+    ep = estado.get("episodio")
+    ult = estado.get("ultima_execucao")
+    if estado.get("execucao_atual") is not None:
+        return "em_execucao", "execucao_ativa", "aguardar"
+    if ep is not None and ep["bloqueado"] and ep.get("bloqueio_motivo") == "cancelamentos_repetidos":
+        return "bloqueada", "cancelamentos_repetidos", "revisar_e_liberar"
+    if ep is not None and ep["bloqueado"]:
+        acao = ult["proxima_acao"] if ult and ult["proxima_acao"] in ("intervencao_humana", "revisar_e_liberar") \
+            else "revisar_e_liberar"
+        return "bloqueada", "episodio_bloqueado", acao
+    if ep is None and ult and ult["estado"] in ESTADOS_BLOQUEIAM and not _validada_depois(obs, parse_iso(ult["fim"])):
+        return "falhou", "ultima_execucao_falhou", ult["proxima_acao"]
+    ok, motivo = _elegivel_automatica(estado, obs, agora)
+    if motivo in ("config_inativa", "suspensa"):
+        return "desativada", motivo, "renovacao_manual" if ep else "nenhuma"
+    if motivo == "janela_fechada":
+        return "aguardando_agenda", motivo, "aguardar" if ep else "nenhuma"
+    if ep is None and ult and ult["estado"] == "concluida":
+        fim = parse_iso(ult["fim"])
+        if fim and 0 <= (agora - fim).total_seconds() <= EXIBIR_CONCLUIDA_S:
+            return "concluida", "renovacao_ok", "nenhuma"
+    if ok or ep is None:
+        return "monitorando", motivo, "aguardar" if ok else "nenhuma"
+    if motivo == "tentativa_consumida":
+        return "monitorando", motivo, "renovacao_manual"
+    return "monitorando", motivo, "aguardar"
+
+
+def _executor_publico(estado: dict) -> dict:
+    ex = estado.get("execucao_atual")
+    ocupado = (ex is not None and ex["estado"] in ("atribuida", "em_execucao")) or \
+        estado["executor"].get("trava_livre") is False
+    return {"visto_em": estado["executor"].get("visto_em"), "ocupado": bool(ocupado)}
+
+
+def _status_corpo(estado: dict, obs: dict, agora: datetime, ilegivel: bool) -> dict:
+    if ilegivel:
+        resumo = ("bloqueada", "estado_ilegivel", "intervencao_humana")
+    else:
+        resumo = _resumo(estado, obs, agora)
+    config = dict(estado["config"])
+    if ilegivel:
+        config["ilegivel"] = True
+    return {
+        "gerado_em": iso(agora),
+        "estado": resumo[0],
+        "motivo_estado": resumo[1],
+        "config": config,
+        "executor": _executor_publico(estado),
+        "episodio": dict(estado["episodio"]) if estado.get("episodio") else None,
+        "execucao_atual": execucao_publica(estado.get("execucao_atual")),
+        "ultima_execucao": execucao_publica(estado.get("ultima_execucao")),
+        "ultima_renovacao_ok": estado.get("ultima_renovacao_ok"),
+        "proxima_acao": resumo[2],
+    }
+
+
+def status(agora: datetime | None = None) -> dict:
+    """GET /renovacao/status. Só arquivos locais; aplica prazos vencidos."""
+    agora = _agora(agora)
+    with _transacao(agora, exigir_legivel=False) as tx:
+        return _status_corpo(tx.estado, tx.obs, agora, tx.ilegivel)
+
+
+def execucoes(*, limite: int = EXECUCOES_LIMITE_PADRAO, antes: datetime | None = None,
+              agora: datetime | None = None) -> dict:
+    """Mais recentes primeiro (por ``criada_em``); cursor ``antes`` exclusivo."""
+    agora = _agora(agora)
+    por_id = _ler_execucoes_registradas()
+    try:
+        with _transacao(agora) as tx:
+            for i, ex in _execs(tx.estado).items():
+                por_id[i] = execucao_publica(ex)
+    except Recusa:
+        pass  # estado ilegível: lista o que está registrado
+    itens = []
+    for ex in por_id.values():
+        criada = parse_iso(ex["criada_em"])
+        if antes is not None and criada >= antes:
+            continue
+        itens.append((criada, ex))
+    itens.sort(key=lambda par: (par[0], par[1]["id"]), reverse=True)
+    pagina = itens[:limite]
+    proximo = None
+    if len(itens) > limite:
+        corte = pagina[-1][0]
+        while len(pagina) < len(itens) and itens[len(pagina)][0] == corte:
+            pagina.append(itens[len(pagina)])
+        if len(pagina) < len(itens):
+            proximo = iso(corte, ms=True)
+    return {"itens": [ex for _, ex in pagina], "proximo_antes": proximo}
+
+
+# ---------------------------------------------------------------------------
+# Controles do painel
+# ---------------------------------------------------------------------------
+
+def _reparo(tx: _Tx, agora: datetime) -> None:
+    """Arquivo ilegível: recomeça desativado, sem herdar evidência anterior ao reparo."""
+    tx.estado = estado_padrao()
+    tx.estado["corte_evidencia"] = iso(agora, ms=True)
+    tx.reparar = True
+
+
+def _alterar_config(corpo, campo: str, agora: datetime | None) -> dict:
+    corpo = _objeto(corpo, (campo, "versao"), (campo, "versao"))
+    valor = _booleano(corpo, campo)
+    versao = _versao(corpo)
+    agora = _agora(agora)
+    with _transacao(agora, exigir_legivel=False) as tx:
+        if tx.ilegivel:
+            _reparo(tx, agora)
+        elif versao != tx.estado["config"]["versao"]:
+            raise Recusa(409, "versao", atual=tx.estado["config"]["versao"])
+        cfg = tx.estado["config"]
+        cfg[campo] = valor
+        cfg["versao"] = versao + 1 if tx.reparar else cfg["versao"] + 1
+        cfg["atualizada_em"] = iso(agora)
+        return {"config": dict(cfg)}
+
+
+def salvar_config(corpo, agora: datetime | None = None) -> dict:
+    """PUT /renovacao/config ``{"ativa", "versao"}``."""
+    return _alterar_config(corpo, "ativa", agora)
+
+
+def salvar_suspensao(corpo, agora: datetime | None = None) -> dict:
+    """POST /renovacao/suspensao ``{"suspensa", "versao"}``. Não mexe na execução em andamento."""
+    return _alterar_config(corpo, "suspensa", agora)
+
+
+def liberar(corpo, agora: datetime | None = None) -> dict:
+    """POST /renovacao/liberar: zera bloqueio e tentativas daquele episódio; não inicia nada."""
+    corpo = _objeto(corpo, ("episodio_id", "versao"), ("episodio_id", "versao"))
+    ep_id = corpo.get("episodio_id")
+    if not isinstance(ep_id, str) or not _EP_ID_RE.match(ep_id):
+        raise Recusa(400, "episodio_id: formato ep-<16 hex>")
+    versao = _versao(corpo)
+    agora = _agora(agora)
+    with _transacao(agora) as tx:
+        cfg = tx.estado["config"]
+        if versao != cfg["versao"]:
+            raise Recusa(409, "versao", atual=cfg["versao"])
+        ep = tx.estado.get("episodio")
+        if ep is None or ep["id"] != ep_id:
+            raise Recusa(409, "episodio", atual=ep["id"] if ep else None)
+        if not ep["bloqueado"]:
+            raise Recusa(409, "episodio_nao_bloqueado")
+        ep["bloqueado"] = False
+        ep["bloqueio_motivo"] = None
+        ep["tentativas_automaticas"] = 0
+        ep["canceladas_automaticas"] = 0
+        ep["ultima_cancelada_em"] = None
+        ep["liberado_em"] = iso(agora)
+        cfg["versao"] += 1
+        cfg["atualizada_em"] = iso(agora)
+        return {"episodio": dict(ep), "config": dict(cfg)}
+
+
+def _procurar_execucao(estado: dict, execucao_id: str) -> dict | None:
+    ex = _execs(estado).get(execucao_id)
+    if ex is not None:
+        return ex
+    return _ler_execucoes_registradas().get(execucao_id)
+
+
+def solicitar(corpo, agora: datetime | None = None) -> tuple[int, dict]:
+    """POST /renovacao/solicitar (manual). 201 nova, 200 mesmo ``pedido_id``."""
+    corpo = _objeto(corpo, ("pedido_id", "confirmacao"), ("pedido_id", "confirmacao"))
+    pedido = corpo.get("pedido_id")
+    if not isinstance(pedido, str) or not _PEDIDO_RE.match(pedido):
+        raise Recusa(400, "pedido_id: 32 caracteres hexadecimais minusculos")
+    if corpo.get("confirmacao") != CONFIRMACAO:
+        raise Recusa(400, f"confirmacao: deve ser {CONFIRMACAO}")
+    agora = _agora(agora)
+    with _transacao(agora) as tx:
+        estado, obs = tx.estado, tx.obs
+        anterior = estado["pedidos"].get(pedido)
+        if anterior:
+            ex = _procurar_execucao(estado, anterior)
+            if ex is not None:
+                return 200, {"execucao": execucao_publica(ex)}
+        if estado.get("execucao_atual") is not None:
+            raise Recusa(409, "execucao_ativa")
+        if obs["pausa_ativa"] or obs["pausa_ilegivel"]:
+            raise Recusa(409, "pausa_manual")
+        if obs["disponibilidade"] not in ("disponivel", "expirada", "pausa"):
+            raise Recusa(409, "disponibilidade_desconhecida")
+        ep = estado.get("episodio")
+        modulos = ep["modulos"] if ep else list(MODULOS)
+        ex = _nova_execucao("manual", modulos, "manual", agora, ep["id"] if ep else None)
+        ex["_pedido_id"] = pedido
+        estado["execucao_atual"] = ex
+        estado["pedidos"][pedido] = ex["id"]
+        while len(estado["pedidos"]) > PEDIDOS_MAX:
+            estado["pedidos"].pop(next(iter(estado["pedidos"])))
+        return 201, {"execucao": execucao_publica(ex)}
+
+
+# ---------------------------------------------------------------------------
+# Executor
+# ---------------------------------------------------------------------------
+
+def sondar(corpo, agora: datetime | None = None) -> dict:
+    """POST /renovacao/executor/sondar: atribuição atômica (no máximo uma execução ativa)."""
+    corpo = _objeto(corpo, ("executor_id", "trava_livre"), ("executor_id", "trava_livre"))
+    executor_id = corpo.get("executor_id")
+    if not isinstance(executor_id, str) or not _EXECUTOR_RE.match(executor_id):
+        raise Recusa(400, "executor_id: 8 a 64 caracteres hexadecimais minusculos")
+    trava_livre = _booleano(corpo, "trava_livre")
+    agora = _agora(agora)
+    nenhuma = {"acao": "nenhuma"}
+    with _transacao(agora, exigir_legivel=False) as tx:
+        if tx.ilegivel:
+            return nenhuma  # falha fechada: não atribui nada nem grava
+        estado, obs = tx.estado, tx.obs
+        estado["executor"] = {"visto_em": iso(agora), "trava_livre": trava_livre}
+        if not trava_livre:
+            return nenhuma
+        ex = estado.get("execucao_atual")
+        if ex is not None:
+            if ex["estado"] == "atribuida" and ex["_executor_id"] == executor_id:
+                # Reentrega: a resposta anterior pode ter se perdido; nenhum progresso ainda.
+                # O prazo recomeça agora, alinhado ao prazo local que o executor vai contar.
+                _atribuir(ex, executor_id, agora)
+                return {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": PRAZO_S}
+            if ex["estado"] != "pendente":
+                return nenhuma
+            # Manual pendente: reavalia o que ela respeita.
+            if obs["pausa_ativa"] or obs["pausa_ilegivel"]:
+                _finalizar(estado, ex, "cancelada", "pausa_manual", agora)
+                return nenhuma
+            if obs["disponibilidade"] not in ("disponivel", "expirada", "pausa"):
+                _finalizar(estado, ex, "cancelada", "disponibilidade_bloqueia", agora)
+                return nenhuma
+            _atribuir(ex, executor_id, agora)
+            return {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": PRAZO_S}
+        ok, _motivo = _elegivel_automatica(estado, obs, agora)
+        if not ok:
+            return nenhuma
+        ep = estado["episodio"]
+        ex = _nova_execucao("automatica", ep["modulos"], "sessao_expirada", agora, ep["id"])
+        _atribuir(ex, executor_id, agora)
+        ep["tentativas_automaticas"] += 1
+        estado["execucao_atual"] = ex
+        return {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": PRAZO_S}
+
+
+def _execucao_do_executor(tx: _Tx, execucao_id: str) -> dict:
+    estado = tx.estado
+    ex = estado.get("execucao_atual")
+    if ex is not None and ex["id"] == execucao_id:
+        if ex["estado"] == "pendente":
+            raise Recusa(409, "execucao_nao_atribuida")
+        return ex
+    antiga = _procurar_execucao(estado, execucao_id)
+    if antiga is None:
+        raise Recusa(404, "execucao_desconhecida")
+    raise Recusa(409, "execucao_encerrada", estado=antiga["estado"])
+
+
+def progresso(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
+    validar_id_execucao(execucao_id)
+    corpo = _objeto(corpo, ("etapa",), ("etapa",))
+    etapa = corpo.get("etapa")
+    if etapa not in ETAPAS:
+        raise Recusa(400, "etapa: valor fora da lista")
+    agora = _agora(agora)
+    with _transacao(agora) as tx:
+        ex = _execucao_do_executor(tx, execucao_id)
+        tx.estado["executor"]["visto_em"] = iso(agora)
+        ex["estado"] = "em_execucao"
+        ex["_heartbeat_em"] = iso(agora, ms=True)
+        ex["ultimo_progresso"] = {"etapa": etapa, "em": iso(agora, ms=True)}
+        ex["_etapa_max"] = max(ex.get("_etapa_max") or 0, ETAPAS.index(etapa))
+        if etapa == "credenciais_enviadas":
+            ex["credenciais_enviadas"] = True
+        return {"ok": True, "estado": ex["estado"]}
+
+
+def _validar_modulos(valor) -> dict:
+    if not isinstance(valor, dict):
+        raise Recusa(400, "modulos: deve ser um objeto")
+    extras = sorted(set(valor) - set(MODULOS))
+    if extras:
+        raise Recusa(400, "modulos: modulo desconhecido")
+    saida = _modulos_vazios()
+    for m, dados in valor.items():
+        if not isinstance(dados, dict):
+            raise Recusa(400, f"modulos.{m}: deve ser um objeto")
+        if set(dados) - set(CAMPOS_MODULO):
+            raise Recusa(400, f"modulos.{m}: campo nao permitido")
+        alvo = saida[m]
+        if "coleta" in dados:
+            if dados["coleta"] not in COLETA:
+                raise Recusa(400, f"modulos.{m}.coleta: valor fora da lista")
+            alvo["coleta"] = dados["coleta"]
+        if "http" in dados:
+            h = dados["http"]
+            if h is not None and (type(h) is not int or not 100 <= h <= 599):
+                raise Recusa(400, f"modulos.{m}.http: null ou inteiro 100..599")
+            alvo["http"] = h
+        if "publicacao" in dados:
+            if dados["publicacao"] not in PUBLICACAO:
+                raise Recusa(400, f"modulos.{m}.publicacao: valor fora da lista")
+            alvo["publicacao"] = dados["publicacao"]
+        if "vinculo" in dados:
+            if dados["vinculo"] is not None and dados["vinculo"] not in VINCULOS:
+                raise Recusa(400, f"modulos.{m}.vinculo: valor fora da lista")
+            alvo["vinculo"] = dados["vinculo"]
+        if "sessao_validada" in dados:
+            if dados["sessao_validada"] is not None and type(dados["sessao_validada"]) is not bool:
+                raise Recusa(400, f"modulos.{m}.sessao_validada: booleano ou null")
+            alvo["sessao_validada"] = dados["sessao_validada"]
+    return saida
+
+
+def concluir(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
+    validar_id_execucao(execucao_id)
+    corpo = _objeto(
+        corpo,
+        ("estado", "login", "modulos", "erro", "credenciais_enviadas", "duracao_ms"),
+        ("estado", "credenciais_enviadas"),
+    )
+    relatado = corpo.get("estado")
+    if relatado not in ESTADOS_CONCLUIR:
+        raise Recusa(400, "estado: valor fora da lista")
+    login = corpo.get("login", "nao_executado")
+    if login not in LOGIN:
+        raise Recusa(400, "login: valor fora da lista")
+    modulos = _validar_modulos(corpo.get("modulos", {}))
+    erro = corpo.get("erro")
+    if erro is not None and erro not in ERROS_EXECUTOR:
+        raise Recusa(400, "erro: valor fora da lista")
+    cred = _booleano(corpo, "credenciais_enviadas")
+    duracao = corpo.get("duracao_ms")
+    if duracao is not None and (type(duracao) is not int or not 0 <= duracao <= 3_600_000):
+        raise Recusa(400, "duracao_ms: inteiro 0..3600000")
+    agora = _agora(agora)
+    with _transacao(agora) as tx:
+        try:
+            ex = _execucao_do_executor(tx, execucao_id)
+        except Recusa as exc:
+            if exc.corpo.get("error") == "execucao_encerrada":
+                # Relato depois do prazo: guarda o que o executor disse, sem mudar o estado.
+                atual = tx.estado.get("ultima_execucao")
+                if atual is not None and atual["id"] == execucao_id and atual.get("relato_tardio") is None:
+                    atual["relato_tardio"] = relatado
+            raise
+        tx.estado["executor"]["visto_em"] = iso(agora)
+        cred = cred or ex["credenciais_enviadas"]
+        incerta_pub = any(modulos[m]["publicacao"] in PUBLICACAO_INCERTA for m in MODULOS)
+        etapa_max = ex.get("_etapa_max")
+        final = relatado
+        if incerta_pub:
+            final = "incerta"
+            erro = erro or "publicacao_incerta"
+        elif relatado == "cancelada" and cred:
+            final = "incerta"  # credenciais já saíram: não é cancelamento limpo
+        elif relatado == "cancelada" and etapa_max is not None and etapa_max >= ETAPA_AUTENTICADO:
+            # Já autenticado: não é cancelamento antes de começar; não devolve a tentativa.
+            final = "falhou"
+            erro = "saida_inesperada"
+        elif relatado == "concluida" and (
+            login != "ok" or not all(modulos[m]["publicacao"] == "ok" for m in MODULOS)
+        ):
+            final = "incerta"
+        ex["login"] = login
+        ex["modulos"] = modulos
+        ex["credenciais_enviadas"] = cred
+        _finalizar(tx.estado, ex, final, erro, agora, duracao)
+        return {"execucao": execucao_publica(ex)}
+
+
+def interrompida(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
+    validar_id_execucao(execucao_id)
+    corpo = _objeto(corpo, ("motivo",), ("motivo",))
+    motivo = corpo.get("motivo")
+    if motivo not in MOTIVOS_INTERROMPIDA:
+        raise Recusa(400, "motivo: valor fora da lista")
+    agora = _agora(agora)
+    with _transacao(agora) as tx:
+        ex = _execucao_do_executor(tx, execucao_id)
+        tx.estado["executor"]["visto_em"] = iso(agora)
+        _finalizar(tx.estado, ex, "interrompida", motivo, agora)
+        return {"execucao": execucao_publica(ex)}
