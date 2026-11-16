@@ -1844,3 +1844,51 @@ cache). "Consultar SIAA agora" → `?refresh=1` 200, `siaa_consultado=true`, `re
   **captura nova 32** (16/11 15:01 BRT = 18:01 UTC), acadêmico "Em Curso", financeiro 0 · 0 · 30, "SIAA online".
 - Não comprovado: se o ping prolonga a sessão mais que o GET. Medir pelo histórico (próximo corte ~06:00 UTC).
 - Volta ao GET: remover `--modo jsf` do `docker-compose.yml` (commit + Deploy), ou `docker tag ...:pre-jsf ...:latest`.
+
+## 52. Agenda e página "Conexão SIAA" implantadas; agenda ativada (2026-11-16, 18:31–18:45 UTC)
+
+**Implantado**
+- API: PR luanvillasboas14/eduit-insights#6 (`673c0f6` agenda/pausa/status, `188e2f6` docs/contrato), merge `41c176e`
+  (18:31:41, `--match-head-commit`). Sem deploy automático; **um** Deploy do Compose `banco/eduit_insights` (o 1º clique
+  ficou fora da área visível e não disparou — conferido; o 2º disparou): imagens 18:34:29, contêineres recriados ~18:34:40.
+  sha256 em `/app` = `origin/main 41c176e` nos três (`conexao.py e9845d24c128`, `session_keepalive.py 51a7a73060e8`,
+  `session_service.py 5f80251e1aae`, `session_jsf.py 4daf2351d3ad`, `session_store.py 90681b306cad`); `pip freeze` igual
+  (`9b28c06b…`); comandos, portas, montagens e nomes de variáveis iguais (keepalive `--interval 180 --modo jsf`).
+- Painel: PR mfpi1209/dcz-crm-sync#133 (`f97940d` página, `e38aba8` docs), merge `7448e9d` (18:35:30) → workflow
+  `43930437705` success (build GHCR + webhook EasyPanel) → contêiner `banco_painel_eduit` com imagem `8e1bb96e826f`
+  (18:36:12); sha256 dos arquivos = `7448e9d`; `SIAA_SESSION_URL`/`SIAA_SESSION_TOKEN` presentes; sem erros.
+- Recuperação: API `banco_eduit_insights-<svc>:pre-agenda` (session-api `b72392f5ffe4`, keepalive `8c1601a968f2`,
+  insights-api `4eafa89f57ef`; também `:pre-jsf`, `:pre-vinculo`); painel `ghcr.io/mfpi1209/dcz-crm-sync:pre-conexao`
+  (`c69123061733`) ou revert do merge na `master` (implanta sozinho). Apagar `conexao_agenda.json` não é necessário: o
+  código antigo o ignora; para desligar a agenda basta desmarcar "Agenda ativa".
+
+**Agenda salva (pela página, como admin, 18:37:57 UTC)**: `ativa=true`, dias `[0..5]` (seg–sáb; domingo fora), 07:30–23:51,
+America/Sao_Paulo, `intervalo_s=180`, `versao=1`. Persistida em `cookies/conexao_agenda.json` (modo 600). Resposta do servidor:
+`aberta_agora=true`, `proxima_mudanca=2026-11-17T02:51:00Z` (23:51 BRT). Worker leu (status `intervalo_s=180`).
+
+**Limites (relógio simulado; contêiner descartável `--network none`, agenda salva copiada; relógio do servidor intocado):**
+seg 07:29:59 fechada / 07:30:00 aberta; 23:50:59 aberta / 23:51:00 fechada (próxima: ter 07:30); sáb 23:51 → próxima seg
+07:30; dom 07:30, 12:00, 23:59:59 fechada. Worker simulado sáb 23:45 → seg 07:40: 2 ciclos antes das 23:51, **0** ciclos
+com a janela fechada, primeiro ciclo seg 07:30:00 `origem=reabertura`. A agenda real não foi alterada para fabricar
+abertura/fechamento; a suspensão real só ocorrerá às 23:51 BRT de hoje (não observada nesta missão).
+
+**Pings após ativar (dentro da janela):** 18:40:43 e 18:43:44 `jsf=ping:ping_ok` nos dois módulos (antes: 18:34:41
+início do worker e 18:37:42). Cookies e visões intactos; vínculo da p10 preservado (`consistente=true`).
+
+**Página (admin, sessão existente):** status por módulo (Válida, última confirmação/verificação, próxima execução em BRT,
+modo "Ping JSF", último resultado com HTTP e duração), worker, agenda ("Aberta agora", "Fecha em 23:51"), pausa manual e o
+aviso fixo "Estas chamadas não obedecem à agenda nem à pausa manual" (sonda da publicação, Testar, consultas manuais e jobs do
+painel). Sessão expirada mostra "precisa de renovação", sem login automático. Abrir/atualizar a página: session-api recebeu só
+`/conexao/*` (11 status, 3 histórico, 1 PUT) e nenhum `/session/*` ou `/test`; keepalive tocou o SIAA só nos horários
+agendados. Acesso não-admin: 403 coberto por teste; não testado ao vivo com usuário não-admin.
+
+**Defeito encontrado e corrigido (não implantado):** o histórico era lido só ao abrir a página (polling atualizava só o
+status; o botão Atualizar recarregava). Correção `7b7361a` em PR mfpi1209/dcz-crm-sync#134 (merge implanta) — aguarda
+aprovação.
+
+**Testes:** API 133 OK (local e imagem de produção sem rede); painel 24 OK; revisão independente sem bloqueador (corrigidos
+antes do merge: relógio que volta, exceção no ciclo repetindo a cada tick, aviso de agenda ilegível na página).
+
+**Pendências:** merge do #134; observar o fechamento real às 23:51 BRT e a reabertura às 07:30 de terça (e domingo
+inteiro fechado); medir efeito do ping vs GET na duração da sessão; jobs/consultas manuais continuam fora da agenda (decisão
+separada); executor, login e publicação não tocados nesta missão (publicação permanente 0).
