@@ -1,7 +1,7 @@
 services:
   keepalive:
     build: .
-    command: ["python", "-m", "src.session_keepalive", "--interval", "180"]
+    command: ["python", "-m", "src.session_keepalive", "--interval", "180", "--modo", "jsf"]
     restart: unless-stopped
     volumes:
       - cookies:/app/cookies
