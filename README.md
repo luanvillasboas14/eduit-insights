@@ -168,6 +168,25 @@ Isso sobe dois contêineres:
 - `keepalive` — renova os cookies a cada 3 minutos.
 - `session-api` — expõe a API REST na porta `5056`.
 
+**Modo JSF do keepalive (opcional, desligado).** Por padrão o keepalive faz um
+GET de página por módulo. Com `--modo jsf` (ou `SIAA_KEEPALIVE_MODO=jsf`) ele
+faz um GET inicial que abre a visão JSF e, nos ciclos seguintes, só um POST
+AJAX `execute=@none` com o ViewState mais recente (detalhes em `AGENTS.md`,
+2026-11-16). Validação mínima ao vivo:
+
+1. Trocar só o comando do serviço `keepalive` para
+   `["python", "-m", "src.session_keepalive", "--interval", "180", "--modo", "jsf"]`
+   e implantar (com sessão válida publicada).
+2. Nos logs, por módulo: primeiro ciclo `jsf=get_inicial:visao_aberta`, depois
+   `jsf=ping:ping_ok`. `formulario_ausente`, `visao_expirada` repetida,
+   `inconclusivo` ou `sessao_expirada` logo após um GET válido indicam
+   incompatibilidade: voltar ao GET.
+3. `GET /session/<mod>` deve seguir `consistente=true` com o mesmo
+   `publicacao_id` depois de uma publicação.
+
+Voltar ao GET: remover `--modo jsf` (ou a variável) e implantar. Os arquivos
+`.<mod>.jsf_view.json` são ignorados no modo GET e podem ficar.
+
 **Semeadura inicial** (antes do keep-alive funcionar, faça login manual):
 
 Acesse `http://<servidor-de-sessao>:5056/?token=<seu-token>`, escolha o módulo,

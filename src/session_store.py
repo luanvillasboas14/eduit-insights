@@ -134,19 +134,122 @@ def save_module_cookies(
         base = _read_unlocked(module)
         if expected is not None and base != expected:
             raise SessionReplaced(module)
-        meta = _meta_da_gravacao(module, base, expected, publicacao_id)
-        meta["hash"] = hash_cookie(cookie_header)
-        _replace_unlocked(target, cookie_header)
+        _gravar_unlocked(module, cookie_header, base, expected, publicacao_id)
+    return target
+
+
+def _gravar_unlocked(
+    module: str,
+    cookie_header: str,
+    base: str,
+    expected: str | None,
+    publicacao_id: str | None,
+) -> None:
+    """Grava conteúdo e registro de vínculo. O chamador segura a trava do módulo."""
+    meta = _meta_da_gravacao(module, base, expected, publicacao_id)
+    meta["hash"] = hash_cookie(cookie_header)
+    _replace_unlocked(COOKIE_FILES[module], cookie_header)
+    try:
+        _replace_unlocked(_meta_path(module), json.dumps(meta))
+    except OSError:
+        # O conteúdo já foi gravado. Sem registro novo, a leitura sai
+        # inconsistente (vínculo indeterminado) em vez de falsa.
         try:
-            _replace_unlocked(_meta_path(module), json.dumps(meta))
+            _meta_path(module).unlink()
         except OSError:
-            # O conteúdo já foi gravado. Sem registro novo, a leitura sai
-            # inconsistente (vínculo indeterminado) em vez de falsa.
+            pass
+
+
+# --- Visão JSF do ping (modo opcional do keepalive) -------------------------
+#
+# O ViewState pertence a uma visão de uma sessão (JSESSIONID), não ao arquivo
+# de cookie inteiro. O registro guarda só o hash do JSESSIONID a que a visão
+# pertence; nunca o valor. O arquivo fica no diretório dos cookies, criado
+# com permissão restrita (mkstemp), e não é lido por nenhum consumidor da API.
+
+
+def hash_jsessionid(cookie_header: str) -> str:
+    valor = jsessionid_value(cookie_header)
+    return hashlib.sha256(valor.encode("utf-8")).hexdigest() if valor else ""
+
+
+def _jsf_view_path(module: str) -> Path:
+    return COOKIE_FILES[module].parent / f".{module}.jsf_view.json"
+
+
+def read_jsf_view(module: str, cookie_header: str) -> dict:
+    """Visão guardada, só se pertencer à sessão (JSESSIONID) de ``cookie_header``."""
+    module = (module or "").strip().lower()
+    if not is_valid_module(module):
+        raise ValueError(
+            f"module deve ser um de {VALID_MODULES}, recebido: {module!r}"
+        )
+    with _module_lock(module):
+        try:
+            view = json.loads(_jsf_view_path(module).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+    if not isinstance(view, dict):
+        return {}
+    sessao = hash_jsessionid(cookie_header)
+    if not sessao or view.get("jsessionid_sha") != sessao:
+        return {}
+    if not view.get("view_state") or not view.get("form_id") or not view.get("action"):
+        return {}
+    return view
+
+
+def commit_jsf_result(module: str, new_header: str, original: str, view: dict | None) -> bool:
+    """Conclui um ciclo JSF: cookie e visão, juntos, só sobre a versão ``original``.
+
+    Se outra escrita (publicação, semeadura, sonda da API) trocou o cookie
+    durante o ping, nada é gravado: nem o cookie nem a visão. Cookie
+    inalterado não é regravado (o vínculo da publicação fica como está);
+    cookie rotacionado é gravado como sonda, herdando o vínculo pelo CAS.
+    ``view`` None descarta a visão guardada.
+    """
+    module = (module or "").strip().lower()
+    if not is_valid_module(module):
+        raise ValueError(
+            f"module deve ser um de {VALID_MODULES}, recebido: {module!r}"
+        )
+    novo = (new_header or "").strip()
+    registro = None
+    if view:
+        # Validado antes de qualquer gravação: erro aqui não deixa cookie
+        # novo com visão velha.
+        registro = {
+            "form_id": str(view["form_id"]),
+            "action": str(view["action"]),
+            "referer": str(view.get("referer") or ""),
+            "view_state": str(view["view_state"]),
+            "atualizado_em": int(view.get("atualizado_em") or 0),
+        }
+    with _module_lock(module):
+        base = _read_unlocked(module)
+        if base != original:
+            return False
+        if novo and novo != base.strip():
+            _gravar_unlocked(module, novo, base, original, None)
+            vigente = novo
+        else:
+            vigente = base
+        caminho = _jsf_view_path(module)
+        if registro is not None:
+            registro["jsessionid_sha"] = hash_jsessionid(vigente)
             try:
-                _meta_path(module).unlink()
+                _replace_unlocked(caminho, json.dumps(registro))
+            except OSError:
+                try:
+                    caminho.unlink()
+                except OSError:
+                    pass
+        else:
+            try:
+                caminho.unlink()
             except OSError:
                 pass
-    return target
+    return True
 
 
 def _meta_da_gravacao(module: str, base: str, expected: str | None, publicacao_id: str | None) -> dict:
