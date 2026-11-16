@@ -1892,3 +1892,24 @@ antes do merge: relógio que volta, exceção no ciclo repetindo a cada tick, av
 **Pendências:** merge do #134; observar o fechamento real às 23:51 BRT e a reabertura às 07:30 de terça (e domingo
 inteiro fechado); medir efeito do ping vs GET na duração da sessão; jobs/consultas manuais continuam fora da agenda (decisão
 separada); executor, login e publicação não tocados nesta missão (publicação permanente 0).
+
+## 53. Histórico da página "Conexão SIAA" com atualização automática (2026-11-16, 18:50–19:01 UTC)
+
+**Resultado: implantado e validado ao vivo.**
+- Revisão: PR mfpi1209/dcz-crm-sync#134 (`7b7361a`) sobre a `master` atual `7448e9d`; diff restrito a
+  `static/js/conexao_siaa.js` (+15/−6): polling recarrega em silêncio a 1ª página do histórico, exceto depois de
+  "Carregar mais"; "Atualizar" volta à 1ª página. Sem outras mudanças.
+- Testes: suíte do painel 24 OK; `node --check` OK; harness Node isolado (DOM e `csFetch` simulados, sem rede): polling traz
+  eventos novos, paginação preservada (paginado → polling só lê status), Atualizar reinicia, só `/status` e `/historico`.
+  O mesmo harness falha na `master` anterior (`csPoll` inexistente), confirmando que cobre o defeito.
+- Merge `b6dc804` (18:56:29, `--match-head-commit`) → workflow `43934095371` success → contêiner `banco_painel_eduit` com
+  imagem `809265d7adf2` (18:57:23); `conexao_siaa.js` servido = `origin/master` (`e75d08d9fabd`). Recuperação:
+  `ghcr.io/mfpi1209/dcz-crm-sync:pre-historico` (`8e1bb96e826f`) ou revert do merge.
+- Ao vivo (admin): página aberta 18:58:09 UTC com 16 eventos (mais recente 15:55:47 BRT); sem clique, às 18:59:35 a tabela
+  tinha 18 eventos com o ciclo de 15:58:48 no topo. Trava da paginação: com o estado "já paginou", o polling leu o status
+  (4→5) e não recarregou o histórico (4→4, 18 linhas mantidas); "Atualizar" liberou de novo. Paginação real com
+  "Carregar mais" não exercitada ao vivo (18 eventos < limite mínimo 25); coberta pelo harness.
+- Polling: session-api desde 18:57 recebeu só `GET /conexao/status` (7) e `GET /conexao/historico` (5); nenhum
+  `/session/*` ou `/test`; painel sem acesso ao SIAA nos logs. Keepalive manteve 3 min em ping JSF (18:46:44 … 18:58:48),
+  sem avisos.
+- Não alterados: agenda (versão 1: seg–sáb 07:30–23:51, 180 s), keepalive, executor, login e publicação (permanente 0).
