@@ -911,6 +911,34 @@ class RevisaoTest(_Base):
         self.assertFalse(any(k.startswith("_") for k in ex))
 
 
+class ErroCanvasTest(_Base):
+    """Falha de 17/11 07:30: canvas do recurso não ficou pronto. Não é credencial recusada."""
+
+    def _falha(self, erro: str) -> tuple[dict, dict]:
+        self.ativar()
+        self.expira("academico", "financeiro")
+        r = self.sondar(T0)
+        renovacao.progresso(r["execucao_id"], {"etapa": "login_local"}, T0 + timedelta(seconds=5))
+        ex = self.concluir(r["execucao_id"], "falhou", T0 + timedelta(seconds=40), cred=False,
+                           pub="nao_executada", login="falhou", erro=erro)["execucao"]
+        return ex, self.status(T0 + timedelta(seconds=41))
+
+    def test_canvas_indisponivel_bloqueia_como_falha_de_execucao(self) -> None:
+        ex, st = self._falha("canvas_indisponivel")
+        self.assertEqual((ex["estado"], ex["erro"], ex["proxima_acao"]), ("falhou", "canvas_indisponivel", "revisar_e_liberar"))
+        self.assertEqual((st["episodio"]["bloqueado"], st["episodio"]["bloqueio_motivo"]), (True, "falha_execucao"))
+        self.assertEqual(self.sondar(T0 + timedelta(seconds=60))["acao"], "nenhuma")
+
+    def test_saida_inesperada_tambem_nao_e_falha_de_login(self) -> None:
+        _ex, st = self._falha("saida_inesperada")
+        self.assertEqual(st["episodio"]["bloqueio_motivo"], "falha_execucao")
+
+    def test_credencial_recusada_continua_falha_de_login(self) -> None:
+        ex, st = self._falha("autenticacao_recusada")
+        self.assertEqual(st["episodio"]["bloqueio_motivo"], "falha_login")
+        self.assertEqual(ex["proxima_acao"], "intervencao_humana")
+
+
 class KeepaliveSondaTest(_Worker):
     """Keepalive real (modo GET): hash da versão sondada só no status interno; /conexao/* intacto."""
 
