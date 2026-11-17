@@ -3,6 +3,21 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
+> **ESTADO EM 17/11 01:27 UTC (16/11 22:27 BRT) — operação autônoma (§54–55).**
+> - Em produção: API/keepalive `081a964`, executor `6dff6ee` (renovador ativo, publicação do serviço = 0), painel `441cd55`.
+> - Agenda: seg–sáb 07:30–23:51 America/Sao_Paulo, ping JSF, **intervalo aleatório 5–8 min** (versão 2).
+> - **Renovação automática ATIVA**, monitorando, sem episódio; renovação assistida aprovada em 16/11 17:41 BRT.
+> - Pendente de observação ao vivo: fechamento 23:51 / reabertura 07:30 no modo aleatório e disparo da renovação por
+>   expiração natural.
+> - **Auditoria sob demanda (só leitura, saída sanitizada, sem SIAA):** do checkout local
+>   `ssh 168.231.99.126 'HORAS=36 python3 -' < ops/auditoria_conexao_siaa.py` (branch `ops/auditoria-conexao-siaa`).
+>   Mostra agenda, ciclos fora da janela, fechamentos/reaberturas, saúde dos módulos e do executor, renovações (gatilho,
+>   resultado, bloqueio) e vínculos de publicação.
+> - **Exportar diagnóstico:** painel → pasta TI → "Conexão SIAA" → card "Diagnóstico" → período (6 h, 24 h, 3 dias, 7 dias)
+>   → "Exportar diagnóstico (JSON)" (só admin; só lê registros).
+> - Desativar/suspender: mesma página, card "Renovação automática" ("Desativar renovação automática" ou "Suspender novas
+>   renovações"). Voltar ao intervalo fixo: editor da agenda → Intervalo "Fixo" (180 s) → Salvar.
+
 > **Publicação vinculada em produção — 16/11 14:23 UTC (§50).** API `6b144be` (merge do PR #4; session-api, keepalive e
 > insights-api recriados num único Deploy, código e dependências conferidos) e executor `7db58c1` (cliente `0099978`). Prova
 > **p10 rc 0**: login remoto completo (1 TOTP), acadêmico e financeiro válidos (0/0/30); **publicação confirmada nos dois**
