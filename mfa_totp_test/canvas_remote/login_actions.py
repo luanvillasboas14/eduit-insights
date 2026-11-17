@@ -649,7 +649,11 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
 
     seen = ""
     seen_diag = None
+    aguardando_canvas = False
     while time.monotonic() < deadline:
+        # Vale só a última iteração: a parada por prazo diz "canvas" apenas se a última
+        # observação foi a espera do canvas no recurso conectando.
+        aguardando_canvas = False
         try:
             pages = list(page.context.pages)
             layers = [page_layer(item.url or "") for item in pages]
@@ -753,6 +757,8 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
                 if note != seen:
                     mark(f"observado conectando {note}")
                     seen = note
+                # Canvas ausente, oculto ou trocado: só nova observação, sem nenhuma ação.
+                aguardando_canvas = True
                 page = current
                 time.sleep(0.8)
                 continue
@@ -773,6 +779,10 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
         pages = []
     if _aba_de_recurso(pages, expected) is not None:
         mark("recurso pronto no limite")
+    if aguardando_canvas:
+        # Prazo global esgotado esperando o canvas do recurso: distinto de credencial recusada.
+        mark(f"parado canvas nao ficou pronto {seen}".rstrip())
+        return None
     mark(f"parado tempo esgotado {seen}".rstrip())
     return None
 

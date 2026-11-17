@@ -2033,3 +2033,39 @@ deploy). Se não bastar: imagens `:pre-intervalo`.
 **Pendências:** observar o fechamento às 23:51 BRT e a reabertura às 07:30 com o modo aleatório; disparo da renovação
 automática por expiração natural ainda não observado ao vivo; aleatoriedade não é apresentada como forma de evitar detecção
 nem de aumentar a duração da sessão. Trava local de MFA herdado e `revisao-*` seguem fora.
+
+## 56. Falha da renovação automática de 17/11 07:30 BRT: canvas_ready (causa e correção, sem deploy)
+
+**Observado:** reabertura 07:30:04 BRT, os dois módulos `sessao_expirada` (redirect JSF para login); um episódio; uma
+execução automática `rn-1b029e27…` 07:30:26 → `falhou` 07:31:08 (42 s), `login_falhou`, **sem credenciais**; episódio
+bloqueado (`falha_login`), sem nova tentativa. Sessões seguem expiradas. Estado atual lido sem agir: a única aba do
+executor é a página de login Microsoft local ("organizational policy requires you to sign in again").
+
+**Causa comprovada (log da execução + código implantado):** `login_actions.settle_after_local`, estado `acompanhar`
+(recurso Windows App "conectando"), chamou `canvas_actions.canvas_ready`, que fazia `locs.count()` e depois
+`locs.nth(i).bounding_box()` **sem timeout**. O canvas foi removido/recriado entre as duas chamadas e o Playwright
+esperou o elemento pelo timeout padrão de 30 s (`TimeoutError: Locator.bounding_box: Timeout 30000ms exceeded … waiting
+for locator("canvas").first`). A exceção não era de navegação, subiu e encerrou a prova; o renovador classificou como
+`login_falhou` (login iniciado e não concluído).
+
+**Correção (branches próprias; sem merge/deploy):**
+- Executor: `caixa_canvas` com teto de 1,5 s por observação (`OBSERVACAO_CANVAS_MS`), só o `TimeoutError` do Playwright
+  vira "ainda não pronto" (outros erros sobem); `canvas_ready`/`canvas_size` usam; `refresh` usa teto de 8 s
+  (`CAPTURA_CANVAS_MS`, login/coleta); leituras de posição e `evaluate` de campos no laço do recurso com teto de 1,5 s.
+  O laço existente reobserva até o prazo global, sem repetir Conectar, link, senha ou TOTP. Prazo esgotado esperando o
+  canvas → `parado canvas nao ficou pronto`. Renovador: essa parada → `canvas_indisponivel`; exceção sem parada →
+  `saida_inesperada` (não mais `login_falhou`).
+- API: aceita `canvas_indisponivel`; erro do executor bloqueia como `falha_execucao` (credencial/MFA/conta/política
+  continuam `falha_login`).
+- Painel: rótulo "A tela do Windows App não ficou pronta a tempo (não é recusa de credencial)".
+
+**Testes:** executor 13 novos (canvas atrasado, ausente, oculto, substituído, desconectado, prazo esgotado, parada
+exata, sem repetição de ações, classificação), 6 deles falham no código antigo; suíte completa 501 com só as 9
+falhas/erros preexistentes da base. API 219 OK (3 novos). Painel 50 OK. Revisão independente sem bloqueador; achados
+(evaluate sem teto, teto de `refresh`, marcador obsoleto) corrigidos.
+
+**Implantação mínima (quando autorizada), nesta ordem:** (1) API (Deploy do Compose `eduit_insights`), (2) executor
+(`siaa-executor-linux`), (3) painel (merge implanta). Executor antes da API faria o `concluir` com
+`canvas_indisponivel` receber 400. **Retomada:** com tudo implantado e a janela aberta, "Liberar nova tentativa" no
+painel (o próximo ciclo do keepalive confirma a expiração e a renovação automática roda uma vez) ou "Renovar agora"
+assistido. A página de login local atual é tratada pelo fluxo existente (login local completo).

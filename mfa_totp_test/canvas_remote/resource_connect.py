@@ -6,6 +6,10 @@ import sys
 import time
 from dataclasses import dataclass
 
+# Teto de cada leitura de posição no laço de observação do recurso (ver
+# canvas_actions.OBSERVACAO_CANVAS_MS): elemento sumido/trocado não consome 30 s.
+_OBSERVACAO_MS = 1500
+
 CONNECT_SELECTOR = "#resources-connect"
 SIGN_IN_NAME = "Entrar"
 
@@ -174,7 +178,7 @@ def read_resource_snapshot(page, expected: str) -> ResourceSnapshot:
                 if estado == "ausente":
                     continue
                 senha = "bloqueado" if senha == "bloqueado" or estado == "bloqueado" else estado
-                filled = bool(field.evaluate("element => (element.value || '').length > 0"))
+                filled = bool(field.evaluate("element => (element.value || '').length > 0", timeout=_OBSERVACAO_MS))
                 if filled or not frame_id:
                     frame_id = ident
                 password_filled = password_filled or filled
@@ -426,7 +430,7 @@ def _cobrir_campos_senha(png: bytes, page) -> bytes:
             try:
                 if not campo.is_visible():
                     continue
-                caixa = campo.bounding_box()
+                caixa = campo.bounding_box(timeout=_OBSERVACAO_MS)
             except Exception:
                 continue
             if not caixa:
@@ -551,7 +555,7 @@ def _estado_controle(locator) -> str:
         item = locator.first
         if not item.is_visible() or not item.is_enabled():
             return "ausente"
-        caixa = item.bounding_box()
+        caixa = item.bounding_box(timeout=_OBSERVACAO_MS)
     except Exception:
         return "ausente"
     if not caixa or caixa.get("width", 0) < 2 or caixa.get("height", 0) < 2:
@@ -568,7 +572,8 @@ def _estado_controle(locator) -> str:
                 function elementoAlcancavel(origem, ponto) {
                     return origem === ponto || origem.contains(ponto);
                 }
-            }"""
+            }""",
+            timeout=_OBSERVACAO_MS,
         )
     except Exception:
         return "ausente"

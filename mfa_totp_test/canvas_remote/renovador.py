@@ -69,6 +69,7 @@ ERROS = frozenset(
         "preparacao_recusada",
         "disponibilidade_bloqueia",
         "navegador_falhou",
+        "canvas_indisponivel",
         "login_falhou",
         "mfa_herdado_ou_ambiguo",
         "conta_divergente",
@@ -574,6 +575,12 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
         return r("cancelada", "disponibilidade_bloqueia")
     if any(p in _NAVEGADOR for p in paradas):
         return r("falhou", "navegador_falhou")
+    if any(p.startswith("canvas nao ficou pronto") for p in paradas):
+        # Prazo esgotado esperando o canvas do recurso: não é credencial recusada.
+        return r("falhou", "canvas_indisponivel")
+    if not paradas and any(t.startswith("Traceback (most recent call last)") for t in textos):
+        # Exceção não tratada na prova: erro do executor, não do login.
+        return r("falhou", "saida_inesperada")
     if login_iniciado and not login_ok:
         return r("falhou", _erro_de_login(textos, paradas))
     if login_ok:
