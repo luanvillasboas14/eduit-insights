@@ -68,7 +68,7 @@ ETAPAS = (
 )
 ERROS_EXECUTOR = (
     "prova_ja_ativa", "preparacao_recusada", "disponibilidade_bloqueia", "navegador_falhou",
-    "login_falhou", "mfa_herdado_ou_ambiguo", "conta_divergente", "autenticacao_recusada",
+    "canvas_indisponivel", "login_falhou", "mfa_herdado_ou_ambiguo", "conta_divergente", "autenticacao_recusada",
     "politica_inesperada", "coleta_falhou", "publicacao_incerta", "prazo_excedido",
     "saida_inesperada", "desconhecido",
 )
@@ -503,7 +503,14 @@ def _motivo_bloqueio(ex: dict) -> str:
         return "resultado_incerto"
     if ex["estado"] == "interrompida":
         return "execucao_interrompida"
-    return "falha_login" if ex.get("erro") in ERROS_LOGIN or ex.get("login") == "falhou" else "falha_execucao"
+    erro = ex.get("erro")
+    if erro in ERROS_LOGIN:
+        return "falha_login"
+    if erro:
+        # Erro do executor (canvas indisponível, exceção, navegador…), mesmo com o login
+        # interrompido no meio: não é falha de autenticação.
+        return "falha_execucao"
+    return "falha_login" if ex.get("login") == "falhou" else "falha_execucao"
 
 
 def _encerrar_episodio(estado: dict, instante: datetime) -> None:
