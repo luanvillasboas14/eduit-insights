@@ -2069,3 +2069,39 @@ falhas/erros preexistentes da base. API 219 OK (3 novos). Painel 50 OK. Revisão
 `canvas_indisponivel` receber 400. **Retomada:** com tudo implantado e a janela aberta, "Liberar nova tentativa" no
 painel (o próximo ciclo do keepalive confirma a expiração e a renovação automática roda uma vez) ou "Renovar agora"
 assistido. A página de login local atual é tratada pelo fluxo existente (login local completo).
+
+## 57. Correção do canvas implantada; episódio liberado uma vez; renovação automática concluída (2026-11-17, 10:58–11:20 UTC)
+
+**Implantado (nesta ordem; imagens anteriores marcadas `:pre-canvas`):**
+- API: PR luanvillasboas14/eduit-insights#14 → `main` `8988ad4`; Deploy do Compose `eduit_insights` às 11:00:57 UTC
+  (session-api `364aa009da6c`, keepalive `5a643baab4fb`, insights-api `8495ff137e54`). Código e dependências conferidos,
+  `/health` 200, agenda v2 (seg–sáb 07:30–23:51 America/Sao_Paulo, ping JSF aleatório 5–8 min) e renovação ativa
+  preservadas. `:pre-canvas`: session-api `f28534630e69`, keepalive `473f99148e88`, insights-api `cc4562c0a926`.
+- Executor: PR #15 → `feat/executor-linux` `99c24a1`; Deploy às 11:04:30 UTC (contêiner `c1eaa5259d77`).
+  `SIAA_RENOVACAO=1`, `SIAA_SESSION_PUBLISH=0` no serviço, volumes e `/segredos` iguais, renovador iniciado.
+  `:pre-canvas` `f3db8e3624f1`.
+- Painel: PR mfpi1209/dcz-crm-sync#137 → `master` `1f6cadc` (Actions 44070807325 ok, contêiner `eb822c40a571`); JS com
+  o rótulo `canvas_indisponivel`. `:pre-canvas` `83cd3ec42279`.
+
+**Retomada:** com tudo saudável, janela aberta e sem execução ativa, um único clique em "Liberar nova tentativa"
+(~11:07 UTC, um `POST /renovacao/liberar`). Nenhum "Renovar agora", nenhuma prova pelo terminal.
+
+**Execução `rn-3b266032…` (única nova; gatilho acadêmico+financeiro `sessao_expirada`, episódio `ep-c595da1d…`):**
+atribuída 11:07:41, concluída 11:11:41 UTC (240 s), **rc 0**, `concluida`/`renovacao_ok`, sem prazo excedido.
+- Login local: "Use sua senha", senha do cofre, método de código, 1 TOTP (conta confirmada). Recurso: Conectar e Entrar.
+  Durante "conectando" o canvas foi reobservado sem o travamento de 30 s (capturas 0,2–2,5 s).
+- Remoto: Office 365, conta institucional, "Usar minha senha", senha, "não consigo usar o Authenticator", método de
+  código, 1 TOTP; SIAA autenticado em 7 ações (t=91,2 s). Sem MFA herdado, conta divergente ou política inesperada.
+- Coleta: acadêmico 74,1 s e financeiro 54,3 s, ambos HTTP 200 `provavel_vivo_200_jsf`. Consultas: acadêmico
+  found/loaded, 4 iframes; financeiro 0 vencidos · 0 a vencer · 30 pagos; nenhuma página de login.
+- **Publicação confirmada nos dois** (`publicacao academico ok`, `publicacao financeiro ok vinculo=sonda_da_publicacao`)
+  e **sessão validada nos dois**. Log sanitizado: 0 ocorrências de valor de cookie/token.
+
+**Depois:** episódio encerrado (`episodio=null`, sem execução atual). Keepalive 11:13:50 `disponivel` (GET inicial,
+recompõe a visão após a sessão nova) e 11:19:05 **`ping_ok` JSF** nos dois módulos; próximo 11:24:28 (intervalos 5m15s e
+5m23s). Execuções de hoje: só a falha das 07:30 (`rn-1b029e27…`) e esta. Painel (RGM …564): "Buscar" = cache
+(`siaa_consultado=false`); "Consultar SIAA agora" → `?refresh=1` 200 em 7,7 s, `siaa_consultado=true`,
+`refresh_status=ok`, **captura nova 34** (08:14 BRT), `siaa_online`, 30 títulos.
+
+**Pendências:** observar a próxima expiração natural/reabertura com o código novo; PR #13 (script de auditoria) segue
+aberto; o MFA herdado (trava local, §42) continua fora das entregas.
