@@ -349,7 +349,7 @@ class _FrameHtml:
     def __init__(self, frases: list[str]) -> None:
         self.frases = frases
 
-    def evaluate(self, _script: str) -> str:
+    def evaluate(self, _script: str, timeout=None) -> str:
         if len(self.frases) > 1:
             return self.frases.pop(0)
         return self.frases[0]
@@ -590,7 +590,7 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
         from canvas_remote.resource_connect import _html_em_espera
 
         class _Frame:
-            def evaluate(self, _script: str) -> str:
+            def evaluate(self, _script: str, timeout=None) -> str:
                 return "status da conexao: abrindo porta remota"
 
         class _Pagina:
@@ -704,10 +704,10 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
             def is_enabled(self) -> bool:
                 return True
 
-            def bounding_box(self) -> dict:
+            def bounding_box(self, timeout=None) -> dict:
                 return {"x": 1, "y": 2, "width": 40, "height": 16}
 
-            def evaluate(self, _script: str) -> str:
+            def evaluate(self, _script: str, timeout=None) -> str:
                 return self.hit
 
         class _Locator:

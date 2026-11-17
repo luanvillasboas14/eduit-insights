@@ -192,12 +192,43 @@ def bounded_seconds(timeout: float, deadline: float | None, now: float) -> float
     return max(0.0, min(timeout, deadline - now))
 
 
-def canvas_size(page) -> str:
+# Teto de cada leitura de posição do canvas. Sem ele o Playwright espera o elemento por até
+# 30 s (timeout padrão): durante "conectando" o Windows App remove e recria o canvas entre a
+# contagem e a leitura, e uma única observação consumia 30 s e derrubava a prova (17/11 07:30).
+# A espera total continua limitada pelo prazo do chamador, que reobserva em laço.
+OBSERVACAO_CANVAS_MS = 1500
+# `refresh` roda também no login remoto e na coleta, com o canvas já pronto mas às vezes lento
+# (CDP ocupado com o vídeo remoto): teto intermediário, ainda bem abaixo dos 30 s padrão.
+CAPTURA_CANVAS_MS = 8000
+
+
+def _erro_timeout_playwright():
+    try:
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+    except ImportError:  # pragma: no cover - imagem do executor sempre tem playwright
+        return ()
+    return PlaywrightTimeoutError
+
+
+def caixa_canvas(loc, timeout_ms: int = OBSERVACAO_CANVAS_MS):
+    """Posição de um canvas, ou None se ele sumiu/foi substituído nesta observação.
+
+    Só o timeout do Playwright vira None (elemento ausente/oculto/trocado dentro do teto
+    curto). Qualquer outro erro sobe: navegação, alvo fechado e falhas reais continuam
+    tratados por quem chama.
+    """
+    try:
+        return loc.bounding_box(timeout=timeout_ms)
+    except _erro_timeout_playwright():
+        return None
+
+
+def canvas_size(page, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> str:
     """Maior canvas visível, ou ausente. Não captura imagem."""
     locs = page.locator("canvas")
     best = None
     for index in range(locs.count()):
-        box = locs.nth(index).bounding_box()
+        box = caixa_canvas(locs.nth(index), timeout_ms)
         if not box:
             continue
         area = box["width"] * box["height"]
@@ -209,11 +240,11 @@ def canvas_size(page) -> str:
     return f"{int(box['width'])}x{int(box['height'])}"
 
 
-def canvas_ready(page) -> bool:
-    """Canvas grande o bastante para o executor remoto."""
+def canvas_ready(page, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> bool:
+    """Canvas grande o bastante para o executor remoto. Uma observação curta, sem ação."""
     locs = page.locator("canvas")
     for index in range(locs.count()):
-        box = locs.nth(index).bounding_box()
+        box = caixa_canvas(locs.nth(index), timeout_ms)
         if box and box["width"] >= 400 and box["height"] >= 300:
             return True
     return False
@@ -223,7 +254,7 @@ def refresh(page) -> View:
     locs = page.locator("canvas")
     chosen = None
     for index in range(locs.count()):
-        box = locs.nth(index).bounding_box()
+        box = caixa_canvas(locs.nth(index), CAPTURA_CANVAS_MS)
         if box and box["width"] >= 400 and box["height"] >= 300:
             if chosen is None or box["width"] * box["height"] > chosen[0]:
                 chosen = (box["width"] * box["height"], index, box)
