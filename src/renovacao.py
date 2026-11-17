@@ -41,7 +41,7 @@ HEARTBEAT_MAX_S = 120        # em_execucao sem heartbeat
 PRAZO_S = 480                # prazo da prova (devolvido ao executor)
 FOLGA_PRAZO_S = 120          # inicio + 480 + 120 -> interrompida
 PENDENTE_MAX_S = 600         # manual pendente que nenhum executor pegou -> cancelada
-FRESCOR_FOLGA_S = 60         # evidência fresca: agora - em <= 2*intervalo + 60
+FRESCOR_FOLGA_S = 60         # evidência fresca: agora - em <= 2*maior_intervalo + 60
 FUTURO_MAX_S = 60            # evidência com em > agora + 60 s é recusada (relógio)
 CANCELADAS_MAX = 3           # canceladas automáticas por episódio antes de bloquear
 ESPERA_APOS_CANCELADA_S = 300
@@ -359,7 +359,8 @@ def observar(agora: datetime) -> dict:
         bruto = conexao.ler_status() or {}
         agenda = st["agenda"]
         pausa = st["pausa_manual"]
-        intervalo = st["worker"].get("intervalo_s") or agenda.get("intervalo_s") or INTERVALO_PADRAO_S
+        # Maior intervalo possível do modo em vigor (fixo: o fixo; aleatório: o máximo).
+        intervalo = conexao.espera_maxima_s(st["worker"], agenda) or INTERVALO_PADRAO_S
         sondas = bruto.get("sondas") if isinstance(bruto, dict) and isinstance(bruto.get("sondas"), dict) else {}
         modulos = {}
         for m in MODULOS:

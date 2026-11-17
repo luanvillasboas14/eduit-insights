@@ -336,12 +336,14 @@ class LacoTest(_Worker):
         w = self.worker(180)
         self.tick(w)
         agora = self.relogio()
+        # Regra do CONTRATO-INTERVALO-DIAGNOSTICO: o worker grava visto_em a cada tick (≤10 s).
         self.assertEqual(self.status_em(agora + timedelta(seconds=290))["modulos"]["academico"]["estado"], "valida")
-        # Worker parado: visto_em velho demais (> intervalo + 120 s).
+        # Agendada (180 s) + 120 s vencida e visto_em mais velho que VISTO_MAX_S (300 s).
         self.assertEqual(
-            self.status_em(agora + timedelta(seconds=301))["modulos"]["academico"]["estado"], "desatualizada"
+            self.status_em(agora + timedelta(seconds=conexao.VISTO_MAX_S + 1))["modulos"]["academico"]["estado"],
+            "desatualizada",
         )
-        # Worker vivo (ticks) mas sem verificar há mais de 2*intervalo + 60 s.
+        # Worker vivo (ticks) mas sem verificar depois da agendada + 120 s.
         w._ciclo = lambda: [ka._adiado(m, "desconhecido") for m in session_store.VALID_MODULES]
         for _ in range(50):
             self.relogio.avancar(seconds=10)

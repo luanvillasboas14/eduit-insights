@@ -934,7 +934,11 @@ class KeepaliveSondaTest(_Worker):
         corpo = st.get_json()
         self.assertEqual(set(corpo), {"gerado_em", "worker", "agenda", "pausa_manual", "disponibilidade",
                                       "modulos", "fora_da_agenda"})
-        self.assertEqual(set(corpo["worker"]), {"visto_em", "iniciado_em", "modo", "intervalo_s"})
+        self.assertEqual(set(corpo["worker"]), {"visto_em", "iniciado_em", "modo", "intervalo_s", "intervalo_modo",
+                                                "intervalo_min_s", "intervalo_max_s", "intervalo_sorteado_s",
+                                                "proxima_execucao"})
+        for proibido in ("agendamento", "base", "config_versao"):
+            self.assertNotIn(proibido, corpo["worker"])
         for m in session_store.VALID_MODULES:
             self.assertEqual(set(corpo["modulos"][m]), {"estado", *conexao.modulo_vazio()})
             self.assertEqual(conexao.status_publico(self.relogio())["modulos"][m]["estado"], "expirada")
