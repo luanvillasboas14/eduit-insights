@@ -197,6 +197,20 @@ SIAA). Contrato: `docs/CONTRATO-CONEXAO-SIAA.md`. A agenda **não** cobre a
 sonda da publicação, o teste manual, o `insights-api` nem o painel (ver
 `AGENTS.md`, "Agenda e status da conexão SIAA").
 
+**Intervalo aleatório (opcional) e exportação de diagnóstico.** Na agenda,
+`intervalo_modo` pode ser `fixo` (padrão; usa `intervalo_s` ou o `--interval`
+do comando, como sempre) ou `aleatorio`, com `intervalo_min_min` e
+`intervalo_max_min` (1..30 minutos). No aleatório, ao fim de cada ciclo o
+keepalive sorteia uma única vez o próximo intervalo dentro da faixa e mostra a
+próxima execução agendada em `GET /conexao/status`; fora da janela ou em pausa
+nada é agendado. A aleatoriedade só distribui as verificações no tempo: não há
+garantia de que evite detecção nem de que a sessão dure mais. `GET
+/conexao/diagnostico?desde=…&ate=…` (mesmo token; padrão 24 h, máximo 7 dias)
+devolve um JSON só com campos de lista branca (agenda, intervalos, estado dos
+módulos, sondas, renovações), lido dos arquivos locais, sem consultar o SIAA e
+sem cookies, tokens, hashes ou ids. Contrato:
+`docs/CONTRATO-INTERVALO-DIAGNOSTICO.md`.
+
 **Renovação automática (desligada por padrão).** A session-api decide quando
 renovar as sessões e guarda o estado em `cookies/renovacao_estado.json` e
 `cookies/renovacao_execucoes.jsonl`; o executor Linux só busca trabalho

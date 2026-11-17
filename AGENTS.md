@@ -503,6 +503,52 @@ Arquivos-chave:
   paralelo contra o contrato). Sem deploy, sem commit nesta etapa; testes só
   offline (`tests/test_renovacao.py`).
 
+### 2026-11-16 — Intervalo aleatório opcional e exportação de diagnóstico
+
+- Modelo: Claude Opus 5.5
+- Decisão: a agenda (`conexao_agenda.json`, mesma `versao`/409) ganha
+  `intervalo_modo` (`fixo` padrão | `aleatorio`) e `intervalo_min_min`/
+  `intervalo_max_min` (1..30 min, `min ≤ max`, obrigatórios no aleatório).
+  Arquivo sem os campos = fixo. O `Agendador` sorteia **uma vez por ciclo
+  concluído** (fonte injetável, padrão `random.SystemRandom`; inteiro uniforme
+  de segundos em `[min*60, max*60]`) e grava `worker.agendamento` no status
+  interno; ticks, leituras da API e reinícios não sorteiam de novo. Reinício
+  retoma o agendamento (passado → já; futuro → espera; além de
+  `agora + máximo` → limita). Mudança de config durante a espera só limita a
+  `agora + novo máximo`. Fechado/pausa manual: agendamento `null`, nenhuma
+  sonda; reabertura verifica na hora (`origem=reabertura`). Tick ≤10 s,
+  `visto_em`, trava de instância, relógio regressivo e exceção no ciclo
+  inalterados; renovador e seus intervalos não foram tocados.
+- Modo fixo: próxima execução = fim do ciclo + intervalo fixo vigente (como
+  antes). Única diferença: um reinício com a próxima execução no futuro espera
+  por ela em vez de sondar na subida (sem agendamento gravado, sonda já).
+- Status: `worker` ganha `intervalo_modo`, `intervalo_min_s`,
+  `intervalo_max_s`, `intervalo_sorteado_s`, `proxima_execucao` (a agendada;
+  `null` fechado/pausado/disponibilidade em pausa). `desatualizada` deixou de
+  ser `2*intervalo+60`: `visto_em` > 120 s, ou agendada + 120 s vencida sem
+  verificação posterior, ou nenhuma verificação por mais que a maior espera
+  possível + 120 s (ciclos só adiados). A renovação usa o **maior** intervalo
+  do modo em vigor na evidência fresca (`2*max + 60 s`).
+- `GET /conexao/diagnostico?desde&ate` (mesmo token; padrão 24 h, máximo
+  7 dias): módulo novo `src/diagnostico.py`, só leitura de arquivos existentes
+  (eventos, status, agenda, pausa, disponibilidade, estado/execuções da
+  renovação, esta calculada numa cópia), lista branca campo a campo, limites
+  5000 sondas / 500 renovações com `truncado`. Nunca exporta cookie,
+  ViewState, token, hash, `publicacao_id`, JSESSIONID, `executor_id`,
+  `pedido_id`, ids de execução/episódio, texto livre da pausa, aluno ou log.
+- Contrato: `docs/CONTRATO-INTERVALO-DIAGNOSTICO.md` (seção "Ajustes").
+  Testes: `tests/test_intervalo_aleatorio.py`, `tests/test_diagnostico.py`;
+  três asserções antigas ajustadas à regra nova (forma do GET da agenda,
+  campos do `worker`, `desatualizada` por `visto_em`).
+- Não comprovado / fora de escopo: a aleatoriedade só distribui as
+  verificações no tempo; **não** há evidência de que evite detecção nem de que
+  aumente a duração da sessão (o teto do Entra continua). Painel não
+  implementado nesta etapa. Sem deploy, sem commit.
+- Alternativas descartadas: sortear a cada tick ou a cada leitura (mudaria a
+  próxima execução sob polling); re-sortear ao mudar a config (adiaria a
+  verificação); exportar linhas do `keepalive_history.tsv` (tem hash de
+  cookie).
+
 ## Convenções
 
 - Responder/registrar em português.
