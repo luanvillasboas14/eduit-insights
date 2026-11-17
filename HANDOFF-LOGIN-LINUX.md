@@ -1988,3 +1988,48 @@ renovação, depois `monitorando`.
   - Falha, resultado incerto ou interrupção bloqueiam o episódio: revisar o log da execução antes de "Liberar nova
     tentativa". Não repetir com publicação incerta/divergente.
 - Acompanhamento do Claude encerrado nesta rodada; serviços de produção e renovador seguem rodando normalmente.
+
+## 55. Intervalo aleatório 5–8 min ativado e exportação de diagnóstico (2026-11-17, 01:02–01:23 UTC)
+
+**Implantado:**
+- API + keepalive: PR luanvillasboas14/eduit-insights#11 → merge `081a964` (01:03:06) → **um** Deploy do Compose
+  `banco/eduit_insights` (sem deploy automático; 1º clique perdido por mudança de tela, conferido sem efeito): imagens
+  01:06:23, contêineres ~01:06:35. sha256 em `/app` = `origin/main` nos três (`conexao.py e82a594a7af5`,
+  `session_keepalive.py 7e348fd5afa5`, `renovacao.py 418f0fe15ca5`, `session_service.py fcdea8b29572`,
+  `diagnostico.py 4f898e728b1a`); `pip freeze` igual (`9b28c06b…`); comandos, portas, montagens e variáveis iguais.
+  Saúde: `/health` 200 (local e HTTPS), insights-api 200; modo fixo 180 s preservado até a troca.
+- Painel: PR mfpi1209/dcz-crm-sync#136 → merge `441cd55` (01:07:23) → workflow `43993105052` success → contêiner com
+  imagem `83cd3ec42279` (01:07:59); sha256 = `origin/master`.
+- Sem renovação em andamento antes de cada implantação (verificado). Recuperação: imagens `:pre-intervalo` (session-api
+  `fb86a89a8d88`, keepalive `5df1cc352007`, insights-api `b646324d8d5a`, painel `c009e56fd774`), além das anteriores.
+
+**Configuração salva pela página (admin, 01:09:16 UTC):** agenda `versao=2`: ativa, seg–sáb `[0..5]`, 07:30–23:51,
+America/Sao_Paulo, `intervalo_modo=aleatorio`, 5–8 min (`intervalo_s=180` guardado para o retorno ao fixo). Renovação
+automática continua ativa (`config v1`), sem episódio.
+
+**Ciclos observados (ping JSF ok, HTTP 200 nos dois módulos):**
+| Ciclo (UTC) | Espera desde o anterior | Sorteado ao fim |
+|---|---|---|
+| 01:06:37 | início do worker | (fixo 180 s) |
+| 01:09:38 | 180 s (agendamento fixo já existente; a troca não refez o sorteio) | 337 s |
+| 01:15:15 | 337 s | 414 s |
+| 01:22:10 | 414 s | 358 s → próxima 01:28:08 |
+- Atualizar a página não alterou o sorteio (duas leituras após reload: 337 s / 01:15:15 iguais).
+- Heartbeat do worker (`visto_em`) a cada tick, e renovador sondando a cada ~30 s (01:07:19 … 01:09:51): independentes do
+  intervalo das sondas.
+- Vínculo das publicações preservado (`be52a8d3…`, `26e5b561…`, `consistente=true`).
+- Exportação de 6 h pelo painel: 200, `attachment`, `no-store`, `conexao-siaa-diagnostico` v1, 242 sondas, 1 renovação,
+  agenda/intervalos/módulos/renovação; varredura sem JSESSIONID, TS01, ViewState, Bearer, chave=valor longo, RGM, e-mail,
+  ids `rn-`/`ep-`, hash, `publicacao_id`, `executor_id`, `pedido_id` ou nome de aluno. Exportação e polling só leram
+  registros (`GET /conexao/*`, `/renovacao/status|execucoes`; nenhum ciclo extra do keepalive; painel sem SIAA).
+
+**Testes (antes do merge):** API 216 aprovados localmente (inclui 2 integrações reais painel×API: renovação e
+intervalo) e 216 aprovados na imagem da session-api de produção com **3 integrações puladas** lá (sem o checkout do
+painel na imagem); painel 50 aprovados (inclui harness Node). Revisão independente sem bloqueador; achados corrigidos.
+
+**Retorno ao fixo:** na página, editor da agenda → Intervalo **Fixo** (180 s) → Salvar (vale no próximo ciclo; sem
+deploy). Se não bastar: imagens `:pre-intervalo`.
+
+**Pendências:** observar o fechamento às 23:51 BRT e a reabertura às 07:30 com o modo aleatório; disparo da renovação
+automática por expiração natural ainda não observado ao vivo; aleatoriedade não é apresentada como forma de evitar detecção
+nem de aumentar a duração da sessão. Trava local de MFA herdado e `revisao-*` seguem fora.
