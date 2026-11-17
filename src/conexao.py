@@ -38,6 +38,17 @@ except Exception:  # pragma: no cover - depende do ambiente
 
 INTERVALO_MIN_S = 60
 INTERVALO_MAX_S = 1800
+# Intervalo aleatório (minutos), ver docs/CONTRATO-INTERVALO-DIAGNOSTICO.md.
+INTERVALO_MODOS = ("fixo", "aleatorio")
+ALEATORIO_MIN_MIN = 1
+ALEATORIO_MAX_MIN = 30
+# ``desatualizada``: folga depois da próxima execução agendada e idade máxima do ``visto_em``.
+# Folga >= VISTO_MAX_S: um ciclo lento em andamento não vira ``desatualizada``.
+FOLGA_AGENDADA_S = 300
+# O visto_em não é regravado durante um ciclo; um ciclo lento (timeouts do SIAA nos
+# dois módulos) pode passar de 2 min. 300 s fica acima desse pior caso.
+VISTO_MAX_S = 300
+INTERVALO_PADRAO_S = 300
 MOTIVO_MAX = 200
 EVENTOS_MAX_LINHAS = 3000
 HISTORICO_LIMITE_PADRAO = 50
@@ -261,6 +272,29 @@ def _validar_campos_agenda(dados: dict, *, exigir_versao: bool) -> dict:
         not _inteiro(intervalo) or not INTERVALO_MIN_S <= intervalo <= INTERVALO_MAX_S
     ):
         raise EntradaInvalida(f"intervalo_s: null ou inteiro {INTERVALO_MIN_S}..{INTERVALO_MAX_S}")
+    modo = dados.get("intervalo_modo")
+    if modo is None:
+        modo = "fixo"  # ausente (arquivo/painel antigo) = comportamento atual
+    if modo not in INTERVALO_MODOS:
+        raise EntradaInvalida("intervalo_modo: fixo ou aleatorio")
+    limites = {}
+    for nome in ("intervalo_min_min", "intervalo_max_min"):
+        valor = dados.get(nome)
+        if valor is not None and (
+            not _inteiro(valor) or not ALEATORIO_MIN_MIN <= valor <= ALEATORIO_MAX_MIN
+        ):
+            raise EntradaInvalida(f"{nome}: null ou inteiro {ALEATORIO_MIN_MIN}..{ALEATORIO_MAX_MIN}")
+        limites[nome] = valor
+    if modo == "aleatorio":
+        for nome in ("intervalo_min_min", "intervalo_max_min"):
+            if limites[nome] is None:
+                raise EntradaInvalida(f"{nome}: obrigatorio com intervalo aleatorio")
+    if (
+        limites["intervalo_min_min"] is not None
+        and limites["intervalo_max_min"] is not None
+        and limites["intervalo_min_min"] > limites["intervalo_max_min"]
+    ):
+        raise EntradaInvalida("intervalo_max_min: deve ser maior ou igual ao minimo")
     versao = dados.get("versao")
     if exigir_versao and (not _inteiro(versao) or versao < 0):
         raise EntradaInvalida("versao: inteiro obrigatorio")
@@ -270,6 +304,9 @@ def _validar_campos_agenda(dados: dict, *, exigir_versao: bool) -> dict:
         "inicio": inicio,
         "fim": fim,
         "intervalo_s": intervalo,
+        "intervalo_modo": modo,
+        "intervalo_min_min": limites["intervalo_min_min"],
+        "intervalo_max_min": limites["intervalo_max_min"],
     }
 
 
@@ -285,6 +322,9 @@ def agenda_padrao() -> dict:
         "fim": None,
         "fuso": FUSO_NOME,
         "intervalo_s": None,
+        "intervalo_modo": "fixo",
+        "intervalo_min_min": None,
+        "intervalo_max_min": None,
         "versao": 0,
         "atualizada_em": None,
     }
@@ -388,8 +428,32 @@ def proxima_mudanca(agenda: dict, agora: datetime) -> datetime | None:
     return min(futuras) if futuras else None
 
 
+CAMPOS_AGENDA = (
+    "ativa", "dias", "inicio", "fim", "fuso", "intervalo_s",
+    "intervalo_modo", "intervalo_min_min", "intervalo_max_min", "versao", "atualizada_em",
+)
+
+
+def limites_intervalo(agenda: dict, intervalo_comando: int | None = None) -> dict:
+    """Modo e limites (segundos) do intervalo em vigor.
+
+    Fixo: ``agenda.intervalo_s`` ou o do comando (min = max = fixo).
+    Aleatório: ``[min*60, max*60]``. ``fixo_s`` sempre é o fixo (para exibição).
+    """
+    fixo = agenda.get("intervalo_s") or intervalo_comando or INTERVALO_PADRAO_S
+    fixo = int(fixo)
+    if agenda.get("intervalo_modo") == "aleatorio" and agenda.get("intervalo_min_min") and agenda.get("intervalo_max_min"):
+        return {
+            "modo": "aleatorio",
+            "fixo_s": fixo,
+            "min_s": int(agenda["intervalo_min_min"]) * 60,
+            "max_s": int(agenda["intervalo_max_min"]) * 60,
+        }
+    return {"modo": "fixo", "fixo_s": fixo, "min_s": fixo, "max_s": fixo}
+
+
 def agenda_publica(agenda: dict, ilegivel: bool, agora: datetime | None = None, *, calculos: bool = True) -> dict:
-    corpo = {k: agenda[k] for k in ("ativa", "dias", "inicio", "fim", "fuso", "intervalo_s", "versao", "atualizada_em")}
+    corpo = {k: agenda[k] for k in CAMPOS_AGENDA}
     corpo["dias"] = list(corpo["dias"])
     if ilegivel:
         corpo["ilegivel"] = True
@@ -611,9 +675,19 @@ def _estado_modulo(
     worker: dict,
     worker_estado: str | None,
     ativo_desde: datetime | None,
-    intervalo: int,
+    agendada: datetime | None,
+    adiado_pausa: datetime | None = None,
+    espera_max_s: int,
     disponibilidade: str,
 ) -> str:
+    """Estado do módulo. ``desatualizada`` = o worker deveria ter verificado e não verificou.
+
+    - ``visto_em`` mais velho que ``VISTO_MAX_S`` (o worker grava a cada tick ≤10 s): worker parado;
+    - próxima execução agendada vencida há mais de ``FOLGA_AGENDADA_S`` sem verificação posterior;
+    - nenhuma verificação desde a referência (última verificação ou início da janela) por mais que a
+      maior espera possível (``espera_max_s``) + folga: cobre ciclos que só adiaram.
+    Espera legítima até a próxima execução (até 30 min no aleatório) nunca vira ``desatualizada``.
+    """
     if pausa_ativa:
         return "pausa_manual"
     if fora:
@@ -624,13 +698,21 @@ def _estado_modulo(
         if ultimo:
             return "desatualizada"  # há resultado, mas o worker nunca deu sinal neste status
     else:
-        if (agora - visto).total_seconds() > intervalo + 120:
+        if (agora - visto).total_seconds() > VISTO_MAX_S:
             return "desatualizada"
         # Só cobra verificação se o worker já se viu ativo e não está em pausa de
         # disponibilidade (que adia as sondas por desenho, até 45 min).
         if worker_estado == "ativo" and disponibilidade != "pausa":
-            refs = [r for r in (parse_iso(dados.get("ultima_verificacao")), ativo_desde) if r]
-            if refs and (agora - max(refs)).total_seconds() > 2 * intervalo + 60:
+            ultima = parse_iso(dados.get("ultima_verificacao"))
+            if (
+                agendada is not None
+                and (agora - agendada).total_seconds() > FOLGA_AGENDADA_S
+                and (ultima is None or ultima < agendada)
+            ):
+                return "desatualizada"
+            # Ciclo adiado por pausa de disponibilidade conta como ciclo no prazo.
+            refs = [r for r in (ultima, ativo_desde, adiado_pausa) if r]
+            if refs and (agora - max(refs)).total_seconds() > espera_max_s + FOLGA_AGENDADA_S:
                 return "desatualizada"
     if disponibilidade == "pausa":
         return "pausa_indisponibilidade"
@@ -639,19 +721,72 @@ def _estado_modulo(
     return _CLASSE_PARA_ESTADO.get(ultimo.get("classe"), "inconclusiva")
 
 
+def _segundos_ok(valor) -> int | None:
+    return valor if _inteiro(valor) and 0 < valor <= 24 * 3600 else None
+
+
+def agendamento_do_status(salvo: dict | None) -> dict | None:
+    """``worker.agendamento`` do status interno, validado (ou None)."""
+    if not isinstance(salvo, dict):
+        return None
+    worker = salvo.get("worker") if isinstance(salvo.get("worker"), dict) else {}
+    ag = worker.get("agendamento")
+    if not isinstance(ag, dict):
+        return None
+    proxima = parse_iso(ag.get("proxima_execucao"))
+    base = parse_iso(ag.get("base"))
+    sorteado = _segundos_ok(ag.get("intervalo_sorteado_s"))
+    if proxima is None or base is None or sorteado is None or ag.get("modo") not in INTERVALO_MODOS:
+        return None
+    versao = ag.get("config_versao")
+    return {
+        "proxima_execucao": proxima,
+        "intervalo_sorteado_s": sorteado,
+        "modo": ag["modo"],
+        "base": base,
+        "config_versao": versao if _inteiro(versao) else None,
+    }
+
+
+def espera_maxima_s(worker: dict, agenda: dict) -> int:
+    """Maior intervalo possível do modo em vigor (fixo: o fixo; aleatório: o máximo).
+
+    Só vale a configuração do modo em vigor na agenda: ao trocar de aleatório para
+    fixo, o intervalo sorteado no modo anterior não alarga a espera (nem a janela de
+    evidência fresca da renovação).
+    """
+    modo = agenda.get("intervalo_modo") or "fixo"
+    if modo == "aleatorio":
+        return limites_intervalo(agenda)["max_s"]
+    candidatos = [agenda.get("intervalo_s")]
+    if (worker.get("intervalo_modo") or "fixo") == "fixo":
+        candidatos += [worker.get("intervalo_s"), worker.get("intervalo_sorteado_s")]
+    validos = [c for c in candidatos if _inteiro(c) and c > 0]
+    if validos:
+        return max(validos)
+    return INTERVALO_PADRAO_S
+
+
 def status_publico(agora: datetime | None = None) -> dict:
     agora = (agora or agora_utc()).astimezone(timezone.utc)
     agenda, agenda_ilegivel = ler_agenda()
     pausa, pausa_ilegivel = ler_pausa()
     salvo = ler_status() or {}
     worker_salvo = salvo.get("worker") if isinstance(salvo.get("worker"), dict) else {}
+    agendamento = agendamento_do_status(salvo)
     worker = {
         "visto_em": worker_salvo.get("visto_em") if parse_iso(worker_salvo.get("visto_em")) else None,
         "iniciado_em": worker_salvo.get("iniciado_em") if parse_iso(worker_salvo.get("iniciado_em")) else None,
         "modo": worker_salvo.get("modo") if worker_salvo.get("modo") in ("get", "jsf") else None,
         "intervalo_s": worker_salvo.get("intervalo_s") if _inteiro(worker_salvo.get("intervalo_s")) else None,
+        "intervalo_modo": worker_salvo.get("intervalo_modo")
+        if worker_salvo.get("intervalo_modo") in INTERVALO_MODOS else None,
+        "intervalo_min_s": _segundos_ok(worker_salvo.get("intervalo_min_s")),
+        "intervalo_max_s": _segundos_ok(worker_salvo.get("intervalo_max_s")),
+        "intervalo_sorteado_s": agendamento["intervalo_sorteado_s"] if agendamento else None,
+        "proxima_execucao": None,
     }
-    intervalo = worker["intervalo_s"] or agenda.get("intervalo_s") or 300
+    espera_max = espera_maxima_s(worker, agenda)
     try:
         disp = session_store.disponibilidade_publica(int(agora.timestamp() * 1000))
         disponibilidade = {"estado": disp.get("estado") or "disponivel", "motivo": disp.get("motivo") or ""}
@@ -663,6 +798,12 @@ def status_publico(agora: datetime | None = None) -> dict:
     worker_estado = salvo.get("estado_worker") if isinstance(salvo.get("estado_worker"), str) else None
     ativo_desde = parse_iso(salvo.get("ativo_desde"))
     modulos_salvos = salvo.get("modulos") if isinstance(salvo.get("modulos"), dict) else {}
+    # A próxima execução é a agendada de fato; null se fechado, pausado ou sem agendamento.
+    sem_agenda = pausa["ativa"] or fora or disponibilidade["estado"] == "pausa" or worker_estado != "ativo"
+    agendada = None if sem_agenda or agendamento is None else agendamento["proxima_execucao"]
+    worker["proxima_execucao"] = iso(agendada)
+    if agendamento is not None and agendamento.get("modo") == (agenda.get("intervalo_modo") or "fixo"):
+        espera_max = max(espera_max, agendamento["intervalo_sorteado_s"])
 
     modulos = {}
     for modulo in session_store.VALID_MODULES:
@@ -680,8 +821,9 @@ def status_publico(agora: datetime | None = None) -> dict:
                 corpo["ultimo_resultado"] = ev
             except (ValueError, TypeError):
                 corpo["ultimo_resultado"] = None
-        if pausa["ativa"] or fora:
-            corpo["proxima_execucao"] = None
+        if agendamento is not None or pausa["ativa"] or fora or disponibilidade["estado"] == "pausa":
+            # Com agendamento persistido, o módulo mostra a mesma agendada (ou null).
+            corpo["proxima_execucao"] = iso(agendada)
         corpo["estado"] = _estado_modulo(
             corpo,
             agora=agora,
@@ -690,7 +832,9 @@ def status_publico(agora: datetime | None = None) -> dict:
             worker=worker,
             worker_estado=worker_estado,
             ativo_desde=ativo_desde,
-            intervalo=intervalo,
+            agendada=agendada,
+            espera_max_s=espera_max,
+            adiado_pausa=parse_iso(salvo.get("ultimo_adiado_pausa")),
             disponibilidade=disponibilidade["estado"],
         )
         modulos[modulo] = {"estado": corpo.pop("estado"), **corpo}

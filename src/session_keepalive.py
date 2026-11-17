@@ -894,14 +894,23 @@ class Agendador:
 
     Lê agenda e pausa manual (arquivos locais, barato) em todo tick:
     pausa manual ou agenda ativa e fechada -> nenhuma requisição; senão roda
-    ``executar_ciclo`` quando o intervalo vence (``agenda.intervalo_s`` ou o do
-    comando). Ao reabrir (fechada->aberta ou fim da pausa manual) faz uma
-    verificação imediata com ``origem=reabertura``; o primeiro ciclo após subir
-    é ``origem=inicio``. Uma única thread, sem laços paralelos. Tempo injetável
-    (``relogio``) e ciclo injetável (``ciclo``) para testes.
+    ``executar_ciclo`` quando a próxima execução agendada vence. Ao reabrir
+    (fechada->aberta ou fim da pausa manual) faz uma verificação imediata com
+    ``origem=reabertura``; o primeiro ciclo após subir é ``origem=inicio``.
+    Uma única thread, sem laços paralelos. Tempo (``relogio``), ciclo
+    (``ciclo``) e aleatoriedade (``aleatorio``, com ``randint``) injetáveis.
+
+    Agendamento (``docs/CONTRATO-INTERVALO-DIAGNOSTICO.md``): ao concluir cada
+    ciclo sorteia UMA vez o próximo intervalo (fixo: o fixo; aleatório: inteiro
+    uniforme em ``[min*60, max*60]`` s) e grava em ``worker.agendamento`` do
+    status. Ticks, leituras e reinícios não sorteiam de novo; o agendamento
+    gravado é retomado na subida. No modo fixo a próxima execução continua
+    sendo ``fim do ciclo + intervalo fixo vigente`` (como antes: mudar o
+    intervalo fixo vale no tick seguinte). No aleatório, mudança de configuração
+    só limita a próxima execução a ``agora + máximo vigente``.
     """
 
-    def __init__(self, interval_seconds: int, modo: str, *, relogio=None, ciclo=None) -> None:
+    def __init__(self, interval_seconds: int, modo: str, *, relogio=None, ciclo=None, aleatorio=None) -> None:
         from src import conexao
 
         self._cx = conexao
@@ -909,6 +918,7 @@ class Agendador:
         self.modo = modo
         self.relogio = relogio or conexao.agora_utc
         self._ciclo = ciclo or (lambda: executar_ciclo(modo=self.modo))
+        self._aleatorio = aleatorio or random.SystemRandom()
         self.iniciado_em = self.relogio()
         self.inicio_txt = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.ciclos = 0
@@ -925,6 +935,15 @@ class Agendador:
         self._sem_requisicao = {m: None for m in session_store.VALID_MODULES}
         self._anexos = 0
         anterior = conexao.ler_status() or {}
+        # Agendamento gravado pelo processo anterior: retomado, nunca sorteado de novo.
+        self.agendamento: dict | None = conexao.agendamento_do_status(anterior)
+        if self.agendamento is not None:
+            self.ultimo_fim = self.agendamento["base"]
+        self.ultimo_sorteado: int | None = self.agendamento["intervalo_sorteado_s"] if self.agendamento else None
+        # Último ciclo adiado por pausa de disponibilidade: o worker rodou no prazo, só não
+        # sondou por desenho. Só no status interno; usado na regra de ``desatualizada``.
+        self.ultimo_adiado_pausa: datetime | None = conexao.parse_iso(anterior.get("ultimo_adiado_pausa"))
+        self.limites: dict = conexao.limites_intervalo({}, self.intervalo_comando)
         salvos = anterior.get("modulos") if isinstance(anterior.get("modulos"), dict) else {}
         self.modulos: dict[str, dict] = {}
         sondas = anterior.get("sondas") if isinstance(anterior.get("sondas"), dict) else {}
@@ -973,18 +992,38 @@ class Agendador:
         except Exception as exc:
             log.debug("Não foi possível anexar eventos: %s", type(exc).__name__)
 
+    def _agendamento_gravavel(self) -> dict | None:
+        ag = self.agendamento
+        if ag is None:
+            return None
+        cx = self._cx
+        return {
+            "proxima_execucao": cx.iso(ag["proxima_execucao"], ms=True),
+            "intervalo_sorteado_s": ag["intervalo_sorteado_s"],
+            "modo": ag["modo"],
+            "base": cx.iso(ag["base"], ms=True),
+            "config_versao": ag["config_versao"],
+        }
+
     def _gravar(self, agora: datetime, intervalo: int) -> None:
         cx = self._cx
+        lim = self.limites
         status = {
             "worker": {
                 "visto_em": cx.iso(agora),
                 "iniciado_em": cx.iso(self.iniciado_em),
                 "modo": self.modo,
                 "intervalo_s": intervalo,
+                "intervalo_modo": lim["modo"],
+                "intervalo_min_s": lim["min_s"],
+                "intervalo_max_s": lim["max_s"],
+                "intervalo_fixo_s": lim["fixo_s"],
+                "agendamento": self._agendamento_gravavel(),
                 "avisos": list(self.avisos),
             },
             "estado_worker": self.estado_worker,
             "ativo_desde": cx.iso(self.ativo_desde),
+            "ultimo_adiado_pausa": cx.iso(self.ultimo_adiado_pausa),
             "modulos": self.modulos,
             "sondas": self.sondas,
         }
@@ -995,11 +1034,57 @@ class Agendador:
 
     # --- laço -------------------------------------------------------------------
 
+    def _sortear(self, lim: dict) -> int:
+        """Um sorteio por ciclo concluído (fixo: o próprio intervalo, sem sorteio)."""
+        if lim["modo"] != "aleatorio":
+            return lim["fixo_s"]
+        valor = int(self._aleatorio.randint(lim["min_s"], lim["max_s"]))
+        return min(lim["max_s"], max(lim["min_s"], valor))
+
+    def _agendar(self, fim: datetime, lim: dict, versao) -> None:
+        sorteado = self._sortear(lim)
+        self.ultimo_sorteado = sorteado
+        self.agendamento = {
+            "proxima_execucao": fim + timedelta(seconds=sorteado),
+            "intervalo_sorteado_s": sorteado,
+            "modo": lim["modo"],
+            "base": fim,
+            "config_versao": versao,
+        }
+
+    def _intervalo_efetivo(self, lim: dict) -> int:
+        """``worker.intervalo_s``: fixo = o fixo; aleatório = o último sorteado (ou o máximo)."""
+        if lim["modo"] != "aleatorio":
+            return lim["fixo_s"]
+        return self.ultimo_sorteado or lim["max_s"]
+
+    def _ajustar_agendamento(self, agora: datetime, lim: dict) -> datetime | None:
+        """Próxima execução vigente, sem novo sorteio. None = executar já."""
+        ag = self.agendamento
+        if ag is None or self.ultimo_fim is None:
+            return None
+        if agora < ag["base"]:
+            # Relógio voltou (NTP/VM): não esperar o relógio alcançar o passado.
+            return None
+        if lim["modo"] == "fixo" and ag["modo"] == "fixo":
+            # Fixo: como antes, fim do ciclo + intervalo fixo vigente.
+            proxima = ag["base"] + timedelta(seconds=lim["fixo_s"])
+            ag["intervalo_sorteado_s"] = lim["fixo_s"]
+        else:
+            proxima = ag["proxima_execucao"]
+            teto = agora + timedelta(seconds=lim["max_s"])
+            if proxima > teto:
+                proxima = teto  # config encurtada ou agendamento incoerente: nunca adia além do máximo
+        ag["proxima_execucao"] = proxima
+        return proxima
+
     def tick(self) -> dict:
         cx = self._cx
         agora = self.relogio()
         agenda, pausa = self._config()
-        intervalo = int(agenda.get("intervalo_s") or self.intervalo_comando)
+        lim = cx.limites_intervalo(agenda, self.intervalo_comando)
+        self.limites = lim
+        intervalo = self._intervalo_efetivo(lim)
 
         if pausa["ativa"]:
             estado = "pausa_manual"
@@ -1024,6 +1109,9 @@ class Agendador:
                     flush=True,
                 )
             self.estado_worker = estado
+            # Fechado ou pausado: nenhuma sonda e nenhum agendamento.
+            self.agendamento = None
+            self.ultimo_fim = None
             for dados in self.modulos.values():
                 dados["proxima_execucao"] = None
             self._gravar(agora, intervalo)
@@ -1032,35 +1120,36 @@ class Agendador:
         if self.estado_worker in ("pausa_manual", "fora_da_agenda"):
             self.origem_pendente = "reabertura"
             self.ultimo_fim = None
+            self.agendamento = None
         if self.estado_worker != "ativo":
             self.ativo_desde = agora
         self.estado_worker = "ativo"
 
-        if self.ultimo_fim is not None and agora < self.ultimo_fim:
-            # Relógio voltou (NTP/VM): não esperar o relógio alcançar o passado.
-            self.ultimo_fim = None
-        if self.ultimo_fim is not None:
-            vence = self.ultimo_fim + timedelta(seconds=intervalo)
-            if agora < vence:
-                for dados in self.modulos.values():
-                    dados["proxima_execucao"] = cx.iso(vence)
-                self._gravar(agora, intervalo)
-                falta = (vence - agora).total_seconds()
-                return {"acao": "aguardando", "dormir": max(0.5, min(TICK_MAX_S, falta))}
+        vence = self._ajustar_agendamento(agora, lim)
+        if vence is not None and agora < vence:
+            for dados in self.modulos.values():
+                dados["proxima_execucao"] = cx.iso(vence)
+            self._gravar(agora, intervalo)
+            falta = (vence - agora).total_seconds()
+            return {"acao": "aguardando", "dormir": max(0.5, min(TICK_MAX_S, falta))}
 
         origem = self.origem_pendente or "agendada"
         self.origem_pendente = None
         inicio_ciclo = agora
+        versao = agenda.get("versao")
         try:
             resultados = self._ciclo()
         except Exception:
             # Falha fora das sondas: conta como ciclo feito para não repetir
-            # a cada tick (o próximo vem só depois do intervalo).
+            # a cada tick (o próximo vem só depois do intervalo sorteado).
             self.ultimo_fim = self.relogio()
+            self._agendar(self.ultimo_fim, lim, versao)
             raise
         fim = self.relogio()
         self.ultimo_fim = fim
         self.ciclos += 1
+        self._agendar(fim, lim, versao)
+        intervalo = self._intervalo_efetivo(lim)
         self._depois_do_ciclo(resultados)
         self._registrar(resultados, fim, origem, intervalo, inicio_ciclo)
         self._gravar(fim, intervalo)
@@ -1100,7 +1189,8 @@ class Agendador:
                    inicio: datetime | None = None) -> None:
         cx = self._cx
         em = cx.iso(fim, ms=True)
-        proxima = cx.iso(fim + timedelta(seconds=intervalo))
+        ag = self.agendamento
+        proxima = cx.iso(ag["proxima_execucao"] if ag else fim + timedelta(seconds=intervalo))
         eventos = []
         for r in resultados:
             m = r.get("module")
@@ -1109,6 +1199,8 @@ class Agendador:
             dados = self.modulos[m]
             dados["proxima_execucao"] = proxima
             if r.get("adiado"):
+                if r.get("classe") == "pausa":
+                    self.ultimo_adiado_pausa = fim
                 if self._sem_requisicao.get(m) != "adiado":
                     motivo = "pausa_indisponibilidade" if r.get("classe") == "pausa" else "disponibilidade_desconhecida"
                     eventos.append({"em": em, "modulo": m, "classe": "adiado", "motivo": motivo,

@@ -331,6 +331,29 @@ def conexao_historico():
     return jsonify(conexao.historico(modulo=modulo, limite=limite, antes=antes))
 
 
+@app.route("/conexao/diagnostico", methods=["GET"])
+def conexao_diagnostico():
+    """Exportação de diagnóstico (contrato em docs/CONTRATO-INTERVALO-DIAGNOSTICO.md).
+
+    Só lê arquivos locais existentes, com lista branca; nunca consulta o SIAA.
+    """
+    err = _check_auth()
+    if err:
+        return err
+    from src import conexao, diagnostico
+
+    agora = conexao.agora_utc()
+    try:
+        desde, ate = diagnostico.periodo(
+            (request.args.get("desde") or "").strip() or None,
+            (request.args.get("ate") or "").strip() or None,
+            agora,
+        )
+    except diagnostico.PeriodoInvalido as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(diagnostico.exportar(desde, ate, agora))
+
+
 def _corpo_json():
     if not request.is_json:
         return None

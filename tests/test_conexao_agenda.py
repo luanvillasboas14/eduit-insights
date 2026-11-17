@@ -235,7 +235,8 @@ class RotasAgendaTest(_Dir):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json(), {"agenda": {
             "ativa": False, "dias": [], "inicio": None, "fim": None, "fuso": "America/Sao_Paulo",
-            "intervalo_s": None, "versao": 0, "atualizada_em": None,
+            "intervalo_s": None, "intervalo_modo": "fixo", "intervalo_min_min": None, "intervalo_max_min": None,
+            "versao": 0, "atualizada_em": None,
         }})
         corpo = {"ativa": True, "dias": [0, 1, 2, 3, 4], "inicio": "07:00", "fim": "22:00", "intervalo_s": None, "versao": 0}
         ok = self.client.put("/conexao/agenda", json=corpo, headers=self.auth())
