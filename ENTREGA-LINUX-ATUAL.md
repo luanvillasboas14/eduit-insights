@@ -3,6 +3,16 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
+> **ESTADO EM 17/11 11:20 UTC (08:20 BRT) — correção do canvas implantada e renovação automática concluída (§56–57).**
+> - Em produção: API/keepalive/insights-api `8988ad4`, executor `99c24a1` (renovador ativo, publicação do serviço = 0),
+>   painel `1f6cadc`. Rollback: imagens `:pre-canvas`.
+> - Falha das 07:30 (`canvas_ready`, 30 s, sem credenciais) corrigida; episódio liberado uma vez às ~11:07 UTC.
+> - Renovação automática `rn-3b266032…`: rc 0, 240 s, login completo (1 TOTP local + 1 remoto), acadêmico e financeiro
+>   válidos (0/0/30), publicação confirmada e sessão validada nos dois; keepalive em `ping_ok` JSF; sem novo episódio.
+>   Painel: captura nova 34 ao vivo.
+> - Agenda inalterada: seg–sáb 07:30–23:51 America/Sao_Paulo, ping JSF aleatório 5–8 min. Renovação automática ATIVA.
+> - Pendente: observar a próxima expiração/reabertura com o código novo; PR #13 (auditoria) aberto.
+
 > **ESTADO EM 17/11 01:27 UTC (16/11 22:27 BRT) — operação autônoma (§54–55).**
 > - Em produção: API/keepalive `081a964`, executor `6dff6ee` (renovador ativo, publicação do serviço = 0), painel `441cd55`.
 > - Agenda: seg–sáb 07:30–23:51 America/Sao_Paulo, ping JSF, **intervalo aleatório 5–8 min** (versão 2).
