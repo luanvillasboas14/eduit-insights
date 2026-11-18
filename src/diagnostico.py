@@ -115,7 +115,7 @@ def _ultimo_resultado(valor) -> dict | None:
 
 def _modulos(status: dict) -> dict:
     saida = {}
-    for m in session_store.VALID_MODULES:
+    for m in session_store.TODOS_MODULOS:
         d = (status.get("modulos") or {}).get(m) or {}
         saida[m] = {
             "estado": _lista_fixa(d.get("estado"), conexao.ESTADOS_MODULO),

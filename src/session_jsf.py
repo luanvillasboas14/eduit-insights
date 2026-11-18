@@ -23,15 +23,30 @@ from urllib.parse import urljoin, urlsplit
 # - financeiro: ``form`` (capturas de consultaTesouraria.jsf de 2026-06-29:
 #   ``<form id="form">`` com action consultaTesouraria.jsf e um ViewState;
 #   o cliente atual não faz POST JSF nesse módulo). Validar ao vivo.
+# - inscricoes: o exemplo de cURL indica ``formParametros``, ainda não validado
+#   ao vivo. Por isso o formulário é IDENTIFICADO na página (ver
+#   ``FORMULARIOS_IDENTIFICADOS``) e ``formParametros`` é só a preferência.
 FORMULARIOS = {
     "academico": "formPrincipal",
     "financeiro": "form",
+    "inscricoes": "formParametros",
 }
+
+# Módulos cujo formulário é escolhido na página: o único formulário POST com
+# ViewState cuja action é a página permitida; se houver vários, o preferido.
+FORMULARIOS_IDENTIFICADOS = frozenset({"inscricoes"})
+_FORM_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_:\-]{0,63}$")
 
 # Prefixo de caminho que a action do formulário precisa ter, por módulo.
 PREFIXOS = {
     "academico": "/siaa_academico/",
     "financeiro": "/siaa_financeiro/",
+    "inscricoes": "/siaa_vestibular/",
+}
+
+# Caminho exato exigido (além do prefixo), por módulo. Sem entrada, só o prefixo.
+CAMINHOS_EXATOS = {
+    "inscricoes": "/siaa_vestibular/secure/ves/wsvcon01/wsvcon01.jsf",
 }
 
 HOST_SIAA = "siaa.cruzeirodosul.edu.br"
@@ -121,25 +136,97 @@ def _sem_cdata(texto: str) -> str:
 
 def _action_valida(module: str, action_abs: str) -> bool:
     partes = urlsplit(action_abs)
+    try:
+        porta = partes.port
+    except ValueError:
+        return False
+    exato = CAMINHOS_EXATOS.get(module)
     return (
         partes.scheme == "https"
         and (partes.hostname or "").lower() == HOST_SIAA
+        and not partes.username
+        and not partes.password
+        and porta in (None, 443)
         and partes.path.startswith(PREFIXOS[module])
+        and (exato is None or partes.path == exato)
     )
 
 
-def extrair_visao(module: str, html: str, page_url: str) -> tuple[Visao | None, str]:
-    """Formulário esperado do módulo e o ViewState de dentro dele.
+def form_id_aceito(module: str, form_id: str) -> bool:
+    """Formulário guardado ainda serve para o ping deste módulo."""
+    if module in FORMULARIOS_IDENTIFICADOS:
+        return bool(_FORM_ID_RE.match(form_id or ""))
+    return form_id == FORMULARIOS[module]
 
-    Devolve (visão, "") ou (None, motivo). Não troca o formulário esperado por
-    outro: se ele não estiver na página, o modo JSF não tem como pingar.
-    """
-    form_id = FORMULARIOS[module]
-    encontrados = []
+
+def ids_de_formulario(html: str) -> list[str]:
+    """Ids (só os que parecem identificadores) dos formulários da página, para diagnóstico."""
+    ids = []
     for m in _FORM_RE.finditer(_COMENTARIO_RE.sub("", html or "")):
-        attrs = _attrs(m.group(1))
-        if attrs.get("id") == form_id:
-            encontrados.append((attrs, m.group(2)))
+        fid = _attrs(m.group(1)).get("id") or ""
+        if _FORM_ID_RE.match(fid) and fid not in ids:
+            ids.append(fid)
+    return ids[:10]
+
+
+def _view_states(corpo: str) -> list[str]:
+    estados = []
+    for inp in _INPUT_RE.finditer(corpo):
+        a = _attrs(inp.group(1))
+        if a.get("name") == "javax.faces.ViewState" and a.get("value"):
+            estados.append(a["value"])
+    return estados
+
+
+def _action_absoluta(attrs: dict, page_url: str) -> str:
+    return _JSESSIONID_PATH_RE.sub("", urljoin(page_url, attrs.get("action") or page_url))
+
+
+def _identificar_formulario(module: str, formularios: list, page_url: str) -> tuple[list, str]:
+    """Candidatos: POST, id válido, action da página permitida e ViewState presente."""
+    candidatos = []
+    for attrs, corpo in formularios:
+        if not _FORM_ID_RE.match(attrs.get("id") or ""):
+            continue
+        if (attrs.get("method") or "post").lower() != "post":
+            continue
+        if not _action_valida(module, _action_absoluta(attrs, page_url)):
+            continue
+        if not _view_states(corpo):
+            continue
+        candidatos.append((attrs, corpo))
+    if not candidatos:
+        return [], "formulario_ausente"
+    if len(candidatos) > 1:
+        preferidos = [c for c in candidatos if c[0].get("id") == FORMULARIOS[module]]
+        if len(preferidos) != 1:
+            return [], "formulario_ambiguo"
+        candidatos = preferidos
+    return candidatos, ""
+
+
+def extrair_visao(module: str, html: str, page_url: str) -> tuple[Visao | None, str]:
+    """Formulário do módulo e o ViewState de dentro dele.
+
+    Devolve (visão, "") ou (None, motivo). Nos módulos de formulário fixo, não
+    troca o esperado por outro: se ele não estiver na página, o modo JSF não tem
+    como pingar. Nos módulos de ``FORMULARIOS_IDENTIFICADOS`` o formulário é o
+    único candidato válido da página (ou o preferido, entre vários).
+    """
+    if module in FORMULARIOS_IDENTIFICADOS and not _action_valida(module, page_url):
+        return None, "pagina_fora_do_modulo"
+    formularios = [
+        (_attrs(m.group(1)), m.group(2))
+        for m in _FORM_RE.finditer(_COMENTARIO_RE.sub("", html or ""))
+    ]
+    if module in FORMULARIOS_IDENTIFICADOS:
+        encontrados, motivo = _identificar_formulario(module, formularios, page_url)
+        if motivo:
+            return None, motivo
+        form_id = encontrados[0][0]["id"]
+    else:
+        form_id = FORMULARIOS[module]
+        encontrados = [(a, c) for a, c in formularios if a.get("id") == form_id]
     if not encontrados:
         return None, "formulario_ausente"
     if len(encontrados) > 1:
@@ -147,17 +234,13 @@ def extrair_visao(module: str, html: str, page_url: str) -> tuple[Visao | None, 
     attrs, corpo = encontrados[0]
     if (attrs.get("method") or "post").lower() != "post":
         return None, "formulario_sem_post"
-    estados = []
-    for inp in _INPUT_RE.finditer(corpo):
-        a = _attrs(inp.group(1))
-        if a.get("name") == "javax.faces.ViewState" and a.get("value"):
-            estados.append(a["value"])
+    estados = _view_states(corpo)
     if not estados:
         return None, "viewstate_ausente"
     if len(set(estados)) > 1:
         return None, "viewstate_ambiguo"
     # O cookie leva o JSESSIONID; a action guardada não carrega valor de sessão.
-    action = _JSESSIONID_PATH_RE.sub("", urljoin(page_url, attrs.get("action") or page_url))
+    action = _action_absoluta(attrs, page_url)
     if not _action_valida(module, action):
         return None, "action_fora_do_modulo"
     return Visao(form_id=form_id, action=action, referer=page_url, view_state=estados[0]), ""

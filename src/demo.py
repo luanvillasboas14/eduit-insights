@@ -1748,6 +1748,12 @@ def siaa_session_update():
     cookies = (data.get("cookies") or "").strip()
     url = (data.get("url") or "").strip()
 
+    if session_store.modulo_manual(module):
+        # Módulo manual só é cadastrado pelo cURL validado (painel -> session-api).
+        resp = jsonify({"ok": False, "error": "modulo atualizado so pelo painel (cURL)"})
+        resp.status_code = 400
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        return resp
     try:
         target = session_store.save_module_cookies(module, cookies)
     except ValueError as exc:

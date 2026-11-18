@@ -136,6 +136,8 @@ def session_post(module: str):
         return err
     if not session_store.is_valid_module(module):
         return jsonify({"error": f"modulo invalido: {module!r}"}), 400
+    if session_store.modulo_manual(module):
+        return _publicar_manual(module)
 
     data = request.get_json(silent=True) or {}
     cookie = (data.get("cookie") or request.form.get("cookie") or "").strip()
@@ -221,6 +223,9 @@ def session_test(module: str):
             corpo["error"] = "disponibilidade desconhecida; teste nao executado"
         return jsonify(corpo)
 
+    if session_store.modulo_manual(module):
+        return _testar_manual(module)
+
     data = request.get_json(silent=True) or {}
     cookie = (data.get("cookie") or request.form.get("cookie") or "").strip()
     cookie = extract_cookie_header(cookie)
@@ -234,6 +239,79 @@ def session_test(module: str):
     except Exception as exc:
         return jsonify({"error": str(exc)}), 500
     return jsonify(result)
+
+
+# ---------------------------------------------------------------------------
+# Módulos manuais (inscricoes): cURL colado no painel
+# ---------------------------------------------------------------------------
+#
+# O cURL é interpretado como dado (src/sessao_inscricoes.py), nunca executado.
+# Só o header Cookie é usado; URL, método, corpo (a busca original tem CPF) e
+# demais headers são descartados e nunca gravados, registrados ou devolvidos.
+# Nenhuma resposta traz cookie ou ViewState.
+
+def _curl_do_pedido() -> tuple[str | None, tuple | None]:
+    from src import sessao_inscricoes
+
+    data = request.get_json(silent=True) or {}
+    bruto = data.get("curl")
+    if bruto is None:
+        bruto = data.get("cookie")
+    try:
+        return sessao_inscricoes.interpretar_curl(bruto).cookie_header, None
+    except sessao_inscricoes.CurlRecusado as exc:
+        return None, (jsonify({"ok": False, "error": str(exc), "codigo": exc.codigo}), 400)
+
+
+def _publicar_manual(module: str):
+    data = request.get_json(silent=True) or {}
+    pedido = data.get("publicacao_id")
+    if pedido is not None and not session_store.publicacao_id_valido(pedido):
+        return jsonify({"error": "publicacao_id deve ter 32 caracteres hexadecimais minusculos"}), 400
+    cookie, erro = _curl_do_pedido()
+    if erro:
+        return erro
+    publicacao_id = pedido or uuid.uuid4().hex
+    try:
+        session_store.save_module_cookies(module, cookie, publicacao_id=publicacao_id)
+    except ValueError:
+        return jsonify({"ok": False, "error": "sessao recusada"}), 400
+
+    # Não mexe na disponibilidade global (sem liberar_sonda): o módulo manual é isolado.
+    agora = int(time.time() * 1000)
+    sonda = None
+    if not session_store.bloqueia_acao_automatica():
+        from src import session_keepalive  # import tardio p/ evitar acoplamento no import
+
+        try:
+            r = session_keepalive.keepalive_once(module, agora_ms=agora, jitter_minutos=0, modo="jsf")
+            sonda = {k: r.get(k) for k in ("alive", "status", "classe", "adiado", "etapa", "motivo")}
+        except Exception as exc:  # a publicacao ja ocorreu; a sonda e melhor esforco
+            sonda = {"alive": None, "status": 0, "classe": "falha", "error": type(exc).__name__}
+
+    _conteudo, atual = session_store.read_module_state(module)
+    return jsonify(
+        {
+            "ok": True,
+            "module": module,
+            "length": len(cookie),
+            "sonda": sonda,
+            "publicacao": _publicacao(publicacao_id, cookie, sonda, atual),
+        }
+    )
+
+
+def _testar_manual(module: str):
+    """GET + ping ``execute=@none`` com o cookie colado. Não grava nada."""
+    from src import sessao_inscricoes
+
+    cookie, erro = _curl_do_pedido()
+    if erro:
+        return erro
+    try:
+        return jsonify(sessao_inscricoes.testar_sessao(cookie))
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"falha no teste ({type(exc).__name__})"}), 500
 
 
 # ---------------------------------------------------------------------------
@@ -314,7 +392,7 @@ def conexao_historico():
 
     modulo = (request.args.get("modulo") or "").strip() or None
     if modulo is not None and not session_store.is_valid_module(modulo):
-        return jsonify({"error": "modulo: deve ser academico ou financeiro"}), 400
+        return jsonify({"error": "modulo: deve ser academico, financeiro ou inscricoes"}), 400
     bruto = (request.args.get("limite") or "").strip()
     if bruto:
         if not re.fullmatch(r"\d{1,4}", bruto) or not 1 <= int(bruto) <= conexao.HISTORICO_LIMITE_MAX:

@@ -80,6 +80,8 @@ _ALIVE_STATUSES = {200, 404}
 _MODULE_URLS: dict[str, str] = {
     "academico": ENDPOINT,
     "financeiro": FIN_BASE + "consultaTesouraria.jsf?init=1&cod_empr=12&cod_inst=18",
+    # Consulta de inscrições: módulo manual (cURL no painel), sempre no modo JSF.
+    "inscricoes": "https://siaa.cruzeirodosul.edu.br/siaa_vestibular/secure/ves/wsvcon01/wsvcon01.jsf",
 }
 
 
@@ -205,6 +207,11 @@ def keepalive_once(
     Nunca loga valores de cookie — apenas nomes e contagens.
     """
     url = probe_url(module)
+    manual = session_store.modulo_manual(module)
+    if manual:
+        # Módulo manual: sempre JSF; respeita a pausa global (só lê), nunca a
+        # abre nem a encerra, e nunca pega a reserva da sonda de disponibilidade.
+        modo = "jsf"
 
     agora = int(time.time() * 1000) if agora_ms is None else int(agora_ms)
     jitter_minutos = _resolver_jitter(jitter, jitter_minutos)
@@ -213,12 +220,22 @@ def keepalive_once(
         return _adiado(module, "desconhecido")
     em_pausa = pausa.get("estado") == "pausa"
     geracao = int(pausa.get("geracao") or 0)
+    if manual and em_pausa:
+        # Só a pausa por SIAA fora do ar segura o módulo manual. Pausa por
+        # 403/inconclusivo é do cookie de acadêmico/financeiro: o manual segue o
+        # ping dele (sem reserva e sem gravar a disponibilidade).
+        if pausa.get("motivo") == "indisponivel_siaa":
+            return _adiado(module)
+        em_pausa = False
     if em_pausa and agora < int(pausa.get("proxima_sonda") or 0):
         return _adiado(module)
 
     # Versão e header saem da mesma leitura. A sonda só grava se ela permanecer.
     versao_original = session_store.read_module_cookies(module)
     header_original = versao_original.strip()
+    if not header_original and manual:
+        # Sem sessão cadastrada: nenhuma requisição ao SIAA.
+        return _adiado(module, "nao_configurada")
     if not header_original:
         try:
             header_original = _load_cookie_header(module=module)
@@ -370,7 +387,7 @@ def keepalive_once(
 def _adiado(module: str, classe: str = "pausa") -> dict:
     return {
         "module": module,
-        "alive": classe != "desconhecido",
+        "alive": classe not in ("desconhecido", "nao_configurada"),
         "status": None,
         "rotated": [],
         "classe": classe,
@@ -388,6 +405,11 @@ def _pausa_confirmada(
     geracao: int,
     versao: str,
 ) -> bool:
+    if session_store.modulo_manual(module):
+        # Módulo manual não grava a disponibilidade global: a falha dele não
+        # pausa nem expira acadêmico e financeiro. A gravação do cookie e da
+        # visão continua protegida pela trava e pelo CAS de ``commit_jsf_result``.
+        return session_store.read_module_cookies(module) == versao
     return session_store.aplicar_resultado_sonda(
         module,
         versao,
@@ -492,7 +514,7 @@ def _ciclo_jsf(
         referer=str(guardada.get("referer") or url),
         view_state=str(guardada["view_state"]),
     )
-    if visao.form_id != jsf.FORMULARIOS[module] or not jsf._action_valida(module, visao.action):
+    if not jsf.form_id_aceito(module, visao.form_id) or not jsf._action_valida(module, visao.action):
         return _jsf_get_inicial(
             module, session, url, versao_original, original_values,
             reserva, agora, jitter_minutos, geracao, transport,
@@ -808,7 +830,8 @@ def _write_status(
             f"  {r['module']:<11} {estado}  (status HTTP={r['status']})"
         )
     linhas.append("")
-    if any(r.get("classe") == "sessao_expirada" for r in resultados):
+    if any(r.get("classe") == "sessao_expirada" and r.get("module") in session_store.VALID_MODULES
+           for r in resultados):
         linhas.append(">>> SESSÃO EXPIROU — o próximo login é humano, sem MFA automático.")
         if primeira_morte:
             linhas.append(f">>> Primeira queda detectada em: {primeira_morte}")
@@ -832,7 +855,7 @@ def executar_ciclo(
     """Um ciclo real do worker. O jitter padrão varia; os testes podem injetá-lo."""
     resultados: list[dict] = []
     pausa_ativa = False
-    for module in session_store.VALID_MODULES:
+    for module in modulos_do_ciclo():
         if pausa_ativa:
             resultados.append(_adiado(module))
             continue
@@ -869,6 +892,12 @@ def executar_ciclo(
         if session_store.bloqueia_acao_automatica():
             pausa_ativa = True
     return resultados
+
+
+def modulos_do_ciclo() -> tuple[str, ...]:
+    """Acadêmico e financeiro sempre; módulos manuais só depois de configurados."""
+    manuais = tuple(m for m in session_store.MODULOS_MANUAIS if session_store.modulo_configurado(m))
+    return session_store.VALID_MODULES + manuais
 
 
 MODOS = ("get", "jsf")
@@ -932,7 +961,7 @@ class Agendador:
         # do resultado. Só no arquivo de status interno (nunca no status público,
         # nos eventos ou no histórico); a renovação amarra a evidência a ele.
         self.sondas: dict[str, dict] = {}
-        self._sem_requisicao = {m: None for m in session_store.VALID_MODULES}
+        self._sem_requisicao = {m: None for m in session_store.TODOS_MODULOS}
         self._anexos = 0
         anterior = conexao.ler_status() or {}
         # Agendamento gravado pelo processo anterior: retomado, nunca sorteado de novo.
@@ -949,7 +978,7 @@ class Agendador:
         sondas = anterior.get("sondas") if isinstance(anterior.get("sondas"), dict) else {}
         self.sondas = {m: dict(v) for m, v in sondas.items()
                        if m in session_store.VALID_MODULES and isinstance(v, dict)}
-        for m in session_store.VALID_MODULES:
+        for m in session_store.TODOS_MODULOS:
             base = conexao.modulo_vazio()
             dados = salvos.get(m) if isinstance(salvos.get(m), dict) else {}
             for chave in base:
@@ -1099,9 +1128,9 @@ class Agendador:
                 self._anexar([
                     {"em": cx.iso(agora, ms=True), "modulo": m, "classe": estado, "motivo": motivo,
                      "modo": None, "origem": None}
-                    for m in session_store.VALID_MODULES
+                    for m in modulos_do_ciclo()
                 ])
-                self._sem_requisicao = {m: estado for m in session_store.VALID_MODULES}
+                self._sem_requisicao = {m: estado for m in session_store.TODOS_MODULOS}
                 ate = cx.iso(cx.proxima_mudanca(agenda, agora)) if estado == "fora_da_agenda" else None
                 print(
                     f"{datetime.now().strftime('%H:%M:%S')} {estado}: sem requisicoes ao SIAA"
@@ -1158,7 +1187,8 @@ class Agendador:
 
     def _depois_do_ciclo(self, resultados: list[dict]) -> None:
         """Saídas de sempre: queda, linha impressa, status texto e histórico TSV."""
-        if self.primeira_morte is None and any(r.get("classe") == "sessao_expirada" for r in resultados):
+        automaticos = [r for r in resultados if r.get("module") in session_store.VALID_MODULES]
+        if self.primeira_morte is None and any(r.get("classe") == "sessao_expirada" for r in automaticos):
             self.primeira_morte = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             log.warning("*** PRIMEIRA QUEDA DA SESSÃO detectada em %s ***", self.primeira_morte)
 
@@ -1181,7 +1211,7 @@ class Agendador:
         _append_history(resultados, ciclos=self.ciclos)
 
     def _modo_usado(self, r: dict) -> str:
-        if self.modo != "jsf":
+        if self.modo != "jsf" and not session_store.modulo_manual(r.get("module") or ""):
             return "get"
         return "jsf" if r.get("etapa") == "ping" else "get_fallback"
 
@@ -1202,7 +1232,8 @@ class Agendador:
                 if r.get("classe") == "pausa":
                     self.ultimo_adiado_pausa = fim
                 if self._sem_requisicao.get(m) != "adiado":
-                    motivo = "pausa_indisponibilidade" if r.get("classe") == "pausa" else "disponibilidade_desconhecida"
+                    motivo = {"pausa": "pausa_indisponibilidade", "nao_configurada": "nao_configurada"}.get(
+                        r.get("classe"), "disponibilidade_desconhecida")
                     eventos.append({"em": em, "modulo": m, "classe": "adiado", "motivo": motivo,
                                     "modo": None, "origem": origem})
                     self._sem_requisicao[m] = "adiado"
@@ -1225,6 +1256,14 @@ class Agendador:
             ultimo = dict(ev)
             ultimo.pop("modulo", None)
             dados["ultimo_resultado"] = ultimo
+            if session_store.modulo_manual(m):
+                # Módulo manual: sem evidência para a renovação e sem "precisa_renovacao".
+                dados["ultima_verificacao"] = cx.iso(fim)
+                dados["modo_usado"] = modo_usado
+                dados["precisa_renovacao"] = False
+                if ev["classe"] == "disponivel":
+                    dados["ultima_confirmacao"] = cx.iso(fim)
+                continue
             versao_hash = r.get("versao_hash")
             self.sondas[m] = {
                 "hash_versao": versao_hash if isinstance(versao_hash, str) and len(versao_hash) == 64 else None,

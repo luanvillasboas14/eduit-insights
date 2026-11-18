@@ -30,7 +30,7 @@ def _ler_modulo_interativo() -> str:
     validos = ", ".join(session_store.VALID_MODULES)
     while True:
         modulo = input(f"Módulo [{validos}]: ").strip().lower()
-        if session_store.is_valid_module(modulo):
+        if session_store.is_valid_module(modulo) and not session_store.modulo_manual(modulo):
             return modulo
         print(
             f"  Módulo inválido: {modulo!r}. "
@@ -44,7 +44,7 @@ def main() -> int:
     # --- Determina o módulo ---
     if len(sys.argv) >= 2:
         modulo = sys.argv[1].strip().lower()
-        if not session_store.is_valid_module(modulo):
+        if not session_store.is_valid_module(modulo) or session_store.modulo_manual(modulo):
             validos = ", ".join(session_store.VALID_MODULES)
             print(
                 f"[ERRO] Módulo inválido: {modulo!r}. "

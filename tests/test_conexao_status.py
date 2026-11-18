@@ -197,7 +197,7 @@ class LacoTest(_Worker):
                          [("academico", "fora_da_agenda", "janela_fechada"),
                           ("financeiro", "fora_da_agenda", "janela_fechada")])
         st = self.status_em(self.relogio())
-        self.assertEqual({m["estado"] for m in st["modulos"].values()}, {"fora_da_agenda"})
+        self.assertEqual({m["estado"] for k, m in st["modulos"].items() if k != "inscricoes"}, {"fora_da_agenda"})
         self.assertEqual({m["proxima_execucao"] for m in st["modulos"].values()}, {None})
         self.assertFalse(st["agenda"]["aberta_agora"])
         self.assertEqual(st["agenda"]["proxima_mudanca"], "2026-11-16T16:00:00Z")
@@ -241,7 +241,7 @@ class LacoTest(_Worker):
             self.assertEqual(self.tick(w)["acao"], "pausa_manual")
         self.assertEqual(self.requisicoes(), n)
         st = self.status_em(self.relogio())
-        self.assertEqual({m["estado"] for m in st["modulos"].values()}, {"pausa_manual"})
+        self.assertEqual({m["estado"] for k, m in st["modulos"].items() if k != "inscricoes"}, {"pausa_manual"})
         self.assertTrue(st["pausa_manual"]["ativa"])
         self.assertEqual(st["disponibilidade"]["estado"], "disponivel")  # /availability intacto
         # Cookies não foram apagados.
@@ -262,7 +262,7 @@ class LacoTest(_Worker):
         self.assertEqual(r["acao"], "ciclo")
         self.assertTrue(all(x.get("adiado") for x in r["resultados"]))
         st = self.status_em(self.relogio())
-        self.assertEqual({m["estado"] for m in st["modulos"].values()}, {"pausa_indisponibilidade"})
+        self.assertEqual({m["estado"] for k, m in st["modulos"].items() if k != "inscricoes"}, {"pausa_indisponibilidade"})
         adiados = [e for e in self.eventos() if e["classe"] == "adiado"]
         self.assertEqual(len(adiados), 2)
         self.relogio.avancar(seconds=180)
@@ -352,7 +352,7 @@ class LacoTest(_Worker):
 
     def test_sem_dados_sem_worker(self) -> None:
         st = self.status()
-        self.assertEqual({m["estado"] for m in st["modulos"].values()}, {"sem_dados"})
+        self.assertEqual({m["estado"] for k, m in st["modulos"].items() if k != "inscricoes"}, {"sem_dados"})
         self.assertIsNone(st["worker"]["visto_em"])
         self.assertTrue(st["agenda"]["aberta_agora"])
         self.assertIsNone(st["agenda"]["proxima_mudanca"])

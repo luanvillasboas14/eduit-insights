@@ -30,9 +30,46 @@ COOKIES_DIR = _PROJECT_ROOT / "cookies"
 COOKIE_FILES = {
     "academico": COOKIES_DIR / "academico.txt",
     "financeiro": COOKIES_DIR / "financeiro.txt",
+    "inscricoes": COOKIES_DIR / "inscricoes.txt",
 }
 
-VALID_MODULES = tuple(COOKIE_FILES.keys())
+# Módulos da renovação automática, da disponibilidade global e do executor.
+# ``VALID_MODULES`` mantém o nome antigo e continua sendo só estes dois: tudo o
+# que já iterava por ele (renovação, pausa, sonda de disponibilidade) segue igual.
+MODULOS_AUTOMATICOS = ("academico", "financeiro")
+VALID_MODULES = MODULOS_AUTOMATICOS
+
+# Módulos só de atualização manual (cURL colado no painel). Nunca entram na
+# renovação automática nem gravam a disponibilidade global; o keepalive só os
+# toca depois de configurados.
+MODULOS_MANUAIS = ("inscricoes",)
+TODOS_MODULOS = MODULOS_AUTOMATICOS + MODULOS_MANUAIS
+
+
+def modulo_manual(module: str) -> bool:
+    return module in MODULOS_MANUAIS
+
+
+def configurado_em(module: str):
+    """Última gravação do arquivo do módulo (datetime UTC) ou None. Sem rede."""
+    caminho = COOKIE_FILES.get(module)
+    try:
+        if caminho is None or not caminho.is_file():
+            return None
+        return datetime.fromtimestamp(caminho.stat().st_mtime, timezone.utc)
+    except OSError:
+        return None
+
+
+def modulo_configurado(module: str) -> bool:
+    """Há sessão gravada para o módulo (arquivo existe e não está vazio). Sem rede."""
+    caminho = COOKIE_FILES.get(module)
+    if caminho is None:
+        return False
+    try:
+        return caminho.is_file() and bool(caminho.read_text(encoding="utf-8").strip())
+    except OSError:
+        return False
 
 # Path prefixes usados para decidir a quais modulos um cookie pertence.
 _MODULE_PATH_PREFIX = {

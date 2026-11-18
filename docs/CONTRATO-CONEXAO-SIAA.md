@@ -50,7 +50,8 @@ Regras gerais
         "modo": "jsf", "status_http": 200, "duracao_ms": 412, "origem": "agendada"
       }
     },
-    "financeiro": { "...": "mesma forma" }
+    "financeiro": { "...": "mesma forma" },
+    "inscricoes": { "...": "mesma forma; estados extras nao_configurada | atualizacao_manual" }
   },
   "fora_da_agenda": [            // texto fixo documentando chamadas que NÃO obedecem à agenda
     "publicacao_sonda_sincrona", "teste_manual_session_api", "consulta_manual_painel", "jobs_do_painel"
@@ -142,3 +143,36 @@ Esclarecimentos da implementação; nenhuma forma acima foi removida ou renomead
   fuso → 400. Guarda os últimos ~3000 eventos.
 - **Status extra** (aditivo): `worker` traz só os quatro campos acima; o arquivo do worker guarda também
   `avisos` (`agenda_ilegivel`, `pausa_ilegivel`), exposto como `ilegivel` nos objetos correspondentes.
+
+
+## Módulo manual `inscricoes` (Consulta de inscrições, 2026-11-18)
+
+- Página permitida (única): `https://siaa.cruzeirodosul.edu.br/siaa_vestibular/secure/ves/wsvcon01/wsvcon01.jsf`.
+- Atualização só manual: `POST /session/inscricoes` (Salvar) e `POST /session/inscricoes/test` (Testar) com
+  `{"curl": "<Copy as cURL (bash)>"}` (aceita também `cookie` com o mesmo texto). O cURL é interpretado como dado
+  (`src/sessao_inscricoes.py`), nunca executado. Exige HTTPS, host e caminho exatos (só `;jsessionid=` é tolerado
+  no caminho), cookies em ASCII visível com `JSESSIONID`. Regra de parsing para nome repetido: fica a primeira
+  ocorrência e as demais são descartadas — o header não informa o caminho de cada cookie, então a regra
+  não comprova qual valor o SIAA usa; quem confirma é o Testar, e se a validação falhar nenhum outro
+  valor é tentado automaticamente (copiar um cURL novo). `semear_sessao.py` e `/siaa-session/update` recusam o módulo. Só o header Cookie é usado e gravado; URL, método, corpo (busca por CPF)
+  e demais headers são descartados. Erro: 400 `{"ok": false, "error": "<mensagem>", "codigo": "<rótulo>"}`.
+- Testar: GET da página + um ping AJAX `execute=@none`/`render=@none`; não grava cookie, visão nem
+  disponibilidade. Resposta: `{module, alive, status, classe, etapa, motivo, formulario?, formularios_encontrados?}`.
+- Salvar: grava sob a mesma trava/CAS das publicações (`publicacao_id` opcional, recibo `publicacao` igual ao dos
+  outros módulos) e faz a sonda síncrona no modo JSF (GET inicial guarda formulário e ViewState). Não chama
+  `liberar_sonda`.
+- Formulário: o único formulário POST com ViewState cuja action é a página permitida; entre vários, o
+  `formParametros`; senão `formulario_ambiguo` (validar ao vivo pelo Testar).
+- Keepalive: só toca o módulo depois de configurado (arquivo `cookies/inscricoes.txt` não vazio); sempre no modo
+  JSF; obedece agenda e pausa manual; na pausa de disponibilidade só fica `adiado` quando o motivo é
+  `indisponivel_siaa` (SIAA fora do ar) — pausa por `http_403`/`inconclusivo` é do cookie de
+  acadêmico/financeiro e não segura o módulo manual. **Nunca** grava a disponibilidade global
+  (`disponibilidade.json`) nem pega a reserva da sonda. Falha dele não pausa nem expira
+  acadêmico/financeiro e não muda `/availability`.
+- `GET /conexao/status`: `modulos.inscricoes.estado` = `nao_configurada` sem sessão cadastrada (sem sondar);
+  `atualizacao_manual` quando o último resultado foi sessão expirada; `sem_dados` enquanto a sessão gravada
+  for mais nova que a última verificação (o resultado anterior era da sessão antiga); `modo_usado` é sempre
+  `jsf`/`get_fallback`, mesmo com o worker em modo `get`; demais estados como os outros módulos.
+  `precisa_renovacao` é sempre `false`. Histórico (`modulo=inscricoes`) e exportação de diagnóstico incluem o módulo.
+- Renovação automática: `renovacao.MODULOS` continua `academico`, `financeiro`. Inscrições não entra no gatilho,
+  no fluxo nem no critério de sucesso; o executor não muda.
