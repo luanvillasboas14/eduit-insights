@@ -3,6 +3,15 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
+> **ESTADO EM 18/11 19:31 UTC (16:31 BRT) — módulo manual "Consulta de inscrições" em produção (§58).**
+> - Em produção: API/keepalive/insights-api `668ebfb`, executor `99c24a1` (inalterado), painel `814588d`.
+>   Rollback: imagens `:pre-inscricoes`.
+> - Inscrições: sessão cadastrada pelo usuário no card do painel (Testar e Salvar confirmados), formulário
+>   `formParametros`; dois ciclos de ping JSF `ping_ok` (19:24 e 19:30 UTC) junto com acadêmico e financeiro.
+> - Só atualização manual: quando expirar, o painel mostra "Atualização manual necessária" (colar cURL novo). Fora da
+>   renovação automática, que segue só com acadêmico/financeiro.
+> - Agenda inalterada (seg–sáb 07:30–23:51, aleatório 5–8 min). Pendente: observar a expiração natural de inscrições.
+
 > **ESTADO EM 17/11 11:20 UTC (08:20 BRT) — correção do canvas implantada e renovação automática concluída (§56–57).**
 > - Em produção: API/keepalive/insights-api `8988ad4`, executor `99c24a1` (renovador ativo, publicação do serviço = 0),
 >   painel `1f6cadc`. Rollback: imagens `:pre-canvas`.

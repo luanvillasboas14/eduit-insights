@@ -2105,3 +2105,46 @@ recompõe a visão após a sessão nova) e 11:19:05 **`ping_ok` JSF** nos dois m
 
 **Pendências:** observar a próxima expiração natural/reabertura com o código novo; PR #13 (script de auditoria) segue
 aberto; o MFA herdado (trava local, §42) continua fora das entregas.
+
+
+## 58. Módulo manual "Consulta de inscrições" implantado e validado (2026-11-18, 19:09–19:31 UTC)
+
+**O que é:** terceiro módulo de sessão, `inscricoes`, na mesma session-api/keepalive/armazenamento. Só é atualizado
+manualmente (cURL colado no card "Consulta de inscrições" da página "Atualizar sessão SIAA" do painel) e é mantido pelo
+ping JSF da agenda existente. **Não** entra na renovação automática (gatilho, fluxo e critério de sucesso inalterados);
+o executor não mudou. Contrato: `docs/CONTRATO-CONEXAO-SIAA.md` (seção do módulo manual); procedimento:
+`docs/INSCRICOES-IMPLANTACAO.md` (repo `eduit-insights`, `main`).
+
+**Conferência antes da implantação (pedida pelo usuário):** agenda e pausa manual respeitadas; acadêmico/financeiro
+expirados não seguram inscrições (só a pausa por SIAA fora do ar); "VIVO" só com partial-response JSF válido com
+ViewState novo (redirect, erro JSF, login, HTML comum, 403/500 → não vivo); Testar não grava; Salvar e o ping nunca
+repetem o POST de busca (CPF). Cookie com nome repetido: regra de parsing = primeira ocorrência, sem presumir o
+caminho; se a validação falhar, nenhum outro valor é tentado. Testes: API 315 OK, painel 83 OK; revisão independente
+sem bloqueador (8 achados corrigidos).
+
+**Implantado:**
+- API: PR luanvillasboas14/eduit-insights#17 → `main` `668ebfb`; Deploy do Compose `eduit_insights` às 19:14 UTC
+  (session-api `d3ecc5ac4dfe`, keepalive `ef80b9166e67`, insights-api `9d34e700f146`); código conferido por md5.
+  Rollback: `banco_eduit_insights-{session-api,keepalive,insights-api}:pre-inscricoes` (c2e2b9c2a8cd, 96bb2d91e564,
+  30d799c8dcaa). Antes: sem renovação em andamento (sem episódio, sem execução, sem `atual.json`).
+- Painel: PR mfpi1209/dcz-crm-sync#139 → `master` `814588d` (conflito só no `AGENTS.md`, entradas mantidas);
+  GitHub Actions implantou. Rollback: `ghcr.io/mfpi1209/dcz-crm-sync:pre-inscricoes` (d7b743f638e2, build `3b80b3e`).
+
+**Validação inicial:** inscrições `nao_configurada`, sem arquivo e sem requisição/evento; primeiro ciclo após o
+deploy (19:17:59) só acadêmico/financeiro `ping_ok` JSF; renovação `monitorando` sem episódio; agenda seg–sáb
+07:30–23:51 America/Sao_Paulo, aleatório 5–8 min; `/availability` disponível; card e controles no painel (tema
+escuro e largura de celular sem rolagem horizontal).
+
+**Cadastro (pelo usuário, só no formulário protegido; o cURL não passou por esta conversa nem por comandos):**
+Testar 200 e Salvar 200 → "Sessão salva e confirmada pelo SIAA (vínculo: sonda_da_publicacao)", campo limpo.
+Formulário identificado: `formParametros` (confirma o exemplo); action = página permitida; visão com ViewState
+guardada; `cookies/inscricoes.txt` com permissão 0600.
+
+**Ciclos agendados de ping JSF:** 19:24:08 e 19:30:32 UTC (intervalo 6m24s) — acadêmico, financeiro e inscrições
+`disponivel`/`ping_ok`, etapa `ping`, HTTP 200 (inscrições 249 ms e 278 ms). Painel: os três "Válida", "Ping JSF".
+Disponibilidade global e renovação inalteradas. Zero ocorrências de cookie, ViewState ou CPF em logs da session-api,
+do keepalive e do painel, em eventos, status e histórico.
+
+**Pendências:** observar a expiração natural de inscrições (deve virar "Atualização manual necessária" sem abrir
+episódio de renovação) e o fechamento/reabertura da agenda com o módulo configurado. Sem renovação automática de
+inscrições nesta etapa. PR #13 (script de auditoria) segue aberto.
