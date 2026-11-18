@@ -549,6 +549,26 @@ Arquivos-chave:
   verificação); exportar linhas do `keepalive_history.tsv` (tem hash de
   cookie).
 
+### 2026-11-18 — Módulo manual "Consulta de inscrições" (inscricoes)
+
+- Modelo: Claude Opus 5.5 (coordenação), testes por agentes Sonnet.
+- Decisão: terceiro módulo de sessão, `inscricoes`, na mesma session-api/keepalive/armazenamento, atualizado só
+  por cURL colado no painel (card em "Atualizar sessão SIAA") e mantido pelo ping JSF da agenda existente.
+  `VALID_MODULES` continua `academico`/`financeiro` (agora `MODULOS_AUTOMATICOS`): renovação automática,
+  disponibilidade global e executor não mudam por construção. Novos `MODULOS_MANUAIS`/`TODOS_MODULOS`.
+- cURL como dado (`src/sessao_inscricoes.py`): tokenização bash própria (aspas, `$'...'`, continuação),
+  sem shell; HTTPS + host + caminho exatos (inclusive a action do formulário); só o header Cookie é extraído; o
+  POST original (busca por CPF) nunca é repetido nem gravado. Testar = GET + ping `@none` sem gravar.
+- Isolamento: o keepalive só sonda inscrições configurada; falha dela não grava `disponibilidade.json`
+  (`_pausa_confirmada` não chama `aplicar_resultado_sonda` para módulo manual) e não muda `/availability`.
+  Estados novos `nao_configurada` e `atualizacao_manual`; `precisa_renovacao` sempre false.
+- Formulário: identificado na página (único POST com ViewState e action permitida; preferido `formParametros`),
+  porque o id do exemplo ainda não foi validado ao vivo.
+- Alternativas descartadas: incluir inscrições em `VALID_MODULES` (arrastaria renovação, pausa global e
+  evidência da renovação); executar o cURL ou repetir o POST (carrega CPF).
+- Impacto: `session_store`, `session_jsf`, `session_keepalive`, `conexao`, `session_service`, `renovacao`
+  (MODULOS explícito), `diagnostico`, contrato `docs/CONTRATO-CONEXAO-SIAA.md`. Sem deploy e sem chamada real.
+
 ## Convenções
 
 - Responder/registrar em português.

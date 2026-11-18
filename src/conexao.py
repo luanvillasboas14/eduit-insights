@@ -65,6 +65,9 @@ FORA_DA_AGENDA = [
 ESTADOS_MODULO = (
     "valida", "expirada", "indisponivel", "inconclusiva", "fora_da_agenda",
     "pausa_manual", "pausa_indisponibilidade", "desatualizada", "sem_dados",
+    # Só módulos manuais (inscricoes): sem sessão cadastrada / sessão expirada,
+    # que só volta com cURL novo colado no painel (a renovação automática não cobre).
+    "nao_configurada", "atualizacao_manual",
 )
 _CLASSE_PARA_ESTADO = {
     "disponivel": "valida",
@@ -574,7 +577,7 @@ def evento(**campos) -> dict:
     ev = {k: campos.get(k) for k in _CAMPOS_EVENTO}
     if ev["classe"] not in CLASSES_EVENTO:
         ev["classe"] = "falha"
-    if ev["modulo"] not in session_store.VALID_MODULES:
+    if ev["modulo"] not in session_store.TODOS_MODULOS:
         raise ValueError("modulo invalido")
     ev["motivo"] = sanitizar_motivo(ev["motivo"]) if ev["motivo"] is not None else None
     ev["etapa"] = sanitizar_motivo(ev["etapa"]) if ev["etapa"] is not None else None
@@ -806,7 +809,12 @@ def status_publico(agora: datetime | None = None) -> dict:
         espera_max = max(espera_max, agendamento["intervalo_sorteado_s"])
 
     modulos = {}
-    for modulo in session_store.VALID_MODULES:
+    for modulo in session_store.TODOS_MODULOS:
+        manual = session_store.modulo_manual(modulo)
+        if manual and not session_store.modulo_configurado(modulo):
+            # Sem sessão cadastrada: não há o que sondar nem mostrar.
+            modulos[modulo] = {"estado": "nao_configurada", **modulo_vazio()}
+            continue
         dados = modulos_salvos.get(modulo) if isinstance(modulos_salvos.get(modulo), dict) else {}
         corpo = modulo_vazio()
         for chave in ("ultima_confirmacao", "ultima_verificacao", "proxima_execucao"):
@@ -824,6 +832,17 @@ def status_publico(agora: datetime | None = None) -> dict:
         if agendamento is not None or pausa["ativa"] or fora or disponibilidade["estado"] == "pausa":
             # Com agendamento persistido, o módulo mostra a mesma agendada (ou null).
             corpo["proxima_execucao"] = iso(agendada)
+        disp_modulo = disponibilidade["estado"]
+        if manual and disp_modulo == "pausa" and disponibilidade.get("motivo") != "indisponivel_siaa":
+            disp_modulo = "disponivel"  # pausa por cookie de acadêmico/financeiro não segura o manual
+        referencia = ativo_desde
+        gravado = None
+        if manual:
+            # Recém-cadastrado: a cobrança de verificação conta a partir da gravação,
+            # não do início da janela (senão aparece "desatualizada" até o próximo ciclo).
+            gravado = session_store.configurado_em(modulo)
+            if gravado is not None and (referencia is None or gravado > referencia):
+                referencia = gravado
         corpo["estado"] = _estado_modulo(
             corpo,
             agora=agora,
@@ -831,13 +850,26 @@ def status_publico(agora: datetime | None = None) -> dict:
             fora=fora,
             worker=worker,
             worker_estado=worker_estado,
-            ativo_desde=ativo_desde,
+            ativo_desde=referencia,
             agendada=agendada,
             espera_max_s=espera_max,
             adiado_pausa=parse_iso(salvo.get("ultimo_adiado_pausa")),
-            disponibilidade=disponibilidade["estado"],
+            disponibilidade=disp_modulo,
         )
-        modulos[modulo] = {"estado": corpo.pop("estado"), **corpo}
+        estado = corpo.pop("estado")
+        if manual:
+            corpo["precisa_renovacao"] = False
+            ultima_v = parse_iso(corpo.get("ultima_verificacao"))
+            if (
+                gravado is not None
+                and (ultima_v is None or gravado > ultima_v + timedelta(seconds=2))
+                and estado in ("valida", "expirada", "indisponivel", "inconclusiva")
+            ):
+                # Sessão gravada depois da última verificação: o resultado era da sessão anterior.
+                estado = "sem_dados"
+            if estado == "expirada":
+                estado = "atualizacao_manual"
+        modulos[modulo] = {"estado": estado, **corpo}
 
     return {
         "gerado_em": iso(agora),

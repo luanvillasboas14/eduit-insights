@@ -228,7 +228,7 @@ class ListaBrancaTest(_Diag):
         self.assertEqual((corpo["sondas"], corpo["renovacoes"]), ([], []))
         self.assertEqual(corpo["intervalos"]["modo"], "fixo")
         self.assertEqual(corpo["renovacao"]["config"], {"ativa": False, "suspensa": False, "versao": 0})
-        self.assertEqual({m["estado"] for m in corpo["modulos"].values()}, {"sem_dados"})
+        self.assertEqual({m["estado"] for k, m in corpo["modulos"].items() if k != "inscricoes"}, {"sem_dados"})
         self.assertEqual(sorted(p.name for p in Path(session_store.COOKIES_DIR).iterdir()
                                 if not p.name.startswith(".")), [])
 

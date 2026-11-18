@@ -53,7 +53,9 @@ EXECUCOES_LIMITE_MAX = 100
 INTERVALO_PADRAO_S = 300
 
 CONFIRMACAO = "substituir_sessoes"
-MODULOS = tuple(session_store.VALID_MODULES)
+# Só os módulos automáticos: inscricoes (manual) nunca entra no gatilho, no
+# fluxo nem no critério de sucesso da renovação.
+MODULOS = tuple(session_store.MODULOS_AUTOMATICOS)
 
 ESTADOS_ATIVOS = ("pendente", "atribuida", "em_execucao")
 ESTADOS_FINAIS = ("concluida", "falhou", "incerta", "cancelada", "interrompida")
