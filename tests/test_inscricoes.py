@@ -857,6 +857,23 @@ class RotasInscricoesTest(_Insc):
         self.assertEqual(self.disp(), disp_antes)  # sem liberar_sonda / sem mexer na disponibilidade
         self.assertTrue(corpo["publicacao"]["gravada"])
 
+    def test_salvar_e_testar_nunca_repetem_o_post_de_busca(self) -> None:
+        r = self.client.post("/session/inscricoes", json={"curl": self.curl_com_cpf()}, headers=self.h())
+        self.assertEqual(r.status_code, 200)
+        # Salvar: só o GET inicial da página (sonda JSF); nenhum POST ao SIAA.
+        self.assertEqual(self.posts, [])
+        self.assertTrue(self.gets)
+        enviados = repr(self.gets) + repr(self.posts)
+        for s in (CPF, CPF_FMT, "cpf="):
+            self.assertNotIn(s, enviados)
+        # O ping seguinte (ciclo do keepalive) leva só o corpo @none com o ViewState.
+        self.ciclo("inscricoes")
+        self.assertEqual(len(self.posts), 1)
+        corpo = self.posts[0]["data"]
+        self.assertEqual((corpo["javax.faces.partial.execute"], corpo["javax.faces.partial.render"]), ("@none", "@none"))
+        self.assertNotIn(CPF, repr(corpo))
+        self.assertFalse(any("cpf" in k.lower() for k in corpo))
+
     def test_salvar_aceita_campo_cookie_como_curl(self) -> None:
         r = self.client.post("/session/inscricoes", json={"cookie": _curl()}, headers=self.h())
         self.assertEqual(r.status_code, 200)
