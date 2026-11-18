@@ -209,8 +209,10 @@ def _normalizar_cookie(bruto: str) -> str:
     pares = _pares_cookie(bruto)
     vistos: dict[str, str] = {}
     for nome, valor in pares:
-        # Mesmo nome repetido (ex.: JSESSIONID de "/" e de "/siaa_vestibular"): o navegador
-        # manda primeiro o do caminho mais específico, que é o que o SIAA usa.
+        # Regra de parsing: nome repetido fica com a PRIMEIRA ocorrência e as demais são
+        # descartadas. O header não diz o caminho de cada cookie, então isto não comprova qual
+        # valor o SIAA usa; quem confirma é o Testar. Se a validação falhar, nada tenta os
+        # outros valores: o operador copia um cURL novo.
         vistos.setdefault(nome, valor)
     if not vistos.get("JSESSIONID"):
         raise CurlRecusado("sem_jsessionid")

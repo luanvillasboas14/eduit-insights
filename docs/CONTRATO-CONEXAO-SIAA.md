@@ -151,8 +151,10 @@ Esclarecimentos da implementação; nenhuma forma acima foi removida ou renomead
 - Atualização só manual: `POST /session/inscricoes` (Salvar) e `POST /session/inscricoes/test` (Testar) com
   `{"curl": "<Copy as cURL (bash)>"}` (aceita também `cookie` com o mesmo texto). O cURL é interpretado como dado
   (`src/sessao_inscricoes.py`), nunca executado. Exige HTTPS, host e caminho exatos (só `;jsessionid=` é tolerado
-  no caminho), cookies em ASCII visível com `JSESSIONID` (nome repetido: vale o primeiro, que o navegador
-  manda para o caminho mais específico). `semear_sessao.py` e `/siaa-session/update` recusam o módulo. Só o header Cookie é usado e gravado; URL, método, corpo (busca por CPF)
+  no caminho), cookies em ASCII visível com `JSESSIONID`. Regra de parsing para nome repetido: fica a primeira
+  ocorrência e as demais são descartadas — o header não informa o caminho de cada cookie, então a regra
+  não comprova qual valor o SIAA usa; quem confirma é o Testar, e se a validação falhar nenhum outro
+  valor é tentado automaticamente (copiar um cURL novo). `semear_sessao.py` e `/siaa-session/update` recusam o módulo. Só o header Cookie é usado e gravado; URL, método, corpo (busca por CPF)
   e demais headers são descartados. Erro: 400 `{"ok": false, "error": "<mensagem>", "codigo": "<rótulo>"}`.
 - Testar: GET da página + um ping AJAX `execute=@none`/`render=@none`; não grava cookie, visão nem
   disponibilidade. Resposta: `{module, alive, status, classe, etapa, motivo, formulario?, formularios_encontrados?}`.

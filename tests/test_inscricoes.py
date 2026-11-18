@@ -97,7 +97,7 @@ class ParsingTest(unittest.TestCase):
         _recusado(self, f"curl '{URL}' -b '{COOKIE}' -H 'Cookie: JSESSIONID=outro-ficticio'", "cookie_ambiguo")
 
     def test_mesmo_nome_repetido_fica_o_primeiro(self) -> None:
-        # O navegador manda primeiro o cookie do caminho mais específico (/siaa_vestibular).
+        # Regra de parsing (não prova o caminho de cada cookie): fica a primeira ocorrência.
         r = si.interpretar_curl(f"curl '{URL}' -b 'JSESSIONID=a1; TS01x=t; JSESSIONID=b2'")
         self.assertEqual(r.cookie_header, "JSESSIONID=a1; TS01x=t")
 
@@ -383,6 +383,47 @@ class TestarSessaoTest(_Dir):
         self.assertNotIn("jsid-ficticio", json.dumps(r))
         s = SessaoFake(_Resp(200, _pagina("formParametros", ACAO), self.HTML), requests.Timeout("t"))
         self.assertEqual(si.testar_sessao(COOKIE, sessao=s)["motivo"], "timeout")
+
+    def test_vivo_exige_resposta_jsf_valida(self) -> None:
+        """VIVO só com partial-response com ViewState novo, sem login, erro ou redirect."""
+        pagina = _Resp(200, _pagina("formParametros", ACAO), self.HTML)
+        casos = {
+            "redirect_http": _Resp(302, "", {"Location": "https://siaa.cruzeirodosul.edu.br/my.policy"}),
+            "redirect_outro": _Resp(302, "", {"Location": "https://siaa.cruzeirodosul.edu.br/outra.jsf"}),
+            "redirect_jsf": _Resp(200, '<?xml version="1.0"?><partial-response><redirect url="/siaa/login.jsf"/>'
+                                       '</partial-response>'),
+            "erro_jsf": _Resp(200, '<?xml version="1.0"?><partial-response><error><error-name>X</error-name>'
+                                   '<error-message>falha</error-message></error></partial-response>'),
+            "login_no_xml": _Resp(200, '<?xml version="1.0"?><partial-response><changes><update id="x">'
+                                       '<![CDATA[<input name="j_username">]]></update></changes></partial-response>'),
+            "html_comum": _Resp(200, "<html><body>ok</body></html>", self.HTML),
+            "sem_viewstate": _Resp(200, '<?xml version="1.0"?><partial-response><changes></changes>'
+                                        '</partial-response>'),
+            "http_500": _Resp(500, "erro"),
+            "http_403": _Resp(403, "negado"),
+        }
+        for nome, resp in casos.items():
+            with self.subTest(nome):
+                r = si.testar_sessao(COOKIE, sessao=SessaoFake(pagina, resp))
+                self.assertIs(r["alive"], False)
+                self.assertNotEqual(r["classe"], "disponivel")
+        self.assertEqual(self.arquivos(), [])
+
+    def test_get_com_login_na_pagina_nao_pinga(self) -> None:
+        html = _pagina("formParametros", ACAO).replace("</body>", '<input name="j_username"></body>')
+        s = SessaoFake(_Resp(200, html, self.HTML), _Resp(200, _partial()))
+        r = si.testar_sessao(COOKIE, sessao=s)
+        self.assertIs(r["alive"], False)
+        self.assertEqual([c[0] for c in s.chamadas], ["GET"])
+
+    def test_cookie_repetido_nao_gera_nova_tentativa(self) -> None:
+        """Regra de parsing: fica o primeiro valor. Se ele falhar, nada tenta o outro."""
+        ck = si.interpretar_curl(f"curl '{URL}' -b 'JSESSIONID=primeiro; JSESSIONID=segundo'").cookie_header
+        s = SessaoFake(_Resp(302, "", {"Location": "https://siaa.cruzeirodosul.edu.br/my.policy"}))
+        r = si.testar_sessao(ck, sessao=s)
+        self.assertIs(r["alive"], False)
+        self.assertEqual(len(s.chamadas), 1)
+        self.assertNotIn("segundo", ck)
 
     def test_nao_toca_arquivos_existentes(self) -> None:
         session_store.save_module_cookies("inscricoes", "JSESSIONID=guardado-ficticio", publicacao_id=_ID)
@@ -735,6 +776,40 @@ class AgendaInscricoesTest(_Insc):
         self.assertEqual(sorted(e["modulo"] for e in self.eventos()), ["academico", "financeiro"])
         self.assertEqual(self.status_em(self.relogio())["modulos"]["inscricoes"]["estado"], "nao_configurada")
 
+    def test_pausa_manual_sem_requisicao_de_inscricoes(self) -> None:
+        self.publicar_os_tres()
+        self.agenda(inicio="07:00", fim="22:00")
+        self.pausa(True)
+        w = self.worker()
+        for _ in range(3):
+            self.assertEqual(self.tick(w)["acao"], "pausa_manual")
+            self.relogio.avancar(seconds=200)
+        self.assertEqual(self.requisicoes(), 0)
+        self.assertEqual(self.status_em(self.relogio())["modulos"]["inscricoes"]["estado"], "pausa_manual")
+        self.pausa(False)
+        self.relogio.avancar(seconds=10)
+        r = self.tick(w)
+        self.assertEqual(r["acao"], "ciclo")
+        self.assertIn("inscricoes", [x["module"] for x in r["resultados"]])
+
+    def test_academico_e_financeiro_expirados_nao_seguram_inscricoes(self) -> None:
+        self.publicar_os_tres()
+        self.resposta_get = _EXPIRADA  # só acadêmico e financeiro (inscricoes tem página própria)
+        w = self.worker()
+        r = self.tick(w)
+        por = {x["module"]: x for x in r["resultados"]}
+        self.assertEqual(por["academico"]["classe"], "sessao_expirada")
+        self.assertEqual(por["financeiro"]["classe"], "sessao_expirada")
+        self.assertEqual(por["inscricoes"]["classe"], "disponivel")
+        self.relogio.avancar(seconds=200)
+        r = self.tick(w)
+        por = {x["module"]: x for x in r["resultados"]}
+        self.assertEqual((por["inscricoes"]["classe"], por["inscricoes"]["etapa"]), ("disponivel", "ping"))
+        self._gravado_antes()
+        st = self.status_em(self.relogio())
+        self.assertEqual(st["modulos"]["inscricoes"]["estado"], "valida")
+        self.assertEqual(st["modulos"]["academico"]["estado"], "expirada")
+
     def test_agenda_aberta_inclui_inscricoes(self) -> None:
         self.publicar_os_tres()
         self.agenda(inicio="07:00", fim="22:00")
@@ -912,7 +987,7 @@ class LogsInscricoesTest(_Insc):
                 self.publicar_os_dois()
                 w = self.worker()
                 self.tick(w)
-                self.resp_insc_post = _VIEW_EXPIRED
+                self.resp_insc_post = _Resp(200, _VIEW_EXPIRED)
                 self.relogio.avancar(seconds=180)
                 self.tick(w)
                 self.resp_insc_post = _EXPIRADA
