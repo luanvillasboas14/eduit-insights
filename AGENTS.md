@@ -500,6 +500,18 @@ Arquivos-chave:
   encerramento 37 s), `compose.yml` (`SIAA_RENOVACAO`), `RENOVACAO.md`. Sem
   deploy, sem login real e com publicação 0 no serviço.
 
+### 2026-11-19 — Coleta: espera limitada da área de transferência após "cURL (bash)"
+
+- Modelo: Claude Opus 5.5.
+- Contexto (comprovado no log de `rn-35bf4e2f…`): o menu "Copiar → cURL (bash)" foi achado e clicado uma vez,
+  mas a área de transferência não mudou em 0,7 s (`academico_copia RuntimeError clipboard nao mudou`). Não há
+  captura; atraso da cópia do Windows App é hipótese.
+- Decisão: `_aguardar_clipboard` relê até 6 vezes (0,7 + 4×0,45 + 0,5 = 3 s), sem novo clique e respeitando o
+  prazo global; o conteúdo novo vai uma única vez ao validador existente (`validate_curl`, que faz a sonda de
+  leitura), que decide se é cURL. Sem mudança → `clipboard nao mudou`, como antes. Atraso só aparece como
+  `clipboard atrasado <modulo> leituras=N`, sem conteúdo.
+- Alternativa descartada: validar a cada releitura (repetiria a sonda ao SIAA) ou clicar de novo.
+
 ## Convenções
 
 - Responder/registrar em português.

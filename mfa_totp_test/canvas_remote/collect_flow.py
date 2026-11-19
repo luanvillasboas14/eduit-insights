@@ -1319,6 +1319,22 @@ def _exigir_menu_da_requisicao(lines, click) -> None:
 
 _LEITURAS_SUBMENU = 6
 
+# Espera da área de transferência depois do ÚNICO clique em "cURL (bash)": a cópia do
+# Windows App pode chegar depois de 0,7 s (19/11/2026: "clipboard nao mudou"). Releituras
+# limitadas, somando 3 s, sem novo clique. O conteúdo só é aceito pelo validador existente
+# (``validate_curl``), chamado uma única vez depois da espera (ele faz uma sonda de leitura).
+_ESPERAS_CLIPBOARD = (0.7, 0.45, 0.45, 0.45, 0.45, 0.5)
+
+
+def _aguardar_clipboard(before: str, deadline: float | None) -> tuple[str, int]:
+    """Conteúdo novo da área de transferência e o número de leituras feitas ("" se não mudou)."""
+    for leitura, espera in enumerate(_ESPERAS_CLIPBOARD, start=1):
+        _pause(espera, deadline)
+        after = read_clipboard()
+        if after and after != before and after.strip() != "limpo":
+            return after, leitura
+    return "", len(_ESPERAS_CLIPBOARD)
+
 
 def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> dict[str, str]:
     """Clica com o direito na linha da lista e copia só cURL (bash)."""
@@ -1360,11 +1376,12 @@ def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> 
     clear_clipboard()
     before = read_clipboard()
     _click_bash(view, chosen)
-    _pause(0.7, deadline)
-    after = read_clipboard()
-    if not after or after == before or after.strip() == "limpo":
+    after, leituras = _aguardar_clipboard(before, deadline)
+    if not after:
         clear_clipboard()
         raise RuntimeError("clipboard nao mudou")
+    if leituras > 1:
+        log.recoveries.append(f"clipboard atrasado {spec['modulo']} leituras={leituras}")
     item = validate_curl(after, spec["modulo"], spec["needles"])
     from src.session_service import extract_cookie_header
 

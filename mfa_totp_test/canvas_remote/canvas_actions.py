@@ -494,6 +494,12 @@ def comando_clipboard(acao: str, plataforma: str) -> list[str]:
     return ["xclip", "-selection", "clipboard", "-i"]
 
 
+# Teto de cada leitura: xclip pode travar se o dono da seleção não responder; no Windows o
+# PowerShell leva mais para abrir. Estourou = leitura vazia (a espera de 3 s segue limitada).
+LEITURA_CLIPBOARD_S = {"win32": 8.0}
+LEITURA_CLIPBOARD_PADRAO_S = 2.0
+
+
 def read_clipboard() -> str:
     comando = comando_clipboard("ler", sys.platform)
     try:
@@ -502,8 +508,9 @@ def read_clipboard() -> str:
             text=True,
             encoding="utf-8",
             errors="replace",
+            timeout=LEITURA_CLIPBOARD_S.get(sys.platform, LEITURA_CLIPBOARD_PADRAO_S),
         )
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return ""
     return raw or ""
 
