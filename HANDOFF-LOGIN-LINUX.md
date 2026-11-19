@@ -2200,3 +2200,41 @@ monitorando.
 - Causa da perda do acadêmico em 19/11 segue não comprovada; com a correção, um redirect que o GET contradiz não
   dispara mais renovação.
 - Inscrições aguarda cURL manual. PR #13 (auditoria) segue aberto.
+
+
+## 60. Renovação seletiva por módulo implantada (2026-11-19, 17:58–18:06 UTC)
+
+**O que é (proposta reduzida, contrato `docs/CONTRATO-RENOVACAO-SIAA.md` "Renovação seletiva por módulo"):** a
+automática coleta e publica só os módulos expirados (os dois = uma execução, um login); cada módulo validado é
+publicado na hora; a execução para na primeira falha; bloqueio, resolução e "Liberar" por módulo; módulo pedido e não
+tentado aparece "Não executado" (com motivo) e fica bloqueado por cautela; sem reabertura de módulo resolvido no mesmo
+episódio; uma tentativa automática por módulo/episódio; Inscrições fora; prazo 480 s. Sem `--modulos` (prova manual)
+o executor faz o de sempre.
+
+**Antes:** Acadêmico e Financeiro `ping_ok` (17:53); sem episódio, sem execução, sem `atual.json`. Branches de destino
+sem commits novos desde a revisão. Novas renovações **suspensas** pela API (17:59, config v4). Imagens anteriores:
+`:pre-seletiva` (session-api af12c98574fa, keepalive 698e9e8380a0, insights-api a4f95aa0c4ea, executor f31e7836aae2,
+painel 8055f9be62c2).
+
+**Implantado (ordem executor → API → painel):**
+- Executor: PR luanvillasboas14/eduit-insights#23 → `feat/executor-linux` `eb90315`; Deploy 18:01 UTC (contêiner
+  `77f8c61d0487`); md5 de `collect_flow`, `renovador`, `prova_sessao` = merge; `SIAA_RENOVACAO=1`,
+  `SIAA_SESSION_PUBLISH=0`, mesmos volumes e `/segredos`; renovador ativo (mesmo executor_id).
+- API: PR #22 → `main` `4329018`; Deploy do Compose `eduit_insights` 18:02 UTC (session-api `4b71f0d45a98`, keepalive
+  `4d9189db45ff`, insights-api `bd13d74e37eb`); md5 de `renovacao.py` = merge nos três; `/health` 200; agenda seg–sáb
+  07:30–23:51 aleatório 5–8 min; volumes intactos. Estados antigos lidos: execução de 13:15 → `parcial`
+  (acadêmico ok, financeiro falhou); de 10:43 → financeiro `nao_executado`; `alvos` presente.
+- Painel: PR mfpi1209/dcz-crm-sync#140 → `master` `8aff13c` (Actions 44583773773 ok); código novo no contêiner. A tela
+  não foi conferida ao vivo (o painel pediu login no navegador interno); conferida pelos harnesses e pelo teste
+  integrado.
+
+**Depois:** renovações **retomadas** (18:05, config v5): `monitorando/sem_evidencia`, `alvos.automatica=[]`. Ciclo
+18:06:02: acadêmico e financeiro `ping_ok` JSF; inscrições `sessao_expirada` (manual). Sem episódio, sem execução.
+
+**Validado ao vivo:** implantação, versões, configuração, leitura dos estados antigos, keepalive e renovação
+monitorando. **Pendente:** a primeira execução seletiva real (nenhum módulo expirou; nada foi provocado). Fora: #24
+(filtro financeiro) não implantado.
+
+**Operação (runbook):** módulo resolvido que expira de novo enquanto o outro está bloqueado só volta pela semeadura
+manual ("Atualizar sessão SIAA") ou quando o episódio fechar; "Renovar agora" atinge os não resolvidos. Rollback:
+imagens `:pre-seletiva` (executor primeiro a voltar só se a API também voltar).
