@@ -2148,3 +2148,55 @@ do keepalive e do painel, em eventos, status e histórico.
 **Pendências:** observar a expiração natural de inscrições (deve virar "Atualização manual necessária" sem abrir
 episódio de renovação) e o fechamento/reabertura da agenda com o módulo configurado. Sem renovação automática de
 inscrições nesta etapa. PR #13 (script de auditoria) segue aberto.
+
+
+## 59. Incidente de 19/11 (Acadêmico caiu 7 min após a renovação): investigação, correções e recuperação (10:30–13:23 UTC)
+
+**Incidente (comprovado nos registros):** renovação automática 10:30:23–10:34:19 concluída (os dois publicados e
+validados); 10:35:46 GET inicial dos dois `disponivel`; 10:43:10 o ping JSF do acadêmico voltou com redirect para
+login, financeiro `ping_ok` no mesmo ciclo. Sem escrita no cookie (arquivo de 10:34:18, hash igual), sem acesso a
+`/session/academico` entre 10:34:19 e 10:43:21, executor parado no intervalo; login (APM) vivo. Execução seguinte
+`rn-35bf4e2f…` 10:43:21–10:44:26: SIAA já autenticado no remoto, falhou em `academico_copia` com
+`RuntimeError: clipboard nao mudou` (menu "cURL (bash)" clicado uma vez, clipboard vazio após 0,7 s); episódio
+bloqueado (`falha_execucao`). Causa da perda do acadêmico **não comprovada** (sessão do módulo invalidada no SIAA
+ou visão inválida tratada pelo app como login). Primeira queda dentro da janela em 4 dias.
+
+**Correções (PRs com revisão independente, sem bloqueador):**
+- API luanvillasboas14/eduit-insights#19 → `main` `2236597`: sinal de login no ping JSF é confirmado por GET da página
+  no mesmo ciclo, com jar novo semeado com a versão lida e a visão suspeita descartada (CAS). GET JSF válido →
+  visão refeita sem renovação; GET com login (inclusive Entra/`login.jsf`/`my.logon`) → `sessao_expirada`
+  (`login_confirmado_get`); rede/403/5xx/inconclusivo → não autoriza renovação. Publicação nova vence. 331 testes.
+- Executor #20 → `feat/executor-linux` `ca620da`: após o único clique em "cURL (bash)", até 6 releituras em 3 s,
+  sem novo clique, validador existente chamado uma vez; leitura do clipboard com teto (2 s Linux). 9 testes novos
+  (5 falham na base); suíte só com as 10 falhas preexistentes.
+
+**Implantação:** imagens anteriores `banco_eduit_insights-{session-api,keepalive,insights-api}:pre-ping-get`
+(f638e3ed29bc, 5f0e9e1505b9, 6730f29b62cd) e `banco_siaa-executor-linux-executor:pre-clipboard` (a9cccf6e6546).
+API: Deploy do Compose `eduit_insights` às 13:01 UTC (session-api `56e15b1c2ce3`, keepalive `ccb6fb85be07`,
+insights-api `9f1e378c90a0`), md5 conferido nos três, `/health` 200, agenda seg–sáb 07:30–23:51 aleatório 5–8 min.
+Executor: Deploy às ~13:07 UTC (contêiner `3b6c323db1fd`), md5 conferido, `SIAA_RENOVACAO=1`,
+`SIAA_SESSION_PUBLISH=0`, mesmos volumes e `/segredos`, renovador ativo 13:07:19 (mesmo executor_id).
+
+**Recuperação:**
+- 13:03:16 primeiro ciclo corrigido: acadêmico ping com login → GET 302 para login → `login_confirmado_get`
+  (expiração real); repetido às 13:10:40 (GET inicial, sem a visão antiga). Financeiro `ping_ok`.
+- Agenda aberta, sem execução: **um** clique em "Liberar nova tentativa" (~13:15 UTC; confirm registrado).
+- Execução `rn-fb3935cc…` (13:15:5x–13:19:42, gatilho só acadêmico): login remoto completo (7 ações; credenciais
+  enviadas pelo fluxo existente); acadêmico coleta ok (cópia sem atraso), consulta found/loaded 200, **publicação
+  ok, sessão validada**; financeiro falhou em `financeiro_rede` com `RuntimeError: filtro da rede nao recebeu o
+  texto` (sem publicação: cookie válido do financeiro preservado). Resultado `falhou/coleta_falhou`; episódio
+  bloqueado de novo. **Nenhuma nova liberação.**
+- 13:22:47 keepalive: acadêmico `disponivel` (visão aberta), financeiro `ping_ok`; o episódio foi encerrado
+  (sem bloqueio pendente), disponibilidade global `disponivel`.
+
+**Estado ao fim:** acadêmico válido (sessão de 13:19), financeiro válido (sessão anterior, mantida), inscrições
+"Atualização manual necessária" (cookie não tocado; colar cURL novo no painel). Renovação automática ativa,
+monitorando.
+
+**Pendências:**
+- Falha nova da coleta do financeiro: `financeiro_rede` "filtro da rede nao recebeu o texto" (investigar sem
+  repetir execução). A renovação sempre coleta e publica os dois módulos, mesmo com gatilho só de um: avaliar
+  coletar só os módulos do gatilho.
+- Causa da perda do acadêmico em 19/11 segue não comprovada; com a correção, um redirect que o GET contradiz não
+  dispara mais renovação.
+- Inscrições aguarda cURL manual. PR #13 (auditoria) segue aberto.
