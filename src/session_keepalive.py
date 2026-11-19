@@ -637,7 +637,7 @@ def _confirmar_login_por_get(
     _seed_jar(limpa, versao_original.strip())
     resultado = _jsf_get_inicial(
         module, limpa, url, versao_original, original_values,
-        reserva, agora, jitter_minutos, geracao, transport,
+        reserva, agora, jitter_minutos, geracao, transport, login_amplo=True,
     )
     resultado["ping_login"] = ping.motivo
     if session_store.read_module_cookies(module) != versao_original and resultado.get("classe") != "disponivel":
@@ -647,11 +647,25 @@ def _confirmar_login_por_get(
     classe = resultado.get("classe")
     if classe == "sessao_expirada":
         resultado["motivo"] = "login_confirmado_get"
-    elif classe == "disponivel" and resultado.get("motivo") not in ("substituida", "disponibilidade_mudou"):
+    elif classe == "disponivel" and resultado.get("motivo") == "visao_aberta":
+        # Só quando a visão foi de fato refeita; sem formulário o motivo do GET é mantido.
         resultado["motivo"] = "visao_refeita_apos_login"
     log.warning("[%s] Confirmação por GET após sinal de login no ping: %s (%s).",
                 module, classe, resultado.get("motivo"))
     return resultado
+
+
+def _login_no_get(status: int, headers: dict, body: str) -> bool:
+    """Marcas de login do ping aplicadas à resposta do GET (redirect 3xx ou página HTML de login)."""
+    from src import session_jsf as jsf
+
+    if 300 <= status < 400:
+        destino = (headers.get("Location") or headers.get("location") or "").lower()
+        ultimo = urlsplit(destino).path.rsplit("/", 1)[-1]
+        return jsf._tem_login(destino) or "login" in ultimo
+    if status == 200 and "<partial-response" not in (body or "").lower():
+        return jsf.classificar_ping(status, headers, body).classe == jsf.SESSAO_EXPIRADA
+    return False
 
 
 def _jsf_inconclusivo() -> str:
@@ -671,8 +685,16 @@ def _jsf_get_inicial(
     jitter_minutos: float,
     geracao: int,
     transport,
+    *,
+    login_amplo: bool = False,
 ) -> dict:
-    """GET da página protegida: confirma a sessão (critério do modo GET) e abre a visão."""
+    """GET da página protegida: confirma a sessão (critério do modo GET) e abre a visão.
+
+    ``login_amplo`` (só na confirmação de um ping com sinal de login): uma resposta que
+    o critério do modo GET deixaria ``inconclusivo`` vira ``sessao_expirada`` se tiver as
+    mesmas marcas de login que o ping reconhece (``_login_no_get``). Página JSF válida
+    nunca é rebaixada.
+    """
     from src import session_jsf as jsf
     from src.session_situacao import situacao_operacional
 
@@ -693,6 +715,8 @@ def _jsf_get_inicial(
 
     status = resp.status_code
     classe = situacao_operacional(status, dict(resp.headers), resp.text, module=module)
+    if login_amplo and classe == "inconclusivo" and _login_no_get(status, dict(resp.headers), resp.text):
+        classe = "sessao_expirada"
     if classe != "disponivel":
         if classe == "sessao_expirada":
             log.warning("[%s] Sessão expirada por evidência de login (status=%d).", module, status)

@@ -123,6 +123,51 @@ class ConfirmacaoTest(_Conf):
         self.assertEqual((len(self.posts), len(self.gets)), (0, 1))
 
 
+class EvidenciaDeLoginNoGetTest(_Conf):
+    """Na confirmação, o GET reconhece as mesmas marcas de login do ping (revisão de 19/11)."""
+
+    def test_redirects_e_paginas_de_login_confirmam(self) -> None:
+        casos = {
+            "entra": _Resp(302, "", {"Location": "https://login.microsoftonline.com/abc/oauth2/authorize"}),
+            "login_jsf": _Resp(302, "", {"Location": "https://siaa.cruzeirodosul.edu.br/siaa/login.jsf"}),
+            "my_logon": _Resp(302, "", {"Location": "https://siaa.cruzeirodosul.edu.br/my.logon.php3"}),
+            "j_security_check": _Resp(200, '<html><form action="j_security_check"><input name="x"></form></html>',
+                                      {"Content-Type": "text/html"}),
+        }
+        for nome, resp in casos.items():
+            with self.subTest(nome):
+                self._preparar()
+                self.com_visao()
+                self.resposta_post = _REDIRECT_JSF
+                self.resposta_get = resp
+                r = self.ciclo()
+                self.assertEqual((r["classe"], r["motivo"]), ("sessao_expirada", "login_confirmado_get"))
+
+    def test_redirect_para_outra_pagina_continua_inconclusivo(self) -> None:
+        self.com_visao()
+        self.resposta_post = _REDIRECT_JSF
+        self.resposta_get = _Resp(302, "", {"Location": "https://siaa.cruzeirodosul.edu.br/siaa/inicio.jsf"})
+        r = self.ciclo()
+        self.assertEqual(r["classe"], "inconclusivo")
+        self.assertNotEqual(self.estado(), "expirada")
+
+    def test_modo_get_comum_nao_muda(self) -> None:
+        # Fora da confirmação (GET inicial normal), o critério antigo continua valendo.
+        self.publicar()
+        self.resposta_get = _Resp(302, "", {"Location": "https://siaa.cruzeirodosul.edu.br/siaa/login.jsf"})
+        r = self.ciclo()
+        self.assertEqual((r["classe"], r["etapa"]), ("inconclusivo", "get_inicial"))
+
+    def test_pagina_valida_sem_formulario_mantem_o_motivo_do_get(self) -> None:
+        self.com_visao()
+        self.resposta_post = _REDIRECT_JSF
+        self.pagina["academico"] = _pagina("outroForm", _ACAO_ACAD, view_state="vs-tres-ficticio")
+        r = self.ciclo()
+        self.assertEqual(r["classe"], "disponivel")
+        self.assertNotEqual(r["motivo"], "visao_refeita_apos_login")
+        self.assertEqual(self.visao(), {})
+
+
 class ConcorrenciaConfirmacaoTest(_Conf):
     def test_publicacao_durante_o_ping_vence_e_nao_ha_get(self) -> None:
         self.com_visao()
