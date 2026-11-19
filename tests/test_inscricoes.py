@@ -577,7 +577,7 @@ class KeepaliveInscricoesTest(_Insc):
         self.ciclo("financeiro", modo="get")
         antes = self.disp()
         cookies_antes = {m: self.cookie(m) for m in session_store.VALID_MODULES}
-        self.resp_insc_post = _EXPIRADA
+        self.resp_insc_post = self.resp_insc_get = _EXPIRADA  # ping e GET de confirmacao
         r = self.ciclo("inscricoes")
         self.assertEqual(r["classe"], "sessao_expirada")
         self.assertEqual(self.cookie("inscricoes"), COOKIE)  # cookie bom preservado
@@ -636,7 +636,7 @@ class StatusInscricoesTest(_Insc):
         self.publicar_os_tres()
         w = self.worker()
         self.tick(w)
-        self.resp_insc_post = _EXPIRADA
+        self.resp_insc_post = self.resp_insc_get = _EXPIRADA  # ping e GET de confirmacao
         self.relogio.avancar(seconds=180)
         self.tick(w)
         self._gravado_antes()
@@ -681,7 +681,7 @@ class StatusInscricoesTest(_Insc):
         self.assertTrue(any("siaa_vestibular" in g for g in self.gets))
         self._gravado_antes()
         self.assertEqual(self.status_em(self.relogio())["modulos"]["inscricoes"]["estado"], "valida")
-        self.resp_insc_post = _EXPIRADA
+        self.resp_insc_post = self.resp_insc_get = _EXPIRADA  # ping e GET de confirmacao
         self.relogio.avancar(seconds=180)
         r = self.tick(w)
         self.assertEqual(r["acao"], "ciclo")
@@ -728,7 +728,7 @@ class ConcorrenciaInscricoesTest(_Insc):
         self.publicar_insc()
         self.ciclo("inscricoes")
         novo = "JSESSIONID=outro-jsid; TS01abcd=ts-novo"
-        self.resp_insc_post = _EXPIRADA
+        self.resp_insc_post = self.resp_insc_get = _EXPIRADA  # ping e GET de confirmacao
         self.durante_post = lambda: self.publicar("inscricoes", cookie=novo, publicacao_id="d" * 32)
         antes = self.disp()
         self.ciclo("inscricoes")
@@ -1007,7 +1007,7 @@ class LogsInscricoesTest(_Insc):
                 self.resp_insc_post = _Resp(200, _VIEW_EXPIRED)
                 self.relogio.avancar(seconds=180)
                 self.tick(w)
-                self.resp_insc_post = _EXPIRADA
+                self.resp_insc_post = self.resp_insc_get = _EXPIRADA  # ping e GET de confirmacao
                 self.relogio.avancar(seconds=180)
                 self.tick(w)
                 ka.executar_ciclo(jitter=lambda: 0)
@@ -1096,7 +1096,7 @@ class RegressaoTest(_Insc):
         self.publicar_os_tres()
         w = self.worker()
         self.tick(w)
-        self.resp_insc_post = _EXPIRADA
+        self.resp_insc_post = self.resp_insc_get = _EXPIRADA  # ping e GET de confirmacao
         for _ in range(3):
             self.relogio.avancar(seconds=180)
             self.tick(w)
@@ -1130,7 +1130,7 @@ class RegressaoTest(_Insc):
         self.publicar_os_tres()
         w = self.worker()
         self.tick(w)
-        self.resp_insc_post = _EXPIRADA
+        self.resp_insc_post = self.resp_insc_get = _EXPIRADA  # ping e GET de confirmacao
         self.relogio.avancar(seconds=180)
         self.tick(w)
         obs = conexao.ler_status()

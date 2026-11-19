@@ -536,12 +536,20 @@ def _ciclo_jsf(
     else:
         res = jsf.classificar_ping(resp.status_code, dict(resp.headers), resp.text)
 
-    if res.classe in (jsf.INDISPONIVEL, jsf.SESSAO_EXPIRADA):
+    if res.classe == jsf.SESSAO_EXPIRADA:
+        # Sinal de login no ping NÃO basta para declarar a sessão expirada: o
+        # aplicativo pode responder a uma visão inválida com redirect para o
+        # login (incidente de 19/11). Confirma com o GET da página protegida.
+        log.warning("[%s] Ping JSF com sinal de login (%s, status=%s); confirmando por GET.",
+                    module, res.motivo, res.status)
+        return _confirmar_login_por_get(
+            module, url, versao_original, original_values,
+            reserva, agora, jitter_minutos, geracao, transport, res,
+        )
+
+    if res.classe == jsf.INDISPONIVEL:
         # Mesmo tratamento do GET: não grava cookie nem visão.
-        if res.classe == jsf.SESSAO_EXPIRADA:
-            log.warning("[%s] Ping JSF: sessão expirada (%s, status=%s).", module, res.motivo, res.status)
-        else:
-            log.error("[%s] Ping JSF sem resposta útil do SIAA (%s).", module, res.motivo)
+        log.error("[%s] Ping JSF sem resposta útil do SIAA (%s).", module, res.motivo)
         _pausa_confirmada(module, reserva, agora, jitter_minutos, res.classe, geracao, versao_original)
         return _resultado_jsf(module, res.classe, res.status, res.motivo, "ping")
 
@@ -596,6 +604,60 @@ def _ciclo_jsf(
         log.warning("[%s] Ping descartado: a sessão foi substituída durante o ping", module)
         return _resultado_jsf(module, "disponivel", res.status, "substituida", "ping", rotated=rotated)
     return _resultado_jsf(module, "disponivel", res.status, res.motivo, "ping", rotated=rotated, persisted=True)
+
+
+def _confirmar_login_por_get(
+    module: str,
+    url: str,
+    versao_original: str,
+    original_values: dict[str, str],
+    reserva,
+    agora: int,
+    jitter_minutos: float,
+    geracao: int,
+    transport,
+    ping,
+) -> dict:
+    """Ping com sinal de login: descarta a visão e decide pelo GET da página, no mesmo ciclo.
+
+    - A visão que provocou o redirect é descartada antes do GET (CAS sobre a versão
+      lida no início): nunca é reutilizada. Publicação nova no meio vence.
+    - O GET usa um jar NOVO semeado com essa versão: nenhum cookie da resposta
+      suspeita do ping é aproveitado.
+    - GET com página JSF válida: visão refeita, módulo disponível, sem renovação.
+    - GET com evidência de login: sessão expirada confirmada.
+    - GET com rede, 403, 5xx ou inconclusivo: a classe do GET vale (não é
+      ``sessao_expirada``), portanto não autoriza renovação.
+    """
+    if not session_store.commit_jsf_result(module, "", versao_original, None):
+        log.warning("[%s] Confirmação descartada: a sessão foi substituída durante o ping", module)
+        return _resultado_jsf(module, _jsf_inconclusivo(), ping.status, "substituida", "ping", alive=False)
+    limpa = requests.Session()
+    limpa.headers.update(BROWSER_BASE_HEADERS)
+    _seed_jar(limpa, versao_original.strip())
+    resultado = _jsf_get_inicial(
+        module, limpa, url, versao_original, original_values,
+        reserva, agora, jitter_minutos, geracao, transport,
+    )
+    resultado["ping_login"] = ping.motivo
+    if session_store.read_module_cookies(module) != versao_original and resultado.get("classe") != "disponivel":
+        # Publicação nova durante o GET: a resposta antiga não decide nada sobre ela.
+        resultado.update({"classe": _jsf_inconclusivo(), "motivo": "substituida", "alive": False})
+        return resultado
+    classe = resultado.get("classe")
+    if classe == "sessao_expirada":
+        resultado["motivo"] = "login_confirmado_get"
+    elif classe == "disponivel" and resultado.get("motivo") not in ("substituida", "disponibilidade_mudou"):
+        resultado["motivo"] = "visao_refeita_apos_login"
+    log.warning("[%s] Confirmação por GET após sinal de login no ping: %s (%s).",
+                module, classe, resultado.get("motivo"))
+    return resultado
+
+
+def _jsf_inconclusivo() -> str:
+    from src import session_jsf as jsf
+
+    return jsf.INCONCLUSIVO
 
 
 def _jsf_get_inicial(

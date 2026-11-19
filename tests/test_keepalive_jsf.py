@@ -248,8 +248,11 @@ class ClassificacaoTest(_Base):
                 self._preparar()
                 self._apos_visao()
                 self.resposta_post = resposta
+                # o GET de confirmacao tambem mostra login
+                self.resposta_get = _Resp(302, "", {"Location": "https://siaa.cruzeirodosul.edu.br/my.policy"})
                 r = self.ciclo()
-                self.assertEqual(r["classe"], "sessao_expirada")
+                self.assertEqual((r["classe"], r["etapa"], r["motivo"]),
+                                 ("sessao_expirada", "get_inicial", "login_confirmado_get"))
                 self.assertEqual(self.cookie(), _COOKIE)
                 self.assertEqual(self.estado(), "expirada")
 
