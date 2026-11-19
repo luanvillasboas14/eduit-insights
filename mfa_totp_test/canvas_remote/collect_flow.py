@@ -1927,35 +1927,79 @@ def _coletar_modulo(
     return item, header
 
 
+MODULOS_VALIDOS = tuple(item["modulo"] for item in _MODULES)
+
+
+def modulos_pedidos(modulos) -> tuple[str, ...]:
+    """Módulos a coletar, na ordem do fluxo. ``None`` = todos (prova manual inalterada)."""
+    if modulos is None:
+        return MODULOS_VALIDOS
+    pedidos = tuple(m for m in MODULOS_VALIDOS if m in set(modulos))
+    if not pedidos or set(modulos) - set(MODULOS_VALIDOS):
+        raise RuntimeError("modulos invalidos")
+    return pedidos
+
+
 def run(
     cdp_url: str,
     *,
     timeout_sec: float = 300,
     publish_config: PublishConfig | None = None,
     ate: str | None = None,
+    modulos=None,
 ) -> int:
+    """Coleta e valida os módulos pedidos, na ordem do fluxo, e para na primeira falha.
+
+    Com ``modulos`` (renovação seletiva), cada módulo é publicado assim que validado:
+    publicação confirmada nunca é desfeita nem repetida. Sem ``modulos`` (prova manual,
+    API antiga): os dois, publicados no fim, como sempre.
+    """
     config = publish_config or capture_publish_config()
     if config.erro:
         print(f"parado {config.erro}", flush=True)
         return 1
+    try:
+        pedidos = modulos_pedidos(modulos)
+    except RuntimeError as exc:
+        print(f"parado {exc}", flush=True)
+        return 1
+    alvo = [spec for spec in _MODULES if spec["modulo"] in pedidos]
+    # Sem ``modulos`` (prova manual, API antiga): publica no fim, como sempre. Com
+    # ``modulos`` (renovação seletiva): publica cada módulo ao validar.
+    seletiva = modulos is not None
+    aceitos: dict[str, str] = {}
+    print("modulos solicitados " + ",".join(pedidos), flush=True)
     log = RunLog()
     validations: list[dict[str, str]] = []
     consultas: list[str] = []
-    aceitos: dict[str, str] = {}
+    publicados: dict[str, str] = {}
     pw = None
     failed: str | None = None
     stop_stage: str | None = None
     deadline = time.perf_counter() + timeout_sec
+
+    def publicar(modulo: str, guardado: str) -> None:
+        if not config.enabled:
+            return
+        lote = {modulo: guardado}
+        try:
+            for result in publish_validated(lote, config=config):
+                print(linha_publicacao(result), flush=True)
+                publicados[result.module] = result.status
+        finally:
+            lote.clear()
+
     try:
         pw, page = connect_avd(cdp_url)
         with log.stage("inicio"):
             prepare_start(page, log, deadline)
-        for spec in _MODULES:
+        for spec in alvo:
             modulo = spec["modulo"]
             started = time.perf_counter()
             if started > deadline:
                 validations.append(_blank(modulo, "tempo_esgotado"))
                 stop_stage = modulo
+                failed = failed or "tempo esgotado"
                 print(f"{modulo} | 0.0s | tempo_esgotado", flush=True)
                 break
             header = ""
@@ -1972,8 +2016,9 @@ def run(
                     flush=True,
                 )
                 if item["autenticado"] != "sim":
+                    # Sonda sem autenticação pode ser sessão caída ou SIAA fora: encerra.
                     stop_stage = f"{modulo}_copia"
-                    failed = "probe nao autenticado"
+                    failed = failed or "probe nao autenticado"
                     break
                 with log.stage(f"{modulo}_consulta"):
                     ensure_deadline(deadline)
@@ -1981,39 +2026,40 @@ def run(
                 consultas.append(f"{modulo} {evidencia}")
                 print(f"{modulo} {evidencia}", flush=True)
                 guardado = cookie_para_publicar(item, header)
-                if guardado:
-                    aceitos[modulo] = guardado
                 header = ""
-            except SessionExpired:
-                raise
-            except requests.RequestException as exc:
+                if guardado and seletiva:
+                    # Publica já: se o próximo módulo falhar, este fica preservado.
+                    try:
+                        publicar(modulo, guardado)
+                    finally:
+                        guardado = ""
+                elif guardado:
+                    aceitos[modulo] = guardado
+                guardado = ""
+            except Exception as exc:  # noqa: BLE001
                 if not validations or validations[-1]["modulo"] != modulo:
-                    validations.append(_blank(modulo, "indisponivel_siaa"))
+                    # Classe fixa: nunca texto de exceção (pode repetir valores ou quebrar o parser).
+                    if isinstance(exc, SessionExpired):
+                        classe = "sessao_expirada"
+                    elif isinstance(exc, requests.RequestException) or _eh_indisponibilidade_siaa(exc):
+                        classe = "indisponivel_siaa"
+                    else:
+                        classe = "falha_coleta"
+                    validations.append(_blank(modulo, classe))
                 stop_stage = log.stages[-1][0] if log.stages else modulo
-                failed = "indisponivel_siaa"
-                break
-            except FlowStopped as exc:
-                validations.append(_blank(modulo, str(exc).replace(" ", "_")))
-                stop_stage = log.stages[-1][0] if log.stages else modulo
-                failed = _safe_failure(exc)
-                break
-            except RuntimeError as exc:
-                if _eh_indisponibilidade_siaa(exc):
-                    if not validations or validations[-1]["modulo"] != modulo:
-                        validations.append(_blank(modulo, "indisponivel_siaa"))
-                    stop_stage = log.stages[-1][0] if log.stages else modulo
+                if isinstance(exc, SessionExpired):
+                    failed = "sessao expirada"
+                elif isinstance(exc, requests.RequestException) or _eh_indisponibilidade_siaa(exc):
                     failed = "indisponivel_siaa"
-                    break
-                if not validations or validations[-1]["modulo"] != modulo:
-                    validations.append(_blank(modulo, str(exc).replace(" ", "_")))
-                stop_stage = log.stages[-1][0] if log.stages else modulo
-                failed = _safe_failure(exc)
+                else:
+                    failed = failed or _safe_failure(exc)
+                # Qualquer falha encerra a coleta (sem seguir para o próximo módulo). O que já
+                # foi validado e publicado na renovação seletiva fica preservado.
                 break
             finally:
                 header = ""
                 log.held_cookie = ""
     except SessionExpired:
-        aceitos.clear()
         failed = "sessao expirada"
         stop_stage = stop_stage or "inicio"
     except RuntimeError as exc:
@@ -2044,23 +2090,24 @@ def run(
         )
     for line in consultas:
         print(f"  {line}", flush=True)
-    publish_ok = True
-    if config.enabled and failed != "sessao expirada":
-        publicar = candidatos_publicaveis(aceitos, failed)
+    if config.enabled and not seletiva and failed != "sessao expirada":
+        # Comportamento de sempre: publica no fim o que foi validado.
+        lote = candidatos_publicaveis(aceitos, failed)
         try:
-            for result in publish_validated(publicar, config=config):
+            for result in publish_validated(lote, config=config):
                 print(linha_publicacao(result), flush=True)
-                publish_ok = publish_ok and result.status == "ok"
-            if failed is None and len(publicar) != 2:
-                publish_ok = False
+                publicados[result.module] = result.status
         finally:
             aceitos.clear()
-            publicar.clear()
+            lote.clear()
+    aceitos.clear()
+    validados = {item["modulo"] for item in validations if item.get("autenticado") == "sim"}
+    consultados = {line.split(" ", 1)[0] for line in consultas}
+    publish_ok = (not config.enabled) or all(publicados.get(m) == "ok" for m in pedidos)
     ok = (
         failed is None
-        and len(validations) == 2
-        and all(item["autenticado"] == "sim" for item in validations)
-        and len(consultas) == 2
+        and set(pedidos) <= validados
+        and set(pedidos) <= consultados
         and publish_ok
     )
     return 0 if ok else 1

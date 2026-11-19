@@ -512,6 +512,22 @@ Arquivos-chave:
   `clipboard atrasado <modulo> leituras=N`, sem conteúdo.
 - Alternativa descartada: validar a cada releitura (repetiria a sonda ao SIAA) ou clicar de novo.
 
+### 2026-11-19 — Executor: coleta seletiva por módulo
+
+- Modelo: Claude Opus 5.5.
+- Decisão (contrato da API, "Renovação seletiva por módulo"): `sondar` pode devolver `modulos`; o renovador valida
+  (subconjunto não vazio de acadêmico/financeiro, sem repetição; fora disso não roda) e chama
+  `prova_sessao 480 --modulos <lista>`. Sem `modulos` (API antiga) e na prova manual: os dois, como antes.
+- `collect_flow.run(modulos=...)`: coleta só os pedidos (imprime `modulos solicitados …`) e publica cada módulo
+  **logo após** a validação funcional dele (publicação confirmada não é desfeita nem repetida). Para na primeira
+  falha (sem seguir para o próximo módulo: reduzido após revisão integrada, o caminho de recuperação na tela nunca
+  foi provado na tela real). Sem `modulos` (prova manual, API antiga): os dois, publicados no fim, como sempre.
+  Prazo único de 480 s.
+- Mudança de comportamento (só com `--modulos`): antes, login detectado no 2º módulo descartava também o 1º (tudo
+  publicado no fim). Agora o 1º, já validado pela própria consulta, fica publicado.
+- `resultado_da_prova(..., modulos=)`: só os pedidos contam para `concluida`; os outros vão `nao_executada`;
+  publicação de módulo não pedido → `incerta`.
+
 ## Convenções
 
 - Responder/registrar em português.
