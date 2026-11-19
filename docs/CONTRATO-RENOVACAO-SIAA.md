@@ -233,7 +233,10 @@ depois que este fechar.
 
 **Execução** ganha `modulos_solicitados` (lista; ausente em execuções antigas = os dois) e `resultado`
 (`completo|parcial|falha|cancelada|null` enquanto ativa). Em `modulos[m]` a API acrescenta `situacao`:
-`nao_solicitado|ok|falhou|incerto|pendente`. `ok` = publicação `ok` e `sessao_validada=true`.
+`nao_solicitado|ok|falhou|incerto|pendente|nao_executado` e `motivo_situacao` (só com `nao_executado`:
+`falha_anterior` = a execução parou num módulo anterior; `falha_antes_da_coleta` = parou antes de qualquer coleta).
+`ok` = publicação `ok` e `sessao_validada=true`. Módulo solicitado e não tentado por falha anterior fica bloqueado
+por cautela com `bloqueio_motivo=nao_executado`.
 - `concluida` só com login `ok` e **todos os solicitados** `ok`. Algum `ok` e outro não → `resultado=parcial`
   (estado `falhou` ou `incerta`, como antes). Módulo não solicitado com publicação diferente de `nao_executada` →
   `incerta`/`publicacao_incerta`; com outra atividade é ignorado (zerado).

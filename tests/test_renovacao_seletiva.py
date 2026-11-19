@@ -137,6 +137,37 @@ class ParcialTest(_Sel):
         self.assertNotIn("financeiro", me)
 
 
+class NaoExecutadoTest(_Sel):
+    def test_segundo_nao_tentado_aparece_como_nao_executado_e_fica_bloqueado(self) -> None:
+        r = self.atribuir("academico", "financeiro")
+        nao = {"coleta": "nao_executada", "http": None, "publicacao": "nao_executada", "vinculo": None,
+               "sessao_validada": None}
+        fim = self.concluir_mods(r["execucao_id"], "falhou", {"academico": FALHOU, "financeiro": nao},
+                                 erro="coleta_falhou")
+        self.assertEqual(fim["modulos"]["academico"]["situacao"], "falhou")
+        self.assertEqual((fim["modulos"]["financeiro"]["situacao"], fim["modulos"]["financeiro"]["motivo_situacao"]),
+                         ("nao_executado", "falha_anterior"))
+        me = self.ep()["modulos_estado"]
+        self.assertEqual(me["academico"]["bloqueio_motivo"], "falha_execucao")
+        self.assertEqual((me["financeiro"]["bloqueado"], me["financeiro"]["bloqueio_motivo"]), (True, "nao_executado"))
+
+    def test_falha_de_login_nenhum_tentado(self) -> None:
+        r = self.atribuir("academico", "financeiro")
+        fim = self.concluir_mods(r["execucao_id"], "falhou", {}, erro="login_falhou", login="falhou")
+        for m in ("academico", "financeiro"):
+            self.assertEqual((fim["modulos"][m]["situacao"], fim["modulos"][m]["motivo_situacao"]),
+                             ("nao_executado", "falha_antes_da_coleta"))
+        me = self.ep()["modulos_estado"]
+        self.assertEqual({m: d["bloqueio_motivo"] for m, d in me.items()},
+                         {"academico": "falha_login", "financeiro": "falha_login"})
+
+    def test_situacoes_que_nao_sao_nao_executado(self) -> None:
+        r = self.atribuir("academico")
+        fim = self.concluir_mods(r["execucao_id"], "concluida", {"academico": OK})
+        self.assertIsNone(fim["modulos"]["academico"]["motivo_situacao"])
+        self.assertIsNone(fim["modulos"]["financeiro"]["motivo_situacao"])  # nao_solicitado
+
+
 class LiberarTest(_Sel):
     def test_libera_so_o_pendente_e_nova_tentativa_so_dele(self) -> None:
         r = self.atribuir("academico", "financeiro")
@@ -287,7 +318,8 @@ class ReinicioEvidenciaTest(_Sel):
         pub = renovacao.execucao_publica(antiga)
         self.assertEqual(pub["modulos_solicitados"], ["academico", "financeiro"])  # antiga atingia os dois
         self.assertEqual(pub["resultado"], "parcial")
-        self.assertEqual(pub["modulos"]["financeiro"]["situacao"], "falhou")
+        self.assertEqual(pub["modulos"]["financeiro"]["situacao"], "nao_executado")
+        self.assertEqual(pub["modulos"]["financeiro"]["motivo_situacao"], "falha_anterior")
 
 
 if __name__ == "__main__":

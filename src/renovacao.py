@@ -89,12 +89,14 @@ VINCULOS = ("publicacao", "sonda_da_publicacao", "substituida", "indeterminado")
 CAMPOS_MODULO = ("coleta", "http", "publicacao", "vinculo", "sessao_validada")
 
 RESULTADOS = ("completo", "parcial", "falha", "cancelada")
-SITUACOES = ("nao_solicitado", "ok", "falhou", "incerto", "pendente")
+SITUACOES = ("nao_solicitado", "ok", "falhou", "incerto", "pendente", "nao_executado")
+# Por que um módulo solicitado não foi executado (situacao=nao_executado).
+MOTIVOS_NAO_EXECUTADO = ("falha_anterior", "falha_antes_da_coleta")
 
 ESTADOS_STATUS = ("desativada", "aguardando_agenda", "monitorando", "em_execucao", "concluida", "bloqueada", "falhou")
 PROXIMAS_ACOES = ("nenhuma", "aguardar", "revisar_e_liberar", "intervencao_humana", "renovacao_manual")
 BLOQUEIO_MOTIVOS = ("falha_login", "falha_execucao", "resultado_incerto", "execucao_interrompida",
-                    "cancelamentos_repetidos")
+                    "cancelamentos_repetidos", "nao_executado")
 ETAPA_AUTENTICADO = ETAPAS.index("autenticado")
 
 _EXEC_ID_RE = re.compile(r"^rn-[0-9a-f]{32}$")
@@ -318,7 +320,11 @@ def execucao_publica(ex: dict | None) -> dict | None:
     pub = {k: v for k, v in ex.items() if not k.startswith("_")}
     pub["modulos_solicitados"] = _solicitados(ex)
     pub["resultado"] = _resultado(ex)
-    pub["modulos"] = {m: {**(ex["modulos"].get(m) or {}), "situacao": _situacao(ex, m)} for m in MODULOS}
+    pub["modulos"] = {}
+    for m in MODULOS:
+        situacao = _situacao(ex, m)
+        pub["modulos"][m] = {**(ex["modulos"].get(m) or {}), "situacao": situacao,
+                             "motivo_situacao": _motivo_nao_executado(ex, m) if situacao == "nao_executado" else None}
     return pub
 
 
@@ -489,7 +495,24 @@ def _situacao(ex: dict, m: str) -> str:
         return "ok"
     if dados.get("publicacao") in PUBLICACAO_INCERTA:
         return "incerto"
+    if _nao_tentado(dados):
+        # Solicitado, mas a execução parou antes de chegar a ele: não é falha de coleta.
+        return "nao_executado"
     return "falhou"
+
+
+def _nao_tentado(dados: dict) -> bool:
+    return dados.get("coleta", "nao_executada") == "nao_executada" and \
+        dados.get("publicacao", "nao_executada") == "nao_executada"
+
+
+def _motivo_nao_executado(ex: dict, m: str) -> str:
+    """``falha_anterior``: outro módulo pedido foi tentado e a execução parou nele;
+    ``falha_antes_da_coleta``: parou antes de qualquer coleta (login, navegador, prazo...)."""
+    outros = [o for o in _solicitados(ex) if o != m]
+    if any(not _nao_tentado(ex["modulos"].get(o) or {}) for o in outros):
+        return "falha_anterior"
+    return "falha_antes_da_coleta"
 
 
 def _resultado(ex: dict) -> str | None:
@@ -685,6 +708,11 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
                 me[m].update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None)
             elif novo in ESTADOS_BLOQUEIAM:
                 motivo = "resultado_incerto" if dados.get("publicacao") in PUBLICACAO_INCERTA else _motivo_bloqueio(ex)
+                if (motivo != "resultado_incerto" and ex["estado"] != "interrompida" and _nao_tentado(dados)
+                        and _motivo_nao_executado(ex, m) == "falha_anterior"):
+                    # Bloqueio conservador de um módulo que nem foi tentado (a execução parou no
+                    # anterior): o motivo diz isso, não "falha de coleta".
+                    motivo = "nao_executado"
                 if motivo == "resultado_incerto" and ex["estado"] == "interrompida":
                     motivo = "execucao_interrompida"
                 me[m].update(bloqueado=True, bloqueio_motivo=motivo)
