@@ -153,18 +153,16 @@ class LiberarTest(_Sel):
         r2 = self.sondar(self.t)
         self.assertEqual((r2["acao"], r2["modulos"]), ("renovar", ["financeiro"]))
 
-    def test_resolvido_reabre_so_depois_de_confirmado_e_expirar_de_novo(self) -> None:
+    def test_resolvido_nao_reabre_no_mesmo_episodio(self) -> None:
         r = self.atribuir("academico", "financeiro")
         self.concluir_mods(r["execucao_id"], "falhou", {"academico": OK, "financeiro": FALHOU}, erro="coleta_falhou")
         self.avancar(minutes=2)
-        self.ka({"financeiro": "sessao_expirada"}, self.t)  # acadêmico disponível: sessão nova confirmada
+        self.ka({"financeiro": "sessao_expirada"}, self.t)  # acadêmico disponível
         self.status(self.t)
-        self.assertIsNotNone(self.ep()["modulos_estado"]["academico"]["confirmado_em"])
         self.avancar(minutes=5)
         self.expira("academico", "financeiro", em=self.t)  # acadêmico expira de novo
-        r2 = self.sondar(self.t)
-        self.assertEqual((r2["acao"], r2["modulos"]), ("renovar", ["academico"]))
-
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")  # resolvido não reabre; financeiro bloqueado
+        self.assertEqual(self.status(self.t)["alvos"]["renovar_agora"], ["financeiro"])
 
 class ManualSeletivoTest(_Sel):
     def test_manual_atinge_os_nao_resolvidos(self) -> None:
@@ -215,13 +213,13 @@ class RevisaoTest(_Sel):
         self.assertEqual(fim["estado"], "incerta")
         self.assertTrue(self.ep()["modulos_estado"]["academico"]["bloqueado"])
 
-    def test_resolvido_que_expira_sem_confirmacao_entra_no_renovar_agora(self) -> None:
+    def test_renovar_agora_atinge_so_os_nao_resolvidos(self) -> None:
         r = self.atribuir("academico", "financeiro")
         self.concluir_mods(r["execucao_id"], "falhou", {"academico": OK, "financeiro": FALHOU}, erro="coleta_falhou")
         self.avancar(minutes=3)
         self.expira("academico", "financeiro", em=self.t)
         st = self.status(self.t)
-        self.assertEqual(st["alvos"]["renovar_agora"], ["academico", "financeiro"])
+        self.assertEqual(st["alvos"]["renovar_agora"], ["financeiro"])
         self.assertEqual(st["alvos"]["automatica"], [])
 
     def test_cancelamentos_nao_apagam_bloqueio_anterior(self) -> None:

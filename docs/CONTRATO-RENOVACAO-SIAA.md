@@ -227,8 +227,9 @@ cada módulo (`resolvido=false`).
 **Regras (automática):** alvo = módulos do episódio **não resolvidos, não bloqueados, com 0 tentativas e com
 evidência `sessao_expirada` válida e fresca** (mesma amarração ao cookie atual e ao corte). Os demais (saudáveis,
 resolvidos, bloqueados ou sem evidência fresca) não entram. Uma execução por vez; dois módulos no alvo = uma execução
-com login compartilhado. Cada módulo do alvo consome a sua tentativa. Módulo resolvido que volta a ter evidência
-válida **depois** de `resolvido_em` (ciclo sobre o cookie novo) reabre com 0 tentativas.
+com login compartilhado. Cada módulo do alvo consome a sua tentativa. Módulo resolvido **continua resolvido até o
+episódio terminar** (sem reabertura no mesmo episódio); se voltar a expirar, a expiração entra num episódio novo
+depois que este fechar.
 
 **Execução** ganha `modulos_solicitados` (lista; ausente em execuções antigas = os dois) e `resultado`
 (`completo|parcial|falha|cancelada|null` enquanto ativa). Em `modulos[m]` a API acrescenta `situacao`:
@@ -254,7 +255,5 @@ válida **depois** de `resolvido_em` (ciclo sobre o cookie novo) reabre com 0 te
   cada controle atingiria agora (`automatica` vazio quando nada é elegível).
 
 **Executor:** a prova recebe `--modulos academico,financeiro` (sem a opção = os dois; prova manual inalterada).
-Coleta só os pedidos, publica cada módulo assim que validado (publicação confirmada não é desfeita nem repetida) e,
-depois de falha restrita à coleta de um módulo, segue para o próximo se a tela voltar ao início com segurança.
-Falha compartilhada (sessão expirada, SIAA indisponível, prazo global, estado de tela incerto, login/conta/MFA)
-encerra. Prazo global único de 480 s.
+Coleta só os pedidos, publica cada módulo assim que validado (publicação confirmada não é desfeita nem repetida) e
+**para na primeira falha** (não segue para o próximo módulo). Prazo global único de 480 s.

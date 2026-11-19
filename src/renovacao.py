@@ -265,8 +265,6 @@ def _validar_estado(dados) -> dict:
                 _checar(type(d.get("bloqueado")) is bool and type(d.get("resolvido")) is bool)
                 _checar(d.get("bloqueio_motivo") is None or d.get("bloqueio_motivo") in BLOQUEIO_MOTIVOS)
                 _checar(_iso_ou_none(d.get("resolvido_em")) and _iso_ou_none(d.get("liberado_em")))
-                _checar(_iso_ou_none(d.get("confirmado_em")))
-                d.setdefault("confirmado_em", None)
         _garantir_modulos_estado(ep)
     atual = dados.get("execucao_atual")
     if atual is not None:
@@ -440,7 +438,7 @@ def observar(agora: datetime) -> dict:
 
 def _modulo_estado_vazio() -> dict:
     return {"tentativas_automaticas": 0, "bloqueado": False, "bloqueio_motivo": None,
-            "resolvido": False, "resolvido_em": None, "confirmado_em": None, "liberado_em": None}
+            "resolvido": False, "resolvido_em": None, "liberado_em": None}
 
 
 def _garantir_modulos_estado(ep: dict) -> None:
@@ -564,22 +562,13 @@ def _alvos_automatica(estado: dict, obs: dict, agora: datetime) -> list[str]:
             and me[m]["tentativas_automaticas"] == 0 and _modulo_fresco(m, obs, agora, ep, estado)]
 
 
-def _expirou_depois(m: str, d: dict, obs: dict, estado: dict, agora: datetime) -> bool:
-    """Resolvido com evidência válida (cookie atual) de um ciclo iniciado depois da resolução."""
-    resolvido_em = parse_iso(d.get("resolvido_em"))
-    info = obs["modulos"].get(m) or {}
-    return (resolvido_em is not None and _evidencia_valida(info, estado, agora)
-            and info.get("inicio_ciclo") is not None and info["inicio_ciclo"] > resolvido_em)
-
-
 def alvos(estado: dict, obs: dict, agora: datetime) -> dict:
     ep = estado.get("episodio")
     if ep is None:
         renovar, liberar_ = list(MODULOS), []
     else:
         me = ep["modulos_estado"]
-        renovar = [m for m in MODULOS if m in me and (not me[m]["resolvido"] or _expirou_depois(m, me[m], obs, estado, agora))]
-        renovar = renovar or list(MODULOS)
+        renovar = [m for m in MODULOS if m in me and not me[m]["resolvido"]] or list(MODULOS)
         liberar_ = [m for m in MODULOS if m in me and me[m]["bloqueado"]]
     ok, _motivo = _elegivel_automatica(estado, obs, agora)
     return {"renovar_agora": renovar, "liberar": liberar_,
@@ -777,22 +766,8 @@ def _atualizar_episodio(estado: dict, obs: dict, agora: datetime) -> None:
     novos = {m for m, em in expirados.items() if em >= desde} - set(me)
     for m in novos:
         me[m] = _modulo_estado_vazio()
-    for m, d in me.items():
-        resolvido_em = parse_iso(d.get("resolvido_em"))
-        info = mods.get(m) or {}
-        if d["resolvido"] and resolvido_em is not None and d.get("confirmado_em") is None                 and info.get("classe") == "disponivel" and info.get("em") and info["em"] > resolvido_em:
-            # O keepalive confirmou a sessão publicada (cookie novo) depois da resolução.
-            d["confirmado_em"] = iso(info["em"], ms=True)
-    if estado.get("execucao_atual") is None:
-        for m, d in me.items():
-            # Resolvido, confirmado pelo keepalive e que volta a expirar depois disso num ciclo
-            # sobre o cookie atual: é uma expiração nova; reabre só esse módulo, com tentativa nova.
-            # Sem a confirmação intermediária não reabre (evita laço de renovações).
-            confirmado = parse_iso(d.get("confirmado_em"))
-            info = mods.get(m) or {}
-            if (d["resolvido"] and m in expirados and confirmado is not None
-                    and info.get("inicio_ciclo") is not None and info["inicio_ciclo"] > confirmado):
-                me[m] = _modulo_estado_vazio()
+    # Módulo resolvido continua resolvido até o episódio terminar (sem reabertura no mesmo
+    # episódio): uma nova expiração dele vira episódio novo quando este fechar.
     _derivar_episodio(ep)
     if estado.get("execucao_atual") is not None:
         return  # não encerra no meio de uma execução

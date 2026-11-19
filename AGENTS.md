@@ -599,8 +599,8 @@ Arquivos-chave:
   os bloqueados (`modulos_liberados`); o manual atinge os não resolvidos. Status ganha `alvos`; execução ganha
   `modulos_solicitados`, `resultado` (completo/parcial/falha/cancelada) e `situacao` por módulo (derivados também
   para execuções antigas). Episódio antigo sem `modulos_estado` herda os valores do episódio.
-- Módulo resolvido só reabre (tentativa nova) se o keepalive confirmar a sessão publicada (`confirmado_em`) e depois
-  ela expirar de novo num ciclo sobre o cookie atual — evita laço de renovações.
+- Reduzido após revisão integrada: módulo resolvido fica resolvido até o episódio terminar (sem reabertura no mesmo
+  episódio). O executor para na primeira falha (sem seguir para o próximo módulo), mas publica cada módulo validado.
 - Inscrições continua fora (`MODULOS` = acadêmico, financeiro). Prazo global de 480 s inalterado.
 - Ordem de implantação: executor (sem `modulos` coleta os dois, como antes) → API → painel.
 
