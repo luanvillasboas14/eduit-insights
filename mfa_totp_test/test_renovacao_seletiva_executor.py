@@ -100,27 +100,20 @@ class SelecaoTest(_Fluxo):
 
 
 class FalhaPorModuloTest(_Fluxo):
-    def test_primeiro_falha_segundo_passa(self) -> None:
+    """Versão reduzida: para na primeira falha; o que já foi validado e publicado fica."""
+
+    def test_primeiro_falha_nao_tenta_o_segundo(self) -> None:
         rc = self.rodar(("academico", "financeiro"),
                         falha_coleta={"academico": RuntimeError("filtro da rede nao recebeu o texto")})
         self.assertEqual(rc, 1)
-        self.assertEqual(self.coletados(), ["academico", "financeiro"])
-        self.assertEqual(self.publicados(), [("financeiro",)])
-        self.assertIn(("inicio", 2), self.eventos)  # voltou ao início antes do financeiro
-        self.assertIn("falha_modulo academico", self.saida)
+        self.assertEqual(self.coletados(), ["academico"])
+        self.assertEqual(self.publicados(), [])
 
     def test_primeiro_passa_segundo_falha_sem_desfazer(self) -> None:
         rc = self.rodar(("academico", "financeiro"),
                         falha_coleta={"financeiro": RuntimeError("clipboard nao mudou")})
         self.assertEqual(rc, 1)
         self.assertEqual(self.publicados(), [("academico",)])  # publicado uma vez, não repetido
-
-    def test_recuperacao_insegura_encerra(self) -> None:
-        rc = self.rodar(("academico", "financeiro"),
-                        falha_coleta={"academico": RuntimeError("clipboard nao mudou")}, recuperacao_falha=True)
-        self.assertEqual(rc, 1)
-        self.assertEqual(self.coletados(), ["academico"])
-        self.assertEqual(self.publicados(), [])
 
     def test_falhas_compartilhadas_encerram(self) -> None:
         for nome, exc in {
@@ -134,7 +127,6 @@ class FalhaPorModuloTest(_Fluxo):
                 self.assertEqual(rc, 1)
                 self.assertEqual(self.coletados(), ["academico"])
                 self.assertEqual(self.publicados(), [])
-                self.assertIn("encerramento compartilhado", self.saida)
 
     def test_login_ou_acesso_negado_na_consulta_encerram(self) -> None:
         for msg in ("pagina de login", "acesso negado"):
@@ -157,7 +149,6 @@ class ManualInalteradaTest(_Fluxo):
         self.assertEqual(self.coletados(), ["academico", "financeiro"])
         # publicado só no fim (depois da coleta do financeiro), como antes
         self.assertGreater(self.eventos.index(("publicacao", ("academico",))), self.eventos.index(("coleta", "financeiro")))
-        self.assertNotIn("encerramento compartilhado", self.saida)
 
     def test_sem_modulos_falha_no_primeiro_nao_segue(self) -> None:
         rc = self.rodar(None, falha_coleta={"academico": RuntimeError("clipboard nao mudou")})
@@ -203,7 +194,7 @@ class ResultadoSeletivoTest(unittest.TestCase):
             "academico coleta 50.0s | cookie=sim | http=200 | provavel_vivo_200_jsf | autenticado=sim",
             "academico consulta buscar_aluno found=sim loaded=sim http=200 login=nao iframes=4",
             "publicacao academico ok http=200",
-            "falha_modulo financeiro RuntimeError filtro da rede nao recebeu o texto",
+            "etapa_interrompida financeiro_rede RuntimeError filtro da rede nao recebeu o texto",
             "validacao",
             "t=229.5s parado coleta nao concluida",
         ]

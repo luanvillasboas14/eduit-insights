@@ -518,13 +518,13 @@ Arquivos-chave:
 - Decisão (contrato da API, "Renovação seletiva por módulo"): `sondar` pode devolver `modulos`; o renovador valida
   (subconjunto não vazio de acadêmico/financeiro, sem repetição; fora disso não roda) e chama
   `prova_sessao 480 --modulos <lista>`. Sem `modulos` (API antiga) e na prova manual: os dois, como antes.
-- `collect_flow.run(modulos=...)`: coleta só os pedidos (imprime `modulos solicitados …`), publica cada módulo
-  **logo após** a validação funcional dele (publicação confirmada não é desfeita nem repetida). Falha restrita à
-  coleta de um módulo (`RuntimeError` comum) → `falha_modulo <m> …`, volta ao início (`prepare_start`) e segue para
-  o próximo; se a volta falhar, para. Sessão expirada, SIAA indisponível, `FlowStopped` (tela incerta), prazo
-  global e exceções não-`RuntimeError` encerram (`encerramento compartilhado`). Prazo único de 480 s.
-- Mudança de comportamento: antes, login detectado no 2º módulo descartava também o 1º (tudo publicado no fim).
-  Agora o 1º, já validado pela própria consulta, fica publicado.
+- `collect_flow.run(modulos=...)`: coleta só os pedidos (imprime `modulos solicitados …`) e publica cada módulo
+  **logo após** a validação funcional dele (publicação confirmada não é desfeita nem repetida). Para na primeira
+  falha (sem seguir para o próximo módulo: reduzido após revisão integrada, o caminho de recuperação na tela nunca
+  foi provado na tela real). Sem `modulos` (prova manual, API antiga): os dois, publicados no fim, como sempre.
+  Prazo único de 480 s.
+- Mudança de comportamento (só com `--modulos`): antes, login detectado no 2º módulo descartava também o 1º (tudo
+  publicado no fim). Agora o 1º, já validado pela própria consulta, fica publicado.
 - `resultado_da_prova(..., modulos=)`: só os pedidos contam para `concluida`; os outros vão `nao_executada`;
   publicação de módulo não pedido → `incerta`.
 

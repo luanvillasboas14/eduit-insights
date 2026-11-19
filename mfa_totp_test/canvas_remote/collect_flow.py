@@ -1940,18 +1940,6 @@ def modulos_pedidos(modulos) -> tuple[str, ...]:
     return pedidos
 
 
-def _falha_compartilhada(exc: BaseException) -> bool:
-    """Falhas que valem para todos os módulos: encerram a execução (sem tentar o próximo)."""
-    if isinstance(exc, (SessionExpired, FlowStopped, requests.RequestException)):
-        return True
-    if _eh_indisponibilidade_siaa(exc):
-        return True
-    texto = str(exc).lower()
-    # Login ou acesso negado na consulta funcional derrubam a sessão compartilhada (AGENTS:
-    # access_denied derruba a sessão): não é seguro seguir para o próximo módulo.
-    return any(marca in texto for marca in ("tempo esgotado", "sessao expirada", "pagina de login", "acesso negado"))
-
-
 def run(
     cdp_url: str,
     *,
@@ -1960,12 +1948,11 @@ def run(
     ate: str | None = None,
     modulos=None,
 ) -> int:
-    """Coleta e valida os módulos pedidos; publica cada um assim que validado.
+    """Coleta e valida os módulos pedidos, na ordem do fluxo, e para na primeira falha.
 
-    Uma falha restrita à coleta de um módulo não impede o próximo: a tela volta ao
-    início (``prepare_start``) e, se isso não for seguro, a execução para. Sessão
-    expirada, SIAA indisponível, estado incerto da tela (``FlowStopped``) e o prazo
-    global encerram a execução. Publicação confirmada nunca é desfeita nem repetida.
+    Com ``modulos`` (renovação seletiva), cada módulo é publicado assim que validado:
+    publicação confirmada nunca é desfeita nem repetida. Sem ``modulos`` (prova manual,
+    API antiga): os dois, publicados no fim, como sempre.
     """
     config = publish_config or capture_publish_config()
     if config.erro:
@@ -1977,9 +1964,8 @@ def run(
         print(f"parado {exc}", flush=True)
         return 1
     alvo = [spec for spec in _MODULES if spec["modulo"] in pedidos]
-    # Sem ``modulos`` (prova manual, API antiga): comportamento de sempre — para na primeira
-    # falha e publica no fim. Com ``modulos`` (renovação seletiva): publica cada módulo ao
-    # validar e segue depois de falha restrita a um módulo.
+    # Sem ``modulos`` (prova manual, API antiga): publica no fim, como sempre. Com
+    # ``modulos`` (renovação seletiva): publica cada módulo ao validar.
     seletiva = modulos is not None
     aceitos: dict[str, str] = {}
     print("modulos solicitados " + ",".join(pedidos), flush=True)
@@ -1990,8 +1976,6 @@ def run(
     pw = None
     failed: str | None = None
     stop_stage: str | None = None
-    compartilhada = False
-    precisa_recuperar = False
     deadline = time.perf_counter() + timeout_sec
 
     def publicar(modulo: str, guardado: str) -> None:
@@ -2016,22 +2000,8 @@ def run(
                 validations.append(_blank(modulo, "tempo_esgotado"))
                 stop_stage = modulo
                 failed = failed or "tempo esgotado"
-                compartilhada = True
                 print(f"{modulo} | 0.0s | tempo_esgotado", flush=True)
                 break
-            if precisa_recuperar:
-                # Falha restrita ao módulo anterior: volta ao início antes de seguir. Se a
-                # tela não voltar com segurança, a execução para aqui.
-                try:
-                    with log.stage(f"{modulo}_recuperacao"):
-                        prepare_start(page, log, deadline)
-                except Exception as exc:  # noqa: BLE001
-                    stop_stage = f"{modulo}_recuperacao"
-                    failed = _safe_failure(exc)
-                    compartilhada = True
-                    print(f"{modulo} nao iniciado: recuperacao falhou", flush=True)
-                    break
-                precisa_recuperar = False
             header = ""
             try:
                 item, header = _coletar_modulo(page, spec, log, deadline, ate=ate)
@@ -2049,7 +2019,6 @@ def run(
                     # Sonda sem autenticação pode ser sessão caída ou SIAA fora: encerra.
                     stop_stage = f"{modulo}_copia"
                     failed = failed or "probe nao autenticado"
-                    compartilhada = True
                     break
                 with log.stage(f"{modulo}_consulta"):
                     ensure_deadline(deadline)
@@ -2084,27 +2053,21 @@ def run(
                     failed = "indisponivel_siaa"
                 else:
                     failed = failed or _safe_failure(exc)
-                if not seletiva or _falha_compartilhada(exc) or not isinstance(exc, RuntimeError):
-                    compartilhada = compartilhada or seletiva
-                    break
-                # Restrita à coleta deste módulo: registra e tenta o próximo, se houver.
-                print(f"falha_modulo {modulo} {_safe_failure(exc)}", flush=True)
-                precisa_recuperar = True
+                # Qualquer falha encerra a coleta (sem seguir para o próximo módulo). O que já
+                # foi validado e publicado na renovação seletiva fica preservado.
+                break
             finally:
                 header = ""
                 log.held_cookie = ""
     except SessionExpired:
         failed = "sessao expirada"
         stop_stage = stop_stage or "inicio"
-        compartilhada = True
     except RuntimeError as exc:
         failed = _safe_failure(exc)
         stop_stage = stop_stage or "inicio"
-        compartilhada = True
     except Exception as exc:
         failed = "indisponivel_siaa" if _eh_indisponibilidade_siaa(exc) else _safe_failure(exc)
         stop_stage = stop_stage or "conexao"
-        compartilhada = True
     finally:
         clear_clipboard()
         if pw is not None:
@@ -2127,8 +2090,6 @@ def run(
         )
     for line in consultas:
         print(f"  {line}", flush=True)
-    if compartilhada and seletiva:
-        print("encerramento compartilhado", flush=True)
     if config.enabled and not seletiva and failed != "sessao expirada":
         # Comportamento de sempre: publica no fim o que foi validado.
         lote = candidatos_publicaveis(aceitos, failed)
