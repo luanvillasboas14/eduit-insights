@@ -809,8 +809,25 @@ def _read_filter(view: View, rede):
     return panel, lines, list_top, field
 
 
-def _filter_evidence(view: View, stem: str) -> tuple[bool, str]:
+def _rede_ou_ancora(view: View, ancora):
+    """Aba Rede desta captura ou, se o OCR não a achar, a âncora da captura do clique.
+
+    19/11/2026 (rn-fb3935cc): logo depois da digitação no filtro o OCR perdeu o rótulo
+    "Rede" com o painel visível, e a verificação parou sem ler o campo. A âncora só é
+    reaproveitada com o mesmo tamanho de captura (mesma janela, mesma geometria); a
+    confirmação do texto continua exigindo a linha do campo (``filter_confirmed``).
+    """
     rede = _rede(view)
+    if rede is not None or ancora is None:
+        return rede, False
+    anterior, tamanho = ancora
+    if tamanho != (view.shot_w, view.shot_h):
+        return None, False
+    return anterior, True
+
+
+def _filter_evidence(view: View, stem: str, ancora=None) -> tuple[bool, str]:
+    rede, reaproveitada = _rede_ou_ancora(view, ancora)
     if rede is None:
         lines = read_region(view, _full_box(view), psm=11)
         return False, devtools_note(lines)
@@ -820,7 +837,8 @@ def _filter_evidence(view: View, stem: str) -> tuple[bool, str]:
         return False, f"{panel_text} campo=ausente {devtools_note(_lines)}"
     text = sanitize_filter_text(field.text)
     evidence = (
-        f"{panel_text} "
+        ("ancora=anterior " if reaproveitada else "")
+        + f"{panel_text} "
         f"campo=({field.box_left:.0f},{field.box_top:.0f})-({field.box_right:.0f},{field.box_bottom:.0f}) "
         f"clique=({field.center_x:.0f},{field.center_y:.0f}) texto={text}"
     )
@@ -861,19 +879,22 @@ def _apply_network_filter(page, view: View, rede, filtro: str, log: RunLog, dead
             print(f"filtro {note}", flush=True)
             raise RuntimeError("filtro da rede ausente")
         log.recoveries.append("caixa de filtro aberta")
+    ancora = (rede, (view.shot_w, view.shot_h))
     _replace_filter_text(page, view, field, filtro, deadline)
     _pause(0.4, deadline)
     view = refresh(page)
-    ok, evidence = _filter_evidence(view, stem)
+    ok, evidence = _filter_evidence(view, stem, ancora)
     if not ok:
-        rede = _rede(view)
+        rede, _reaproveitada = _rede_ou_ancora(view, ancora)
         field = None if rede is None else _read_filter(view, rede)[3]
         if field is not None:
             _replace_filter_text(page, view, field, filtro, deadline)
             _pause(0.4, deadline)
             view = refresh(page)
-            ok, evidence = _filter_evidence(view, stem)
+            ok, evidence = _filter_evidence(view, stem, ancora)
             log.recoveries.append("filtro reescrito uma vez")
+    if evidence.startswith("ancora=anterior"):
+        log.recoveries.append("rede ancorada na captura do clique")
     print(f"filtro {evidence}", flush=True)
     log.diagnostics.append(evidence)
     if not ok:
