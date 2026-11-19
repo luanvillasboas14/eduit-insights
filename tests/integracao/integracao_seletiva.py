@@ -266,6 +266,44 @@ def migracao(raiz_old: Path, raiz_new: Path) -> dict:
         new.parar()
 
 
+def nao_executado(api: Api, nome: str) -> dict:
+    """Acadêmico falha primeiro: o Financeiro, pedido, não é tentado (Não executado, bloqueio conservador)."""
+    r = cenario(api, nome, ["academico", "financeiro"], falha={"academico": "clipboard nao mudou"})
+    _, st = api.req("GET", "/renovacao/status")
+    ult = st["ultima_execucao"]
+    r["motivo_situacao"] = {m: d.get("motivo_situacao") for m, d in ult["modulos"].items()}
+    r["bloqueios"] = {m: (d["bloqueado"], d["bloqueio_motivo"]) for m, d in st["episodio"]["modulos_estado"].items()}
+    return r
+
+
+def reexpira(api: Api, nome: str) -> dict:
+    """Acadêmico resolvido, Financeiro bloqueado, Acadêmico expira de novo: o que recupera o Acadêmico."""
+    r = cenario(api, nome, ["academico", "financeiro"], falha={"financeiro": "filtro da rede nao recebeu o texto"})
+    rel = {"cenario": nome, "parcial": r["execucao"]}
+    # O acadêmico (cookie publicado na execução) expira de novo; o financeiro continua expirado.
+    (api.cookies / "academico.txt").write_text(COOKIE["academico"] + "-publicado", encoding="utf-8")
+    keepalive(api, {"academico": "sessao_expirada", "financeiro": "sessao_expirada"}, atraso_s=2)
+    _, st = api.req("GET", "/renovacao/status")
+    me = st["episodio"]["modulos_estado"]
+    rel["depois_da_reexpiracao"] = {"estado": st["estado"], "motivo": st["motivo_estado"], "alvos": st["alvos"],
+                                    "modulos": {m: (d["resolvido"], d["bloqueado"]) for m, d in me.items()}}
+    prova = Prova()
+    rel["automatica_dispara"] = ciclo(api, prova, Path(f"/tmp/ren-{nome}-2"))
+    rel["acoes_automaticas"] = prova.acoes
+    # Ação existente: "Atualizar sessão SIAA" (cURL manual do Acadêmico) = POST /session/academico, a mesma rota
+    # que o card do painel usa. Sem SIAA aqui, a sonda síncrona da API não alcança o SIAA (só neste ambiente).
+    codigo, corpo = api.req("POST", "/session/academico", {"cookie": "JSESSIONID=acad-semeado-manual; TS01x=t9"})
+    rel["semeadura_manual_http"] = codigo
+    rel["semeadura_manual_gravada"] = bool(corpo.get("publicacao", {}).get("gravada"))
+    keepalive(api, {"financeiro": "sessao_expirada"}, atraso_s=1)  # acadêmico volta a validar no cookie novo
+    _, st2 = api.req("GET", "/renovacao/status")
+    me2 = st2["episodio"]["modulos_estado"] if st2.get("episodio") else {}
+    rel["depois_da_semeadura"] = {"estado": st2["estado"], "alvos": st2["alvos"],
+                                  "modulos": {m: (d["resolvido"], d["bloqueado"]) for m, d in me2.items()},
+                                  "execucao_nova": st2.get("execucao_atual") is not None}
+    return rel
+
+
 def main() -> None:
     if sys.argv[1] == "migracao":
         print(json.dumps(migracao(Path(sys.argv[2]), Path(sys.argv[3])), ensure_ascii=False))
@@ -283,6 +321,8 @@ def main() -> None:
                                        falha={"financeiro": "filtro da rede nao recebeu o texto"},
                                        liberar_depois=True),
             "executor_antigo": lambda: cenario(api, f"{rotulo}-executor_antigo", ["academico"], ignorar_modulos=True),
+            "nao_executado": lambda: nao_executado(api, f"{rotulo}-nao_executado"),
+            "reexpira": lambda: reexpira(api, f"{rotulo}-reexpira"),
         }
         for nome in pedidos:
             print(json.dumps(cenarios[nome](), ensure_ascii=False))
