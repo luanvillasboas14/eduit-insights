@@ -496,6 +496,10 @@ def _situacao(ex: dict, m: str) -> str:
     if dados.get("publicacao") in PUBLICACAO_INCERTA:
         return "incerto"
     if _nao_tentado(dados):
+        if ex["estado"] == "interrompida":
+            # Interrompida não traz dados por módulo e a publicação é imediata: o módulo pode
+            # ter sido publicado antes da interrupção. Não afirmar "não executado".
+            return "incerto"
         # Solicitado, mas a execução parou antes de chegar a ele: não é falha de coleta.
         return "nao_executado"
     return "falhou"
@@ -1015,7 +1019,8 @@ def execucoes(*, limite: int = EXECUCOES_LIMITE_PADRAO, antes: datetime | None =
               agora: datetime | None = None) -> dict:
     """Mais recentes primeiro (por ``criada_em``); cursor ``antes`` exclusivo."""
     agora = _agora(agora)
-    por_id = _ler_execucoes_registradas()
+    # Linhas registradas são republicadas: situação e motivo derivados de novo (contrato).
+    por_id = {i: execucao_publica(ex) for i, ex in _ler_execucoes_registradas().items()}
     try:
         with _transacao(agora) as tx:
             for i, ex in _execs(tx.estado).items():

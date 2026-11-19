@@ -168,6 +168,29 @@ class NaoExecutadoTest(_Sel):
         self.assertIsNone(fim["modulos"]["financeiro"]["motivo_situacao"])  # nao_solicitado
 
 
+class RevisaoFinalTest(_Sel):
+    def test_interrompida_nao_afirma_nao_executado(self) -> None:
+        r = self.atribuir("academico", "financeiro")
+        renovacao.interrompida(r["execucao_id"], {"motivo": "reinicio_executor"}, self.t)
+        ult = self.status(self.t)["ultima_execucao"]
+        self.assertEqual({m: d["situacao"] for m, d in ult["modulos"].items()},
+                         {"academico": "incerto", "financeiro": "incerto"})
+
+    def test_historico_republica_situacao(self) -> None:
+        r = self.atribuir("academico", "financeiro")
+        nao = {"coleta": "nao_executada", "http": None, "publicacao": "nao_executada", "vinculo": None,
+               "sessao_validada": None}
+        self.concluir_mods(r["execucao_id"], "falhou", {"academico": FALHOU, "financeiro": nao}, erro="coleta_falhou")
+        # uma segunda execução empurra a primeira para fora do estado: ela vem só do registro
+        estado = renovacao.ler_estado()[0]
+        estado["ultima_execucao"] = None
+        renovacao._gravar_estado(estado)
+        itens = renovacao.execucoes(limite=5, agora=self.t)["itens"]
+        ex = next(i for i in itens if i["id"] == r["execucao_id"])
+        self.assertEqual((ex["modulos"]["academico"]["situacao"], ex["modulos"]["financeiro"]["situacao"],
+                          ex["modulos"]["financeiro"]["motivo_situacao"]), ("falhou", "nao_executado", "falha_anterior"))
+
+
 class LiberarTest(_Sel):
     def test_libera_so_o_pendente_e_nova_tentativa_so_dele(self) -> None:
         r = self.atribuir("academico", "financeiro")
