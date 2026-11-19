@@ -3,6 +3,14 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
+> **ESTADO EM 19/11 13:23 UTC (10:23 BRT) — incidente do Acadêmico corrigido e recuperado (§59).**
+> - Em produção: API/keepalive/insights-api `2236597` (ping com login confirmado por GET), executor `ca620da`
+>   (espera do clipboard), painel `814588d`. Rollback: `:pre-ping-get` e `:pre-clipboard`.
+> - Acadêmico válido (renovação de 13:19, uma liberação), Financeiro válido (sessão anterior mantida), Inscrições
+>   "Atualização manual necessária". Episódio encerrado; renovação automática ativa.
+> - Pendente: falha `financeiro_rede` ("filtro da rede nao recebeu o texto") na execução das 13:15; causa da queda
+>   do acadêmico não comprovada; Inscrições aguarda cURL manual.
+
 > **ESTADO EM 18/11 19:31 UTC (16:31 BRT) — módulo manual "Consulta de inscrições" em produção (§58).**
 > - Em produção: API/keepalive/insights-api `668ebfb`, executor `99c24a1` (inalterado), painel `814588d`.
 >   Rollback: imagens `:pre-inscricoes`.
