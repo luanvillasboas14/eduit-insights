@@ -127,8 +127,11 @@ class _Base(unittest.TestCase):
 
     def concluir(self, ex_id: str, estado: str, agora: datetime, *, cred: bool = True, pub: str = "ok",
                  login: str = "ok", erro=None) -> dict:
+        # Só os módulos solicitados pela execução (renovação seletiva); o não solicitado fica ausente.
+        atual = renovacao.ler_estado()[0].get("execucao_atual") or {}
+        solicitados = atual.get("modulos_solicitados") or list(session_store.VALID_MODULES)
         mods = {m: {"coleta": "ok", "http": 200, "publicacao": pub, "vinculo": "publicacao", "sessao_validada": True}
-                for m in session_store.VALID_MODULES}
+                for m in solicitados}
         return renovacao.concluir(ex_id, {"estado": estado, "login": login, "modulos": mods, "erro": erro,
                                           "credenciais_enviadas": cred, "duracao_ms": 1000}, agora)
 
@@ -506,7 +509,9 @@ class ManualTest(_Base):
         ex = corpo["execucao"]
         self.assertEqual((ex["tipo"], ex["estado"], ex["gatilho"]["motivo"]), ("manual", "pendente", "manual"))
         r = self.sondar(T0 + timedelta(seconds=1))
-        self.assertEqual(r, {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": 480})
+        # manual atinge os módulos não resolvidos do episódio (aqui só o financeiro expirou)
+        self.assertEqual(r, {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": 480,
+                             "modulos": ex["modulos_solicitados"]})
         st = self.status(T0 + timedelta(seconds=2))
         self.assertEqual(st["episodio"]["tentativas_automaticas"], 0)  # manual não conta
         self.assertEqual(st["config"]["suspensa"], True)
@@ -760,7 +765,7 @@ class RotasTest(_Base):
                    {"estado": "concluida", "credenciais_enviadas": True}, 409)
             st = chamar("get", "/renovacao/status")
             self.assertEqual(set(st), {"gerado_em", "estado", "motivo_estado", "config", "executor", "episodio",
-                                       "execucao_atual", "ultima_execucao", "ultima_renovacao_ok", "proxima_acao"})
+                                       "execucao_atual", "ultima_execucao", "ultima_renovacao_ok", "proxima_acao", "alvos"})
             self.assertIn(st["estado"], renovacao.ESTADOS_STATUS)
             self.assertIn(st["proxima_acao"], renovacao.PROXIMAS_ACOES)
             ult = st["ultima_execucao"]

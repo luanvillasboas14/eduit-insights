@@ -586,6 +586,24 @@ Arquivos-chave:
 - Custo: um GET a mais, só quando o ping indica login.
 - Alternativa descartada: tratar todo redirect de login como visão inválida (esconderia expiração real).
 
+### 2026-11-19 — Renovação automática seletiva por módulo
+
+- Modelo: Claude Opus 5.5 (coordenação); painel por agente; revisões por agentes.
+- Contexto: em 19/11 só o acadêmico expirou, mas a renovação coletou e publicou os dois; a coleta do financeiro
+  (saudável) falhou e bloqueou o episódio inteiro.
+- Decisão (contrato `docs/CONTRATO-RENOVACAO-SIAA.md`, "Renovação seletiva por módulo"): o episódio guarda estado
+  por módulo (`modulos_estado`: tentativa, bloqueio, resolvido). A automática atinge só os módulos do episódio não
+  resolvidos, não bloqueados, sem tentativa e com evidência fresca sobre o cookie atual; dois no alvo = uma execução.
+  `sondar` devolve `modulos`. Na conclusão, cada solicitado `ok` é resolvido (nunca desfeito) e o resto é bloqueado
+  sozinho; `concluida` exige só os solicitados; publicação de módulo não solicitado → `incerta`. `liberar` solta só
+  os bloqueados (`modulos_liberados`); o manual atinge os não resolvidos. Status ganha `alvos`; execução ganha
+  `modulos_solicitados`, `resultado` (completo/parcial/falha/cancelada) e `situacao` por módulo (derivados também
+  para execuções antigas). Episódio antigo sem `modulos_estado` herda os valores do episódio.
+- Reduzido após revisão integrada: módulo resolvido fica resolvido até o episódio terminar (sem reabertura no mesmo
+  episódio). O executor para na primeira falha (sem seguir para o próximo módulo), mas publica cada módulo validado.
+- Inscrições continua fora (`MODULOS` = acadêmico, financeiro). Prazo global de 480 s inalterado.
+- Ordem de implantação: executor (sem `modulos` coleta os dois, como antes) → API → painel.
+
 ## Convenções
 
 - Responder/registrar em português.

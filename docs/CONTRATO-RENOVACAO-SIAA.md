@@ -206,3 +206,57 @@ Esclarecimentos da implementação na session-api (`src/renovacao.py`); nenhuma 
 - **Execuções**: `limite` padrão 20; parâmetro desconhecido (exceto `token`) → 400; ordem por `criada_em` (ms),
   empates no corte entram juntos. O jsonl guarda ~2000 linhas.
 - **Erros 400**: `{"error": "<campo>: <motivo>"}`; campo fora da lista fixa → 400.
+
+## Renovação seletiva por módulo (2026-11-19)
+
+Aditivo. Nenhum campo existente muda de nome ou de significado para quem não conhece os novos; estados e
+execuções gravados pela versão anterior continuam válidos.
+
+**Episódio** ganha `modulos_estado` (por módulo do episódio):
+```json
+{"academico": {"tentativas_automaticas": 1, "bloqueado": true, "bloqueio_motivo": "falha_execucao",
+               "resolvido": false, "resolvido_em": null, "liberado_em": null},
+ "financeiro": {"tentativas_automaticas": 1, "bloqueado": false, "bloqueio_motivo": null,
+                "resolvido": true, "resolvido_em": "…Z", "liberado_em": null}}
+```
+Campos antigos do episódio passam a ser derivados: `modulos` = módulos com evidência no episódio;
+`tentativas_automaticas` = máximo; `bloqueado` = algum módulo bloqueado; `bloqueio_motivo` = o do primeiro módulo
+bloqueado (ordem acadêmico, financeiro). Episódio antigo sem `modulos_estado` é lido com os valores do episódio em
+cada módulo (`resolvido=false`).
+
+**Regras (automática):** alvo = módulos do episódio **não resolvidos, não bloqueados, com 0 tentativas e com
+evidência `sessao_expirada` válida e fresca** (mesma amarração ao cookie atual e ao corte). Os demais (saudáveis,
+resolvidos, bloqueados ou sem evidência fresca) não entram. Uma execução por vez; dois módulos no alvo = uma execução
+com login compartilhado. Cada módulo do alvo consome a sua tentativa. Módulo resolvido **continua resolvido até o
+episódio terminar** (sem reabertura no mesmo episódio); se voltar a expirar, a expiração entra num episódio novo
+depois que este fechar.
+
+**Execução** ganha `modulos_solicitados` (lista; ausente em execuções antigas = os dois) e `resultado`
+(`completo|parcial|falha|cancelada|null` enquanto ativa). Em `modulos[m]` a API acrescenta `situacao`:
+`nao_solicitado|ok|falhou|incerto|pendente|nao_executado` e `motivo_situacao` (só com `nao_executado`:
+`falha_anterior` = a execução parou num módulo anterior; `falha_antes_da_coleta` = parou antes de qualquer coleta).
+`ok` = publicação `ok` e `sessao_validada=true`. Módulo solicitado e não tentado por falha anterior fica bloqueado
+por cautela com `bloqueio_motivo=nao_executado`.
+- `concluida` só com login `ok` e **todos os solicitados** `ok`. Algum `ok` e outro não → `resultado=parcial`
+  (estado `falhou` ou `incerta`, como antes). Módulo não solicitado com publicação diferente de `nao_executada` →
+  `incerta`/`publicacao_incerta`; com outra atividade é ignorado (zerado).
+- Por módulo solicitado e presente no episódio: `ok` → `resolvido=true` (sem bloqueio); `incerto` →
+  `bloqueado` com `resultado_incerto`; demais → `bloqueado` com o motivo da execução (`falha_login`,
+  `falha_execucao`, `execucao_interrompida`). Módulos não solicitados não mudam. `cancelada` automática devolve a
+  tentativa só dos solicitados (teto e espera continuam por episódio).
+- Episódio termina quando todos os seus módulos estão resolvidos (ou pela regra antiga do keepalive).
+- `ultima_renovacao_ok` só com `resultado=completo`.
+
+**Rotas:**
+- `sondar` → `{"acao": "renovar", "execucao_id", "prazo_s": 480, "modulos": ["academico"]}` (`modulos` aditivo;
+  executor que não o conhece coleta os dois, como antes).
+- `liberar` (corpo igual) zera bloqueio e tentativas **só dos módulos bloqueados**; resolvidos não mudam. Resposta
+  ganha `modulos_liberados`.
+- `solicitar` (manual) atinge os módulos **não resolvidos** do episódio aberto (inclusive bloqueados, decisão
+  humana); sem episódio, os dois.
+- `GET /renovacao/status` ganha `alvos`: `{"renovar_agora": [...], "liberar": [...], "automatica": [...]}` — o que
+  cada controle atingiria agora (`automatica` vazio quando nada é elegível).
+
+**Executor:** a prova recebe `--modulos academico,financeiro` (sem a opção = os dois; prova manual inalterada).
+Coleta só os pedidos, publica cada módulo assim que validado (publicação confirmada não é desfeita nem repetida) e
+**para na primeira falha** (não segue para o próximo módulo). Prazo global único de 480 s.
