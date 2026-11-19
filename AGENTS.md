@@ -569,6 +569,23 @@ Arquivos-chave:
 - Impacto: `session_store`, `session_jsf`, `session_keepalive`, `conexao`, `session_service`, `renovacao`
   (MODULOS explícito), `diagnostico`, contrato `docs/CONTRATO-CONEXAO-SIAA.md`. Sem deploy e sem chamada real.
 
+### 2026-11-19 — Ping JSF com sinal de login é confirmado por GET (incidente de 19/11)
+
+- Modelo: Claude Opus 5.5.
+- Contexto (comprovado nos registros): às 10:43:10 UTC o ping do acadêmico voltou com redirect para login 7 min
+  depois de a visão ser aberta, sem nenhuma escrita no cookie, sem consumidor concorrente e com o login (APM)
+  vivo (financeiro `ping_ok` no mesmo ciclo; navegador remoto autenticado). Um único ping virou
+  `sessao_expirada`, disparou a renovação e a visão suspeita foi repetida a cada ciclo. Causa da perda não
+  comprovada (sessão do módulo acadêmico invalidada no SIAA ou visão inválida tratada pelo app como login).
+- Decisão: sinal de login no ping (redirect HTTP/JSF, login no XML, 401/403 com login) não decide sozinho.
+  `_confirmar_login_por_get` descarta a visão (CAS sobre a versão lida) e faz o GET da página protegida no mesmo
+  ciclo, com jar novo semeado com essa versão (nenhum cookie da resposta suspeita). GET com JSF válido → visão
+  refeita, `disponivel`, motivo `visao_refeita_apos_login`, sem renovação. GET com login → `sessao_expirada`,
+  motivo `login_confirmado_get`. GET com rede/403/5xx/inconclusivo → vale a classe do GET (não autoriza
+  renovação). Publicação nova durante o ping ou o GET vence (`substituida`); a visão suspeita nunca volta.
+- Custo: um GET a mais, só quando o ping indica login.
+- Alternativa descartada: tratar todo redirect de login como visão inválida (esconderia expiração real).
+
 ## Convenções
 
 - Responder/registrar em português.
