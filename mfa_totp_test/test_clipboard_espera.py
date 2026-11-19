@@ -127,6 +127,24 @@ class EsperaDoClipboardTest(_Copia):
         self.assertNotIn(_MARCADOR, texto)
 
 
+class LeituraComTetoTest(unittest.TestCase):
+    def test_leitura_travada_vira_vazia_com_teto(self) -> None:
+        import subprocess
+
+        from canvas_remote import canvas_actions as ca
+
+        vistos = {}
+
+        def travada(comando, **kw):
+            vistos.update(kw)
+            raise subprocess.TimeoutExpired(comando, kw.get("timeout"))
+
+        with patch.object(ca.subprocess, "check_output", side_effect=travada), patch.object(ca.sys, "platform", "linux"):
+            self.assertEqual(ca.read_clipboard(), "")
+        self.assertEqual(vistos["timeout"], ca.LEITURA_CLIPBOARD_PADRAO_S)
+        self.assertLessEqual(ca.LEITURA_CLIPBOARD_PADRAO_S, 3.0)
+
+
 class LimitesTest(unittest.TestCase):
     def test_espera_total_e_leituras_limitadas(self) -> None:
         self.assertAlmostEqual(sum(cf._ESPERAS_CLIPBOARD), 3.0)
