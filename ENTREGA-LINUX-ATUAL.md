@@ -3,6 +3,13 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
+> **ESTADO EM 19/11 18:06 UTC (15:06 BRT) — renovação seletiva por módulo em produção (§60).**
+> - Em produção: API/keepalive/insights-api `4329018`, executor `eb90315`, painel `8aff13c`. Rollback: `:pre-seletiva`.
+> - A automática renova só o módulo expirado (os dois = um login), publica cada módulo validado, para na 1ª falha,
+>   bloqueia/libera por módulo; "Não executado" para módulo pedido e não tentado. Inscrições continua manual.
+> - Acadêmico e Financeiro válidos (ping_ok 18:06); renovação ativa, monitorando, sem episódio.
+> - Pendente: 1ª execução seletiva real (nenhuma expiração desde o deploy); #24 (filtro financeiro) não implantado.
+
 > **ESTADO EM 19/11 13:23 UTC (10:23 BRT) — incidente do Acadêmico corrigido e recuperado (§59).**
 > - Em produção: API/keepalive/insights-api `2236597` (ping com login confirmado por GET), executor `ca620da`
 >   (espera do clipboard), painel `814588d`. Rollback: `:pre-ping-get` e `:pre-clipboard`.
