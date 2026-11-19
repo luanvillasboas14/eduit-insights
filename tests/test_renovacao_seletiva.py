@@ -188,7 +188,8 @@ class NaoSolicitadoTest(_Sel):
         fim = self.concluir_mods(r["execucao_id"], "concluida", {"academico": OK, "financeiro": OK})
         self.assertEqual((fim["estado"], fim["erro"]), ("incerta", "publicacao_incerta"))
         self.assertEqual(fim["modulos"]["financeiro"]["situacao"], "nao_solicitado")
-        self.assertEqual(fim["modulos"]["financeiro"]["publicacao"], "nao_executada")
+        self.assertEqual(fim["modulos"]["financeiro"]["publicacao"], "ok")  # evidência preservada
+        self.assertNotIn("financeiro", (self.ep() or {}).get("modulos_estado", {}))
 
     def test_atividade_sem_publicacao_no_nao_solicitado_e_ignorada(self) -> None:
         r = self.atribuir("academico")
@@ -204,6 +205,49 @@ class NaoSolicitadoTest(_Sel):
         me = self.ep()["modulos_estado"]
         self.assertEqual(me["academico"]["tentativas_automaticas"], 0)
         self.assertNotIn("financeiro", me)
+
+
+class RevisaoTest(_Sel):
+    def test_concluida_sem_sessao_validada_vira_incerta(self) -> None:
+        r = self.atribuir("academico")
+        sem_validar = dict(OK, sessao_validada=None)
+        fim = self.concluir_mods(r["execucao_id"], "concluida", {"academico": sem_validar})
+        self.assertEqual(fim["estado"], "incerta")
+        self.assertTrue(self.ep()["modulos_estado"]["academico"]["bloqueado"])
+
+    def test_resolvido_que_expira_sem_confirmacao_entra_no_renovar_agora(self) -> None:
+        r = self.atribuir("academico", "financeiro")
+        self.concluir_mods(r["execucao_id"], "falhou", {"academico": OK, "financeiro": FALHOU}, erro="coleta_falhou")
+        self.avancar(minutes=3)
+        self.expira("academico", "financeiro", em=self.t)
+        st = self.status(self.t)
+        self.assertEqual(st["alvos"]["renovar_agora"], ["academico", "financeiro"])
+        self.assertEqual(st["alvos"]["automatica"], [])
+
+    def test_cancelamentos_nao_apagam_bloqueio_anterior(self) -> None:
+        r = self.atribuir("academico", "financeiro")
+        self.concluir_mods(r["execucao_id"], "falhou", {"academico": OK, "financeiro": FALHOU}, erro="login_falhou",
+                           login="falhou")
+        ep = self.ep()
+        self.assertEqual(ep["modulos_estado"]["financeiro"]["bloqueio_motivo"], "falha_login")
+        estado = renovacao.ler_estado()[0]
+        estado["episodio"]["canceladas_automaticas"] = renovacao.CANCELADAS_MAX - 1
+        renovacao._gravar_estado(estado)
+        ex = renovacao._nova_execucao("automatica", ["academico"], "sessao_expirada", self.t, ep["id"])
+        renovacao._atribuir(ex, EXECUTOR, self.t)
+        estado = renovacao.ler_estado()[0]
+        estado["execucao_atual"] = ex
+        renovacao._finalizar(estado, ex, "cancelada", "prova_ja_ativa", self.t)
+        self.assertEqual(estado["episodio"]["modulos_estado"]["financeiro"]["bloqueio_motivo"], "falha_login")
+
+    def test_estado_por_modulo_incompleto_e_ilegivel(self) -> None:
+        self.expira("academico", em=self.t)
+        self.status(self.t)
+        bruto = json.loads(renovacao.estado_path().read_text(encoding="utf-8"))
+        bruto["episodio"]["modulos_estado"]["academico"].pop("bloqueio_motivo")
+        renovacao.estado_path().write_text(json.dumps(bruto), encoding="utf-8")
+        st = self.status(self.t)
+        self.assertEqual(st["motivo_estado"], "estado_ilegivel")
 
 
 class ReinicioEvidenciaTest(_Sel):
