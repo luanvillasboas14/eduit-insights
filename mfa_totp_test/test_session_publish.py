@@ -749,6 +749,37 @@ class ExpiracaoHttpTest(unittest.TestCase):
         ):
             codigo = collect_run("http://127.0.0.1:9", publish_config=config)
         self.assertEqual(codigo, 1)
+        # Renovação seletiva (19/11): cada módulo é publicado assim que validado pela própria
+        # consulta. O acadêmico já validado não é desfeito; o financeiro, com login, não sai.
+        self.assertEqual(enviados, [{"academico": _NOVO}])
+
+    def test_login_http_so_com_financeiro_pedido_nao_publica_nada(self) -> None:
+        enviados: list[dict[str, str]] = []
+
+        def coletar(_page, spec, _log, _deadline, ate=None):
+            return _item(spec["modulo"]), _NOVO
+
+        def financeiro(*_args, **_kwargs):
+            return {"financeiro": {"consulta_status": 200, "consulta_html": "", "vencidos_status": 200,
+                                   "vencidos_html": "<form>j_username</form>", "avencer_status": 200,
+                                   "avencer_html": "", "pagos_status": 200, "pagos_html": ""}}
+
+        def publicar(cookies, **_kwargs):
+            enviados.append(dict(cookies))
+            return []
+
+        config = PublishConfig(enabled=True, url="https://session.test", token=_TOKEN)
+        with (
+            patch("canvas_remote.collect_flow.connect_avd", return_value=(_Pw(), object())),
+            patch("canvas_remote.collect_flow.prepare_start"),
+            patch("canvas_remote.collect_flow.clear_clipboard"),
+            patch("canvas_remote.collect_flow._coletar_modulo", coletar),
+            patch("canvas_remote.collect_flow.publish_validated", publicar),
+            patch("src.siaa_http_client.buscar_aluno", side_effect=AssertionError("academico nao pedido")),
+            patch("src.siaa_http_client.buscar_financeiro_aluno", financeiro),
+        ):
+            codigo = collect_run("http://127.0.0.1:9", publish_config=config, modulos=("financeiro",))
+        self.assertEqual(codigo, 1)
         self.assertEqual(enviados, [])
 
     def test_403_e_interface_publicam_o_modulo_anterior(self) -> None:

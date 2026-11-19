@@ -242,6 +242,10 @@ class ApiRenovacao:
         if corpo["acao"] == "renovar" and not id_execucao_valido(corpo.get("execucao_id")):
             _log("api sondar execucao_id_invalido")
             return None
+        if corpo["acao"] == "renovar" and "modulos" in corpo and modulos_validos(corpo["modulos"]) is None:
+            # Lista fora do contrato: não roda (nunca coleta além do pedido).
+            _log("api sondar modulos_invalidos")
+            return None
         return corpo
 
     def progresso(self, execucao_id: str, etapa: str) -> str:
@@ -399,6 +403,9 @@ def etapa_da_linha(linha: str) -> str | None:
         return "login_remoto"
     if texto == "login concluido":
         return "autenticado"
+    if texto.startswith("modulos solicitados "):
+        # Renovação seletiva: o primeiro módulo pedido define a etapa de coleta inicial.
+        return "coleta_financeiro" if texto.split(" ", 2)[2].startswith("financeiro") else "coleta_academico"
     if texto == "coleta e consultas" or texto.startswith("confirmacao modulo=academico"):
         return "coleta_academico"
     if texto.startswith("confirmacao modulo=financeiro"):
@@ -477,8 +484,23 @@ class Resultado:
         }
 
 
-def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido: bool = False) -> Resultado:
-    """Traduz a saída da prova para o corpo de `concluir`. Puro: sem rede nem arquivo."""
+def modulos_validos(valor) -> tuple[str, ...] | None:
+    """Lista de módulos da atribuição (renovação seletiva), na ordem do fluxo; None se inválida."""
+    if not isinstance(valor, list) or not valor or len(set(valor)) != len(valor):
+        return None
+    if any(m not in MODULOS for m in valor):
+        return None
+    return tuple(m for m in MODULOS if m in valor)
+
+
+def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido: bool = False,
+                       modulos: Iterable[str] | None = None) -> Resultado:
+    """Traduz a saída da prova para o corpo de `concluir`. Puro: sem rede nem arquivo.
+
+    ``modulos``: os solicitados (None = os dois). Só eles contam para `concluida`; os
+    outros vão como `nao_executada` (a API os trata como não solicitados).
+    """
+    solicitados = tuple(m for m in MODULOS if modulos is None or m in set(modulos))
     textos = [limpar_linha(l) for l in linhas if l and l.strip()]
     paradas = _paradas(textos)
     credenciais = any(_CREDENCIAL.match(t) for t in textos)
@@ -512,6 +534,10 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
     esperados = set() if sessao_expirada else {m for m in consulta if coleta.get(m, ("",))[0] == "ok"}
     modulos: dict[str, dict] = {}
     for modulo in MODULOS:
+        if modulo not in solicitados:
+            modulos[modulo] = {"coleta": "nao_executada", "http": None, "publicacao": "nao_executada",
+                               "vinculo": None, "sessao_validada": None}
+            continue
         estado_coleta, http = coleta.get(modulo, ("nao_executada", None))
         if modulo in publicacao:
             pub, vinculo = publicacao[modulo]
@@ -550,7 +576,10 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
     if "prova ja ativa" in paradas:
         return r("cancelada", "prova_ja_ativa")
     pub_incerta = any(m["publicacao"] not in ("ok", "nao_publicada", "nao_executada") for m in modulos.values())
-    pub_falhou = any(publicacao.get(m, ("ok",))[0] != "ok" for m in publicacao)
+    pub_falhou = any(publicacao.get(m, ("ok",))[0] != "ok" for m in publicacao if m in solicitados)
+    if any(m not in solicitados for m in publicacao):
+        # Publicou módulo não pedido: não afirmar nada.
+        return r("incerta", "publicacao_incerta")
     if prazo_excedido:
         if credenciais or login_ok or publicacao:
             return r("incerta", "prazo_excedido")
@@ -560,9 +589,9 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
     tudo_ok = (
         rc == 0
         and login_ok
-        and all(modulos[m]["coleta"] == "ok" for m in MODULOS)
-        and all(modulos[m]["publicacao"] == "ok" for m in MODULOS)
-        and all(modulos[m]["sessao_validada"] is True for m in MODULOS)
+        and all(modulos[m]["coleta"] == "ok" for m in solicitados)
+        and all(modulos[m]["publicacao"] == "ok" for m in solicitados)
+        and all(modulos[m]["sessao_validada"] is True for m in solicitados)
     )
     if tudo_ok:
         return r("concluida", None)
@@ -610,8 +639,11 @@ class Dependencias:
     espera_sigkill_s: float = ESPERA_SIGKILL_S
 
 
-def comando_prova() -> list[str]:
-    return [sys.executable, "-m", "canvas_remote.prova_sessao", str(PRAZO_PROVA_S)]
+def comando_prova(modulos: Iterable[str] | None = None) -> list[str]:
+    argv = [sys.executable, "-m", "canvas_remote.prova_sessao", str(PRAZO_PROVA_S)]
+    if modulos is not None:
+        argv += ["--modulos", ",".join(modulos)]
+    return argv
 
 
 def _iniciar_padrao(argv: list[str], env: dict[str, str]):
@@ -732,9 +764,11 @@ class Renovador:
             # Reentrega da mesma atribuição: esta execução já foi iniciada aqui. Não roda de novo.
             _log(f"execucao {execucao_id} reentregue; ja iniciada, ignorada")
             return "reentrega"
-        return self.executar(execucao_id)
+        # Sem `modulos` (API antiga): os dois, como antes.
+        modulos = modulos_validos(resposta["modulos"]) if "modulos" in resposta else None
+        return self.executar(execucao_id, modulos)
 
-    def executar(self, execucao_id: str) -> str:
+    def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None) -> str:
         dep = self.dep
         inicio = dep.agora()
         dep.diretorio.mkdir(parents=True, exist_ok=True)
@@ -743,6 +777,7 @@ class Renovador:
             "pid": None,
             "inicio": _agora_iso(),
             "fase": "iniciando",
+            "modulos": list(modulos) if modulos is not None else None,
         }
         self.gravar_atual(estado_local)
         self.registrar_executada(execucao_id)
@@ -760,12 +795,12 @@ class Renovador:
 
         iniciar = dep.iniciar or _iniciar_padrao
         try:
-            proc = iniciar(comando_prova(), ambiente_filho(dep.env_base))
+            proc = iniciar(comando_prova(modulos), ambiente_filho(dep.env_base))
         except Exception as exc:  # noqa: BLE001
             _log(f"execucao {execucao_id} filho nao iniciou falha={type(exc).__name__}")
             proc = None
         if proc is None:
-            resultado = Resultado("falhou", "nao_executado", resultado_da_prova([], None).modulos,
+            resultado = Resultado("falhou", "nao_executado", resultado_da_prova([], None, modulos=modulos).modulos,
                                   "saida_inesperada", False, 0)
             return self._concluir(execucao_id, estado_local, resultado)
 
@@ -869,7 +904,7 @@ class Renovador:
         self._filho = None
         if etapa_atual != "finalizando" and not encerrada_na_api:
             dep.api.progresso(execucao_id, "finalizando")
-        resultado = resultado_da_prova(linhas, rc, prazo_excedido=excedeu)
+        resultado = resultado_da_prova(linhas, rc, prazo_excedido=excedeu, modulos=modulos)
         resultado.credenciais_enviadas = resultado.credenciais_enviadas or credenciais
         if abandonada and not resultado.credenciais_enviadas:
             # Relato tardio de uma execução que a API já encerrou: sem credencial, nada publicado.

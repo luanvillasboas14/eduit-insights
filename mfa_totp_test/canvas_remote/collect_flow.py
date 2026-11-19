@@ -1927,37 +1927,104 @@ def _coletar_modulo(
     return item, header
 
 
+MODULOS_VALIDOS = tuple(item["modulo"] for item in _MODULES)
+
+
+def modulos_pedidos(modulos) -> tuple[str, ...]:
+    """Módulos a coletar, na ordem do fluxo. ``None`` = todos (prova manual inalterada)."""
+    if modulos is None:
+        return MODULOS_VALIDOS
+    pedidos = tuple(m for m in MODULOS_VALIDOS if m in set(modulos))
+    if not pedidos or set(modulos) - set(MODULOS_VALIDOS):
+        raise RuntimeError("modulos invalidos")
+    return pedidos
+
+
+def _falha_compartilhada(exc: BaseException) -> bool:
+    """Falhas que valem para todos os módulos: encerram a execução (sem tentar o próximo)."""
+    if isinstance(exc, (SessionExpired, FlowStopped, requests.RequestException)):
+        return True
+    if _eh_indisponibilidade_siaa(exc):
+        return True
+    texto = str(exc).lower()
+    return "tempo esgotado" in texto or "sessao expirada" in texto
+
+
 def run(
     cdp_url: str,
     *,
     timeout_sec: float = 300,
     publish_config: PublishConfig | None = None,
     ate: str | None = None,
+    modulos=None,
 ) -> int:
+    """Coleta e valida os módulos pedidos; publica cada um assim que validado.
+
+    Uma falha restrita à coleta de um módulo não impede o próximo: a tela volta ao
+    início (``prepare_start``) e, se isso não for seguro, a execução para. Sessão
+    expirada, SIAA indisponível, estado incerto da tela (``FlowStopped``) e o prazo
+    global encerram a execução. Publicação confirmada nunca é desfeita nem repetida.
+    """
     config = publish_config or capture_publish_config()
     if config.erro:
         print(f"parado {config.erro}", flush=True)
         return 1
+    try:
+        pedidos = modulos_pedidos(modulos)
+    except RuntimeError as exc:
+        print(f"parado {exc}", flush=True)
+        return 1
+    alvo = [spec for spec in _MODULES if spec["modulo"] in pedidos]
+    print("modulos solicitados " + ",".join(pedidos), flush=True)
     log = RunLog()
     validations: list[dict[str, str]] = []
     consultas: list[str] = []
-    aceitos: dict[str, str] = {}
+    publicados: dict[str, str] = {}
     pw = None
     failed: str | None = None
     stop_stage: str | None = None
+    compartilhada = False
+    precisa_recuperar = False
     deadline = time.perf_counter() + timeout_sec
+
+    def publicar(modulo: str, guardado: str) -> None:
+        if not config.enabled:
+            return
+        lote = {modulo: guardado}
+        try:
+            for result in publish_validated(lote, config=config):
+                print(linha_publicacao(result), flush=True)
+                publicados[result.module] = result.status
+        finally:
+            lote.clear()
+
     try:
         pw, page = connect_avd(cdp_url)
         with log.stage("inicio"):
             prepare_start(page, log, deadline)
-        for spec in _MODULES:
+        for spec in alvo:
             modulo = spec["modulo"]
             started = time.perf_counter()
             if started > deadline:
                 validations.append(_blank(modulo, "tempo_esgotado"))
                 stop_stage = modulo
+                failed = failed or "tempo esgotado"
+                compartilhada = True
                 print(f"{modulo} | 0.0s | tempo_esgotado", flush=True)
                 break
+            if precisa_recuperar:
+                # Falha restrita ao módulo anterior: volta ao início antes de seguir. Se a
+                # tela não voltar com segurança, a execução para aqui.
+                try:
+                    with log.stage(f"{modulo}_recuperacao"):
+                        prepare_start(page, log, deadline)
+                except Exception as exc:  # noqa: BLE001
+                    stop_stage = f"{modulo}_recuperacao"
+                    failed = _safe_failure(exc)
+                    compartilhada = True
+                    print(f"{modulo} nao iniciado: recuperacao falhou", flush=True)
+                    break
+                precisa_recuperar = False
             header = ""
             try:
                 item, header = _coletar_modulo(page, spec, log, deadline, ate=ate)
@@ -1973,55 +2040,53 @@ def run(
                 )
                 if item["autenticado"] != "sim":
                     stop_stage = f"{modulo}_copia"
-                    failed = "probe nao autenticado"
-                    break
+                    failed = failed or "probe nao autenticado"
+                    print(f"falha_modulo {modulo} probe nao autenticado", flush=True)
+                    precisa_recuperar = True
+                    continue
                 with log.stage(f"{modulo}_consulta"):
                     ensure_deadline(deadline)
                     evidencia = _consulta_funcional(modulo, header)
                 consultas.append(f"{modulo} {evidencia}")
                 print(f"{modulo} {evidencia}", flush=True)
                 guardado = cookie_para_publicar(item, header)
-                if guardado:
-                    aceitos[modulo] = guardado
                 header = ""
-            except SessionExpired:
-                raise
-            except requests.RequestException as exc:
+                if guardado:
+                    # Publica já: se o próximo módulo falhar, este fica preservado.
+                    publicar(modulo, guardado)
+                guardado = ""
+            except Exception as exc:  # noqa: BLE001
                 if not validations or validations[-1]["modulo"] != modulo:
-                    validations.append(_blank(modulo, "indisponivel_siaa"))
+                    classe = "indisponivel_siaa" if _eh_indisponibilidade_siaa(exc) else str(exc).replace(" ", "_")
+                    validations.append(_blank(modulo, classe[:60] if not isinstance(exc, SessionExpired) else "sessao_expirada"))
                 stop_stage = log.stages[-1][0] if log.stages else modulo
-                failed = "indisponivel_siaa"
-                break
-            except FlowStopped as exc:
-                validations.append(_blank(modulo, str(exc).replace(" ", "_")))
-                stop_stage = log.stages[-1][0] if log.stages else modulo
-                failed = _safe_failure(exc)
-                break
-            except RuntimeError as exc:
-                if _eh_indisponibilidade_siaa(exc):
-                    if not validations or validations[-1]["modulo"] != modulo:
-                        validations.append(_blank(modulo, "indisponivel_siaa"))
-                    stop_stage = log.stages[-1][0] if log.stages else modulo
+                if isinstance(exc, SessionExpired):
+                    failed = "sessao expirada"
+                elif isinstance(exc, requests.RequestException) or _eh_indisponibilidade_siaa(exc):
                     failed = "indisponivel_siaa"
+                else:
+                    failed = failed or _safe_failure(exc)
+                if _falha_compartilhada(exc) or not isinstance(exc, RuntimeError):
+                    compartilhada = True
                     break
-                if not validations or validations[-1]["modulo"] != modulo:
-                    validations.append(_blank(modulo, str(exc).replace(" ", "_")))
-                stop_stage = log.stages[-1][0] if log.stages else modulo
-                failed = _safe_failure(exc)
-                break
+                # Restrita à coleta deste módulo: registra e tenta o próximo, se houver.
+                print(f"falha_modulo {modulo} {_safe_failure(exc)}", flush=True)
+                precisa_recuperar = True
             finally:
                 header = ""
                 log.held_cookie = ""
     except SessionExpired:
-        aceitos.clear()
         failed = "sessao expirada"
         stop_stage = stop_stage or "inicio"
+        compartilhada = True
     except RuntimeError as exc:
         failed = _safe_failure(exc)
         stop_stage = stop_stage or "inicio"
+        compartilhada = True
     except Exception as exc:
         failed = "indisponivel_siaa" if _eh_indisponibilidade_siaa(exc) else _safe_failure(exc)
         stop_stage = stop_stage or "conexao"
+        compartilhada = True
     finally:
         clear_clipboard()
         if pw is not None:
@@ -2044,23 +2109,15 @@ def run(
         )
     for line in consultas:
         print(f"  {line}", flush=True)
-    publish_ok = True
-    if config.enabled and failed != "sessao expirada":
-        publicar = candidatos_publicaveis(aceitos, failed)
-        try:
-            for result in publish_validated(publicar, config=config):
-                print(linha_publicacao(result), flush=True)
-                publish_ok = publish_ok and result.status == "ok"
-            if failed is None and len(publicar) != 2:
-                publish_ok = False
-        finally:
-            aceitos.clear()
-            publicar.clear()
+    if compartilhada:
+        print("encerramento compartilhado", flush=True)
+    validados = {item["modulo"] for item in validations if item.get("autenticado") == "sim"}
+    consultados = {line.split(" ", 1)[0] for line in consultas}
+    publish_ok = (not config.enabled) or all(publicados.get(m) == "ok" for m in pedidos)
     ok = (
         failed is None
-        and len(validations) == 2
-        and all(item["autenticado"] == "sim" for item in validations)
-        and len(consultas) == 2
+        and set(pedidos) <= validados
+        and set(pedidos) <= consultados
         and publish_ok
     )
     return 0 if ok else 1
