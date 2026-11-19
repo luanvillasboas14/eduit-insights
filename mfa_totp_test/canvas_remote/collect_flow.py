@@ -1947,7 +1947,9 @@ def _falha_compartilhada(exc: BaseException) -> bool:
     if _eh_indisponibilidade_siaa(exc):
         return True
     texto = str(exc).lower()
-    return "tempo esgotado" in texto or "sessao expirada" in texto
+    # Login ou acesso negado na consulta funcional derrubam a sessão compartilhada (AGENTS:
+    # access_denied derruba a sessão): não é seguro seguir para o próximo módulo.
+    return any(marca in texto for marca in ("tempo esgotado", "sessao expirada", "pagina de login", "acesso negado"))
 
 
 def run(
@@ -1975,6 +1977,11 @@ def run(
         print(f"parado {exc}", flush=True)
         return 1
     alvo = [spec for spec in _MODULES if spec["modulo"] in pedidos]
+    # Sem ``modulos`` (prova manual, API antiga): comportamento de sempre — para na primeira
+    # falha e publica no fim. Com ``modulos`` (renovação seletiva): publica cada módulo ao
+    # validar e segue depois de falha restrita a um módulo.
+    seletiva = modulos is not None
+    aceitos: dict[str, str] = {}
     print("modulos solicitados " + ",".join(pedidos), flush=True)
     log = RunLog()
     validations: list[dict[str, str]] = []
@@ -2039,11 +2046,11 @@ def run(
                     flush=True,
                 )
                 if item["autenticado"] != "sim":
+                    # Sonda sem autenticação pode ser sessão caída ou SIAA fora: encerra.
                     stop_stage = f"{modulo}_copia"
                     failed = failed or "probe nao autenticado"
-                    print(f"falha_modulo {modulo} probe nao autenticado", flush=True)
-                    precisa_recuperar = True
-                    continue
+                    compartilhada = True
+                    break
                 with log.stage(f"{modulo}_consulta"):
                     ensure_deadline(deadline)
                     evidencia = _consulta_funcional(modulo, header)
@@ -2051,14 +2058,25 @@ def run(
                 print(f"{modulo} {evidencia}", flush=True)
                 guardado = cookie_para_publicar(item, header)
                 header = ""
-                if guardado:
+                if guardado and seletiva:
                     # Publica já: se o próximo módulo falhar, este fica preservado.
-                    publicar(modulo, guardado)
+                    try:
+                        publicar(modulo, guardado)
+                    finally:
+                        guardado = ""
+                elif guardado:
+                    aceitos[modulo] = guardado
                 guardado = ""
             except Exception as exc:  # noqa: BLE001
                 if not validations or validations[-1]["modulo"] != modulo:
-                    classe = "indisponivel_siaa" if _eh_indisponibilidade_siaa(exc) else str(exc).replace(" ", "_")
-                    validations.append(_blank(modulo, classe[:60] if not isinstance(exc, SessionExpired) else "sessao_expirada"))
+                    # Classe fixa: nunca texto de exceção (pode repetir valores ou quebrar o parser).
+                    if isinstance(exc, SessionExpired):
+                        classe = "sessao_expirada"
+                    elif isinstance(exc, requests.RequestException) or _eh_indisponibilidade_siaa(exc):
+                        classe = "indisponivel_siaa"
+                    else:
+                        classe = "falha_coleta"
+                    validations.append(_blank(modulo, classe))
                 stop_stage = log.stages[-1][0] if log.stages else modulo
                 if isinstance(exc, SessionExpired):
                     failed = "sessao expirada"
@@ -2066,8 +2084,8 @@ def run(
                     failed = "indisponivel_siaa"
                 else:
                     failed = failed or _safe_failure(exc)
-                if _falha_compartilhada(exc) or not isinstance(exc, RuntimeError):
-                    compartilhada = True
+                if not seletiva or _falha_compartilhada(exc) or not isinstance(exc, RuntimeError):
+                    compartilhada = compartilhada or seletiva
                     break
                 # Restrita à coleta deste módulo: registra e tenta o próximo, se houver.
                 print(f"falha_modulo {modulo} {_safe_failure(exc)}", flush=True)
@@ -2109,8 +2127,19 @@ def run(
         )
     for line in consultas:
         print(f"  {line}", flush=True)
-    if compartilhada:
+    if compartilhada and seletiva:
         print("encerramento compartilhado", flush=True)
+    if config.enabled and not seletiva and failed != "sessao expirada":
+        # Comportamento de sempre: publica no fim o que foi validado.
+        lote = candidatos_publicaveis(aceitos, failed)
+        try:
+            for result in publish_validated(lote, config=config):
+                print(linha_publicacao(result), flush=True)
+                publicados[result.module] = result.status
+        finally:
+            aceitos.clear()
+            lote.clear()
+    aceitos.clear()
     validados = {item["modulo"] for item in validations if item.get("autenticado") == "sim"}
     consultados = {line.split(" ", 1)[0] for line in consultas}
     publish_ok = (not config.enabled) or all(publicados.get(m) == "ok" for m in pedidos)

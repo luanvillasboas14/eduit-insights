@@ -410,7 +410,9 @@ def etapa_da_linha(linha: str) -> str | None:
         return "coleta_academico"
     if texto.startswith("confirmacao modulo=financeiro"):
         return "coleta_financeiro"
-    if texto == "validacao" or texto.startswith("publicacao "):
+    if texto == "validacao":
+        # Na renovação seletiva a linha "publicacao <m>" sai logo após cada módulo, antes da
+        # coleta do próximo: só a fase final de validação marca a etapa de publicação.
         return "publicacao"
     return None
 

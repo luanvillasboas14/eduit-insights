@@ -749,8 +749,23 @@ class ExpiracaoHttpTest(unittest.TestCase):
         ):
             codigo = collect_run("http://127.0.0.1:9", publish_config=config)
         self.assertEqual(codigo, 1)
-        # Renovação seletiva (19/11): cada módulo é publicado assim que validado pela própria
-        # consulta. O acadêmico já validado não é desfeito; o financeiro, com login, não sai.
+        # Sem --modulos (prova manual): comportamento de sempre, nada é publicado.
+        self.assertEqual(enviados, [])
+        enviados.clear()
+        with (
+            patch("canvas_remote.collect_flow.connect_avd", return_value=(_Pw(), object())),
+            patch("canvas_remote.collect_flow.prepare_start"),
+            patch("canvas_remote.collect_flow.clear_clipboard"),
+            patch("canvas_remote.collect_flow._coletar_modulo", coletar),
+            patch("canvas_remote.collect_flow.publish_validated", publicar),
+            patch("src.siaa_http_client.buscar_aluno", return_value=_aluno_ok()),
+            patch("src.siaa_http_client.buscar_financeiro_aluno", financeiro),
+        ):
+            codigo = collect_run("http://127.0.0.1:9", publish_config=config,
+                                 modulos=("academico", "financeiro"))
+        self.assertEqual(codigo, 1)
+        # Renovação seletiva: o acadêmico, validado pela própria consulta, foi publicado na hora
+        # e não é desfeito; o financeiro, com login, não sai.
         self.assertEqual(enviados, [{"academico": _NOVO}])
 
     def test_login_http_so_com_financeiro_pedido_nao_publica_nada(self) -> None:

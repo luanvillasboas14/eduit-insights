@@ -136,10 +136,50 @@ class FalhaPorModuloTest(_Fluxo):
                 self.assertEqual(self.publicados(), [])
                 self.assertIn("encerramento compartilhado", self.saida)
 
+    def test_login_ou_acesso_negado_na_consulta_encerram(self) -> None:
+        for msg in ("pagina de login", "acesso negado"):
+            with self.subTest(msg):
+                rc = self.rodar(("academico", "financeiro"), falha_consulta={"academico": RuntimeError(msg)})
+                self.assertEqual(rc, 1)
+                self.assertEqual(self.coletados(), ["academico"])
+                self.assertEqual(self.publicados(), [])
+
     def test_publicacao_incerta_nao_e_reenviada(self) -> None:
         rc = self.rodar(("academico", "financeiro"), status_pub={"academico": "incerto"})
         self.assertEqual(rc, 1)
         self.assertEqual(self.publicados(), [("academico",), ("financeiro",)])  # uma vez cada
+
+
+class ManualInalteradaTest(_Fluxo):
+    def test_sem_modulos_para_na_primeira_falha_e_publica_no_fim(self) -> None:
+        rc = self.rodar(None, falha_coleta={"financeiro": RuntimeError("clipboard nao mudou")})
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.coletados(), ["academico", "financeiro"])
+        # publicado só no fim (depois da coleta do financeiro), como antes
+        self.assertGreater(self.eventos.index(("publicacao", ("academico",))), self.eventos.index(("coleta", "financeiro")))
+        self.assertNotIn("encerramento compartilhado", self.saida)
+
+    def test_sem_modulos_falha_no_primeiro_nao_segue(self) -> None:
+        rc = self.rodar(None, falha_coleta={"academico": RuntimeError("clipboard nao mudou")})
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.coletados(), ["academico"])
+
+
+class SondaNaoAutenticadaTest(_Fluxo):
+    def test_sonda_nao_autenticada_nao_segue_para_o_proximo(self) -> None:
+        original = _item
+
+        def item_nao_aut(m):
+            d = original(m)
+            if m == "academico":
+                d.update(autenticado="nao", classe="indisponivel_siaa")
+            return d
+
+        with patch(f"{__name__}._item", item_nao_aut):
+            rc = self.rodar(("academico", "financeiro"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.coletados(), ["academico"])
+        self.assertEqual(self.publicados(), [])
 
 
 class ResultadoSeletivoTest(unittest.TestCase):
@@ -180,6 +220,8 @@ class ResultadoSeletivoTest(unittest.TestCase):
     def test_etapa_do_primeiro_modulo_pedido(self) -> None:
         self.assertEqual(rv.etapa_da_linha("modulos solicitados financeiro"), "coleta_financeiro")
         self.assertEqual(rv.etapa_da_linha("modulos solicitados academico,financeiro"), "coleta_academico")
+        self.assertIsNone(rv.etapa_da_linha("publicacao academico ok http=200"))
+        self.assertEqual(rv.etapa_da_linha("validacao"), "publicacao")
 
 
 class ProvaArgumentosTest(unittest.TestCase):
