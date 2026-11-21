@@ -634,8 +634,21 @@ def _location(url: str) -> str:
     return f"{host}{path}"
 
 
-def settle_after_local(page, configured: str, expected: str, deadline: float, mark, *, link_opened: bool):
-    """Catálogo abre o link uma vez. AVD em conexão espera. Canvas segue ao remoto."""
+# Linhas do login local que entregam credencial (complete_local: senha, senha preenchida, código).
+# Só valem antes do canvas: o login remoto usa outras linhas ("acao senha senha_siaa" vem depois).
+_CREDENCIAL_LOCAL = re.compile(r"^acao (senha|entrar|totp) ")
+# Com credencial local já enviada, quanto tempo o login local pode ficar na tela (redirecionamento
+# silencioso) antes de a execução parar sem repetir credencial.
+_ESPERA_LOCAL_REPETIDA = 30.0
+
+
+def settle_after_local(
+    page, configured: str, expected: str, deadline: float, mark, *, link_opened: bool, permitir_local: bool = True
+):
+    """Catálogo abre o link uma vez. AVD em conexão espera. Canvas segue ao remoto.
+
+    ``permitir_local=False``: o login local já entregou credencial nesta execução; outro pedido
+    de login local para, sem repetir credencial."""
     from canvas_remote.canvas_actions import canvas_ready, canvas_size
     from canvas_remote.local_microsoft import _during_navigation
     from canvas_remote.login_gate import direct_entry
@@ -650,6 +663,7 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
     seen = ""
     seen_diag = None
     aguardando_canvas = False
+    local_bloqueado_desde: float | None = None
     while time.monotonic() < deadline:
         # Vale só a última iteração: a parada por prazo diz "canvas" apenas se a última
         # observação foi a espera do canvas no recurso conectando.
@@ -763,6 +777,16 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
                 time.sleep(0.8)
                 continue
         if choice == "autenticar_local":
+            if not permitir_local:
+                # Pode ser só um redirecionamento silencioso: observa sem agir; para se persistir.
+                if local_bloqueado_desde is None:
+                    local_bloqueado_desde = time.monotonic()
+                    mark("observado autenticacao do windows app local sem nova credencial")
+                if time.monotonic() - local_bloqueado_desde >= _ESPERA_LOCAL_REPETIDA:
+                    mark("parado autenticacao do windows app local repetida")
+                    return None
+                time.sleep(0.8)
+                continue
             if page_layer(page.url or "") != "autenticacao_microsoft":
                 page = pages[layers.index("autenticacao_microsoft")]
             page.bring_to_front()
@@ -857,7 +881,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
 
     configured = configured_entry()
     expected = configured_account()
-    holder = {"confirmed": False, "acted": False}
+    holder = {"confirmed": False, "acted": False, "credencial_local": False}
     remote_done: list[str] = []
     resource_done: set[str] = set()
     vistos: set[str] = set()
@@ -866,6 +890,8 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
     pw = None
 
     def mark(message: str) -> None:
+        if _CREDENCIAL_LOCAL.match(message):
+            holder["credencial_local"] = True
         if message.startswith("acao ") and not holder["acted"]:
             holder["acted"] = True
             print(
@@ -898,26 +924,43 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
         else:
             mark("link direto aberto" if opened else "link direto ja aberto")
             link_opened = opened
-        page = settle_after_local(
-            page, configured, expected, deadline, mark, link_opened=link_opened
-        )
-        if page is None:
-            mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
-            return 1
-        canvas_up = False
-        if not fluxo_linux():
-            try:
-                refresh(page)
-                canvas_up = True
-            except RuntimeError:
-                canvas_up = False
-        if canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
-            mark("canvas remoto ja visivel; conexao do recurso nao repetida")
-            status, resource_done, confirmed = "canvas", set(), False
-        else:
-            status, resource_done, confirmed = open_resource(
-                page, expected, deadline, mark=mark
+        local_na_conexao = False
+        while True:
+            page = settle_after_local(
+                page, configured, expected, deadline, mark, link_opened=link_opened,
+                permitir_local=not holder["credencial_local"],
             )
+            if page is None:
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                return 1
+            canvas_up = False
+            if not fluxo_linux():
+                try:
+                    refresh(page)
+                    canvas_up = True
+                except RuntimeError:
+                    canvas_up = False
+            if canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
+                mark("canvas remoto ja visivel; conexao do recurso nao repetida")
+                status, resource_done, confirmed = "canvas", set(), False
+            else:
+                status, resource_done, confirmed = open_resource(
+                    page, expected, deadline, mark=mark
+                )
+            if status != "autenticar_local":
+                break
+            # Login Microsoft local durante "conectando": uma vez por execução e só sem
+            # credencial local já enviada (nunca repete senha nem código).
+            if local_na_conexao or holder["credencial_local"]:
+                mark("parado autenticacao do windows app local repetida")
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                return 1
+            local_na_conexao = True
+            mark("autenticacao microsoft local durante a conexao")
+            if _finish_local(page, expected, configured, deadline, mark) != "ok":
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                return 1
+            link_opened = False
         holder["confirmed"] = confirmed
         if status != "canvas":
             mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
