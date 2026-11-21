@@ -163,6 +163,53 @@ class LocalMicrosoftTest(unittest.TestCase):
         self.assertEqual(fonte.count("complete_local("), 2)
         self.assertEqual(fonte.count(".goto("), 1)
 
+    def test_transacao_expirada_reabre_so_sem_credencial(self) -> None:
+        from unittest.mock import MagicMock, patch
+
+        from canvas_remote import local_microsoft as lm
+        from canvas_remote import login_actions as la
+
+        def rodar(primeira_envia: set[str], resultados: list[str]):
+            chamadas = []
+
+            def falso(page, expected, deadline, *, mark, sent=None):
+                chamadas.append(set(sent) if sent is not None else None)
+                if len(chamadas) == 1 and sent is not None:
+                    sent.update(primeira_envia)
+                return resultados[len(chamadas) - 1]
+
+            page = MagicMock()
+            page.url = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
+            marcas: list[str] = []
+            with patch.object(lm, "complete_local", falso):
+                r = la._finish_local(page, "conta@x", "https://windows.cloud.microsoft/", 0.0, marcas.append)
+            return r, chamadas, page.goto.call_count, marcas
+
+        # Expirada antes de qualquer credencial: uma transação nova, do zero.
+        r, chamadas, gotos, _ = rodar({"use_senha"}, ["desafio expirado", "ok"])
+        self.assertEqual((r, gotos, len(chamadas)), ("ok", 1, 2))
+        self.assertFalse(chamadas[1])  # nada herdado da transação expirada
+        # Expirada depois da senha: não reabre nem repete a senha.
+        r, chamadas, gotos, marcas = rodar({"use_senha", "senha"}, ["desafio expirado"])
+        self.assertEqual((r, gotos, len(chamadas)), ("desafio expirado", 0, 1))
+        self.assertIn("parado transacao expirada apos credencial", marcas)
+        # Expirada depois do código: idem.
+        r, _c, gotos, _m = rodar({"totp"}, ["desafio expirado"])
+        self.assertEqual((r, gotos), ("desafio expirado", 0))
+        # Segunda expiração seguida: não reabre de novo.
+        r, chamadas, gotos, _ = rodar(set(), ["desafio expirado", "desafio expirado"])
+        self.assertEqual((r, gotos, len(chamadas)), ("desafio expirado", 1, 2))
+
+    def test_sign_in_timed_out_e_expiracao(self) -> None:
+        import inspect
+
+        from canvas_remote.local_microsoft import read_local
+
+        fonte = inspect.getsource(read_local)
+        self.assertIn("timed out", fonte)
+        self.assertEqual(classify_local({"expired": True, "password": True}), "expirada")
+        self.assertEqual(local_action(LocalView("expirada", "confirmada"), frozenset()).reason, "desafio expirado")
+
     def test_opcao_de_senha_nao_clica_container(self) -> None:
         variante_a = password_switch_choice(1, 0, 4)
         self.assertEqual(variante_a[0], "known")

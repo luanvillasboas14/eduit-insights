@@ -99,8 +99,14 @@ def _during_navigation(exc: Exception) -> bool:
     return "destroyed" in text or "navigation" in text or "target closed" in text
 
 
+# Ações do login local que entregam credencial (senha ou código). Depois de qualquer uma delas,
+# uma transação expirada não reabre a autenticação: reabrir repetiria a credencial.
+CREDENCIAIS_LOCAIS = frozenset({"senha", "totp"})
+
+
 def restart_after(reason: str, used: bool) -> bool:
-    """Só um desafio já expirado abre outra autenticação. Rejeição não reinicia."""
+    """Só um desafio já expirado abre outra autenticação, uma vez e sem credencial já enviada
+    (``used``). Rejeição não reinicia."""
     return reason == "desafio expirado" and not used
 
 
@@ -164,9 +170,12 @@ def local_action(
     return LocalStep("esperar", "aguardando")
 
 
-def complete_local(page, expected: str, deadline: float, *, mark) -> str:
-    """Conta, senha, MFA e permanecer conectado. Uma vez cada. Devolve ok ou o motivo."""
-    sent: set[str] = set()
+def complete_local(page, expected: str, deadline: float, *, mark, sent: set[str] | None = None) -> str:
+    """Conta, senha, MFA e permanecer conectado. Uma vez cada. Devolve ok ou o motivo.
+
+    ``sent`` (opcional) recebe as ações feitas, para o chamador saber se houve credencial."""
+    if sent is None:
+        sent = set()
     confirmed = False
     last = None
     seen_account = None
@@ -270,7 +279,9 @@ def read_local(page, expected: str) -> LocalView:
             return {
                 account,
                 denied: text.includes('solicitacao negada') || text.includes('request denied'),
-                expired: text.includes('expirou') || text.includes('has expired'),
+                // "Sorry, your sign-in timed out": transação do login já expirada (página antiga).
+                expired: text.includes('expirou') || text.includes('has expired')
+                    || text.includes('timed out') || text.includes('tempo limite'),
                 rejected: text.includes('incorret') || text.includes('nao corresponde'),
                 code: !!code,
                 email,

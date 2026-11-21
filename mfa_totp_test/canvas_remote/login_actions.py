@@ -478,11 +478,17 @@ def client_action(urls: list[str], configured: str) -> str:
 
 
 def _finish_local(page, expected: str, configured: str, deadline: float, mark) -> str:
-    """Conclui o DOM local. Um desafio expirado abre o link configurado uma vez."""
-    from canvas_remote.local_microsoft import complete_local, restart_after
+    """Conclui o DOM local. Um desafio expirado abre o link configurado uma vez, só se nenhuma
+    credencial (senha ou código) foi enviada nesta transação: sem repetir credencial e sem
+    retomar MFA herdado (a transação nova começa do zero)."""
+    from canvas_remote.local_microsoft import CREDENCIAIS_LOCAIS, complete_local, restart_after
 
-    result = complete_local(page, expected, deadline, mark=mark)
-    if not restart_after(result, False):
+    sent: set[str] = set()
+    result = complete_local(page, expected, deadline, mark=mark, sent=sent)
+    credencial = bool(sent & CREDENCIAIS_LOCAIS)
+    if not restart_after(result, credencial):
+        if result == "desafio expirado" and credencial:
+            mark("parado transacao expirada apos credencial")
         return result
     mark("acao nova autenticacao apos desafio expirado")
     page.goto(configured, wait_until="domcontentloaded", timeout=45000)
