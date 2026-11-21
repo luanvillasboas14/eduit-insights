@@ -719,3 +719,197 @@ class EsperaSenhaRecursoTest(unittest.TestCase):
 
         self.assertEqual(_estado_controle(_Locator("interativo")), "interativo")
         self.assertEqual(_estado_controle(_Locator("bloqueado")), "bloqueado")
+
+
+_MICROSOFT = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
+
+
+class LoginLocalDuranteConexaoTest(unittest.TestCase):
+    """20/11: a sessão local do Windows App expirou e o login Microsoft apareceu em "conectando"."""
+
+    def _open_resource(self, leituras, troca_apos_clique: bool):
+        from canvas_remote import resource_connect
+
+        relogio = {"t": 0.0}
+        tela = _TelaRecurso()
+        cliques: list[str] = []
+        marcas: list[str] = []
+        fila = list(leituras)
+
+        def dormir(segundos: float) -> None:
+            relogio["t"] += segundos
+
+        def ler(_pagina, _esperado):
+            return fila.pop(0) if len(fila) > 1 else fila[0]
+
+        def clicar(_pagina, passo) -> None:
+            cliques.append(passo.reason)
+            if troca_apos_clique:
+                tela.url = _MICROSOFT
+
+        if not troca_apos_clique:
+            tela.url = _MICROSOFT
+        with (
+            patch.object(resource_connect.time, "monotonic", lambda: relogio["t"]),
+            patch.object(resource_connect.time, "sleep", dormir),
+            patch.object(resource_connect, "read_resource_snapshot", ler),
+            patch.object(resource_connect, "_desconectado", return_value=False),
+            patch.object(resource_connect, "_expired_challenge", return_value=False),
+            patch.object(resource_connect, "click_resource", clicar),
+            patch.object(resource_connect, "_registrar_decisao_recurso"),
+            patch.object(resource_connect, "_preencher_senha_recurso"),
+            patch.object(resource_connect, "fluxo_linux", return_value=False),
+            patch("canvas_remote.canvas_actions.refresh", side_effect=RuntimeError("canvas ausente")),
+        ):
+            status, done, _c = open_resource(tela, _CONTA, 30, mark=marcas.append)
+        return status, done, cliques, marcas
+
+    def test_login_local_em_conectando_devolve_ao_chamador(self) -> None:
+        status, _done, cliques, marcas = self._open_resource([_snap()], troca_apos_clique=False)
+        self.assertEqual(status, "autenticar_local")
+        self.assertEqual(cliques, [])
+        self.assertFalse(any(m.startswith("parado") for m in marcas))
+
+    def test_depois_de_conectar_ainda_devolve(self) -> None:
+        status, done, cliques, _m = self._open_resource([_snap(connect_visible=True)], troca_apos_clique=True)
+        self.assertEqual(status, "autenticar_local")
+        self.assertEqual(len(cliques), 1)  # só Conectar, nenhuma senha do recurso
+        self.assertNotIn("login_recurso", done)
+
+    def test_depois_da_senha_do_recurso_para(self) -> None:
+        login = _snap(sign_in_visible=True, password_present=True, password_filled=True, account="confirmada",
+                      frame_id="painel")
+        status, done, _cl, marcas = self._open_resource([login], troca_apos_clique=True)
+        self.assertIn("login_recurso", done)
+        self.assertEqual(status, "parado")
+        self.assertIn("parado autenticacao do windows app local", marcas)
+
+    def test_settle_sem_permissao_local_para_sem_credencial(self) -> None:
+        from canvas_remote import login_actions
+
+        marcas: list[str] = []
+        pagina = _Pagina(_MICROSOFT)
+        relogio = {"t": 0.0}
+
+        def dormir(segundos: float) -> None:
+            relogio["t"] += segundos
+
+        with (
+            patch.object(login_actions.time, "monotonic", lambda: relogio["t"]),
+            patch.object(login_actions.time, "sleep", dormir),
+            patch.object(login_actions, "_finish_local") as finish,
+            patch("canvas_remote.canvas_actions.canvas_ready", return_value=False),
+            patch("canvas_remote.canvas_actions.canvas_size", return_value="ausente"),
+            patch("canvas_remote.login_actions._guardar_parada"),
+            patch("canvas_remote.login_actions._observar_sem_acao"),
+        ):
+            final = login_actions.settle_after_local(pagina, _RECURSO, _CONTA, 60, marcas.append,
+                                                     link_opened=True, permitir_local=False)
+        self.assertIsNone(final)
+        finish.assert_not_called()
+        self.assertIn("parado autenticacao do windows app local repetida", marcas)
+        self.assertGreaterEqual(relogio["t"], 30)  # esperou o redirecionamento silencioso antes de parar
+
+    def test_settle_sem_permissao_segue_se_o_login_local_sai_sozinho(self) -> None:
+        from canvas_remote import login_actions
+
+        marcas: list[str] = []
+        pagina = _Pagina(_MICROSOFT)
+        relogio = {"t": 0.0}
+
+        def dormir(segundos: float) -> None:
+            relogio["t"] += segundos
+            if relogio["t"] > 3:
+                pagina.url = _RECURSO
+                pagina.canvas = True
+
+        with (
+            patch.object(login_actions.time, "monotonic", lambda: relogio["t"]),
+            patch.object(login_actions.time, "sleep", dormir),
+            patch.object(login_actions, "_finish_local") as finish,
+            patch("canvas_remote.canvas_actions.canvas_ready",
+                  lambda alvo: "/webclient/avd/" in alvo.url and getattr(alvo, "canvas", False)),
+            patch("canvas_remote.canvas_actions.canvas_size", return_value="sim"),
+            patch("canvas_remote.resource_connect.read_resource_snapshot", return_value=_snap()),
+            patch("canvas_remote.login_actions._guardar_parada"),
+            patch("canvas_remote.login_actions._observar_sem_acao"),
+        ):
+            final = login_actions.settle_after_local(pagina, _RECURSO, _CONTA, 60, marcas.append,
+                                                     link_opened=True, permitir_local=False)
+        self.assertIs(final, pagina)
+        finish.assert_not_called()
+        self.assertFalse(any(m.startswith("parado") for m in marcas))
+
+    def _execute(self, status_recurso: list[str], credencial_no_local: bool = True):
+        from unittest.mock import MagicMock
+
+        from canvas_remote import login_actions
+
+        pagina = MagicMock()
+        pagina.url = _RECURSO
+        settles: list[bool] = []
+        locais: list[str] = []
+        fila = list(status_recurso)
+        marcas: list[str] = []
+
+        def settle(page, *_a, permitir_local=True, enviadas=None, **_k):
+            settles.append(permitir_local)
+            return page
+
+        def recurso(*_a, **_k):
+            return fila.pop(0), set(), False
+
+        def finish(page, expected, configured, deadline, mark, *, enviadas=None):
+            locais.append("local")
+            if credencial_no_local:
+                enviadas.add("senha")  # sinal explícito; nenhuma linha de log é lida
+            return "ok"
+
+        def imprimir(*args, **_k):
+            marcas.append(" ".join(str(a) for a in args))
+
+        relogio = {"t": 0.0}
+
+        def dormir(segundos: float) -> None:
+            relogio["t"] += segundos
+
+        with (
+            patch.object(login_actions.time, "monotonic", lambda: relogio["t"]),
+            patch.object(login_actions.time, "sleep", dormir),
+            patch("canvas_remote.canvas_actions.open_direct_link", return_value=(MagicMock(), pagina, False)),
+            patch("canvas_remote.login_gate.readiness_line", return_value="pronto"),
+            patch.object(login_actions, "configured_entry", return_value=_RECURSO),
+            patch.object(login_actions, "configured_account", return_value=_CONTA),
+            patch.object(login_actions, "settle_after_local", settle),
+            patch("canvas_remote.resource_connect.open_resource", recurso),
+            patch("canvas_remote.resource_connect.canvas_dispensa_recurso", return_value=False),
+            patch("canvas_remote.resource_connect.read_resource_snapshot", return_value=_snap()),
+            patch("canvas_remote.resource_connect.fluxo_linux", return_value=True),
+            patch.object(login_actions, "fluxo_linux", return_value=True, create=True),
+            patch.object(login_actions, "_finish_local", finish),
+            patch("builtins.print", imprimir),
+        ):
+            rc = login_actions.execute("http://127.0.0.1:9222", timeout_sec=60)
+        return rc, settles, locais, marcas
+
+    def test_execucao_autentica_local_uma_vez_e_retoma(self) -> None:
+        rc, settles, locais, marcas = self._execute(["autenticar_local", "parado"])
+        self.assertEqual(rc, 1)  # o segundo recurso para por outro motivo no teste
+        self.assertEqual(locais, ["local"])
+        self.assertEqual(settles, [True, False])  # depois da credencial, outro login local não é permitido
+        self.assertTrue(any("autenticacao microsoft local durante a conexao" in m for m in marcas))
+
+    def test_segundo_pedido_local_na_conexao_para_sem_repetir(self) -> None:
+        rc, _s, locais, marcas = self._execute(["autenticar_local", "autenticar_local"])
+        self.assertEqual((rc, locais), (1, ["local"]))
+        self.assertTrue(any("parado autenticacao do windows app local repetida" in m for m in marcas))
+
+    def test_sinal_nao_depende_do_texto_do_log(self) -> None:
+        import inspect
+
+        from canvas_remote import login_actions
+
+        self.assertFalse(hasattr(login_actions, "_CREDENCIAL_LOCAL"))
+        fonte = inspect.getsource(login_actions.execute)
+        self.assertNotIn(".match(message)", fonte)
+        self.assertEqual(fonte.count("enviadas=credenciais_locais"), 3)

@@ -211,8 +211,15 @@ def click_resource(page, step: ResourceStep) -> None:
     raise RuntimeError("acao de recurso nao suportada")
 
 
+# Etapas do recurso que já entregaram (ou podem ter entregado) a senha do recurso.
+_CREDENCIAL_RECURSO = frozenset({"login_recurso", "senha_recurso"})
+
+
 def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, set[str], bool]:
-    """Clica Conectar ou Entrar no máximo uma vez. Devolve canvas, etapas e conta confirmada."""
+    """Clica Conectar ou Entrar no máximo uma vez. Devolve canvas, etapas e conta confirmada.
+
+    ``autenticar_local``: o login Microsoft local apareceu durante a conexão, antes de qualquer
+    senha do recurso."""
     from canvas_remote.canvas_actions import refresh
 
     done: set[str] = set()
@@ -248,8 +255,13 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
             from canvas_remote.login_gate import page_layer
 
             if page_layer(page.url or "") == "autenticacao_microsoft":
-                mark("parado autenticacao do windows app local")
-                return "parado", done, confirmed
+                # Sessão local do Windows App expirou durante a conexão. Sem senha do recurso já
+                # enviada, devolve ao chamador, que autentica o local uma vez e retoma a conexão.
+                if done & _CREDENCIAL_RECURSO:
+                    mark("parado autenticacao do windows app local")
+                    return "parado", done, confirmed
+                mark("observado autenticacao do windows app local durante a conexao")
+                return "autenticar_local", done, confirmed
         except Exception:
             pass
         snap = read_resource_snapshot(page, expected)

@@ -207,12 +207,17 @@ def complete_local(page, expected: str, deadline: float, *, mark, sent: set[str]
                 return "transicao nao ocorreu"
             time.sleep(0.8)
             continue
+        chave = "senha" if step.kind == "entrar" else step.kind
+        if chave in CREDENCIAIS_LOCAIS:
+            # Registrado antes do envio: uma falha no meio (navegação, erro do Playwright) nunca
+            # deixa a credencial fora do sinal e, por isso, nunca permite reenviá-la.
+            sent.add(chave)
         try:
             detail = _perform(page, expected, step, deadline)
         except RuntimeError as exc:
             mark(f"parado {exc}")
             return str(exc)
-        sent.add("senha" if step.kind == "entrar" else step.kind)
+        sent.add(chave)
         mark(f"acao {step.kind} {step.reason}{(' ' + detail) if detail else ''}")
         changed = time.monotonic()
         time.sleep(0.8)
