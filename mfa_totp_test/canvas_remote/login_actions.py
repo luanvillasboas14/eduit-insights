@@ -477,14 +477,24 @@ def client_action(urls: list[str], configured: str) -> str:
     return "ausente"
 
 
-def _finish_local(page, expected: str, configured: str, deadline: float, mark) -> str:
+def _finish_local(
+    page, expected: str, configured: str, deadline: float, mark, *, enviadas: set[str] | None = None
+) -> str:
     """Conclui o DOM local. Um desafio expirado abre o link configurado uma vez, só se nenhuma
     credencial (senha ou código) foi enviada nesta transação: sem repetir credencial e sem
-    retomar MFA herdado (a transação nova começa do zero)."""
+    retomar MFA herdado (a transação nova começa do zero).
+
+    ``enviadas``: sinal compartilhado da execução; recebe as credenciais locais enviadas
+    (``senha``/``totp``), inclusive quando a chamada termina em falha."""
     from canvas_remote.local_microsoft import CREDENCIAIS_LOCAIS, complete_local, restart_after
 
+    if enviadas is None:
+        enviadas = set()
     sent: set[str] = set()
-    result = complete_local(page, expected, deadline, mark=mark, sent=sent)
+    try:
+        result = complete_local(page, expected, deadline, mark=mark, sent=sent)
+    finally:
+        enviadas.update(sent & CREDENCIAIS_LOCAIS)
     credencial = bool(sent & CREDENCIAIS_LOCAIS)
     if not restart_after(result, credencial):
         if result == "desafio expirado" and credencial:
@@ -495,7 +505,11 @@ def _finish_local(page, expected: str, configured: str, deadline: float, mark) -
     if page_layer(page.url or "") != "autenticacao_microsoft":
         mark("observado retorno ao windows app")
         return "ok"
-    return complete_local(page, expected, deadline, mark=mark)
+    novo: set[str] = set()
+    try:
+        return complete_local(page, expected, deadline, mark=mark, sent=novo)
+    finally:
+        enviadas.update(novo & CREDENCIAIS_LOCAIS)
 
 
 def _camada_legivel(layer: str) -> str:
@@ -640,16 +654,21 @@ def _location(url: str) -> str:
     return f"{host}{path}"
 
 
-# Linhas do login local que entregam credencial (complete_local: senha, senha preenchida, código).
-# Só valem antes do canvas: o login remoto usa outras linhas ("acao senha senha_siaa" vem depois).
-_CREDENCIAL_LOCAL = re.compile(r"^acao (senha|entrar|totp) ")
 # Com credencial local já enviada, quanto tempo o login local pode ficar na tela (redirecionamento
 # silencioso) antes de a execução parar sem repetir credencial.
 _ESPERA_LOCAL_REPETIDA = 30.0
 
 
 def settle_after_local(
-    page, configured: str, expected: str, deadline: float, mark, *, link_opened: bool, permitir_local: bool = True
+    page,
+    configured: str,
+    expected: str,
+    deadline: float,
+    mark,
+    *,
+    link_opened: bool,
+    permitir_local: bool = True,
+    enviadas: set[str] | None = None,
 ):
     """Catálogo abre o link uma vez. AVD em conexão espera. Canvas segue ao remoto.
 
@@ -797,7 +816,7 @@ def settle_after_local(
                 page = pages[layers.index("autenticacao_microsoft")]
             page.bring_to_front()
             mark(f"observado autenticacao microsoft {_location(page.url)}")
-            if _finish_local(page, expected, configured, deadline, mark) != "ok":
+            if _finish_local(page, expected, configured, deadline, mark, enviadas=enviadas) != "ok":
                 return None
             continue
         time.sleep(0.8)
@@ -887,7 +906,9 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
 
     configured = configured_entry()
     expected = configured_account()
-    holder = {"confirmed": False, "acted": False, "credencial_local": False}
+    holder = {"confirmed": False, "acted": False}
+    # Sinal explícito da execução: credenciais locais (senha/TOTP) já enviadas. Nunca reenviar.
+    credenciais_locais: set[str] = set()
     remote_done: list[str] = []
     resource_done: set[str] = set()
     vistos: set[str] = set()
@@ -896,8 +917,6 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
     pw = None
 
     def mark(message: str) -> None:
-        if _CREDENCIAL_LOCAL.match(message):
-            holder["credencial_local"] = True
         if message.startswith("acao ") and not holder["acted"]:
             holder["acted"] = True
             print(
@@ -923,7 +942,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
         )
         if page_layer(page.url or "") == "autenticacao_microsoft":
             mark("autenticacao microsoft local")
-            if _finish_local(page, expected, configured, deadline, mark) != "ok":
+            if _finish_local(page, expected, configured, deadline, mark, enviadas=credenciais_locais) != "ok":
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
                 return 1
             link_opened = False
@@ -934,7 +953,8 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
         while True:
             page = settle_after_local(
                 page, configured, expected, deadline, mark, link_opened=link_opened,
-                permitir_local=not holder["credencial_local"],
+                permitir_local=not credenciais_locais,
+                enviadas=credenciais_locais,
             )
             if page is None:
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
@@ -957,13 +977,13 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 break
             # Login Microsoft local durante "conectando": uma vez por execução e só sem
             # credencial local já enviada (nunca repete senha nem código).
-            if local_na_conexao or holder["credencial_local"]:
+            if local_na_conexao or credenciais_locais:
                 mark("parado autenticacao do windows app local repetida")
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
                 return 1
             local_na_conexao = True
             mark("autenticacao microsoft local durante a conexao")
-            if _finish_local(page, expected, configured, deadline, mark) != "ok":
+            if _finish_local(page, expected, configured, deadline, mark, enviadas=credenciais_locais) != "ok":
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
                 return 1
             link_opened = False

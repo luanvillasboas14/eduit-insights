@@ -852,17 +852,17 @@ class LoginLocalDuranteConexaoTest(unittest.TestCase):
         fila = list(status_recurso)
         marcas: list[str] = []
 
-        def settle(page, *_a, permitir_local=True, **_k):
+        def settle(page, *_a, permitir_local=True, enviadas=None, **_k):
             settles.append(permitir_local)
             return page
 
         def recurso(*_a, **_k):
             return fila.pop(0), set(), False
 
-        def finish(page, expected, configured, deadline, mark):
+        def finish(page, expected, configured, deadline, mark, *, enviadas=None):
             locais.append("local")
             if credencial_no_local:
-                mark("acao senha senha do cofre")
+                enviadas.add("senha")  # sinal explícito; nenhuma linha de log é lida
             return "ok"
 
         def imprimir(*args, **_k):
@@ -904,10 +904,12 @@ class LoginLocalDuranteConexaoTest(unittest.TestCase):
         self.assertEqual((rc, locais), (1, ["local"]))
         self.assertTrue(any("parado autenticacao do windows app local repetida" in m for m in marcas))
 
-    def test_credencial_local_reconhecida(self) -> None:
-        from canvas_remote.login_actions import _CREDENCIAL_LOCAL
+    def test_sinal_nao_depende_do_texto_do_log(self) -> None:
+        import inspect
 
-        for linha in ("acao senha senha do cofre", "acao entrar senha ja preenchida", "acao totp codigo do cofre"):
-            self.assertTrue(_CREDENCIAL_LOCAL.match(linha), linha)
-        for linha in ("acao use_senha use sua senha", "acao conta conta institucional", "acao metodo metodo de codigo"):
-            self.assertFalse(_CREDENCIAL_LOCAL.match(linha), linha)
+        from canvas_remote import login_actions
+
+        self.assertFalse(hasattr(login_actions, "_CREDENCIAL_LOCAL"))
+        fonte = inspect.getsource(login_actions.execute)
+        self.assertNotIn(".match(message)", fonte)
+        self.assertEqual(fonte.count("enviadas=credenciais_locais"), 3)
