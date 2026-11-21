@@ -171,6 +171,7 @@ def _renovacao_estado(agora: datetime) -> dict:
             "tentativas_automaticas": _int_ou_none(ep.get("tentativas_automaticas")),
             "bloqueado": ep.get("bloqueado") is True,
             "bloqueio_motivo": _lista_fixa(ep.get("bloqueio_motivo"), renovacao.BLOQUEIO_MOTIVOS),
+            "modulos_estado": _modulos_estado(ep.get("modulos_estado")),
         }
     return {
         "config": {
@@ -185,11 +186,39 @@ def _renovacao_estado(agora: datetime) -> dict:
     }
 
 
+def _modulos_estado(me) -> dict | None:
+    """Estado por módulo do episódio (renovação seletiva), só campos fixos."""
+    from src import renovacao
+
+    if not isinstance(me, dict):
+        return None
+    saida = {}
+    for m in renovacao.MODULOS:
+        d = me.get(m)
+        if not isinstance(d, dict):
+            continue
+        saida[m] = {
+            "tentativas_automaticas": _int_ou_none(d.get("tentativas_automaticas")),
+            "bloqueado": d.get("bloqueado") is True,
+            "bloqueio_motivo": _lista_fixa(d.get("bloqueio_motivo"), renovacao.BLOQUEIO_MOTIVOS),
+            "resolvido": d.get("resolvido") is True,
+            "resolvido_em": _iso_valido(d.get("resolvido_em")),
+            "liberado_em": _iso_valido(d.get("liberado_em")),
+        }
+    return saida
+
+
 def _execucao(ex: dict) -> dict:
     from src import renovacao
 
     g = ex.get("gatilho") if isinstance(ex.get("gatilho"), dict) else {}
     mods_brutos = ex.get("modulos") if isinstance(ex.get("modulos"), dict) else {}
+    # Campos da renovação seletiva derivados como na API (também para execuções da versão anterior).
+    try:
+        pub = renovacao.execucao_publica({**ex, "modulos": mods_brutos}) or {}
+    except Exception:
+        pub = {}
+    pub_mods = pub.get("modulos") if isinstance(pub.get("modulos"), dict) else {}
     modulos = {}
     for m in renovacao.MODULOS:
         d = mods_brutos.get(m) if isinstance(mods_brutos.get(m), dict) else {}
@@ -199,6 +228,9 @@ def _execucao(ex: dict) -> dict:
             "publicacao": _lista_fixa(d.get("publicacao"), renovacao.PUBLICACAO),
             "vinculo": _lista_fixa(d.get("vinculo"), renovacao.VINCULOS),
             "sessao_validada": _bool_ou_none(d.get("sessao_validada")),
+            "situacao": _lista_fixa((pub_mods.get(m) or {}).get("situacao"), renovacao.SITUACOES),
+            "motivo_situacao": _lista_fixa((pub_mods.get(m) or {}).get("motivo_situacao"),
+                                           renovacao.MOTIVOS_NAO_EXECUTADO),
         }
     return {
         "criada_em": _iso_valido(ex.get("criada_em")),
@@ -212,6 +244,8 @@ def _execucao(ex: dict) -> dict:
         },
         "duracao_ms": _int_ou_none(ex.get("duracao_ms")),
         "login": _lista_fixa(ex.get("login"), renovacao.LOGIN),
+        "modulos_solicitados": [m for m in (pub.get("modulos_solicitados") or []) if m in renovacao.MODULOS],
+        "resultado": _lista_fixa(pub.get("resultado"), renovacao.RESULTADOS),
         "modulos": modulos,
         "erro": _lista_fixa(ex.get("erro"), renovacao.ERROS),
         "janela_fechou_durante": ex.get("janela_fechou_durante") is True,
