@@ -161,7 +161,7 @@ class LocalMicrosoftTest(unittest.TestCase):
 
         fonte = inspect.getsource(_finish_local)
         self.assertEqual(fonte.count("complete_local("), 2)
-        self.assertEqual(fonte.count(".goto("), 1)
+        self.assertEqual(fonte.count("_goto_no_prazo("), 1)
 
     def test_transacao_expirada_reabre_so_sem_credencial(self) -> None:
         from unittest.mock import MagicMock, patch
@@ -182,7 +182,8 @@ class LocalMicrosoftTest(unittest.TestCase):
             page.url = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
             marcas: list[str] = []
             with patch.object(lm, "complete_local", falso):
-                r = la._finish_local(page, "conta@x", "https://windows.cloud.microsoft/", 0.0, marcas.append)
+                r = la._finish_local(page, "conta@x", "https://windows.cloud.microsoft/", 10**12, marcas.append,
+                                     sinal=la.SinalLogin())
             return r, chamadas, page.goto.call_count, marcas
 
         # Expirada antes de qualquer credencial: uma transação nova, do zero.
