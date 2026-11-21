@@ -2274,6 +2274,14 @@ login Microsoft (uma aba em branco não serve).
    renovação ativa, sem execução. Primeiro ciclo do keepalive 11:48:37: acadêmico e financeiro HTTP 200
    `disponivel` (confirmação nova); inscrições `sessao_expirada` (manual).
 
+**Sem login em 21/11 às 07:30 BRT (registros):** às 10:30 UTC o keepalive já dava os três módulos
+`sessao_expirada`, mas nenhuma execução foi criada entre 20/11 19:36 e a liberação de 21/11 11:43: o episódio
+`ep-7e44abb3ff8ffe0b` (aberto em 20/11) seguia bloqueado por `falha_login` (estado lido às 11:37). Comportamento
+esperado: uma tentativa automática por módulo/episódio, nova só com "Liberar".
+
+**Estado final (12:20 UTC):** ciclos 12:01 e 12:07 com acadêmico e financeiro HTTP 200 `disponivel`; renovação ativa,
+sem episódio e sem execução; publicação permanente 0 e `SIAA_RENOVACAO=1` inalterados; agenda preservada.
+
 **Correções permanentes (PRs separados, sem deploy):** login Microsoft durante "conectando"; recuperação de
 transação explicitamente expirada antes de enviar a senha (sem retomar MFA herdado nem repetir credencial);
 campos da renovação seletiva na exportação do diagnóstico.
