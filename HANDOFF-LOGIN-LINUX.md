@@ -2238,3 +2238,42 @@ monitorando. **Pendente:** a primeira execução seletiva real (nenhum módulo e
 **Operação (runbook):** módulo resolvido que expira de novo enquanto o outro está bloqueado só volta pela semeadura
 manual ("Atualizar sessão SIAA") ou quando o episódio fechar; "Renovar agora" atinge os não resolvidos. Rollback:
 imagens `:pre-seletiva` (executor primeiro a voltar só se a API também voltar).
+
+
+## 61. Falhas de login de 20/11 e recuperação assistida (2026-11-21, 11:37–11:48 UTC)
+
+**Diagnóstico das falhas de 20/11 (somente leitura, fatos dos logs):**
+- Automática 10:30 UTC (`rn-151268607…`): durante "conectando", o Windows App local redirecionou para o login
+  Microsoft (sessão local expirada). `resource_connect` para com "parado autenticacao do windows app local";
+  nenhuma credencial enviada. A aba ficou no login Microsoft.
+- Manual 19:36 UTC (`rn-5da0629eb…`): a prova reutilizou essa aba de ~9 h ("motivo=aba escolhida"), clicou
+  "Use sua senha" e enviou a senha uma vez; a Microsoft respondeu "Sorry, your sign-in timed out" (transação
+  expirada, `passwordError`). Após 30 s, "parado transicao nao ocorreu", sem reenvio. Não foi credencial recusada
+  nem MFA herdado. Episódio `ep-7e44abb3ff8ffe0b` bloqueado por `falha_login`.
+
+**Achado operacional:** o contêiner do executor tem `restart=no` e `sessao_virtual.sh` sai com `exit 1` quando o
+Chromium encerra. Fechar o Chrome derruba o executor inteiro (inclusive o renovador) até um `docker start`. Além
+disso, `open_direct_link` para com "aba do windows app nao encontrada" se não houver aba do Windows App nem do
+login Microsoft (uma aba em branco não serve).
+
+**Recuperação (autorizada pelo usuário):**
+1. 11:37 UTC: agenda aberta (sáb 08:37 BRT), nenhuma execução ativa, sem `atual.json`; os três módulos
+   `sessao_expirada`.
+2. Em vez de fechar o Chrome: com `prova.lock` livre e uma única aba, a aba foi levada a
+   `https://windows.cloud.microsoft/` (o mesmo endereço que `abrir_chrome.sh` usa ao abrir o Chromium). Resultado:
+   transação nova do login Microsoft local (conta preenchida, "Use your password instead"). Sem clique nem
+   credencial; mesmo PID do Chromium, perfil, volumes e segredos intactos.
+3. 11:43 UTC: uma liberação pelo painel ("Liberar nova tentativa (Acadêmico e Financeiro)").
+4. Execução `rn-448fe706…` (11:43:42–11:48:06, 264 s, prazo 480 s): login local (método de código + TOTP, conta
+   confirmada) → Conectar → Entrar → Office 365 → conta institucional → "Usar minha senha" → senha uma vez →
+   método de código → TOTP uma vez → SIAA autenticado (7 ações remotas). Coleta seletiva: acadêmico HTTP 200
+   `provavel_vivo_200_jsf`, consulta found/loaded, 4 iframes, `publicacao academico ok http=200`; financeiro HTTP
+   200, 0 vencidos/0 a vencer/30 pagos, `publicacao financeiro ok http=200`. Observado: no acadêmico, a 1ª leitura
+   do filtro da Rede deu "filtro localizado nenhum" e a 2ª achou o campo (tema do #24, não implantado).
+5. API: `concluida`/`completo`, os dois módulos `publicacao=ok`, `sessao_validada=true`; episódio encerrado;
+   renovação ativa, sem execução. Primeiro ciclo do keepalive 11:48:37: acadêmico e financeiro HTTP 200
+   `disponivel` (confirmação nova); inscrições `sessao_expirada` (manual).
+
+**Correções permanentes (PRs separados, sem deploy):** login Microsoft durante "conectando"; recuperação de
+transação explicitamente expirada antes de enviar a senha (sem retomar MFA herdado nem repetir credencial);
+campos da renovação seletiva na exportação do diagnóstico.

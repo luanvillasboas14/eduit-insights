@@ -3,6 +3,14 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
+> **ESTADO EM 21/11 11:48 UTC (08:48 BRT) — sessão recuperada após as falhas de login de 20/11 (§61).**
+> - Causa: sessão local do Windows App expirada (login Microsoft durante "conectando") e, na tentativa manual,
+>   reuso de aba de login de ~9 h ("sign-in timed out"). Nem credencial recusada nem MFA herdado.
+> - Recuperação: aba levada ao endereço inicial do Windows App (sem fechar o Chrome: `restart=no`), uma liberação,
+>   execução `rn-448fe706…` concluída/completa; acadêmico e financeiro publicados e `disponivel` no keepalive.
+> - Pendente (PRs sem deploy): login Microsoft durante "conectando"; transação expirada antes da senha; campos da
+>   seletiva na exportação. #24 continua não implantado.
+
 > **ESTADO EM 19/11 18:06 UTC (15:06 BRT) — renovação seletiva por módulo em produção (§60).**
 > - Em produção: API/keepalive/insights-api `4329018`, executor `eb90315`, painel `8aff13c`. Rollback: `:pre-seletiva`.
 > - A automática renova só o módulo expirado (os dois = um login), publica cada módulo validado, para na 1ª falha,
