@@ -802,7 +802,9 @@ def settle_after_local(
                 time.sleep(0.8)
                 continue
         if choice == "autenticar_local":
-            if not permitir_local:
+            # O sinal compartilhado vale também dentro desta chamada: depois de um login local
+            # que enviou senha/TOTP, outro pedido nunca chama _finish_local de novo.
+            if not permitir_local or enviadas:
                 # Pode ser só um redirecionamento silencioso: observa sem agir; para se persistir.
                 if local_bloqueado_desde is None:
                     local_bloqueado_desde = time.monotonic()

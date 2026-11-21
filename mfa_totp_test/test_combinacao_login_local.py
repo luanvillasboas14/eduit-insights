@@ -119,6 +119,58 @@ class CombinacaoLoginLocalTest(unittest.TestCase):
         self.assertEqual((pagina.goto.call_count, n), (1, 2))
         self.assertEqual(settles, [False])
 
+    def test_settle_permitido_nao_repete_login_local_na_mesma_chamada(self) -> None:
+        """Revisão: com permitir_local=True, o login reaparece depois da senha/TOTP no mesmo settle."""
+        from canvas_remote import login_actions
+
+        pagina = MagicMock()
+        pagina.url = _MICROSOFT
+        pagina.context.pages = [pagina]
+        relogio = {"t": 0.0}
+        chamadas: list[int] = []
+        marcas: list[str] = []
+
+        def finish(page, expected, configured, deadline, mark, *, enviadas=None):
+            chamadas.append(1)
+            enviadas.update({"senha", "totp"})
+            return "ok"  # e o login Microsoft continua (reapareceu)
+
+        def dormir(s):
+            relogio["t"] += s
+
+        enviadas: set[str] = set()
+        with (
+            patch.object(login_actions.time, "monotonic", lambda: relogio["t"]),
+            patch.object(login_actions.time, "sleep", dormir),
+            patch.object(login_actions, "_finish_local", finish),
+            patch("canvas_remote.canvas_actions.canvas_ready", return_value=False),
+            patch("canvas_remote.canvas_actions.canvas_size", return_value="ausente"),
+            patch("canvas_remote.resource_connect.read_resource_snapshot", return_value=_snap()),
+            patch("canvas_remote.login_actions._guardar_parada"),
+            patch("canvas_remote.login_actions._observar_sem_acao"),
+        ):
+            final = login_actions.settle_after_local(pagina, _LINK, _CONTA, 120, marcas.append, link_opened=True,
+                                                     permitir_local=True, enviadas=enviadas)
+        self.assertIsNone(final)
+        self.assertEqual(len(chamadas), 1)  # senha/TOTP nunca saem duas vezes
+        self.assertIn("parado autenticacao do windows app local repetida", marcas)
+
+    def test_falha_no_envio_mantem_a_credencial_no_sinal(self) -> None:
+        """Revisão: erro durante o envio da senha (navegação) não tira a senha do sinal."""
+        from canvas_remote import local_microsoft as lm
+
+        pagina = MagicMock()
+        pagina.url = _MICROSOFT
+        sent: set[str] = set()
+        with (
+            patch.object(lm, "read_local", return_value=lm.LocalView("senha_vazia", "confirmada")),
+            patch.object(lm, "_perform", side_effect=RuntimeError("navegacao no envio")),
+            patch.object(lm.time, "sleep"),
+        ):
+            r = lm.complete_local(pagina, _CONTA, 10**12, mark=lambda _m: None, sent=sent)
+        self.assertEqual(r, "navegacao no envio")
+        self.assertIn("senha", sent)
+
     def test_complete_local_real_alimenta_o_sinal(self) -> None:
         from canvas_remote import local_microsoft as lm
         from canvas_remote import login_actions
