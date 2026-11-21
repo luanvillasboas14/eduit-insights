@@ -971,6 +971,10 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             # Login herdado de antes desta execução (nenhuma ação dela ainda): a transação pode
             # estar velha ou no meio de um MFA. Sem presumir idade, abre uma transação nova pelo
             # endereço configurado antes de qualquer credencial (conta como o único reinício).
+            if time.monotonic() >= deadline:
+                mark("parado tempo esgotado")
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                return 1
             sinal.reinicios += 1
             mark("acao nova transacao local na entrada (login herdado)")
             _goto_no_prazo(page, configured, deadline)
