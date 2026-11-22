@@ -250,6 +250,7 @@ class RetornoLocalTest(unittest.TestCase):
                 prazo,
                 marcas.append,
                 link_opened=link_aberto,
+                sinal=login_actions.SinalLogin(),
             )
         return pagina_final, marcas
 
@@ -804,7 +805,8 @@ class LoginLocalDuranteConexaoTest(unittest.TestCase):
             patch("canvas_remote.login_actions._observar_sem_acao"),
         ):
             final = login_actions.settle_after_local(pagina, _RECURSO, _CONTA, 60, marcas.append,
-                                                     link_opened=True, permitir_local=False)
+                                                     link_opened=True,
+                                                     sinal=login_actions.SinalLogin(credenciais={"senha"}))
         self.assertIsNone(final)
         finish.assert_not_called()
         self.assertIn("parado autenticacao do windows app local repetida", marcas)
@@ -835,7 +837,8 @@ class LoginLocalDuranteConexaoTest(unittest.TestCase):
             patch("canvas_remote.login_actions._observar_sem_acao"),
         ):
             final = login_actions.settle_after_local(pagina, _RECURSO, _CONTA, 60, marcas.append,
-                                                     link_opened=True, permitir_local=False)
+                                                     link_opened=True,
+                                                     sinal=login_actions.SinalLogin(credenciais={"senha"}))
         self.assertIs(final, pagina)
         finish.assert_not_called()
         self.assertFalse(any(m.startswith("parado") for m in marcas))
@@ -852,17 +855,17 @@ class LoginLocalDuranteConexaoTest(unittest.TestCase):
         fila = list(status_recurso)
         marcas: list[str] = []
 
-        def settle(page, *_a, permitir_local=True, enviadas=None, **_k):
-            settles.append(permitir_local)
+        def settle(page, *_a, sinal, **_k):
+            settles.append(not sinal.credenciais)
             return page
 
         def recurso(*_a, **_k):
             return fila.pop(0), set(), False
 
-        def finish(page, expected, configured, deadline, mark, *, enviadas=None):
+        def finish(page, expected, configured, deadline, mark, *, sinal):
             locais.append("local")
             if credencial_no_local:
-                enviadas.add("senha")  # sinal explícito; nenhuma linha de log é lida
+                sinal.credenciais.add("senha")  # sinal explícito; nenhuma linha de log é lida
             return "ok"
 
         def imprimir(*args, **_k):
@@ -912,4 +915,4 @@ class LoginLocalDuranteConexaoTest(unittest.TestCase):
         self.assertFalse(hasattr(login_actions, "_CREDENCIAL_LOCAL"))
         fonte = inspect.getsource(login_actions.execute)
         self.assertNotIn(".match(message)", fonte)
-        self.assertEqual(fonte.count("enviadas=credenciais_locais"), 3)
+        self.assertEqual(fonte.count("sinal=sinal"), 3)

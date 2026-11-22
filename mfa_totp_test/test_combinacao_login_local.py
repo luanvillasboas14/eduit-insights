@@ -27,7 +27,11 @@ class CombinacaoLoginLocalTest(unittest.TestCase):
 
         pagina = MagicMock()
         pagina.url = entrada
-        pagina.goto.side_effect = lambda url, **_k: None  # a transação nova continua no login local
+        eventos: list[str] = []
+        self.eventos = eventos
+        # a transação nova continua no login local (ou volta ao Windows App, se ``apos_goto``)
+        pagina.goto.side_effect = lambda url, **_k: (eventos.append("goto"),
+                                                     setattr(pagina, "url", self.apos_goto or pagina.url))
         fila_rec = list(recursos)
         fila_loc = list(locais)
         chamadas_loc: list[int] = []
@@ -35,8 +39,8 @@ class CombinacaoLoginLocalTest(unittest.TestCase):
         marcas: list[str] = []
         relogio = {"t": 0.0}
 
-        def settle(page, *_a, permitir_local=True, enviadas=None, **_k):
-            settles.append(permitir_local)
+        def settle(page, *_a, sinal, **_k):
+            settles.append(not sinal.credenciais)
             page.url = _LINK
             return page
 
@@ -48,6 +52,7 @@ class CombinacaoLoginLocalTest(unittest.TestCase):
 
         def completar(page, expected, deadline, *, mark, sent=None):
             chamadas_loc.append(1)
+            eventos.append("local")
             acoes, resultado = fila_loc.pop(0)
             if sent is not None:
                 sent.update(acoes)
@@ -91,11 +96,13 @@ class CombinacaoLoginLocalTest(unittest.TestCase):
         self.assertEqual((rc, n, pagina.goto.call_count), (1, 1, 0))
         self.assertIn("parado autenticacao do windows app local repetida", log)
 
+    apos_goto = None
+
     def test_credencial_de_uma_falha_tambem_trava(self) -> None:
         """A credencial enviada numa tentativa que falhou ainda conta (o sinal é gravado no finally)."""
         from canvas_remote import login_actions
 
-        enviadas: set[str] = set()
+        sinal = login_actions.SinalLogin()
 
         def completar(page, expected, deadline, *, mark, sent=None):
             sent.add("senha")
@@ -103,8 +110,8 @@ class CombinacaoLoginLocalTest(unittest.TestCase):
 
         with patch("canvas_remote.local_microsoft.complete_local", completar):
             with self.assertRaises(RuntimeError):
-                login_actions._finish_local(MagicMock(), _CONTA, _LINK, 0.0, lambda _m: None, enviadas=enviadas)
-        self.assertEqual(enviadas, {"senha"})
+                login_actions._finish_local(MagicMock(), _CONTA, _LINK, 0.0, lambda _m: None, sinal=sinal)
+        self.assertEqual(sinal.credenciais, {"senha"})
 
     def test_expirada_depois_da_senha_na_conexao_para_sem_reabrir(self) -> None:
         rc, pagina, n, _s, log = self._execute(
@@ -112,12 +119,41 @@ class CombinacaoLoginLocalTest(unittest.TestCase):
         self.assertEqual((rc, n, pagina.goto.call_count), (1, 1, 0))
         self.assertIn("parado transacao expirada apos credencial", log)
 
-    def test_aba_antiga_com_aviso_de_expiracao_na_entrada(self) -> None:
-        """Caso de 21/11 antes da recuperação: aba no login com "sign-in timed out"."""
-        rc, pagina, n, settles, _log = self._execute(
-            ["parado"], [(set(), "desafio expirado"), ({"senha", "totp"}, "ok")], entrada=_MICROSOFT)
-        self.assertEqual((pagina.goto.call_count, n), (1, 2))
+    def test_login_herdado_sem_aviso_abre_transacao_nova_antes_da_credencial(self) -> None:
+        """Caso manual de 20/11: aba antiga no login, sem aviso de expiração. Sem presumir idade."""
+        rc, pagina, n, settles, log = self._execute(
+            ["parado"], [({"senha", "totp"}, "ok")], entrada=_MICROSOFT)
+        self.assertEqual(self.eventos, ["goto", "local"])  # transação nova antes de qualquer credencial
+        self.assertEqual(n, 1)
         self.assertEqual(settles, [False])
+        self.assertIn("acao nova transacao local na entrada (login herdado)", log)
+
+    def test_mfa_herdado_nunca_e_retomado(self) -> None:
+        """Aba herdada já na tela do código: a transação é descartada antes de qualquer TOTP."""
+        rc, pagina, n, _s, _log = self._execute(["parado"], [({"totp"}, "ok")], entrada=_MICROSOFT)
+        self.assertEqual(self.eventos[0], "goto")
+        self.assertEqual(pagina.goto.call_args.args[0], _LINK)  # endereço configurado do Windows App
+
+    def test_limite_de_um_reinicio(self) -> None:
+        """Transação nova da entrada também expirada: não abre uma terceira; para sem credencial."""
+        rc, pagina, n, settles, log = self._execute(
+            ["parado"], [(set(), "desafio expirado")], entrada=_MICROSOFT)
+        self.assertEqual((rc, pagina.goto.call_count, n, settles), (1, 1, 1, []))
+        self.assertIn("parado transacao expirada sem reinicio disponivel", log)
+
+    def test_herdado_que_volta_ao_windows_app_nao_faz_login(self) -> None:
+        self.apos_goto = _LINK
+        rc, pagina, n, settles, log = self._execute(["parado"], [], entrada=_MICROSOFT)
+        self.assertEqual((pagina.goto.call_count, n, settles), (1, 0, [True]))
+        self.assertIn("link direto aberto na nova transacao", log)
+
+    def test_login_iniciado_pela_execucao_nao_e_reiniciado_na_entrada(self) -> None:
+        """Entrada já no Windows App: nenhum reinício de entrada; o login que surge depois é desta
+        execução e segue sem goto (só o desafio explicitamente expirado reabre, uma vez)."""
+        rc, pagina, n, settles, _log = self._execute(
+            ["autenticar_local", "parado"], [({"senha", "totp"}, "ok")])
+        self.assertEqual((pagina.goto.call_count, n), (0, 1))
+        self.assertEqual(settles, [True, False])
 
     def test_settle_permitido_nao_repete_login_local_na_mesma_chamada(self) -> None:
         """Revisão: com permitir_local=True, o login reaparece depois da senha/TOTP no mesmo settle."""
@@ -130,15 +166,15 @@ class CombinacaoLoginLocalTest(unittest.TestCase):
         chamadas: list[int] = []
         marcas: list[str] = []
 
-        def finish(page, expected, configured, deadline, mark, *, enviadas=None):
+        def finish(page, expected, configured, deadline, mark, *, sinal):
             chamadas.append(1)
-            enviadas.update({"senha", "totp"})
+            sinal.credenciais.update({"senha", "totp"})
             return "ok"  # e o login Microsoft continua (reapareceu)
 
         def dormir(s):
             relogio["t"] += s
 
-        enviadas: set[str] = set()
+        sinal = login_actions.SinalLogin()
         with (
             patch.object(login_actions.time, "monotonic", lambda: relogio["t"]),
             patch.object(login_actions.time, "sleep", dormir),
@@ -150,7 +186,7 @@ class CombinacaoLoginLocalTest(unittest.TestCase):
             patch("canvas_remote.login_actions._observar_sem_acao"),
         ):
             final = login_actions.settle_after_local(pagina, _LINK, _CONTA, 120, marcas.append, link_opened=True,
-                                                     permitir_local=True, enviadas=enviadas)
+                                                     sinal=sinal)
         self.assertIsNone(final)
         self.assertEqual(len(chamadas), 1)  # senha/TOTP nunca saem duas vezes
         self.assertIn("parado autenticacao do windows app local repetida", marcas)
@@ -185,15 +221,26 @@ class CombinacaoLoginLocalTest(unittest.TestCase):
                 return lm.LocalView("aguardando", "nao_visivel")
             return vistas.pop(0)
 
-        enviadas: set[str] = set()
+        sinal = login_actions.SinalLogin()
         with (
             patch.object(lm, "read_local", ler),
             patch.object(lm, "_perform", return_value=""),
             patch.object(lm.time, "sleep"),
         ):
-            r = login_actions._finish_local(pagina, _CONTA, _LINK, 10**12, lambda _m: None, enviadas=enviadas)
+            r = login_actions._finish_local(pagina, _CONTA, _LINK, 10**12, lambda _m: None, sinal=sinal)
         self.assertEqual(r, "ok")
-        self.assertEqual(enviadas, {"senha", "totp"})
+        self.assertEqual(sinal.credenciais, {"senha", "totp"})
+
+    def test_sinal_e_obrigatorio(self) -> None:
+        import inspect
+
+        from canvas_remote import login_actions
+
+        for f in (login_actions._finish_local, login_actions.settle_after_local):
+            p = inspect.signature(f).parameters["sinal"]
+            self.assertIs(p.default, inspect.Parameter.empty, f.__name__)
+        with self.assertRaises(TypeError):
+            login_actions._finish_local(MagicMock(), _CONTA, _LINK, 0.0, lambda _m: None)
 
 
 if __name__ == "__main__":
