@@ -3,6 +3,13 @@
 Escrito em 2026-11-14 (~19:55 UTC) a partir do que já foi conferido; nada foi reexecutado para este arquivo.
 Itens marcados **[CONFERIR]** podem estar desatualizados. Detalhes e histórico: `HANDOFF-LOGIN-LINUX.md` (seções citadas como §N).
 
+> **ESTADO EM 22/11 16:24 UTC (13:24 BRT) — #30 e #31 implantados; validação real pendente (§62).**
+> - Executor `62204f8` (login herdado na entrada; menu com "Consultas" selecionado). API `4329018`, painel `8aff13c`.
+> - Renovação ativa, "aguardando agenda", sem episódio. 1ª execução real: segunda 23/11 07:30 BRT.
+> - Rollback: reverter #31/#30 + um deploy (sempre possível). A imagem `:pre-herdado-menu` some na limpeza
+>   diária do host (`docker image prune -af --filter until=24h`, 00:35 UTC) — esperado em 23/11 00:35 UTC.
+> - Pendentes: #24 (filtro da Rede), #27 (diagnóstico seletivo).
+
 > **ESTADO EM 21/11 11:48 UTC (08:48 BRT) — sessão recuperada após as falhas de login de 20/11 (§61).**
 > - Causa: sessão local do Windows App expirada (login Microsoft durante "conectando") e, na tentativa manual,
 >   reuso de aba de login de ~9 h ("sign-in timed out"). Nem credencial recusada nem MFA herdado.
