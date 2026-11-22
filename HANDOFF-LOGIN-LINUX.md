@@ -2321,12 +2321,28 @@ herdado)", "menu inicial modulo=…", no máximo um envio local de senha e de TO
   desde 21/11). Há também `/etc/cron.d/docker-builder-prune` (domingos 03:58 UTC, cache de build).
 - Consequência: uma tag de rollback só sobrevive até a 1ª execução do cron depois de ficar sem uso e com
   mais de 24 h. `:pre-herdado-menu` (`5de17305…`, criada 21/11 13:52 UTC, sem uso desde 22/11 16:23) deve
-  ser apagada em **23/11 00:35 UTC**. Política não alterada (decisão do usuário).
+  ser apagada na próxima execução, **23/11 às 00:35 UTC (22/11 às 21:35 BRT)**, se nada a usar. Política
+  não alterada (decisão do usuário).
+- **Retenção criada (22/11, autorizada):** contêiner `siaa-retencao-pre-herdado-menu` (`dadaba8b930e`),
+  criado com `docker create` e **nunca iniciado** (estado `created`), sobre a imagem
+  `sha256:5de17305000506cf75ae83dc865cba01d3991439f4e7fce402b33955c62401a8` (`:pre-herdado-menu`, 1,95 GB),
+  com `--network none`, `--restart no`, `--entrypoint true`, sem volumes, sem binds, sem portas e sem
+  segredos (a variável `SIAA_SECRET_DIR=/segredos` vem da imagem e é só um caminho; nada é montado).
+  Rótulo `siaa.retencao=rollback-executor`. Como a imagem passa a ser usada por um contêiner, o
+  `docker image prune -af` não a remove. Não há limpeza automática de contêineres parados no host (só
+  imagens e cache de build; há contêineres parados de até 5 semanas). Cron, restart policy e serviços
+  não foram alterados.
+- **Remover a retenção depois da validação de segunda 23/11** (só quando a 1ª execução real com
+  `62204f8` estiver confirmada e não houver rollback pendente): conferir que é o contêiner certo
+  (`docker ps -a --filter name=siaa-retencao-pre-herdado-menu --format "{{.ID}} {{.Status}} {{.Image}}"` →
+  `dadaba8b930e Created 5de173050005`) e então `docker rm siaa-retencao-pre-herdado-menu` (sem `-f`, sem
+  `-v`). A imagem fica sem uso e a limpeza diária das 00:35 UTC a remove (ou `docker rmi
+  banco_siaa-executor-linux-executor:pre-herdado-menu`, se preferir na hora). Nunca usar `prune`.
 - Rollback sem depender da imagem (sempre disponível): suspender renovações; confirmar sem execução e
   sem `atual.json`; reverter na `feat/executor-linux` os merges #31 e #30 (volta a `11d1ebd`); um único
   Deploy do serviço `siaa-executor-linux` no EasyPanel (rebuild); conferir hashes (`login_actions`
   dc3bebd3bd, `collect_flow` 38616fd908 em `11d1ebd`), supervisor, CDP, renovador, volumes, segredos,
   `SIAA_RENOVACAO=1` e publicação 0; retomar e confirmar "aguardando agenda". Não fechar o Chrome
   (`restart=no` derruba o contêiner).
-- Rollback rápido pela imagem (só enquanto `:pre-herdado-menu` existir): mesmos passos, apontando o
+- Rollback rápido pela imagem (enquanto o contêiner de retenção existir): mesmos passos, apontando o
   serviço para `banco_siaa-executor-linux-executor:pre-herdado-menu` em vez do rebuild.
