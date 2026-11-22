@@ -123,8 +123,10 @@ class ConsultasNoMenuLinuxTest(unittest.TestCase):
             recorte = cv2.imread(str(gravados[0]))
             self.assertIsNotNone(recorte)
             self.assertEqual(recorte.shape[1], int(_LARGURA * 0.22))
-        self.assertEqual(len(cliques), 1)  # só "Consultas", uma vez
-        self.assertTrue(60 <= cliques[0][0] <= 125, cliques[0])
+        # Tela simulada fixa: o grupo segue recolhido, a captura nova confirma e há um 2º
+        # clique (limite); os dois em "Consultas", nunca no cabeçalho.
+        self.assertEqual(len(cliques), 2)
+        self.assertTrue(all(60 <= x <= 125 for x, _y in cliques), cliques)
         self.assertTrue(any(nota.startswith("recorte gravado") for nota in log.diagnostics))
 
     def test_falha_ao_gravar_nao_troca_o_motivo_da_parada(self) -> None:
@@ -232,11 +234,15 @@ class AusenciaEAmbiguidadeTest(unittest.TestCase):
         self.assertEqual(filho.motivo, "ausente")
 
     def test_expandido_com_consultas_ilegivel_mantem_o_filho_no_grupo(self) -> None:
-        """Fixture real: "Consultas" selecionado é lido como "consuttas"."""
+        """Fixture real: "Consultas" selecionado é lido como "consuttas" pelo psm 6.
+
+        Desde 22/11/2026 a linha da faixa azul ("Consultas", justa às palavras) vale como
+        rótulo; o filho continua restrito ao grupo."""
         vista = _vista("menu_consultas_expandido.png")
         _box, linhas, palavras = _menu(vista)
         pai = alvo_consultas(linhas, palavras, "academico", _PADROES, cf._CONSULTAS)
-        self.assertEqual(pai.motivo, "ausente")
+        self.assertEqual(pai.motivo, "ok")
+        self.assertTrue(60 <= pai.x <= 125, pai.x)
         filho = alvo_filho(linhas, palavras, "academico", _PADROES, _ACADEMICO["child"], cf._CONSULTAS)
         self.assertEqual(filho.motivo, "ok")
         self.assertTrue(80 <= filho.x <= 192, filho.x)
@@ -351,10 +357,10 @@ class ModuloSelecionadoTest(unittest.TestCase):
         """Na captura real o grupo ja esta aberto: um clique, em "Consultas" do Financeiro."""
         cliques, motivo = self._abrir(_vista("menu_financeiro_selecionado.png"))
         self.assertEqual(motivo, "item de consulta ausente")  # a tela simulada nao muda
-        self.assertEqual(len(cliques), 1, cliques)
-        tipo, x, y = cliques[0]
-        self.assertEqual(tipo, "ponto")
-        self.assertTrue(60 < x < 120 and 425 < y < 440, cliques[0])
+        self.assertEqual(len(cliques), 2, cliques)  # 2º só com captura nova confirmando recolhido
+        for tipo, x, y in cliques:
+            self.assertEqual(tipo, "ponto")
+            self.assertTrue(60 < x < 120 and 425 < y < 440, (tipo, x, y))
 
 
 class CabecalhoEHierarquiaTest(unittest.TestCase):
@@ -548,9 +554,10 @@ class CabecalhoSelecionadoLidoPeloPsm6Test(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "item de consulta ausente"):  # a tela simulada nao muda
                 cf.open_consulta(None, _ACADEMICO, RunLog())
-        self.assertEqual(len(cliques), 1, cliques)
-        self.assertEqual(cliques[0][0], "ponto")
-        self.assertTrue(60 <= cliques[0][1] <= 125 and 270 <= cliques[0][2] <= 292, cliques[0])
+        self.assertEqual(len(cliques), 2, cliques)  # tela fixa: 1º + 2º confirmado; nunca o cabeçalho
+        for tipo, x, y in cliques:
+            self.assertEqual(tipo, "ponto")
+            self.assertTrue(60 <= x <= 125 and 270 <= y <= 292, (tipo, x, y))
 
 _FINANCEIRO = cf._MODULES[1]
 _CAB_SELECIONADO = "menu_academico_selecionado.png"            # 1: "Academico" clicado e selecionado
@@ -635,10 +642,10 @@ class SequenciaCompletaNasImagensTest(unittest.TestCase):
         self.assertEqual(alvo_filho(linhas, palavras, "academico", _PADROES, _ACADEMICO["child"], cf._CONSULTAS).motivo, "ausente")
         cliques, motivo = self._abrir(_CAB_SELECIONADO, _ACADEMICO)
         self.assertEqual(motivo, "item de consulta ausente")  # a tela simulada nao muda depois do clique
-        self.assertEqual(len(cliques), 1, cliques)
-        tipo, x, y = cliques[0]
-        self.assertEqual(tipo, "ponto")
-        self.assertTrue(60 <= x <= 125 and 272 <= y <= 290, cliques[0])  # texto "Consultas"
+        self.assertEqual(len(cliques), 2, cliques)  # 1º + 2º confirmado por captura nova
+        for tipo, x, y in cliques:
+            self.assertEqual(tipo, "ponto")
+            self.assertTrue(60 <= x <= 125 and 272 <= y <= 290, (tipo, x, y))  # texto "Consultas"
 
     def test_2_consultas_selecionado_e_cabecalho_sem_selecao_o_grupo_continua_inteiro(self) -> None:
         from canvas_remote.screen_nav import _grupo_confirmado

@@ -66,6 +66,7 @@ from canvas_remote.screen_nav import (
     ScreenFacts,
     alvo_consultas,
     alvo_filho,
+    consultas_recolhido,
     grupo_expandido,
     recuo_do_no,
     rotulo_do_cabecalho,
@@ -629,12 +630,41 @@ def _clicar_alvo(view: View, alvo, box) -> None:
     click_shot(view, ponto[0], ponto[1])
 
 
+def _FIM_DA_ARVORE_X(view: View) -> int:
+    """Borda direita do painel do menu (o painel central começa logo depois, x ~330 em 1919)."""
+    return int(view.shot_w * 0.168)
+
+
+# Cliques em "Consultas" numa abertura: o 1º e, só com captura nova confirmando o grupo
+# recolhido e o filho ausente, um 2º (o 1º pode ter recolhido um grupo já aberto).
+_MAX_CLIQUES_CONSULTAS = 2
+
+
+def _observar_menu(view: View, log: RunLog, spec: dict, lines, child, patterns) -> None:
+    """Observação inicial do menu: estado legível (sem texto de tela) e recorte do menu."""
+    estado = consultas_recolhido(lines, spec["modulo"], patterns, _CONSULTAS)
+    log.diagnostics.append(
+        f"menu inicial modulo={spec['modulo']} "
+        f"grupo_expandido={'sim' if grupo_expandido(lines, spec['modulo'], patterns) else 'nao'} "
+        f"consultas={'recolhido' if estado else 'aberto' if estado is False else 'incerto'} "
+        f"filho={child.motivo}"
+    )
+    # Nome fixo por módulo: a última observação sobrescreve a anterior (sem acumular arquivos).
+    # Sanitizado: a faixa do painel central que entra em _menu_box (onde fica uma consulta
+    # aberta) é apagada; só a árvore do menu é gravada.
+    x0, y0, x1, y1 = _menu_box(view)
+    recorte = view.bgr[y0:y1, x0:x1].copy()
+    recorte[:, max(0, _FIM_DA_ARVORE_X(view) - x0):] = 255
+    _gravar_diagnostico(log, recorte, f"menu-observacao-inicial-{spec['modulo']}.png")
+
+
 def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) -> None:
-    clicked_consultas = False
+    cliques_consultas = 0
     clicked_module = False
     releu = False
+    observou = False
     patterns = {item["modulo"]: item["menu"] for item in _MODULES}
-    for _ in range(4):
+    for _ in range(7):
         ensure_deadline(deadline)
         view = refresh(page)
         _raise_if_expired(view)
@@ -643,6 +673,9 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
         box, lines = _menu(view)
         words = read_words(view, box, psm=6)
         child = alvo_filho(lines, words, spec["modulo"], patterns, spec["child"], _CONSULTAS)
+        if not observou:
+            observou = True
+            _observar_menu(view, log, spec, lines, child, patterns)
         if child.motivo == "ambiguo":
             _parar_menu(view, log, spec, "item de consulta ambiguo")
         if child.ponto is not None:
@@ -679,13 +712,28 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
         consultas = alvo_consultas(lines, words, spec["modulo"], patterns, _CONSULTAS)
         if consultas.motivo == "ambiguo":
             _parar_menu(view, log, spec, "item de consulta ambiguo")
-        if consultas.ponto is not None and not clicked_consultas:
+        if consultas.ponto is not None and cliques_consultas == 0:
             _clicar_alvo(view, consultas, box)
-            clicked_consultas = True
+            cliques_consultas = 1
+            releu = False
             _pause(0.45, deadline)
             continue
+        if cliques_consultas == 1 and child.motivo == "ausente" and releu:
+            # Captura nova (após a releitura) ainda sem o filho: o 1º clique pode ter recolhido
+            # um grupo que já estava aberto (filho não reconhecido). Um 2º clique só se esta
+            # captura confirmar "Consultas" recolhido; na dúvida, para com diagnóstico.
+            estado = consultas_recolhido(lines, spec["modulo"], patterns, _CONSULTAS)
+            if estado is None or consultas.ponto is None:
+                _parar_menu(view, log, spec, "grupo de consultas incerto")
+            if estado is True and cliques_consultas < _MAX_CLIQUES_CONSULTAS:
+                _clicar_alvo(view, consultas, box)
+                cliques_consultas = 2
+                releu = False
+                log.recoveries.append(f"consultas reaberto {spec['modulo']}")
+                _pause(0.45, deadline)
+                continue
         if (
-            not clicked_consultas
+            not cliques_consultas
             and not clicked_module
             and not grupo_expandido(lines, spec["modulo"], patterns)
         ):
