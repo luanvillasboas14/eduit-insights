@@ -62,6 +62,15 @@ class LeituraTest(unittest.TestCase):
         self.assertTrue(80 <= filho.x <= 200 and 318 <= filho.y <= 332, filho)
         self.assertIs(consultas_recolhido(linhas, "academico", _PADROES, cf._CONSULTAS), False)
 
+    def test_linha_larga_sem_palavras_nao_vira_rotulo(self) -> None:
+        from canvas_remote import screen_nav as sn
+        from remoteapp_ocr import OcrLine
+
+        larga = OcrLine("Consultas", 200, 282, _LARGURA, _ALTURA, 47, 275, 420, 289)
+        justa = OcrLine("Consultas", 84, 282, _LARGURA, _ALTURA, 47, 275, 121, 289)
+        self.assertEqual(sn._rotulo_isolado(larga, [], cf._CONSULTAS), [])
+        self.assertEqual(sn._rotulo_isolado(justa, [], cf._CONSULTAS), [justa])
+
     def test_linha_fundida_com_o_painel_nao_vira_alvo_pela_faixa(self) -> None:
         linhas, palavras = _ler(_vista("menu_consultas_recolhido.png"))
         alvo = alvo_consultas(linhas, palavras, "academico", _PADROES, cf._CONSULTAS)
@@ -105,6 +114,8 @@ class AberturaTest(unittest.TestCase):
             except RuntimeError as exc:
                 erro = str(exc)
             arquivos = sorted(p.name for p in (Path(estado) / "diagnostics").glob("*.png"))
+            obs = Path(estado) / "diagnostics" / "menu-observacao-inicial-academico.png"
+            self.observacao = cv2.imread(str(obs)) if obs.exists() else None
         return cliques, erro, log, arquivos
 
     def test_arvore_expandida_com_filho_destacado_clica_o_filho(self) -> None:
@@ -114,6 +125,10 @@ class AberturaTest(unittest.TestCase):
         self.assertTrue(318 <= cliques[0][1] <= 332, cliques)
         self.assertIn("menu-observacao-inicial-academico.png", arquivos)
         self.assertTrue(any(n.startswith("menu inicial modulo=academico") and "filho=ok" in n for n in log.diagnostics))
+        # Sanitizado: a faixa do painel central (x >= 322) sai em branco; a árvore fica.
+        self.assertIsNotNone(self.observacao)
+        self.assertTrue((self.observacao[:, 322:] == 255).all())
+        self.assertFalse((self.observacao[:, 20:300] == 255).all())
 
     def test_arvore_recolhida_um_clique_abre(self) -> None:
         """Captura real de 21/11 como estado inicial; depois do clique, o grupo aberto."""

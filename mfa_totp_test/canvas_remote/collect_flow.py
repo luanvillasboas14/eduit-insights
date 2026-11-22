@@ -630,6 +630,11 @@ def _clicar_alvo(view: View, alvo, box) -> None:
     click_shot(view, ponto[0], ponto[1])
 
 
+def _FIM_DA_ARVORE_X(view: View) -> int:
+    """Borda direita do painel do menu (o painel central começa logo depois, x ~330 em 1919)."""
+    return int(view.shot_w * 0.168)
+
+
 # Cliques em "Consultas" numa abertura: o 1º e, só com captura nova confirmando o grupo
 # recolhido e o filho ausente, um 2º (o 1º pode ter recolhido um grupo já aberto).
 _MAX_CLIQUES_CONSULTAS = 2
@@ -645,8 +650,12 @@ def _observar_menu(view: View, log: RunLog, spec: dict, lines, child, patterns) 
         f"filho={child.motivo}"
     )
     # Nome fixo por módulo: a última observação sobrescreve a anterior (sem acumular arquivos).
+    # Sanitizado: a faixa do painel central que entra em _menu_box (onde fica uma consulta
+    # aberta) é apagada; só a árvore do menu é gravada.
     x0, y0, x1, y1 = _menu_box(view)
-    _gravar_diagnostico(log, view.bgr[y0:y1, x0:x1], f"menu-observacao-inicial-{spec['modulo']}.png")
+    recorte = view.bgr[y0:y1, x0:x1].copy()
+    recorte[:, max(0, _FIM_DA_ARVORE_X(view) - x0):] = 255
+    _gravar_diagnostico(log, recorte, f"menu-observacao-inicial-{spec['modulo']}.png")
 
 
 def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) -> None:

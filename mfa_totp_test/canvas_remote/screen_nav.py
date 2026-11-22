@@ -332,6 +332,10 @@ def grupo_expandido(
     )
 
 
+# Largura máxima da faixa azul de item selecionado (mesmo limite de rotulos_selecionados).
+_LARGURA_MAX_FAIXA = 320
+
+
 def _rotulo_isolado(line: OcrLine, rotulo: list[OcrLine], pattern: re.Pattern[str]) -> list[OcrLine]:
     """Item selecionado (texto claro na faixa azul), lido à parte pela faixa.
 
@@ -347,6 +351,8 @@ def _rotulo_isolado(line: OcrLine, rotulo: list[OcrLine], pattern: re.Pattern[st
         return []
     if rotulo and line.box_right > max(word.box_right for word in rotulo) + 6:
         return []
+    if line.box_right - line.box_left > _LARGURA_MAX_FAIXA:
+        return []  # sem palavras para medir: só a largura de uma faixa de item selecionado
     return [line]
 
 
