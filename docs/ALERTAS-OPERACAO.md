@@ -12,7 +12,7 @@ volume `cookies`; não consulta o SIAA e não grava nos arquivos da API, do keep
 | Executor/renovador | `executor.visto_em` mais velho que `SIAA_ALERTA_EXECUTOR_MAX_S` (180 s; o renovador sonda a cada ~30 s, com a agenda aberta ou fechada) | 1 mensagem por queda | sinal volta |
 | Keepalive | `worker.visto_em` mais velho que `SIAA_ALERTA_KEEPALIVE_MAX_S` (300 s = `VISTO_MAX_S`; gravado a cada tick, inclusive fora da agenda) | 1 mensagem por queda | sinal volta |
 | Estado ilegível | `renovacao_estado.json` ilegível | 1 mensagem | leitura volta |
-| Status ilegível | `conexao_status.json` ilegível ou ausente | 1 mensagem | leitura volta |
+| Status ilegível | `conexao_status.json` ilegível ou ausente (no 1º boot do keepalive o arquivo ainda não existe: alerta até ele gravar) | 1 mensagem | leitura volta |
 
 Agenda fechada não é falha: com os sinais vivos, nada é enviado; as mensagens dizem se a agenda está
 aberta ou fechada. Um heartbeat parado com a agenda fechada é serviço parado (os dois sinais
@@ -23,10 +23,15 @@ horários em BRT).
 
 ## Deduplicação e entrega
 
-- Cada ocorrência tem uma **referência estável tirada dos próprios dados**: o `visto_em` parado (o
-  heartbeat não muda durante a queda) ou o início do episódio. O `id_entrega` é
-  `sha256(tipo | referência | evento)`: abertura e recuperação têm ids distintos, e a mesma
-  abertura tem sempre o mesmo id, mesmo após reinício do serviço ou perda do `alertas_estado.json`.
+- Cada ocorrência tem uma **referência estável**: dos próprios dados quando existem (o `visto_em`
+  parado -- o heartbeat não muda durante a queda -- ou o início do episódio); sem identidade nos dados
+  (estado/status ilegível, heartbeat sem nenhum registro), a 1ª detecção, guardada no incidente. O
+  `id_entrega` é `sha256(tipo | referência | evento)`: abertura e recuperação têm ids distintos e
+  ocorrências distintas não colidem. Com referência dos dados, a mesma abertura mantém o id mesmo após
+  reinício ou perda do `alertas_estado.json`; com referência da 1ª detecção, perder o arquivo durante a
+  ocorrência gera um id novo (possível mensagem repetida nesse caso raro).
+- A falha de renovação só conta para o episódio aberto se for dele (mesmo `episodio_id`; sem id,
+  criada depois do início do episódio).
 - Uma mensagem de abertura e uma de recuperação por ocorrência; nova falha no mesmo episódio não repete.
 - Só resposta 2xx conta como entregue. **A entrega é "pelo menos uma vez"**: se o destino aceitar o
   POST e a confirmação se perder (timeout), a mesma mensagem é reenviada no ciclo seguinte com o mesmo
@@ -47,6 +52,10 @@ horários em BRT).
 - A queda do Compose inteiro (`eduit_insights`) derruba também os alertas: mesmo caso acima.
 - Granularidade: avaliação a cada `SIAA_ALERTAS_INTERVALO_S` (60 s); uma queda mais curta que o
   limite do heartbeat não é avisada.
+- Com o renovador desligado (`SIAA_RENOVACAO` diferente de 1), o executor não dá sinal e o alerta
+  "executor sem sinal" dispara: é o comportamento esperado (o renovador deve estar ligado).
+- A leitura usa as mesmas travas da API (`ler_estado`/`ler_agenda`), por instantes; o `.renovacao.lock`
+  é criado vazio se ainda não existir (em produção já existe).
 
 ## Transporte
 

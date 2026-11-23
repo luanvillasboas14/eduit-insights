@@ -183,6 +183,39 @@ class DeduplicacaoTest(unittest.TestCase):
         self.assertEqual([e for e, _ in t.eventos()], ["alerta", "recuperado", "alerta"])
 
 
+class RevisaoTest(unittest.TestCase):
+    """Achados da revisão independente de 24c6ad4."""
+
+    def test_falha_de_episodio_anterior_nao_conta_para_o_novo(self) -> None:
+        velha = _exec("falhou", T0 - timedelta(hours=2))
+        velha["episodio_id"] = "ep-" + "c" * 16  # outro episódio
+        ep = _ep(T0 - timedelta(minutes=5))       # id "ep-bbbb..."
+        self.assertEqual(alertas.condicoes(_inst(ultima=velha, episodio=ep), T0, CFG)[0], {})
+        sem_id = _exec("falhou", T0 - timedelta(hours=2))  # criada antes do episódio, sem episodio_id
+        self.assertEqual(alertas.condicoes(_inst(ultima=sem_id, episodio=ep), T0, CFG)[0], {})
+        do_ep = _exec("falhou", T0)
+        do_ep["episodio_id"] = ep["id"]
+        self.assertEqual(_tipos(alertas.condicoes(_inst(ultima=do_ep, episodio=ep), T0, CFG)[0]), {"renovacao"})
+
+    def test_ocorrencias_sem_identidade_nos_dados_tem_ids_distintos(self) -> None:
+        t, estado = Simulado(), {}
+        alertas.ciclo(_inst(status_ilegivel=True), T0, CFG, t, estado)
+        alertas.ciclo(_inst(T0 + timedelta(minutes=1)), T0 + timedelta(minutes=1), CFG, t, estado)
+        alertas.ciclo(_inst(T0 + timedelta(days=2), status_ilegivel=True), T0 + timedelta(days=2), CFG, t, estado)
+        ids = [m["id_entrega"] for m in t.recebidas if m["evento"] == "alerta"]
+        self.assertEqual(len(ids), 2)
+        self.assertNotEqual(ids[0], ids[1])  # 2ª ocorrência não colide com a 1ª
+        # e, durante a mesma ocorrência, o id não muda (referência guardada no incidente)
+        t2, estado2 = Simulado(aceita_e_falha=1), {}
+        for i in range(2):
+            alertas.ciclo(_inst(T0 + timedelta(minutes=i), executor_s=None), T0 + timedelta(minutes=i), CFG, t2, estado2)
+        self.assertEqual(len({m["id_entrega"] for m in t2.recebidas}), 1)
+
+    def test_agenda_ilegivel_nao_vira_fechada(self) -> None:
+        cond, = alertas.condicoes(_inst(executor_s=900, agenda=None), T0, CFG)[0].values()
+        self.assertIn("Agenda ilegível", cond.texto)
+
+
 class RobustezTest(unittest.TestCase):
     """Cenários pedidos na revisão: timeout aceito, reinício, estado ausente/corrompido, transporte."""
 

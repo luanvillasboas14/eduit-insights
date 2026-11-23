@@ -83,12 +83,16 @@ class Config:
 @dataclass(frozen=True)
 class Condicao:
     tipo: str            # renovacao | executor | keepalive | estado_ilegivel | status_ilegivel
-    referencia: str      # estável enquanto a mesma ocorrência dura (visto_em parado, início do episódio)
+    referencia: str      # estável enquanto a mesma ocorrência dura (visto_em parado, início do episódio);
+                         # vazia quando os dados não têm identidade: vale a 1ª detecção (persistida)
     texto: str           # mensagem de abertura (sem dado sensível)
     rotulo: str          # nome curto para a mensagem de recuperação
+    discriminador: str = ""  # só para a chave quando a referência é vazia
 
     @property
     def chave(self) -> str:
+        if not self.referencia:
+            return f"{self.tipo}:{self.discriminador or 'atual'}"
         return f"{self.tipo}:{_hash(self.referencia)}"
 
 
@@ -172,8 +176,8 @@ def coletar() -> dict:
     except Exception:
         instantaneo["status"] = None
     try:
-        agenda, _ilegivel = conexao.ler_agenda()
-        instantaneo["agenda"] = agenda
+        agenda, ilegivel = conexao.ler_agenda()
+        instantaneo["agenda"] = None if ilegivel else agenda  # None -> "agenda ilegível" na mensagem
     except Exception:
         instantaneo["agenda"] = None
     return instantaneo
@@ -206,8 +210,9 @@ def _heartbeat(tipo: str, rotulo: str, visto, limite_s: int, agora: datetime, ag
     idade = "sem registro" if dt is None else f"há {int((agora - dt).total_seconds() // 60)} min"
     texto = (f"SIAA: {rotulo} sem sinal ({idade}; último sinal {_hora(dt)}). "
              f"{_agenda_txt(agenda, agora).capitalize()} — {nota}")
-    # O visto_em fica parado durante a queda: é a identidade da ocorrência.
-    return Condicao(tipo, conexao.iso(dt) if dt else "sem-registro", texto, rotulo)
+    # O visto_em fica parado durante a queda: é a identidade da ocorrência. Sem registro algum, não há
+    # identidade nos dados: vale a 1ª detecção (cada ocorrência recebe o seu id).
+    return Condicao(tipo, conexao.iso(dt) if dt else "", texto, rotulo, discriminador="sem-registro")
 
 
 def _ultima_final(execucoes: list[dict], estado: dict | None) -> dict | None:
@@ -220,6 +225,15 @@ def _ultima_final(execucoes: list[dict], estado: dict | None) -> dict | None:
     if not candidatas:
         return None
     return max(candidatas, key=lambda e: conexao.parse_iso(e.get("fim") or e.get("criada_em")))
+
+
+def _do_episodio(ex: dict, ep: dict) -> bool:
+    """A execução pertence ao episódio aberto: mesmo ``episodio_id``; sem id (ex.: manual), criada
+    depois do início do episódio. Falha de um episódio anterior não é atribuída ao atual."""
+    if ex.get("episodio_id") and ep.get("id"):
+        return ex["episodio_id"] == ep["id"]
+    criada, desde = conexao.parse_iso(ex.get("criada_em")), conexao.parse_iso(ep.get("desde"))
+    return criada is not None and desde is not None and criada >= desde
 
 
 def _modulos_txt(ex: dict) -> str:
@@ -247,12 +261,13 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
         if c is not None:
             ativas[c.chave] = c
     else:
-        c = Condicao("status_ilegivel", "status", "SIAA: status do keepalive ilegível (conexao_status.json); "
-                     "o sinal do keepalive não pode ser avaliado.", "leitura do status do keepalive")
+        c = Condicao("status_ilegivel", "", "SIAA: status do keepalive ausente ou ilegível "
+                     "(conexao_status.json); o sinal do keepalive não pode ser avaliado.",
+                     "leitura do status do keepalive")
         ativas[c.chave] = c
 
     if not isinstance(estado, dict):
-        c = Condicao("estado_ilegivel", "estado", "SIAA: estado da renovação ilegível; a renovação automática "
+        c = Condicao("estado_ilegivel", "", "SIAA: estado da renovação ilegível; a renovação automática "
                      "fica bloqueada. Revisar no painel (Conexão SIAA).", "leitura do estado da renovação")
         ativas[c.chave] = c
         return ativas, fontes
@@ -274,7 +289,7 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
             bloqueados = [("episodio", ep.get("bloqueio_motivo"))]
     # A falha só pede atenção enquanto o episódio continua aberto: se as sessões voltaram e o
     # episódio fechou (21/11 22:27), o incidente se encerra ("normalizado").
-    falhou = ep is not None and ultima is not None and ultima.get("estado") in FALHAS
+    falhou = ep is not None and ultima is not None and ultima.get("estado") in FALHAS and _do_episodio(ultima, ep)
     if falhou or bloqueados:
         partes = ["SIAA: renovação precisa de atenção."]
         if falhou:
@@ -340,11 +355,11 @@ def ciclo(inst: dict, agora: datetime, cfg: Config, transporte: Transporte, esta
     for chave, cond in ativas.items():
         inc = incidentes.get(chave)
         if inc is None:
-            inc = incidentes[chave] = {"tipo": cond.tipo, "referencia": cond.referencia, "rotulo": cond.rotulo,
-                                       "aberto_em": conexao.iso(agora), "avisado": False}
+            inc = incidentes[chave] = {"tipo": cond.tipo, "referencia": cond.referencia or f"detectado:{conexao.iso(agora)}",
+                                       "rotulo": cond.rotulo, "aberto_em": conexao.iso(agora), "avisado": False}
         if not inc["avisado"]:
             msg = {"evento": "alerta", "tipo": cond.tipo, "texto": cond.texto, "em": conexao.iso(agora),
-                   "id_entrega": id_entrega(cond.tipo, cond.referencia, "alerta")}
+                   "id_entrega": id_entrega(cond.tipo, inc["referencia"], "alerta")}
             if _enviar(transporte, msg):
                 inc["avisado"] = True
                 enviadas.append(msg)
