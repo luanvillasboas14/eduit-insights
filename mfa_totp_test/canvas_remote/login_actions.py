@@ -477,19 +477,64 @@ def client_action(urls: list[str], configured: str) -> str:
     return "ausente"
 
 
-def _finish_local(page, expected: str, configured: str, deadline: float, mark) -> str:
-    """Conclui o DOM local. Um desafio expirado abre o link configurado uma vez."""
-    from canvas_remote.local_microsoft import complete_local, restart_after
+@dataclass
+class SinalLogin:
+    """Estado do login local compartilhado por toda a execução (obrigatório nos chamadores).
 
-    result = complete_local(page, expected, deadline, mark=mark)
-    if not restart_after(result, False):
+    ``credenciais``: senha/TOTP locais já enviados; nunca são reenviados.
+    ``reinicios``: transações locais novas abertas pela execução (no máximo uma)."""
+
+    credenciais: set[str] = field(default_factory=set)
+    reinicios: int = 0
+
+    def pode_reiniciar(self) -> bool:
+        return self.reinicios < _MAX_REINICIOS_LOCAIS
+
+
+_MAX_REINICIOS_LOCAIS = 1
+
+
+def _goto_no_prazo(page, configured: str, deadline: float) -> None:
+    restante_ms = int(max(0.0, deadline - time.monotonic()) * 1000)
+    page.goto(configured, wait_until="domcontentloaded", timeout=max(1000, min(45000, restante_ms)))
+
+
+def _finish_local(page, expected: str, configured: str, deadline: float, mark, *, sinal: SinalLogin) -> str:
+    """Conclui o DOM local. Um desafio expirado abre o link configurado uma vez, só se nenhuma
+    credencial (senha ou código) foi enviada nesta transação e a execução ainda não reiniciou:
+    sem repetir credencial e sem retomar MFA herdado (a transação nova começa do zero).
+
+    ``sinal``: estado compartilhado da execução; recebe as credenciais locais enviadas
+    (``senha``/``totp``), inclusive quando a chamada termina em falha."""
+    from canvas_remote.local_microsoft import CREDENCIAIS_LOCAIS, complete_local, restart_after
+
+    sent: set[str] = set()
+    try:
+        result = complete_local(page, expected, deadline, mark=mark, sent=sent)
+    finally:
+        sinal.credenciais.update(sent & CREDENCIAIS_LOCAIS)
+    credencial = bool(sent & CREDENCIAIS_LOCAIS)
+    if not restart_after(result, credencial):
+        if result == "desafio expirado" and credencial:
+            mark("parado transacao expirada apos credencial")
         return result
+    if not sinal.pode_reiniciar():
+        mark("parado transacao expirada sem reinicio disponivel")
+        return result
+    if time.monotonic() >= deadline:
+        mark("parado tempo esgotado")
+        return "tempo esgotado"
+    sinal.reinicios += 1
     mark("acao nova autenticacao apos desafio expirado")
-    page.goto(configured, wait_until="domcontentloaded", timeout=45000)
+    _goto_no_prazo(page, configured, deadline)
     if page_layer(page.url or "") != "autenticacao_microsoft":
         mark("observado retorno ao windows app")
         return "ok"
-    return complete_local(page, expected, deadline, mark=mark)
+    novo: set[str] = set()
+    try:
+        return complete_local(page, expected, deadline, mark=mark, sent=novo)
+    finally:
+        sinal.credenciais.update(novo & CREDENCIAIS_LOCAIS)
 
 
 def _camada_legivel(layer: str) -> str:
@@ -634,8 +679,25 @@ def _location(url: str) -> str:
     return f"{host}{path}"
 
 
-def settle_after_local(page, configured: str, expected: str, deadline: float, mark, *, link_opened: bool):
-    """Catálogo abre o link uma vez. AVD em conexão espera. Canvas segue ao remoto."""
+# Com credencial local já enviada, quanto tempo o login local pode ficar na tela (redirecionamento
+# silencioso) antes de a execução parar sem repetir credencial.
+_ESPERA_LOCAL_REPETIDA = 30.0
+
+
+def settle_after_local(
+    page,
+    configured: str,
+    expected: str,
+    deadline: float,
+    mark,
+    *,
+    link_opened: bool,
+    sinal: SinalLogin,
+):
+    """Catálogo abre o link uma vez. AVD em conexão espera. Canvas segue ao remoto.
+
+    ``sinal`` (obrigatório): com credencial local já enviada nesta execução, outro pedido de
+    login local só é observado e para, sem repetir credencial."""
     from canvas_remote.canvas_actions import canvas_ready, canvas_size
     from canvas_remote.local_microsoft import _during_navigation
     from canvas_remote.login_gate import direct_entry
@@ -650,6 +712,7 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
     seen = ""
     seen_diag = None
     aguardando_canvas = False
+    local_bloqueado_desde: float | None = None
     while time.monotonic() < deadline:
         # Vale só a última iteração: a parada por prazo diz "canvas" apenas se a última
         # observação foi a espera do canvas no recurso conectando.
@@ -763,11 +826,23 @@ def settle_after_local(page, configured: str, expected: str, deadline: float, ma
                 time.sleep(0.8)
                 continue
         if choice == "autenticar_local":
+            # O sinal compartilhado vale também dentro desta chamada: depois de um login local
+            # que enviou senha/TOTP, outro pedido nunca chama _finish_local de novo.
+            if sinal.credenciais:
+                # Pode ser só um redirecionamento silencioso: observa sem agir; para se persistir.
+                if local_bloqueado_desde is None:
+                    local_bloqueado_desde = time.monotonic()
+                    mark("observado autenticacao do windows app local sem nova credencial")
+                if time.monotonic() - local_bloqueado_desde >= _ESPERA_LOCAL_REPETIDA:
+                    mark("parado autenticacao do windows app local repetida")
+                    return None
+                time.sleep(0.8)
+                continue
             if page_layer(page.url or "") != "autenticacao_microsoft":
                 page = pages[layers.index("autenticacao_microsoft")]
             page.bring_to_front()
             mark(f"observado autenticacao microsoft {_location(page.url)}")
-            if _finish_local(page, expected, configured, deadline, mark) != "ok":
+            if _finish_local(page, expected, configured, deadline, mark, sinal=sinal) != "ok":
                 return None
             continue
         time.sleep(0.8)
@@ -858,6 +933,8 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
     configured = configured_entry()
     expected = configured_account()
     holder = {"confirmed": False, "acted": False}
+    # Estado explícito da execução: credenciais locais enviadas (nunca reenviar) e reinícios.
+    sinal = SinalLogin()
     remote_done: list[str] = []
     resource_done: set[str] = set()
     vistos: set[str] = set()
@@ -889,35 +966,66 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             f"url={_location(page.url or '')} "
             "estado=entrada motivo=aba escolhida acao=nenhuma esperado=classificar a camada"
         )
+        link_opened = opened
+        if page_layer(page.url or "") == "autenticacao_microsoft":
+            # Login herdado de antes desta execução (nenhuma ação dela ainda): a transação pode
+            # estar velha ou no meio de um MFA. Sem presumir idade, abre uma transação nova pelo
+            # endereço configurado antes de qualquer credencial (conta como o único reinício).
+            if time.monotonic() >= deadline:
+                mark("parado tempo esgotado")
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                return 1
+            sinal.reinicios += 1
+            mark("acao nova transacao local na entrada (login herdado)")
+            _goto_no_prazo(page, configured, deadline)
+            link_opened = True
         if page_layer(page.url or "") == "autenticacao_microsoft":
             mark("autenticacao microsoft local")
-            if _finish_local(page, expected, configured, deadline, mark) != "ok":
+            if _finish_local(page, expected, configured, deadline, mark, sinal=sinal) != "ok":
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
                 return 1
             link_opened = False
+        elif link_opened and not opened:
+            mark("link direto aberto na nova transacao")
         else:
             mark("link direto aberto" if opened else "link direto ja aberto")
-            link_opened = opened
-        page = settle_after_local(
-            page, configured, expected, deadline, mark, link_opened=link_opened
-        )
-        if page is None:
-            mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
-            return 1
-        canvas_up = False
-        if not fluxo_linux():
-            try:
-                refresh(page)
-                canvas_up = True
-            except RuntimeError:
-                canvas_up = False
-        if canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
-            mark("canvas remoto ja visivel; conexao do recurso nao repetida")
-            status, resource_done, confirmed = "canvas", set(), False
-        else:
-            status, resource_done, confirmed = open_resource(
-                page, expected, deadline, mark=mark
+        local_na_conexao = False
+        while True:
+            page = settle_after_local(
+                page, configured, expected, deadline, mark, link_opened=link_opened,
+                sinal=sinal,
             )
+            if page is None:
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                return 1
+            canvas_up = False
+            if not fluxo_linux():
+                try:
+                    refresh(page)
+                    canvas_up = True
+                except RuntimeError:
+                    canvas_up = False
+            if canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
+                mark("canvas remoto ja visivel; conexao do recurso nao repetida")
+                status, resource_done, confirmed = "canvas", set(), False
+            else:
+                status, resource_done, confirmed = open_resource(
+                    page, expected, deadline, mark=mark
+                )
+            if status != "autenticar_local":
+                break
+            # Login Microsoft local durante "conectando": uma vez por execução e só sem
+            # credencial local já enviada (nunca repete senha nem código).
+            if local_na_conexao or sinal.credenciais:
+                mark("parado autenticacao do windows app local repetida")
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                return 1
+            local_na_conexao = True
+            mark("autenticacao microsoft local durante a conexao")
+            if _finish_local(page, expected, configured, deadline, mark, sinal=sinal) != "ok":
+                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                return 1
+            link_opened = False
         holder["confirmed"] = confirmed
         if status != "canvas":
             mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")

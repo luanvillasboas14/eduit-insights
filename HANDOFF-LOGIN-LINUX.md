@@ -2200,3 +2200,88 @@ monitorando.
 - Causa da perda do acadêmico em 19/11 segue não comprovada; com a correção, um redirect que o GET contradiz não
   dispara mais renovação.
 - Inscrições aguarda cURL manual. PR #13 (auditoria) segue aberto.
+
+
+## 60. Renovação seletiva por módulo implantada (2026-11-19, 17:58–18:06 UTC)
+
+**O que é (proposta reduzida, contrato `docs/CONTRATO-RENOVACAO-SIAA.md` "Renovação seletiva por módulo"):** a
+automática coleta e publica só os módulos expirados (os dois = uma execução, um login); cada módulo validado é
+publicado na hora; a execução para na primeira falha; bloqueio, resolução e "Liberar" por módulo; módulo pedido e não
+tentado aparece "Não executado" (com motivo) e fica bloqueado por cautela; sem reabertura de módulo resolvido no mesmo
+episódio; uma tentativa automática por módulo/episódio; Inscrições fora; prazo 480 s. Sem `--modulos` (prova manual)
+o executor faz o de sempre.
+
+**Antes:** Acadêmico e Financeiro `ping_ok` (17:53); sem episódio, sem execução, sem `atual.json`. Branches de destino
+sem commits novos desde a revisão. Novas renovações **suspensas** pela API (17:59, config v4). Imagens anteriores:
+`:pre-seletiva` (session-api af12c98574fa, keepalive 698e9e8380a0, insights-api a4f95aa0c4ea, executor f31e7836aae2,
+painel 8055f9be62c2).
+
+**Implantado (ordem executor → API → painel):**
+- Executor: PR luanvillasboas14/eduit-insights#23 → `feat/executor-linux` `eb90315`; Deploy 18:01 UTC (contêiner
+  `77f8c61d0487`); md5 de `collect_flow`, `renovador`, `prova_sessao` = merge; `SIAA_RENOVACAO=1`,
+  `SIAA_SESSION_PUBLISH=0`, mesmos volumes e `/segredos`; renovador ativo (mesmo executor_id).
+- API: PR #22 → `main` `4329018`; Deploy do Compose `eduit_insights` 18:02 UTC (session-api `4b71f0d45a98`, keepalive
+  `4d9189db45ff`, insights-api `bd13d74e37eb`); md5 de `renovacao.py` = merge nos três; `/health` 200; agenda seg–sáb
+  07:30–23:51 aleatório 5–8 min; volumes intactos. Estados antigos lidos: execução de 13:15 → `parcial`
+  (acadêmico ok, financeiro falhou); de 10:43 → financeiro `nao_executado`; `alvos` presente.
+- Painel: PR mfpi1209/dcz-crm-sync#140 → `master` `8aff13c` (Actions 44583773773 ok); código novo no contêiner. A tela
+  não foi conferida ao vivo (o painel pediu login no navegador interno); conferida pelos harnesses e pelo teste
+  integrado.
+
+**Depois:** renovações **retomadas** (18:05, config v5): `monitorando/sem_evidencia`, `alvos.automatica=[]`. Ciclo
+18:06:02: acadêmico e financeiro `ping_ok` JSF; inscrições `sessao_expirada` (manual). Sem episódio, sem execução.
+
+**Validado ao vivo:** implantação, versões, configuração, leitura dos estados antigos, keepalive e renovação
+monitorando. **Pendente:** a primeira execução seletiva real (nenhum módulo expirou; nada foi provocado). Fora: #24
+(filtro financeiro) não implantado.
+
+**Operação (runbook):** módulo resolvido que expira de novo enquanto o outro está bloqueado só volta pela semeadura
+manual ("Atualizar sessão SIAA") ou quando o episódio fechar; "Renovar agora" atinge os não resolvidos. Rollback:
+imagens `:pre-seletiva` (executor primeiro a voltar só se a API também voltar).
+
+
+## 61. Falhas de login de 20/11 e recuperação assistida (2026-11-21, 11:37–11:48 UTC)
+
+**Diagnóstico das falhas de 20/11 (somente leitura, fatos dos logs):**
+- Automática 10:30 UTC (`rn-151268607…`): durante "conectando", o Windows App local redirecionou para o login
+  Microsoft (sessão local expirada). `resource_connect` para com "parado autenticacao do windows app local";
+  nenhuma credencial enviada. A aba ficou no login Microsoft.
+- Manual 19:36 UTC (`rn-5da0629eb…`): a prova reutilizou essa aba de ~9 h ("motivo=aba escolhida"), clicou
+  "Use sua senha" e enviou a senha uma vez; a Microsoft respondeu "Sorry, your sign-in timed out" (transação
+  expirada, `passwordError`). Após 30 s, "parado transicao nao ocorreu", sem reenvio. Não foi credencial recusada
+  nem MFA herdado. Episódio `ep-7e44abb3ff8ffe0b` bloqueado por `falha_login`.
+
+**Achado operacional:** o contêiner do executor tem `restart=no` e `sessao_virtual.sh` sai com `exit 1` quando o
+Chromium encerra. Fechar o Chrome derruba o executor inteiro (inclusive o renovador) até um `docker start`. Além
+disso, `open_direct_link` para com "aba do windows app nao encontrada" se não houver aba do Windows App nem do
+login Microsoft (uma aba em branco não serve).
+
+**Recuperação (autorizada pelo usuário):**
+1. 11:37 UTC: agenda aberta (sáb 08:37 BRT), nenhuma execução ativa, sem `atual.json`; os três módulos
+   `sessao_expirada`.
+2. Em vez de fechar o Chrome: com `prova.lock` livre e uma única aba, a aba foi levada a
+   `https://windows.cloud.microsoft/` (o mesmo endereço que `abrir_chrome.sh` usa ao abrir o Chromium). Resultado:
+   transação nova do login Microsoft local (conta preenchida, "Use your password instead"). Sem clique nem
+   credencial; mesmo PID do Chromium, perfil, volumes e segredos intactos.
+3. 11:43 UTC: uma liberação pelo painel ("Liberar nova tentativa (Acadêmico e Financeiro)").
+4. Execução `rn-448fe706…` (11:43:42–11:48:06, 264 s, prazo 480 s): login local (método de código + TOTP, conta
+   confirmada) → Conectar → Entrar → Office 365 → conta institucional → "Usar minha senha" → senha uma vez →
+   método de código → TOTP uma vez → SIAA autenticado (7 ações remotas). Coleta seletiva: acadêmico HTTP 200
+   `provavel_vivo_200_jsf`, consulta found/loaded, 4 iframes, `publicacao academico ok http=200`; financeiro HTTP
+   200, 0 vencidos/0 a vencer/30 pagos, `publicacao financeiro ok http=200`. Observado: no acadêmico, a 1ª leitura
+   do filtro da Rede deu "filtro localizado nenhum" e a 2ª achou o campo (tema do #24, não implantado).
+5. API: `concluida`/`completo`, os dois módulos `publicacao=ok`, `sessao_validada=true`; episódio encerrado;
+   renovação ativa, sem execução. Primeiro ciclo do keepalive 11:48:37: acadêmico e financeiro HTTP 200
+   `disponivel` (confirmação nova); inscrições `sessao_expirada` (manual).
+
+**Sem login em 21/11 às 07:30 BRT (registros):** às 10:30 UTC o keepalive já dava os três módulos
+`sessao_expirada`, mas nenhuma execução foi criada entre 20/11 19:36 e a liberação de 21/11 11:43: o episódio
+`ep-7e44abb3ff8ffe0b` (aberto em 20/11) seguia bloqueado por `falha_login` (estado lido às 11:37). Comportamento
+esperado: uma tentativa automática por módulo/episódio, nova só com "Liberar".
+
+**Estado final (12:20 UTC):** ciclos 12:01 e 12:07 com acadêmico e financeiro HTTP 200 `disponivel`; renovação ativa,
+sem episódio e sem execução; publicação permanente 0 e `SIAA_RENOVACAO=1` inalterados; agenda preservada.
+
+**Correções permanentes (PRs separados, sem deploy):** login Microsoft durante "conectando"; recuperação de
+transação explicitamente expirada antes de enviar a senha (sem retomar MFA herdado nem repetir credencial);
+campos da renovação seletiva na exportação do diagnóstico.

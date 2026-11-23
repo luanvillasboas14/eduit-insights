@@ -13,3 +13,13 @@ x 0–422 da captura de 1919×838). Não há dados pessoais nos recortes.
   captura posterior (texto do painel central, que não depende da árvore do
   menu). O OCR reproduz a linha fundida "Consultas 1. Jurid" observada na
   falha.
+- `menu_consultas_selecionado_recolhido.png`: **captura real** (diagnóstico do
+  executor, parada de 21/11/2026 22:22 UTC, `menu-captura-8-item-de-consulta-ausente.png`).
+  "Consultas" selecionado e recolhido; o psm 6 lê "Consuttas)" e a faixa azul lê
+  "Consultas". Recorte do menu (sem a barra do usuário). Reproduz a parada sem nenhum
+  clique no código anterior a 22/11/2026.
+- `menu_filho_destacado_composto.png`: **imagem composta, não é uma captura única**.
+  Base: `menu_consultas_expandido.png` (real); "Consulta Acadêmica" recebeu a faixa azul
+  de item selecionado (cor medida na própria captura) e a linha de "Consultas" foi tomada
+  de `menu_consultas_recolhido.png` (sem destaque). Serve ao caso "árvore expandida com
+  o filho destacado".

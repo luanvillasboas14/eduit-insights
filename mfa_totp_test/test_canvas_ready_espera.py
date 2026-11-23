@@ -186,7 +186,7 @@ class SettleConectandoTest(unittest.TestCase):
     def settle(self, prazo_s: float):
         return la.settle_after_local(
             self.aba, "https://windows.cloud.microsoft/link", "conta@exemplo.test",
-            self.relogio.t + prazo_s, self.marcas.append, link_opened=True,
+            self.relogio.t + prazo_s, self.marcas.append, link_opened=True, sinal=la.SinalLogin(),
         )
 
     def sem_acoes(self) -> None:

@@ -332,6 +332,30 @@ def grupo_expandido(
     )
 
 
+# Largura máxima da faixa azul de item selecionado (mesmo limite de rotulos_selecionados).
+_LARGURA_MAX_FAIXA = 320
+
+
+def _rotulo_isolado(line: OcrLine, rotulo: list[OcrLine], pattern: re.Pattern[str]) -> list[OcrLine]:
+    """Item selecionado (texto claro na faixa azul), lido à parte pela faixa.
+
+    O psm 6 lê mal o texto claro sobre azul (21/11/2026: "Consuttas)" no lugar de
+    "Consultas"), e essas palavras não casam com o padrão. A linha da faixa vale como
+    rótulo só se: o texto dela casa com o padrão, tem no máximo quatro palavras e é
+    justa às palavras lidas na mesma caixa (não se estende ao painel central). Linha
+    fundida com o painel ("Consultas 1. Jurid") nunca passa por aqui: as palavras dela
+    casam e seguem a regra normal.
+    """
+    texto = normalize_text(line.text)
+    if not line.has_box() or not pattern.search(texto) or len(texto.split()) > 4:
+        return []
+    if rotulo and line.box_right > max(word.box_right for word in rotulo) + 6:
+        return []
+    if line.box_right - line.box_left > _LARGURA_MAX_FAIXA:
+        return []  # sem palavras para medir: só a largura de uma faixa de item selecionado
+    return [line]
+
+
 def _alvo_do_rotulo(
     lines: list[OcrLine],
     words: list[OcrLine],
@@ -340,7 +364,9 @@ def _alvo_do_rotulo(
     y1: float,
     recuo_minimo: float,
 ) -> AlvoMenu:
-    """Rótulo único entre y0 e y1 e mais recuado que o cabeçalho do módulo."""
+    """Rótulo único entre y0 e y1 e mais recuado que o cabeçalho do módulo.
+
+    Inclui o item selecionado (destacado), que o psm 6 não lê e entra só pela faixa azul."""
     achados: list[tuple[float, float]] = []
     for line in lines:
         if not (y0 < line.center_y < y1) or not line.has_box():
@@ -348,10 +374,9 @@ def _alvo_do_rotulo(
         if line.box_left <= recuo_minimo + _TOLERANCIA_RECUO:
             continue
         rotulo = rotulo_da_linha(line, words)
+        if not pattern.search(normalize_text(" ".join(word.text for word in rotulo))):
+            rotulo = _rotulo_isolado(line, rotulo, pattern)
         if not rotulo:
-            continue
-        texto = normalize_text(" ".join(word.text for word in rotulo))
-        if not pattern.search(texto):
             continue
         esquerda = min(word.box_left for word in rotulo)
         direita = max(word.box_right for word in rotulo)
@@ -363,6 +388,42 @@ def _alvo_do_rotulo(
     if len(achados) > 1:
         return AlvoMenu(None, None, "ambiguo")
     return AlvoMenu(achados[0][0], achados[0][1], "ok")
+
+
+def consultas_recolhido(
+    lines: list[OcrLine],
+    modulo: str,
+    module_patterns: dict[str, re.Pattern[str]],
+    consultas_pattern: re.Pattern[str],
+) -> bool | None:
+    """Estado de "Consultas" no grupo do módulo, lido numa captura.
+
+    True: "Consultas" único e nenhum item mais recuado que ele até o fim do grupo
+    (recolhido). False: há item mais recuado abaixo dele (aberto). None: grupo ilegível ou
+    "Consultas" ausente/ambíguo -- na dúvida não se afirma nada.
+    """
+    grupo = _grupo_confirmado(lines, modulo, module_patterns)
+    if grupo is None:
+        return None
+    topo, fim, recuo = grupo
+    candidatos = [
+        line
+        for line in lines
+        if line.has_box()
+        and topo < line.center_y < fim
+        and line.box_left > recuo + _TOLERANCIA_RECUO
+        and _short(line, 24)
+        and consultas_pattern.search(normalize_text(line.text))
+    ]
+    if len(candidatos) != 1:
+        return None
+    consultas = candidatos[0]
+    return not any(
+        line.has_box()
+        and consultas.box_bottom + 2 < line.center_y < fim
+        and line.box_left > consultas.box_left + _TOLERANCIA_RECUO
+        for line in lines
+    )
 
 
 def alvo_consultas(

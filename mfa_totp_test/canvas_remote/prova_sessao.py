@@ -40,6 +40,12 @@ def argumentos_prova(argv: list[str]) -> tuple[float, str | None]:
     indice = 0
     while indice < len(argv):
         item = argv[indice]
+        if item == "--modulos":
+            # Lido por ``modulos_da_prova``; aqui só é pulado.
+            if indice + 1 >= len(argv):
+                raise RuntimeError("modulos ausente")
+            indice += 2
+            continue
         if item == "--ate":
             if indice + 1 >= len(argv):
                 raise RuntimeError("ate ausente")
@@ -53,6 +59,18 @@ def argumentos_prova(argv: list[str]) -> tuple[float, str | None]:
     if ate not in (None, "autenticado"):
         raise RuntimeError("ate desconhecido")
     return prazo, ate
+def modulos_da_prova(argv: list[str]) -> tuple[str, ...] | None:
+    """``--modulos academico,financeiro`` (renovação seletiva). Sem a opção: None = os dois."""
+    if "--modulos" not in argv:
+        return None
+    indice = argv.index("--modulos")
+    if indice + 1 >= len(argv):
+        raise RuntimeError("modulos ausente")
+    from canvas_remote.collect_flow import modulos_pedidos
+
+    return modulos_pedidos([m for m in argv[indice + 1].split(",") if m])
+
+
 _LOGIN_BUDGET = 180.0
 
 
@@ -206,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
     try:
         timeout_sec, ate = argumentos_prova(args)
+        modulos = modulos_da_prova(args)
     except RuntimeError as exc:
         print(f"parado {exc}", flush=True)
         return 1
@@ -216,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with prova_exclusiva():
-            return _conduzir_prova(config, timeout_sec, ate, mark)
+            return _conduzir_prova(config, timeout_sec, ate, mark, modulos)
     except RuntimeError as exc:
         if str(exc) == "prova ja ativa":
             mark("parado prova ja ativa")
@@ -225,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
-def _conduzir_prova(config, timeout_sec: float, ate: str | None, mark) -> int:
+def _conduzir_prova(config, timeout_sec: float, ate: str | None, mark, modulos=None) -> int:
     import subprocess
     import sys
 
@@ -293,7 +312,9 @@ def _conduzir_prova(config, timeout_sec: float, ate: str | None, mark) -> int:
 
     def collect(timeout_sec: float) -> int:
         mark("coleta e consultas")
-        return collect_run(CDP_URL, timeout_sec=timeout_sec, publish_config=config)
+        if modulos is None:
+            return collect_run(CDP_URL, timeout_sec=timeout_sec, publish_config=config)
+        return collect_run(CDP_URL, timeout_sec=timeout_sec, publish_config=config, modulos=modulos)
 
     try:
         return run_proof(
