@@ -616,6 +616,9 @@ Arquivos-chave:
   real ainda não observado**. Backups `docker save` e restauração em
   `docs/IMPLANTACAO-2026-11-23-AVISOS-SIAA.md`. A retenção anterior (`pre-herdado-menu`) não foi
   encontrada: causa desconhecida.
+- Mesma data, 17:30–17:45 UTC: #27 (diagnóstico da seletiva, `427aed5`) e #24 (filtro da Rede com âncora,
+  `c1a0741`) implantados em deploys separados, com backups `docker save` (`pre-diag27`, `pre-filtro24`).
+  **Filtro ainda não validado ao vivo** (nenhuma renovação natural no acompanhamento).
 
 ## Convenções
 

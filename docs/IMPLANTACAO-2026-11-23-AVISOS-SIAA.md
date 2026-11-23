@@ -103,3 +103,73 @@ imagem, mas não a do contêiner. Por isso esta retenção também foi gravada e
 - #27 (diagnóstico da seletiva) e #24 (âncora do filtro da Rede, exige reteste na base atual) seguem
   pendentes, em implantações próprias.
 - Nenhum login, renovação manual ou publicação de sessão; executor, agenda e retries não alterados.
+
+---
+
+# Implantação 2026-11-23 (17:30–17:45 UTC) — #27 e #24
+
+Autorizada pelo usuário, nessa ordem, em deploys separados. Sem login, ping, renovação ou publicação
+forçados; agenda, retries, avisos e episódios inalterados.
+
+## #27 — diagnóstico da renovação seletiva (API)
+
+- Head `01df1c6` → merge `427aed5` (`main`); a fonte do EasyPanel (`eduit-ead/eduit-insights` main)
+  apontava para o mesmo commit. Um Deploy do Compose `eduit_insights` às 17:33:34 (4 serviços recriados).
+- Hash de `src/diagnostico.py` (`679b12c8c1`), `alertas.py`, `session_service.py` e `session_keepalive.py`
+  igual à `main` nos 4 contêineres.
+- `/health` 200; `/alertas` 200 (0 abertos, `avaliado_em` avançando); agenda com o mesmo hash
+  (`4fe476b864e3eb66`); heartbeats frescos; `renovacao_execucoes.jsonl` (41), `keepalive_history.tsv` e
+  arquivos de sessão preservados.
+- Exportação real (`GET /conexao/diagnostico`, últimas 24 h): renovação do dia com `situacao` por módulo
+  e `motivo_situacao`; sem termos sensíveis. Em cópia somente leitura (7 dias), as 13 renovações saíram
+  com os campos preenchidos, inclusive as da versão anterior.
+- Renovações: suspensas (v12 → v13) antes, retomadas (v14) depois — "monitorando".
+
+## #24 — filtro da Rede com âncora (executor)
+
+- Head `dd58127` → merge `c1a0741` (`feat/executor-linux`, fonte do EasyPanel `luanvillasboas14/eduit-insights`,
+  `linux/executor/compose.yml`). Um Deploy do Compose `siaa-executor-linux`; contêiner recriado às 17:40:58.
+- `collect_flow.py` `dbacb35311` → `f23af79337` (igual à branch). 17 variáveis, com `SIAA_RENOVACAO=1` e
+  `SIAA_SESSION_PUBLISH=0`; volumes `executor_perfil` e `executor_estado` preservados; `/segredos` somente
+  leitura com os mesmos 4 arquivos; `restart=no`; única porta publicada 6080 em 127.0.0.1.
+- Processos: supervisor da sessão virtual, Xvfb, x11vnc, Chrome (CDP local ok, Chrome/158), renovador
+  iniciado e sondando (`executor.visto_em` fresco).
+- Renovações: suspensas (v14 → v15) com trava da prova livre e sem `atual.json`; retomadas (v16) —
+  "monitorando".
+
+## Backups (`docker save`)
+
+| Pasta | Arquivo | sha256 |
+|---|---|---|
+| `/var/lib/siaa-retencao/pre-diag27-20261123/` | `api.tar.gz` (4 imagens `banco_eduit_insights-*:pre-diag27`) | `a267f299764588e0d3e5454c56e6b898c0cee09e3e940f3481ed230b7f0be2c6` |
+| idem | `IDS.txt` | `5bc04be40d8622c2e16bb3a346c5d58a72b699a8fe9ba5575464ab443a39c8cb` |
+| `/var/lib/siaa-retencao/pre-filtro24-20261123/` | `executor.tar.gz` (`banco_siaa-executor-linux-executor:pre-filtro24`, imagem `3ed4fbce6d32…`) | `b227b7700dcfb7013956252ea0d05b60a200cd4c12660d6147a10fbd190999bc` |
+| idem | `IDS.txt` | `f28327aa9316be6566a25b8bf26f54d327ac801fbfa08af975e4876b8ecc8e16` |
+
+Contêineres de retenção (Exited): `siaa-retencao-pre-diag27-{keepalive,insights-api,session-api,alertas}`
+e `siaa-retencao-pre-filtro24-executor`. Os backups de `pre-avisos-siaa-20261123` continuam preservados.
+
+## Rollback
+
+- Conferir: `sha256sum` contra a tabela e `gzip -t`. Carregar só se a imagem não existir mais:
+  `gunzip -c <arquivo> | docker load`.
+- #27: reverter o merge `427aed5` na `main` e Deploy do `eduit_insights`, ou recriar os serviços com as
+  imagens `:pre-diag27` (suspender renovações antes).
+- #24: suspender renovações, confirmar trava da prova livre, reverter o merge `c1a0741` na
+  `feat/executor-linux` e Deploy do `siaa-executor-linux`; ou recriar com
+  `banco_siaa-executor-linux-executor:pre-filtro24`. Não fechar o Chrome (`restart=no`).
+
+## Acompanhamento
+
+- Ciclo agendado do keepalive às 17:51:02 UTC (6 min 46 s após o anterior, dentro de 5–8 min): acadêmico e
+  financeiro 200/`disponivel`; inscrições `sessao_expirada` (módulo manual, esperado).
+- 17:51:23: `/health` e `/alertas` 200 (0 abertos), renovação "monitorando" (v16), sem execução nem episódio,
+  executor com sinal de 13 s, agenda e sessões preservadas.
+
+## Pendente
+
+- **Correção do filtro não validada ao vivo.** Só uma execução natural que passe pela etapa da Rede
+  confirma (`financeiro_rede` concluída; se a âncora for usada, "rede ancorada na captura do clique" nas
+  recuperações). Não houve renovação natural durante o acompanhamento.
+- Limite conhecido (hipótese): se a perda do rótulo "Rede" persistir nas etapas de busca/cópia, a parada
+  só muda de etapa.
