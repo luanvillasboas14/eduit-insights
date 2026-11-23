@@ -23,7 +23,10 @@ iso = conexao.iso
 CHAVES = {"formato", "versao_formato", "exportado_em", "periodo", "agenda", "intervalos", "worker",
           "pausa_manual", "disponibilidade", "modulos", "renovacao", "sondas", "renovacoes", "limites"}
 CHAVES_RENOVACAO = {"criada_em", "inicio", "fim", "tipo", "estado", "gatilho", "duracao_ms", "login", "modulos",
-                    "erro", "janela_fechou_durante"}
+                    "erro", "janela_fechou_durante", "modulos_solicitados", "resultado"}
+CHAVES_RENOVACAO_MOD = {"coleta", "http", "publicacao", "vinculo", "sessao_validada", "situacao", "motivo_situacao"}
+CHAVES_MOD_ESTADO = {"tentativas_automaticas", "bloqueado", "bloqueio_motivo", "resolvido", "resolvido_em",
+                     "liberado_em"}
 
 # Valores fictícios que nunca podem aparecer na exportação.
 SEGREDOS = (
@@ -209,11 +212,16 @@ class ListaBrancaTest(_Diag):
         self.assertEqual(set(ren), {"config", "estado", "motivo_estado", "ultima_renovacao_ok", "episodio"})
         self.assertEqual(set(ren["config"]), {"ativa", "suspensa", "versao"})
         self.assertEqual(set(ren["episodio"]), {"desde", "modulos", "motivo", "tentativas_automaticas", "bloqueado",
-                                                "bloqueio_motivo"})
+                                                "bloqueio_motivo", "modulos_estado"})
+        self.assertTrue(ren["episodio"]["modulos_estado"])
+        for d in ren["episodio"]["modulos_estado"].values():
+            self.assertEqual(set(d), CHAVES_MOD_ESTADO)
         self.assertGreaterEqual(len(corpo["renovacoes"]), 3)
         for ex in corpo["renovacoes"]:
             self.assertEqual(set(ex), CHAVES_RENOVACAO)
             self.assertEqual(set(ex["gatilho"]), {"motivo", "modulos"})
+            for d in ex["modulos"].values():
+                self.assertEqual(set(d), CHAVES_RENOVACAO_MOD)
         estados = [ex["estado"] for ex in corpo["renovacoes"]]
         self.assertIn("falhou", estados)
         # Só leitura: nenhum arquivo criado ou alterado.
@@ -237,3 +245,32 @@ if __name__ == "__main__":
     import unittest
 
     unittest.main()
+
+
+class SeletivaTest(_Diag):
+    def test_campos_da_seletiva_na_exportacao(self) -> None:
+        self.ativar()
+        ex = renovacao._nova_execucao("automatica", ["academico", "financeiro"], "sessao_expirada",
+                                      T0 - timedelta(minutes=3), "ep-" + "b" * 16)
+        ex.update({"estado": "falhou", "erro": "coleta_falhou", "fim": iso(T0 - timedelta(minutes=2), ms=True)})
+        ex["modulos"]["academico"].update({"coleta": "falhou", "http": 302, "publicacao": "nao_executada"})
+        with renovacao.execucoes_path().open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(renovacao.execucao_publica(ex)) + "\n")
+        corpo = self.get(f"?desde={iso(T0 - timedelta(days=1))}").get_json()
+        item = corpo["renovacoes"][-1]
+        self.assertEqual(item["modulos_solicitados"], ["academico", "financeiro"])
+        self.assertEqual(item["resultado"], "falha")
+        self.assertEqual((item["modulos"]["academico"]["situacao"], item["modulos"]["academico"]["motivo_situacao"]),
+                         ("falhou", None))
+        self.assertEqual((item["modulos"]["financeiro"]["situacao"], item["modulos"]["financeiro"]["motivo_situacao"]),
+                         ("nao_executado", "falha_anterior"))
+
+    def test_execucao_antiga_sem_campos_novos(self) -> None:
+        ex = renovacao._nova_execucao("manual", ["academico"], "manual", T0 - timedelta(minutes=3), None)
+        for k in ("modulos_solicitados", "resultado"):
+            ex.pop(k, None)
+        with renovacao.execucoes_path().open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(ex) + "\n")
+        item = self.get(f"?desde={iso(T0 - timedelta(days=1))}").get_json()["renovacoes"][-1]
+        self.assertEqual(set(item), CHAVES_RENOVACAO)
+        self.assertEqual(item["modulos_solicitados"], ["academico", "financeiro"])  # versão anterior: os dois
