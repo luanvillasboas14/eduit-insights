@@ -65,7 +65,10 @@ nem fecha nada).
   fecha entre duas sincronizações fica só no registro da Conexão SIAA, sem aviso.
 - Perda do `alertas_estado.json` durante uma ocorrência sem referência nos dados gera id novo (um
   aviso a mais nesse caso raro); depois de recuperar, perder a lista `recuperados` antes de o painel
-  lê-la deixa o aviso como aberto (visível em Conexão SIAA).
+  lê-la deixa o aviso como aberto (a Conexão SIAA marca "a API não lista mais este incidente").
+- Se o estado se perder (ou passar de 50 recuperações) e uma nova falha repetir o id de uma ocorrência
+  já recuperada, o painel trata como reabertura (`aberto_em` posterior à recuperação) e cria um aviso
+  novo (geração seguinte do vínculo).
 - Com o renovador desligado (`SIAA_RENOVACAO` diferente de 1), o executor não dá sinal e o incidente
   "executor sem sinal" abre: é o comportamento esperado.
 - A leitura usa as mesmas travas da API (`ler_estado`/`ler_agenda`), por instantes.
