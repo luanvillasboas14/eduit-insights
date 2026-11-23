@@ -22,6 +22,18 @@ services:
         aliases:
           - banco_eduit_insights_session-api
 
+  alertas:
+    build: .
+    command: ["python", "-m", "src.alertas"]
+    environment:
+      # Só avalia e grava cookies/alertas_estado.json; o painel lê via GET /alertas (session-api).
+      - SIAA_ALERTA_EXECUTOR_MAX_S=${SIAA_ALERTA_EXECUTOR_MAX_S:-180}
+      - SIAA_ALERTA_KEEPALIVE_MAX_S=${SIAA_ALERTA_KEEPALIVE_MAX_S:-300}
+      - SIAA_ALERTAS_INTERVALO_S=${SIAA_ALERTAS_INTERVALO_S:-60}
+    restart: unless-stopped
+    volumes:
+      - cookies:/app/cookies
+
   insights-api:
     build: .
     command: ["python", "run.py", "--serve"]

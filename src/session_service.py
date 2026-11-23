@@ -383,6 +383,19 @@ def conexao_status():
     return jsonify(conexao.status_publico())
 
 
+@app.route("/alertas", methods=["GET"])
+def alertas_publico():
+    """Incidentes abertos e recuperados (somente leitura de ``alertas_estado.json``), para os Avisos
+    do painel. Sem cookie, token ou dado de aluno."""
+    err = _check_auth()
+    if err:
+        return err
+    from src import alertas
+
+    dados, status = alertas.publico()
+    return jsonify(dados), status
+
+
 @app.route("/conexao/historico", methods=["GET"])
 def conexao_historico():
     err = _check_auth()
