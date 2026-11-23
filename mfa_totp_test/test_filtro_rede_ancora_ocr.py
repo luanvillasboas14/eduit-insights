@@ -96,6 +96,16 @@ class FiltroComOcrRealTest(unittest.TestCase):
         self.assertEqual(len(cliques), 1)
         self.assertNotIn("rede ancorada na captura do clique", log.recoveries)
 
+    def test_mesmo_tamanho_sem_devtools_para_sem_clicar_nem_digitar_de_novo(self) -> None:
+        # Captura seguinte do mesmo tamanho com o DevTools coberto (painel fechado/outra janela).
+        tela = _vista(capture_id=12)
+        tela.bgr[:, 1300:] = 255
+        erro, digitado, cliques, log = self.rodar(_ACADEMICO, rotulo_depois=False, depois=tela)
+        self.assertEqual(erro, "filtro da rede nao recebeu o texto")
+        self.assertEqual(digitado, [_ACADEMICO])  # só a digitação original
+        self.assertEqual(len(cliques), 1)          # só o clique original no campo
+        self.assertNotIn("filtro reescrito uma vez", log.recoveries)
+
     def test_ancora_nao_aceita_texto_fora_da_linha_do_campo(self) -> None:
         # A confirmação real exige a linha do campo acima da lista: um texto igual só na lista não vale.
         _painel, _linhas, list_top, campo = cf._read_filter(self.primeira, self.rede)

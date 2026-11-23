@@ -932,16 +932,23 @@ def _apply_network_filter(page, view: View, rede, filtro: str, log: RunLog, dead
     _pause(0.4, deadline)
     view = refresh(page)
     ok, evidence = _filter_evidence(view, stem, ancora)
+    ancorada = evidence.startswith("ancora=anterior")
     if not ok:
-        rede, _reaproveitada = _rede_ou_ancora(view, ancora)
+        rede, reaproveitada = _rede_ou_ancora(view, ancora)
+        if reaproveitada and not network_panel_open(read_region(view, _full_box(view), psm=11)):
+            # Reescrita guiada pela âncora só com os controles da Rede visíveis nesta captura:
+            # sem eles (painel fechado ou outro painel no lugar), para sem clicar nem digitar.
+            rede = None
+            log.diagnostics.append("ancora sem controles da rede: sem reescrita")
         field = None if rede is None else _read_filter(view, rede)[3]
         if field is not None:
             _replace_filter_text(page, view, field, filtro, deadline)
             _pause(0.4, deadline)
             view = refresh(page)
             ok, evidence = _filter_evidence(view, stem, ancora)
+            ancorada = ancorada or evidence.startswith("ancora=anterior")
             log.recoveries.append("filtro reescrito uma vez")
-    if evidence.startswith("ancora=anterior"):
+    if ancorada:
         log.recoveries.append("rede ancorada na captura do clique")
     print(f"filtro {evidence}", flush=True)
     log.diagnostics.append(evidence)

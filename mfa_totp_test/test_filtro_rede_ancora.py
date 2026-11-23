@@ -32,7 +32,7 @@ class _Teclado:
 
 
 class AncoraTest(unittest.TestCase):
-    def rodar(self, *, rede_depois, confirma, tamanho_depois=(1919, 838)):
+    def rodar(self, *, rede_depois, confirma, tamanho_depois=(1919, 838), painel_visivel=True):
         """Primeira captura com a aba Rede; capturas seguintes conforme ``rede_depois``."""
         page = SimpleNamespace(keyboard=_Teclado())
         campo = SimpleNamespace(text="consultatesouraria.jsf", center_x=1420, center_y=179,
@@ -53,7 +53,7 @@ class AncoraTest(unittest.TestCase):
                 patch.object(cf, "click_shot"), patch.object(cf, "_pause"), \
                 patch.object(cf, "filter_confirmed", side_effect=lambda *_a, **_k: confirma), \
                 patch.object(cf, "read_region", return_value=[]), \
-                patch.object(cf, "devtools_note", return_value="localizado mais_filtro=1 inverter=1"):
+                patch.object(cf, "devtools_note", return_value="localizado mais_filtro=1 inverter=1"),                 patch.object(cf, "network_panel_open", return_value=painel_visivel):
             try:
                 cf._apply_network_filter(page, primeira, _REDE, "consultaTesouraria.jsf", log, None)
                 erro = ""
@@ -74,6 +74,35 @@ class AncoraTest(unittest.TestCase):
         self.assertEqual(erro, "filtro da rede nao recebeu o texto")
         self.assertEqual(len(digitado), 2)  # uma reescrita, nunca mais
         self.assertIn("filtro reescrito uma vez", log.recoveries)
+
+    def test_ancora_sem_controles_da_rede_nao_reescreve(self) -> None:
+        erro, digitado, _leituras, log = self.rodar(rede_depois=None, confirma=False, painel_visivel=False)
+        self.assertEqual(erro, "filtro da rede nao recebeu o texto")
+        self.assertEqual(len(digitado), 1)  # sem reescrita guiada pela âncora
+        self.assertNotIn("filtro reescrito uma vez", log.recoveries)
+        self.assertIn("ancora sem controles da rede: sem reescrita", log.diagnostics)
+
+    def test_ancora_registrada_mesmo_se_so_a_primeira_leitura_usou(self) -> None:
+        # 1ª leitura pela âncora (sem confirmação), reescrita com o rótulo de volta e confirmada.
+        estados = iter([None, _REDE, _REDE, _REDE])
+        erro, digitado, _l, log = self._rodar_seq(estados)
+        self.assertEqual(len(digitado), 2)
+        self.assertIn("rede ancorada na captura do clique", log.recoveries)
+
+    def _rodar_seq(self, estados):
+        page = SimpleNamespace(keyboard=_Teclado())
+        campo = SimpleNamespace(text="x", center_x=1420, center_y=179, box_left=1349, box_top=170,
+                                box_right=1490, box_bottom=188)
+        primeira = _view()
+        confirmacoes = iter([False, True])
+        log = RunLog()
+        with patch.object(cf, "_read_filter", return_value=((690, 107, 1917, 834), [], 330, campo)),                 patch.object(cf, "_rede", side_effect=lambda v: _REDE if v is primeira else next(estados)),                 patch.object(cf, "refresh", side_effect=lambda _p: _view()), patch.object(cf, "click_shot"),                 patch.object(cf, "_pause"), patch.object(cf, "read_region", return_value=[]),                 patch.object(cf, "filter_confirmed", side_effect=lambda *_a, **_k: next(confirmacoes)),                 patch.object(cf, "network_panel_open", return_value=True),                 patch.object(cf, "devtools_note", return_value="localizado"):
+            try:
+                cf._apply_network_filter(page, primeira, _REDE, "consultaTesouraria.jsf", log, None)
+                erro = ""
+            except RuntimeError as exc:
+                erro = str(exc)
+        return erro, page.keyboard.digitado, None, log
 
     def test_captura_de_outro_tamanho_nao_reaproveita_a_ancora(self) -> None:
         erro, digitado, leituras, _log = self.rodar(rede_depois=None, confirma=True, tamanho_depois=(1600, 700))
