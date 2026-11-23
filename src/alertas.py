@@ -12,20 +12,23 @@ gravam no volume ``cookies`` -- nunca consulta o SIAA, nunca grava nos arquivos 
 - ``estado_ilegivel`` / ``status_ilegivel``: o arquivo da fonte não pôde ser lido.
 
 Incidentes: cada condição tem uma referência estável derivada dos próprios dados (o ``visto_em``
-parado, o início do episódio), e a chave de entrega (``id_entrega``) é ``sha256(tipo, referência,
-evento)``: a mesma abertura ou recuperação tem sempre o mesmo id, mesmo depois de reinício do
-serviço ou de perda do arquivo de estado. O destino (ex.: n8n) deve deduplicar por ``id_entrega``:
-a entrega é **pelo menos uma vez** -- um timeout depois de o webhook aceitar o POST faz reenviar.
+parado, o início do episódio) e um id de ocorrência (``ocorrencia`` = ``sha256(tipo, referência,
+"alerta")``): a mesma ocorrência tem sempre o mesmo id, mesmo depois de reinício do serviço ou de
+perda do arquivo de estado (exceto quando a referência é a 1ª detecção).
+
+Destino: o painel (Avisos) puxa ``GET /alertas`` da session-api (``publico``) e deduplica pela
+``ocorrencia``. Aqui não há envio para fora do servidor: o "transporte" só registra no log.
 
 Fonte ilegível nunca encerra incidente: só se fecha um incidente quando a fonte dele foi lida e a
-condição sumiu. O estado é gravado logo após cada entrega confirmada (``cookies/alertas_estado.json``,
-o único arquivo gravado aqui).
+condição sumiu. A recuperação é explícita (lista ``recuperados``, limitada a ``RECUPERADOS_MAX``); o
+painel nunca deduz recuperação da ausência. O estado é gravado a cada ciclo
+(``cookies/alertas_estado.json``, o único arquivo gravado aqui).
 
 Limitação: o serviço não detecta a própria queda nem a do host inteiro (sem processo, nada avalia).
-Isso exige um monitor externo (ex.: verificação periódica de ``/health`` a partir de outro lugar).
+O ``avaliado_em`` exposto permite ao painel mostrar que a avaliação parou.
 
-Transporte: ``SIAA_ALERTAS_MODO=registro`` (padrão) só imprime; ``webhook`` faz POST JSON em
-``SIAA_ALERTAS_WEBHOOK_URL``. Mensagens sem cookie, token, cURL, ViewState, CPF ou ids internos.
+Textos sem cookie, token, cURL, ViewState, CPF ou dados de alunos (só estados, módulos, motivos e
+horários em BRT).
 """
 
 from __future__ import annotations
@@ -47,8 +50,45 @@ FALHAS = ("falhou", "incerta", "interrompida")
 EXECUTOR_MAX_PADRAO_S = 180   # ~6 sondas perdidas (o renovador sonda a cada 30 s)
 KEEPALIVE_MAX_PADRAO_S = conexao.VISTO_MAX_S  # mesmo limite que já marca "desatualizada"
 INTERVALO_PADRAO_S = 60
+RECUPERADOS_MAX = 50
 _ROTULO_MODULO = {"academico": "Acadêmico", "financeiro": "Financeiro", "inscricoes": "Inscrições"}
 _ROTULO_ESTADO = {"falhou": "falhou", "incerta": "ficou incerta", "interrompida": "foi interrompida"}
+# Motivos (códigos da renovação) em linguagem do operador. Código desconhecido aparece como está.
+_MOTIVO = {
+    "prazo_excedido": "a renovação passou do prazo",
+    "reinicio_executor": "o executor reiniciou durante a renovação",
+    "mfa_herdado_ou_ambiguo": "o login pediu MFA de forma inesperada (aprovação pendente ou ambígua)",
+    "conta_divergente": "a conta exibida no login não é a esperada",
+    "autenticacao_recusada": "a autenticação foi recusada",
+    "politica_inesperada": "apareceu uma tela de política inesperada no login",
+    "login_falhou": "o login não foi concluído",
+    "falha_login": "o login não foi concluído",
+    "coleta_falhou": "a coleta das sessões falhou",
+    "falha_antes_da_coleta": "a execução parou antes da coleta",
+    "publicacao_incerta": "não houve confirmação da publicação das sessões",
+    "resultado_incerto": "o resultado da execução não pôde ser confirmado",
+    "nao_publicada": "a sessão não foi publicada",
+    "navegador_falhou": "o navegador do executor falhou",
+    "canvas_indisponivel": "a tela remota (Windows App) não respondeu",
+    "saida_inesperada": "a execução terminou de forma inesperada",
+    "sem_heartbeat": "a execução parou de dar sinal",
+    "lease_expirado": "a execução parou de dar sinal",
+    "execucao_interrompida": "a execução foi interrompida",
+    "execucao_encerrada": "a execução foi encerrada pela API",
+    "cancelamentos_repetidos": "cancelamentos repetidos",
+    "ultima_execucao_falhou": "a última execução falhou",
+    "intervencao_humana": "precisa de intervenção humana",
+    "revisar_e_liberar": "precisa de revisão e liberação no painel",
+    "sessao_expirada": "a sessão expirou",
+    "evidencia_nao_fresca": "a sessão coletada não estava fresca",
+    "sem_evidencia": "não houve evidência de sessão válida",
+}
+
+
+def motivo_txt(codigo) -> str:
+    if not codigo:
+        return "sem motivo informado"
+    return _MOTIVO.get(str(codigo), str(codigo).replace("_", " "))
 # Fonte de dados de cada tipo de incidente: sem leitura da fonte, o incidente não abre nem fecha.
 FONTE = {"renovacao": "renovacao", "executor": "renovacao", "estado_ilegivel": "renovacao",
          "keepalive": "status", "status_ilegivel": "status"}
@@ -59,8 +99,6 @@ class Config:
     executor_max_s: int = EXECUTOR_MAX_PADRAO_S
     keepalive_max_s: int = KEEPALIVE_MAX_PADRAO_S
     intervalo_s: int = INTERVALO_PADRAO_S
-    modo: str = "registro"
-    webhook_url: str = ""
 
     @classmethod
     def do_ambiente(cls) -> "Config":
@@ -70,13 +108,10 @@ class Config:
             except ValueError:
                 return padrao
 
-        modo = (os.environ.get("SIAA_ALERTAS_MODO") or "registro").strip().lower()
         return cls(
             executor_max_s=inteiro("SIAA_ALERTA_EXECUTOR_MAX_S", EXECUTOR_MAX_PADRAO_S, 60),
             keepalive_max_s=inteiro("SIAA_ALERTA_KEEPALIVE_MAX_S", KEEPALIVE_MAX_PADRAO_S, 60),
             intervalo_s=inteiro("SIAA_ALERTAS_INTERVALO_S", INTERVALO_PADRAO_S, 15),
-            modo=modo if modo in ("registro", "webhook") else "registro",
-            webhook_url=(os.environ.get("SIAA_ALERTAS_WEBHOOK_URL") or "").strip(),
         )
 
 
@@ -88,6 +123,9 @@ class Condicao:
     texto: str           # mensagem de abertura (sem dado sensível)
     rotulo: str          # nome curto para a mensagem de recuperação
     discriminador: str = ""  # só para a chave quando a referência é vazia
+    titulo: str = ""     # título curto do aviso
+    modulo: str = ""     # módulo(s) afetado(s), legível
+    motivo: str = ""     # motivo compreensível (sem dado sensível)
 
     @property
     def chave(self) -> str:
@@ -105,6 +143,11 @@ def id_entrega(tipo: str, referencia: str, evento: str) -> str:
     return _hash(f"{tipo}|{referencia}|{evento}", 20)
 
 
+def ocorrencia_id(tipo: str, referencia: str) -> str:
+    """Id da ocorrência (o mesmo da abertura): é a chave de deduplicação no painel."""
+    return id_entrega(tipo, referencia, "alerta")
+
+
 class Transporte(Protocol):
     def enviar(self, mensagem: dict) -> bool: ...
 
@@ -115,43 +158,6 @@ class TransporteRegistro:
     def enviar(self, mensagem: dict) -> bool:
         print(f"[alerta:{mensagem['evento']}:{mensagem['id_entrega']}] {mensagem['texto']}", flush=True)
         return True
-
-
-class TransporteWebhook:
-    """POST JSON no webhook configurado (ex.: n8n). Só 2xx conta como entregue.
-
-    Timeout ou erro depois de o destino aceitar o POST -> False -> reenvio no próximo ciclo com o
-    mesmo ``id_entrega``: o destino precisa deduplicar por ele (entrega pelo menos uma vez).
-    """
-
-    def __init__(self, url: str, post: Callable | None = None, timeout_s: float = 10.0) -> None:
-        if not url.startswith(("https://", "http://")):
-            raise ValueError("SIAA_ALERTAS_WEBHOOK_URL inválida")
-        self.url = url
-        self.timeout_s = timeout_s
-        if post is None:
-            import requests
-
-            post = requests.post
-        self._post = post
-
-    def enviar(self, mensagem: dict) -> bool:
-        try:
-            r = self._post(self.url, json=mensagem, timeout=self.timeout_s,
-                           headers={"Idempotency-Key": mensagem["id_entrega"]})
-        except Exception as exc:  # rede/timeout: tenta de novo no próximo ciclo (mesmo id)
-            print(f"[alertas] webhook sem confirmação: {type(exc).__name__}", flush=True)
-            return False
-        ok = 200 <= getattr(r, "status_code", 0) < 300
-        if not ok:
-            print(f"[alertas] webhook respondeu {getattr(r, 'status_code', '?')}", flush=True)
-        return ok
-
-
-def transporte_de(cfg: Config) -> Transporte:
-    if cfg.modo == "webhook" and cfg.webhook_url:
-        return TransporteWebhook(cfg.webhook_url)
-    return TransporteRegistro()
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +209,7 @@ def _agenda_txt(agenda: dict | None, agora: datetime) -> str:
 
 
 def _heartbeat(tipo: str, rotulo: str, visto, limite_s: int, agora: datetime, agenda: dict | None,
-               nota: str) -> Condicao | None:
+               nota: str, titulo: str, modulo: str) -> Condicao | None:
     dt = conexao.parse_iso(visto)
     if dt is not None and (agora - dt).total_seconds() <= limite_s:
         return None
@@ -212,7 +218,10 @@ def _heartbeat(tipo: str, rotulo: str, visto, limite_s: int, agora: datetime, ag
              f"{_agenda_txt(agenda, agora).capitalize()} — {nota}")
     # O visto_em fica parado durante a queda: é a identidade da ocorrência. Sem registro algum, não há
     # identidade nos dados: vale a 1ª detecção (cada ocorrência recebe o seu id).
-    return Condicao(tipo, conexao.iso(dt) if dt else "", texto, rotulo, discriminador="sem-registro")
+    motivo = (f"Sem sinal {'(sem registro)' if dt is None else idade} — último sinal {_hora(dt)}; "
+              f"{_agenda_txt(agenda, agora)}; {nota}")
+    return Condicao(tipo, conexao.iso(dt) if dt else "", texto, rotulo, discriminador="sem-registro",
+                    titulo=titulo, modulo=modulo, motivo=motivo)
 
 
 def _ultima_final(execucoes: list[dict], estado: dict | None) -> dict | None:
@@ -257,25 +266,31 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
         fontes.add("status")
         worker = status.get("worker") or {}
         c = _heartbeat("keepalive", "keepalive", worker.get("visto_em"), cfg.keepalive_max_s, agora, agenda,
-                       "o keepalive grava sinal mesmo fora da agenda; provável serviço parado.")
+                       "o keepalive grava sinal mesmo fora da agenda; provável serviço parado.",
+                       "Keepalive SIAA sem sinal", "Acadêmico e Financeiro (keepalive)")
         if c is not None:
             ativas[c.chave] = c
     else:
         c = Condicao("status_ilegivel", "", "SIAA: status do keepalive ausente ou ilegível "
                      "(conexao_status.json); o sinal do keepalive não pode ser avaliado.",
-                     "leitura do status do keepalive")
+                     "leitura do status do keepalive", titulo="Keepalive SIAA sem sinal avaliável",
+                     modulo="Acadêmico e Financeiro (keepalive)",
+                     motivo="O status do keepalive está ausente ou ilegível; o sinal não pode ser avaliado.")
         ativas[c.chave] = c
 
     if not isinstance(estado, dict):
         c = Condicao("estado_ilegivel", "", "SIAA: estado da renovação ilegível; a renovação automática "
-                     "fica bloqueada. Revisar no painel (Conexão SIAA).", "leitura do estado da renovação")
+                     "fica bloqueada. Revisar no painel (Conexão SIAA).", "leitura do estado da renovação",
+                     titulo="Renovação SIAA bloqueada", modulo="Renovação automática",
+                     motivo="O estado da renovação está ilegível; a renovação automática fica bloqueada.")
         ativas[c.chave] = c
         return ativas, fontes
     fontes.add("renovacao")
 
     executor = estado.get("executor") or {}
     c = _heartbeat("executor", "executor/renovador", executor.get("visto_em"), cfg.executor_max_s, agora,
-                   agenda, "o renovador dá sinal mesmo com a agenda fechada; provável serviço parado.")
+                   agenda, "o renovador dá sinal mesmo com a agenda fechada; provável serviço parado.",
+                   "Executor SIAA sem sinal", "Renovação automática (executor/renovador)")
     if c is not None:
         ativas[c.chave] = c
 
@@ -292,17 +307,32 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
     falhou = ep is not None and ultima is not None and ultima.get("estado") in FALHAS and _do_episodio(ultima, ep)
     if falhou or bloqueados:
         partes = ["SIAA: renovação precisa de atenção."]
+        motivos, modulos = [], []
         if falhou:
             fim = conexao.parse_iso(ultima.get("fim") or ultima.get("criada_em"))
             erro = ultima.get("erro") or "sem erro informado"
-            partes.append(f"Última execução {_ROTULO_ESTADO.get(ultima['estado'], ultima['estado'])} "
-                          f"({erro}) em {_hora(fim)}. {_modulos_txt(ultima)}.")
+            estado_txt = _ROTULO_ESTADO.get(ultima['estado'], ultima['estado'])
+            partes.append(f"Última execução {estado_txt} ({erro}) em {_hora(fim)}. {_modulos_txt(ultima)}.")
+            motivos.append(f"Última execução {estado_txt} em {_hora(fim)}: {motivo_txt(ultima.get('erro'))}.")
+            modulos += [m for m in (ultima.get("modulos_solicitados") or (ultima.get("modulos") or {}).keys())]
         if bloqueados:
             itens = ", ".join(f"{_ROTULO_MODULO.get(m, m)} ({mot or 'sem motivo'})" for m, mot in bloqueados)
             partes.append(f"Bloqueado: {itens}; nova tentativa só pelo painel (\"Liberar\").")
+            motivos.append("Bloqueado: " + ", ".join(
+                f"{_ROTULO_MODULO.get(m, m) if m != 'episodio' else 'renovação'} ({motivo_txt(mot)})"
+                for m, mot in bloqueados) + "; nova tentativa só pelo painel (Liberar).")
+            modulos += [m for m, _ in bloqueados if m != "episodio"]
         partes.append(f"{_agenda_txt(agenda, agora).capitalize()}. Revisar no painel (Conexão SIAA).")
+        motivos.append(f"{_agenda_txt(agenda, agora).capitalize()}.")
+        if bloqueados:
+            titulo = "Renovação SIAA bloqueada"
+        else:
+            titulo = f"Renovação SIAA {_ROTULO_ESTADO.get(ultima['estado'], ultima['estado'])}"
+        vistos = list(dict.fromkeys(str(m) for m in modulos))
+        modulo_txt = ", ".join(_ROTULO_MODULO.get(m, m) for m in vistos) or "Renovação automática"
         # Um incidente por episódio: nova falha no mesmo episódio não repete a mensagem.
-        c = Condicao("renovacao", str((ep or {}).get("desde") or "sem-referencia"), " ".join(partes), "renovação")
+        c = Condicao("renovacao", str((ep or {}).get("desde") or "sem-referencia"), " ".join(partes), "renovação",
+                     titulo=titulo, modulo=modulo_txt, motivo=" ".join(motivos))
         ativas[c.chave] = c
     return ativas, fontes
 
@@ -355,8 +385,20 @@ def ciclo(inst: dict, agora: datetime, cfg: Config, transporte: Transporte, esta
     for chave, cond in ativas.items():
         inc = incidentes.get(chave)
         if inc is None:
-            inc = incidentes[chave] = {"tipo": cond.tipo, "referencia": cond.referencia or f"detectado:{conexao.iso(agora)}",
+            ref = base = cond.referencia or f"detectado:{conexao.iso(agora)}"
+            # Mesma referência já recuperada (ex.: nova falha no mesmo episódio depois de normalizar):
+            # é outra ocorrência e precisa de outro id (o painel cria um aviso por ocorrência).
+            ja = {r.get("ocorrencia") for r in estado.get("recuperados") or [] if isinstance(r, dict)}
+            n = 1
+            while ocorrencia_id(cond.tipo, ref) in ja:
+                n += 1
+                ref = f"{base}#{n}"
+            inc = incidentes[chave] = {"tipo": cond.tipo, "referencia": ref,
                                        "rotulo": cond.rotulo, "aberto_em": conexao.iso(agora), "avisado": False}
+        # Campos de exibição: os da 1ª detecção (o aviso nasce com eles e não muda a cada ciclo).
+        for campo in ("titulo", "modulo", "motivo"):
+            inc.setdefault(campo, getattr(cond, campo) or cond.rotulo)
+        inc["ocorrencia"] = ocorrencia_id(cond.tipo, inc["referencia"])
         if not inc["avisado"]:
             msg = {"evento": "alerta", "tipo": cond.tipo, "texto": cond.texto, "em": conexao.iso(agora),
                    "id_entrega": id_entrega(cond.tipo, inc["referencia"], "alerta")}
@@ -379,6 +421,12 @@ def ciclo(inst: dict, agora: datetime, cfg: Config, transporte: Transporte, esta
                         f"(incidente aberto em {_hora(aberto)})."}
         if _enviar(transporte, msg):
             del incidentes[chave]
+            rec = estado.setdefault("recuperados", [])
+            rec.append({"ocorrencia": ocorrencia_id(str(inc.get("tipo")), str(inc.get("referencia"))),
+                        "tipo": inc.get("tipo"), "titulo": inc.get("titulo") or inc.get("rotulo"),
+                        "modulo": inc.get("modulo") or "", "aberto_em": inc.get("aberto_em"),
+                        "recuperado_em": conexao.iso(agora)})
+            del rec[:-RECUPERADOS_MAX]
             enviadas.append(msg)
             if persistir:
                 persistir(estado)
@@ -392,8 +440,36 @@ def executar_uma_vez(cfg: Config, transporte: Transporte, agora: datetime | None
     estado = ler_incidentes(path)
     enviadas = ciclo(coletar(), agora, cfg, transporte, estado,
                      persistir=lambda e: conexao.gravar_json_atomico(path, e))
+    estado["avaliado_em"] = conexao.iso(agora)
+    estado["intervalo_s"] = cfg.intervalo_s
     conexao.gravar_json_atomico(path, estado)
     return enviadas
+
+
+_CAMPOS_ABERTO = ("ocorrencia", "tipo", "titulo", "modulo", "motivo", "aberto_em")
+_CAMPOS_RECUPERADO = ("ocorrencia", "tipo", "titulo", "modulo", "aberto_em", "recuperado_em")
+
+
+def publico(path: Path | None = None) -> tuple[dict, int]:
+    """Visão para ``GET /alertas`` (o painel deduplica por ``ocorrencia``). Só campos de exibição
+    (sem referência interna). Arquivo ilegível -> 503: o painel não abre nem fecha nada."""
+    path = path or estado_path()
+    if not path.exists():
+        return {"ok": True, "existe": False, "avaliado_em": None, "abertos": [], "recuperados": []}, 200
+    try:
+        dados = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(dados, dict) or not isinstance(dados.get("incidentes"), dict):
+            raise ValueError
+    except (OSError, ValueError):
+        return {"ok": False, "erro": "estado_ilegivel"}, 503
+    abertos = [{k: inc.get(k) for k in _CAMPOS_ABERTO}
+               for inc in dados["incidentes"].values()
+               if isinstance(inc, dict) and inc.get("avisado") and inc.get("ocorrencia")]
+    abertos.sort(key=lambda x: str(x.get("aberto_em") or ""))
+    rec = [r for r in dados.get("recuperados") or [] if isinstance(r, dict) and r.get("ocorrencia")]
+    return {"ok": True, "existe": True, "avaliado_em": dados.get("avaliado_em"),
+            "intervalo_s": dados.get("intervalo_s"), "abertos": abertos,
+            "recuperados": [{k: r.get(k) for k in _CAMPOS_RECUPERADO} for r in rec]}, 200
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -401,10 +477,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--uma-vez", action="store_true", help="avalia uma vez e sai")
     args = parser.parse_args(argv)
     cfg = Config.do_ambiente()
-    transporte = transporte_de(cfg)
-    print(f"[alertas] modo={'webhook' if isinstance(transporte, TransporteWebhook) else 'registro'} "
-          f"executor_max_s={cfg.executor_max_s} keepalive_max_s={cfg.keepalive_max_s} "
-          f"intervalo_s={cfg.intervalo_s}", flush=True)
+    transporte = TransporteRegistro()
+    print(f"[alertas] destino=painel (GET /alertas) executor_max_s={cfg.executor_max_s} "
+          f"keepalive_max_s={cfg.keepalive_max_s} intervalo_s={cfg.intervalo_s}", flush=True)
     while True:
         try:
             executar_uma_vez(cfg, transporte)

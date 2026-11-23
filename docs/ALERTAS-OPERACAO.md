@@ -1,73 +1,71 @@
 # Alertas operacionais da conexão SIAA
 
 Serviço `alertas` (`python -m src.alertas`), no mesmo Compose da API. Lê só o que já existe no
-volume `cookies`; não consulta o SIAA e não grava nos arquivos da API, do keepalive ou do executor
-(grava apenas `alertas_estado.json`).
+volume `cookies`; não consulta o SIAA, não dispara renovação e não grava nos arquivos da API, do
+keepalive ou do executor (grava apenas `alertas_estado.json`).
 
-## O que alerta
+Destino: **Avisos do painel** (mesma tabela, visibilidade, leitura e popup dos avisos manuais). O
+painel puxa `GET /alertas` da session-api (token) a cada 60 s e cria/atualiza os avisos (ver
+`siaa_avisos.py` no repositório do painel). Nada sai do servidor da API: sem WhatsApp, e-mail,
+Slack ou n8n.
+
+## O que vira incidente
 
 | Incidente | Condição (fonte) | Abre | Recupera |
 |---|---|---|---|
-| Renovação | última execução final `falhou`/`incerta`/`interrompida` **com o episódio ainda aberto**, ou episódio/módulo bloqueado (`renovacao_estado.json`, `renovacao_execucoes.jsonl`) | 1 mensagem por episódio | quando o episódio fecha e não há bloqueio |
-| Executor/renovador | `executor.visto_em` mais velho que `SIAA_ALERTA_EXECUTOR_MAX_S` (180 s; o renovador sonda a cada ~30 s, com a agenda aberta ou fechada) | 1 mensagem por queda | sinal volta |
-| Keepalive | `worker.visto_em` mais velho que `SIAA_ALERTA_KEEPALIVE_MAX_S` (300 s = `VISTO_MAX_S`; gravado a cada tick, inclusive fora da agenda) | 1 mensagem por queda | sinal volta |
-| Estado ilegível | `renovacao_estado.json` ilegível | 1 mensagem | leitura volta |
-| Status ilegível | `conexao_status.json` ilegível ou ausente (no 1º boot do keepalive o arquivo ainda não existe: alerta até ele gravar) | 1 mensagem | leitura volta |
+| Renovação falhou/incerta/interrompida | última execução final com esse estado **no episódio ainda aberto** (`renovacao_estado.json`, `renovacao_execucoes.jsonl`) | 1 por ocorrência | episódio fecha ou execução seguinte do episódio conclui |
+| Renovação bloqueada | episódio/módulo bloqueado | 1 por ocorrência | desbloqueio ("Liberar") e sem falha |
+| Executor/renovador sem sinal | `executor.visto_em` mais velho que `SIAA_ALERTA_EXECUTOR_MAX_S` (180 s; o renovador sonda a cada ~30 s, com a agenda aberta ou fechada) | 1 por queda | sinal volta |
+| Keepalive sem sinal | `worker.visto_em` mais velho que `SIAA_ALERTA_KEEPALIVE_MAX_S` (300 s; gravado a cada tick, inclusive fora da agenda) | 1 por queda | sinal volta |
+| Estado da renovação ilegível | `renovacao_estado.json` ilegível (a renovação automática fica bloqueada) | 1 | leitura volta |
+| Status do keepalive ilegível | `conexao_status.json` ilegível ou ausente | 1 | leitura volta |
 
-Agenda fechada não é falha: com os sinais vivos, nada é enviado; as mensagens dizem se a agenda está
-aberta ou fechada. Um heartbeat parado com a agenda fechada é serviço parado (os dois sinais
-continuam fora da agenda).
+Agenda fechada não é falha: com os sinais vivos, nada abre. O motivo diz se a agenda está aberta,
+fechada ou ilegível. Heartbeat parado com a agenda fechada é serviço parado (os dois sinais continuam
+fora da agenda).
 
-Mensagens sem cookie, token, cURL, ViewState, CPF ou ids internos (só estados, módulos, motivos e
-horários em BRT).
+Cada incidente traz `titulo`, `modulo`, `motivo` (códigos da renovação traduzidos, ex.:
+`prazo_excedido` -> "a renovação passou do prazo") e horários em Brasília. Sem cookie, token, cURL,
+ViewState, CPF ou dados de alunos.
 
-## Deduplicação e entrega
+## Identidade, deduplicação e recuperação
 
-- Cada ocorrência tem uma **referência estável**: dos próprios dados quando existem (o `visto_em`
-  parado -- o heartbeat não muda durante a queda -- ou o início do episódio); sem identidade nos dados
-  (estado/status ilegível, heartbeat sem nenhum registro), a 1ª detecção, guardada no incidente. O
-  `id_entrega` é `sha256(tipo | referência | evento)`: abertura e recuperação têm ids distintos e
-  ocorrências distintas não colidem. Com referência dos dados, a mesma abertura mantém o id mesmo após
-  reinício ou perda do `alertas_estado.json`; com referência da 1ª detecção, perder o arquivo durante a
-  ocorrência gera um id novo (possível mensagem repetida nesse caso raro).
-- A falha de renovação só conta para o episódio aberto se for dele (mesmo `episodio_id`; sem id,
-  criada depois do início do episódio).
-- Uma mensagem de abertura e uma de recuperação por ocorrência; nova falha no mesmo episódio não repete.
-- Só resposta 2xx conta como entregue. **A entrega é "pelo menos uma vez"**: se o destino aceitar o
-  POST e a confirmação se perder (timeout), a mesma mensagem é reenviada no ciclo seguinte com o mesmo
-  `id_entrega`. O controle local não garante ausência de duplicata: **o destino (n8n) deve
-  deduplicar por `id_entrega`** (também enviado no cabeçalho `Idempotency-Key`).
-- O estado é gravado logo após cada entrega confirmada; um reinício não reabre nem recupera.
-- **Fonte ilegível não encerra incidente**: um incidente só fecha quando a fonte dele foi lida e a
-  condição sumiu. Estado dos alertas corrompido: é recriado; as aberturas ativas são reenviadas com o
-  mesmo `id_entrega` e nada é dado como recuperado.
-- Falha de envio (rede, não-2xx, erro inesperado do transporte) não fecha nem perde incidente: nova
-  tentativa no ciclo seguinte. Incidente que some antes de ser avisado é descartado.
+- Cada ocorrência tem um id (`ocorrencia` = `sha256(tipo | referência | "alerta")[:20]`). A
+  referência vem dos dados quando existe (o `visto_em` parado; o início do episódio); sem identidade
+  nos dados (arquivo ilegível, heartbeat sem registro), é a 1ª detecção, guardada no incidente.
+- Mesma referência de uma ocorrência já recuperada (nova falha no mesmo episódio depois de
+  normalizar) recebe sufixo: é outra ocorrência, com outro id.
+- O painel cria **um aviso por ocorrência** (chave primária na tabela de vínculo + trava no banco):
+  polling, reinício do painel ou da API não duplicam.
+- **Recuperação é explícita**: ao normalizar, o incidente sai de `abertos` e entra em `recuperados`
+  (últimos `RECUPERADOS_MAX` = 50). O painel nunca deduz recuperação da ausência.
+- **Fonte ilegível não encerra incidente**: só fecha quando a fonte foi lida e a condição sumiu.
+- `alertas_estado.json` corrompido: recriado; ocorrências com referência dos dados voltam com o mesmo
+  id (o painel não duplica); nada é dado como recuperado.
+
+## `GET /alertas` (session-api, token)
+
+```json
+{"ok": true, "existe": true, "avaliado_em": "...Z", "intervalo_s": 60,
+ "abertos": [{"ocorrencia", "tipo", "titulo", "modulo", "motivo", "aberto_em"}],
+ "recuperados": [{"ocorrencia", "tipo", "titulo", "modulo", "aberto_em", "recuperado_em"}]}
+```
+
+Arquivo ausente: `existe=false` e listas vazias. Ilegível: HTTP 503 sem listas (o painel não abre
+nem fecha nada).
 
 ## Limitações
 
 - **O serviço não detecta a própria queda nem a queda total do host**: sem o processo (ou sem o
-  servidor), nada avalia nem envia. Cobrir isso exige um monitor externo ao host (ex.: verificação
-  periódica do `/health` da session-api a partir de outro serviço), fora deste escopo.
+  servidor), nada avalia. O painel mostra `avaliado_em` em Conexão SIAA, o que deixa visível uma
+  avaliação parada; um alerta automático disso exigiria um monitor fora deste Compose.
 - A queda do Compose inteiro (`eduit_insights`) derruba também os alertas: mesmo caso acima.
-- Granularidade: avaliação a cada `SIAA_ALERTAS_INTERVALO_S` (60 s); uma queda mais curta que o
-  limite do heartbeat não é avisada.
-- Com o renovador desligado (`SIAA_RENOVACAO` diferente de 1), o executor não dá sinal e o alerta
-  "executor sem sinal" dispara: é o comportamento esperado (o renovador deve estar ligado).
-- A leitura usa as mesmas travas da API (`ler_estado`/`ler_agenda`), por instantes; o `.renovacao.lock`
-  é criado vazio se ainda não existir (em produção já existe).
-
-## Transporte
-
-- `SIAA_ALERTAS_MODO=registro` (padrão): só imprime no log do serviço. Nada sai do servidor.
-- `SIAA_ALERTAS_MODO=webhook` + `SIAA_ALERTAS_WEBHOOK_URL`: POST JSON
-  `{"evento": "alerta"|"recuperado", "tipo", "texto", "em", "id_entrega"}` com cabeçalho
-  `Idempotency-Key: <id_entrega>`. Sem URL, continua em registro.
-
-## Ativar o envio (depois de confirmar destinatário e canal)
-
-1. Criar o fluxo de destino com deduplicação por `id_entrega` (ex.: n8n: Webhook → checar id já visto
-   → Evolution API "enviar texto" para o grupo/número confirmado) e testá-lo isoladamente.
-2. No EasyPanel (Compose `eduit_insights`), definir `SIAA_ALERTAS_MODO=webhook` e
-   `SIAA_ALERTAS_WEBHOOK_URL`, e implantar. Conferir no log: `[alertas] modo=webhook ...`.
-3. Para desligar: `SIAA_ALERTAS_MODO=registro` (ou remover a URL) e implantar.
+- Granularidade: avaliação a cada `SIAA_ALERTAS_INTERVALO_S` (60 s), e o painel sincroniza a cada
+  60 s. Uma queda mais curta que o limite do heartbeat não vira incidente; um incidente que abre e
+  fecha entre duas sincronizações fica só no registro da Conexão SIAA, sem aviso.
+- Perda do `alertas_estado.json` durante uma ocorrência sem referência nos dados gera id novo (um
+  aviso a mais nesse caso raro); depois de recuperar, perder a lista `recuperados` antes de o painel
+  lê-la deixa o aviso como aberto (visível em Conexão SIAA).
+- Com o renovador desligado (`SIAA_RENOVACAO` diferente de 1), o executor não dá sinal e o incidente
+  "executor sem sinal" abre: é o comportamento esperado.
+- A leitura usa as mesmas travas da API (`ler_estado`/`ler_agenda`), por instantes.

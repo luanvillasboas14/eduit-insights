@@ -341,39 +341,140 @@ class RobustezTest(unittest.TestCase):
         self.assertEqual(gravacoes, [1, 2])
 
 
-class TransporteTest(unittest.TestCase):
-    def test_padrao_e_registro(self) -> None:
-        with patch.dict(os.environ, {}, clear=False):
-            for k in ("SIAA_ALERTAS_MODO", "SIAA_ALERTAS_WEBHOOK_URL"):
-                os.environ.pop(k, None)
-            self.assertIsInstance(alertas.transporte_de(alertas.Config.do_ambiente()), alertas.TransporteRegistro)
+class PainelTest(unittest.TestCase):
+    """Visão pública para os Avisos do painel (GET /alertas)."""
 
-    def test_webhook_sem_url_continua_registro(self) -> None:
-        with patch.dict(os.environ, {"SIAA_ALERTAS_MODO": "webhook", "SIAA_ALERTAS_WEBHOOK_URL": ""}):
-            self.assertIsInstance(alertas.transporte_de(alertas.Config.do_ambiente()), alertas.TransporteRegistro)
+    def _rodar(self, insts, path):
+        t = Simulado()
+        for agora, inst in insts:
+            with patch.object(alertas, "coletar", return_value=inst):
+                alertas.executar_uma_vez(CFG, t, agora=agora, path=path)
+        return alertas.publico(path)
 
-    def test_webhook_simulado_envia_chave_de_idempotencia(self) -> None:
-        chamadas = []
+    def test_registro_padrao_sem_webhook(self) -> None:
+        self.assertFalse(hasattr(alertas, "TransporteWebhook"))
+        self.assertFalse(hasattr(alertas.Config(), "webhook_url"))
 
-        class R:
-            status_code = 200
+    def test_aberto_tem_campos_estruturados_e_ocorrencia_estavel(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "alertas_estado.json"
+            ep = _ep(T0 - timedelta(minutes=10), bloqueado=True, motivo="mfa_herdado_ou_ambiguo")
+            ult = _exec("falhou", T0 - timedelta(minutes=2), erro="prazo_excedido")
+            ult["episodio_id"] = ep["id"]
+            dados, st = self._rodar([(T0, _inst(ultima=ult, episodio=ep))], path)
+            self.assertEqual(st, 200)
+            ab, = dados["abertos"]
+            self.assertEqual(ab["tipo"], "renovacao")
+            self.assertEqual(ab["titulo"], "Renovação SIAA bloqueada")
+            self.assertEqual(ab["modulo"], "Acadêmico")
+            self.assertIn("passou do prazo", ab["motivo"])
+            self.assertIn("MFA", ab["motivo"])
+            self.assertIn("23/11 11:58", ab["motivo"])  # horário de Brasília (T0 - 2 min = 11:58 BRT)
+            self.assertEqual(set(ab), {"ocorrencia", "tipo", "titulo", "modulo", "motivo", "aberto_em"})
+            # ciclos seguintes, reinício: mesma ocorrência, campos não mudam
+            dados2, _ = self._rodar([(T0 + timedelta(minutes=i), _inst(T0 + timedelta(minutes=i), ultima=ult, episodio=ep))
+                                     for i in (1, 5)], path)
+            self.assertEqual(dados2["abertos"], dados["abertos"])
+            # perda do arquivo: referência dos dados -> mesma ocorrência
+            path.unlink()
+            dados3, _ = self._rodar([(T0 + timedelta(minutes=9), _inst(T0 + timedelta(minutes=9), ultima=ult, episodio=ep))], path)
+            self.assertEqual(dados3["abertos"][0]["ocorrencia"], ab["ocorrencia"])
 
-        t = alertas.TransporteWebhook("https://exemplo.invalid/webhook/x",
-                                      post=lambda url, json, timeout, headers: chamadas.append((json, headers)) or R())
-        self.assertTrue(t.enviar({"evento": "alerta", "texto": "x", "id_entrega": "abc"}))
-        self.assertEqual(chamadas[0][1]["Idempotency-Key"], "abc")
-        self.assertEqual(chamadas[0][0]["id_entrega"], "abc")
+    def test_recuperacao_explicita_com_mesma_ocorrencia(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "alertas_estado.json"
+            parado = iso(T0 - timedelta(minutes=20))
+            dados, _ = self._rodar([(T0, _inst(executor_visto=parado))], path)
+            oc = dados["abertos"][0]["ocorrencia"]
+            self.assertEqual(dados["abertos"][0]["titulo"], "Executor SIAA sem sinal")
+            dados, _ = self._rodar([(T0 + timedelta(minutes=2), _inst(T0 + timedelta(minutes=2)))], path)
+            self.assertEqual(dados["abertos"], [])
+            rec, = dados["recuperados"]
+            self.assertEqual(rec["ocorrencia"], oc)
+            self.assertEqual(rec["recuperado_em"], iso(T0 + timedelta(minutes=2)))
+            # recuperação não se repete nem some nos ciclos seguintes
+            dados, _ = self._rodar([(T0 + timedelta(minutes=3), _inst(T0 + timedelta(minutes=3)))], path)
+            self.assertEqual(len(dados["recuperados"]), 1)
 
-    def test_webhook_timeout_e_nao_2xx_devolvem_falso(self) -> None:
-        def timeout(*_a, **_k):
-            raise TimeoutError("x")
+    def test_nova_falha_no_mesmo_episodio_depois_de_normalizar_tem_outra_ocorrencia(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "alertas_estado.json"
+            ep = _ep(T0 - timedelta(minutes=30))
+            f1 = _exec("falhou", T0 - timedelta(minutes=1), erro="prazo_excedido")
+            ok = _exec("concluida", T0 + timedelta(minutes=9))
+            f2 = _exec("falhou", T0 + timedelta(minutes=19), erro="login_falhou")
+            for f in (f1, ok, f2):
+                f["episodio_id"] = ep["id"]
+            seq = [(T0, _inst(ultima=f1, episodio=ep)),
+                   (T0 + timedelta(minutes=10), _inst(T0 + timedelta(minutes=10), ultima=ok, episodio=ep)),
+                   (T0 + timedelta(minutes=20), _inst(T0 + timedelta(minutes=20), ultima=f2, episodio=ep))]
+            dados, _ = self._rodar(seq, path)
+            rec, = dados["recuperados"]
+            ab, = dados["abertos"]
+            self.assertNotEqual(ab["ocorrencia"], rec["ocorrencia"])
+            self.assertIn("login não foi concluído", ab["motivo"])
+            # ciclos seguintes mantêm o novo id e não o recuperam por engano
+            dados2, _ = self._rodar([(T0 + timedelta(minutes=21), _inst(T0 + timedelta(minutes=21), ultima=f2, episodio=ep))], path)
+            self.assertEqual(dados2["abertos"][0]["ocorrencia"], ab["ocorrencia"])
+            self.assertEqual(len(dados2["recuperados"]), 1)
 
-        class R500:
-            status_code = 500
+    def test_fonte_ilegivel_nao_gera_recuperado(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "alertas_estado.json"
+            self._rodar([(T0, _inst(worker_visto=iso(T0 - timedelta(minutes=30))))], path)
+            dados, _ = self._rodar([(T0 + timedelta(minutes=1), _inst(T0 + timedelta(minutes=1), status_ilegivel=True))], path)
+            self.assertEqual(dados["recuperados"], [])
+            self.assertIn("keepalive", {a["tipo"] for a in dados["abertos"]})
 
-        self.assertFalse(alertas.TransporteWebhook("https://exemplo.invalid/w", post=timeout).enviar({"id_entrega": "a"}))
-        self.assertFalse(alertas.TransporteWebhook("https://exemplo.invalid/w",
-                                                   post=lambda *a, **k: R500()).enviar({"id_entrega": "a"}))
+    def test_recuperados_limitados(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "alertas_estado.json"
+            seq = []
+            for i in range(alertas.RECUPERADOS_MAX + 5):
+                t = T0 + timedelta(hours=i)
+                seq += [(t, _inst(t, executor_visto=iso(t - timedelta(minutes=20)))),
+                        (t + timedelta(minutes=1), _inst(t + timedelta(minutes=1)))]
+            dados, _ = self._rodar(seq, path)
+            self.assertEqual(len(dados["recuperados"]), alertas.RECUPERADOS_MAX)
+            self.assertEqual(len({r["ocorrencia"] for r in dados["recuperados"]}), alertas.RECUPERADOS_MAX)
+
+    def test_arquivo_ausente_e_ilegivel(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "alertas_estado.json"
+            dados, st = alertas.publico(path)
+            self.assertEqual((st, dados["existe"], dados["abertos"]), (200, False, []))
+            path.write_text("{corrompido", encoding="utf-8")
+            dados, st = alertas.publico(path)
+            self.assertEqual((st, dados["ok"]), (503, False))
+            self.assertNotIn("abertos", dados)  # sem lista: o painel não fecha nada
+
+    def test_avaliado_em_gravado(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "alertas_estado.json"
+            dados, _ = self._rodar([(T0, _inst())], path)
+            self.assertEqual(dados["avaliado_em"], iso(T0))
+            self.assertEqual(dados["abertos"], [])
+
+    def test_sem_dados_sensiveis_na_visao_publica(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "alertas_estado.json"
+            ep = _ep(T0 - timedelta(minutes=10), bloqueado=True, motivo="conta_divergente")
+            dados, _ = self._rodar([(T0, _inst(ultima=_exec("incerta", T0, erro="publicacao_incerta"), episodio=ep,
+                                                 worker_visto=iso(T0 - timedelta(hours=1))))], path)
+            txt = json.dumps(dados, ensure_ascii=False)
+            for s in SENSIVEIS:
+                self.assertNotIn(s, txt)
+
+    def test_rota_alertas_exige_token(self) -> None:
+        from src import session_service
+        with tempfile.TemporaryDirectory() as d, \
+                patch.object(alertas, "estado_path", return_value=Path(d) / "alertas_estado.json"), \
+                patch.dict(os.environ, {"SIAA_SESSION_TOKEN": "t" * 32}):
+            c = session_service.app.test_client()
+            self.assertEqual(c.get("/alertas").status_code, 401)
+            r = c.get("/alertas", headers={"Authorization": "Bearer " + "t" * 32})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.get_json()["abertos"], [])
 
 
 class LeituraRealTest(unittest.TestCase):

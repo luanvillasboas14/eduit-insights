@@ -26,9 +26,7 @@ services:
     build: .
     command: ["python", "-m", "src.alertas"]
     environment:
-      # registro (padrão): só imprime no log; webhook: POST em SIAA_ALERTAS_WEBHOOK_URL.
-      - SIAA_ALERTAS_MODO=${SIAA_ALERTAS_MODO:-registro}
-      - SIAA_ALERTAS_WEBHOOK_URL=${SIAA_ALERTAS_WEBHOOK_URL:-}
+      # Só avalia e grava cookies/alertas_estado.json; o painel lê via GET /alertas (session-api).
       - SIAA_ALERTA_EXECUTOR_MAX_S=${SIAA_ALERTA_EXECUTOR_MAX_S:-180}
       - SIAA_ALERTA_KEEPALIVE_MAX_S=${SIAA_ALERTA_KEEPALIVE_MAX_S:-300}
       - SIAA_ALERTAS_INTERVALO_S=${SIAA_ALERTAS_INTERVALO_S:-60}
