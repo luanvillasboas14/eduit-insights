@@ -125,9 +125,16 @@ class PainelComApiRealTest(_Base):
         self.assertEqual(d1["execucao"]["id"], d2["execucao"]["id"])
         self.assertEqual(d1["execucao"]["tipo"], "manual")
 
-        # liberar o episódio pelo painel
+        # liberar com a manual pendente: recusado (não gera execução duplicada)
         st, d = self.p("GET", "status")
         versao, ep = d["config"]["versao"], d["episodio"]["id"]
+        st, d = self.p("POST", "liberar", {"episodio_id": ep, "versao": versao})
+        self.assertEqual(st, 409)
+        # a manual não assumida expira; aí o painel libera
+        self.relogio.t += timedelta(seconds=renovacao.PENDENTE_MAX_S + 5)
+        st, d = self.p("GET", "status")
+        self.assertIsNone(d["execucao_atual"])
+        versao = d["config"]["versao"]
         st, d = self.p("POST", "liberar", {"episodio_id": ep, "versao": versao})
         self.assertEqual(st, 200)
         self.assertFalse(d["episodio"]["bloqueado"])

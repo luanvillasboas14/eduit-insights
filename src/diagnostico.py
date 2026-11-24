@@ -204,6 +204,7 @@ def _modulos_estado(me) -> dict | None:
             "resolvido": d.get("resolvido") is True,
             "resolvido_em": _iso_valido(d.get("resolvido_em")),
             "liberado_em": _iso_valido(d.get("liberado_em")),
+            "reexpirado_em": _iso_valido(d.get("reexpirado_em")),
         }
     return saida
 

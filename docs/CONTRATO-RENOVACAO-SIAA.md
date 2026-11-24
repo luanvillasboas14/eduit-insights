@@ -245,15 +245,24 @@ por cautela com `bloqueio_motivo=nao_executado`.
   `falha_execucao`, `execucao_interrompida`). Módulos não solicitados não mudam. `cancelada` automática devolve a
   tentativa só dos solicitados (teto e espera continuam por episódio).
 - Episódio termina quando todos os seus módulos estão resolvidos (ou pela regra antiga do keepalive).
+- **Reexpiração (24/11/2026):** módulo `resolvido` volta a pendente (`resolvido=false`, `reexpirado_em`) só com
+  evidência válida (`sessao_expirada` da versão atual do cookie, ciclo depois do corte) registrada **e** com ciclo
+  iniciado depois de `resolvido_em`, e nunca com execução em andamento. Não apaga bloqueios e não dá tentativa
+  automática (`tentativas_automaticas = max(atual, 1)`): volta só por ação humana ("Renovar agora" ou "Liberar").
 - `ultima_renovacao_ok` só com `resultado=completo`.
 
 **Rotas:**
 - `sondar` → `{"acao": "renovar", "execucao_id", "prazo_s": 480, "modulos": ["academico"]}` (`modulos` aditivo;
   executor que não o conhece coleta os dois, como antes).
-- `liberar` (corpo igual) zera bloqueio e tentativas **só dos módulos bloqueados**; resolvidos não mudam. Resposta
-  ganha `modulos_liberados`.
-- `solicitar` (manual) atinge os módulos **não resolvidos** do episódio aberto (inclusive bloqueados, decisão
-  humana); sem episódio, os dois.
+- `liberar` atinge os módulos não resolvidos **bloqueados ou com a tentativa automática já consumida** (ex.:
+  reexpirado) e dá **exatamente uma** tentativa a cada um (`tentativas_automaticas=0`, sem bloqueio); resolvidos não
+  mudam. Resposta ganha `modulos_liberados`. Sem alvos → 409 `episodio_nao_bloqueado`; com execução em andamento →
+  409 `execucao_ativa`.
+- `solicitar` (manual) atinge os módulos **não resolvidos** do episódio aberto (inclusive bloqueados e reexpirados,
+  decisão humana); sem episódio, os dois. Não consome tentativa automática; com ela ativa, a automática não é criada.
+- `liberar` e `solicitar` aceitam `"modulos": [...]` opcional — os alvos **mostrados na confirmação**. Diferente dos
+  alvos atuais → 409 `{"error": "alvos_mudaram", "atual": [...]}` e nada muda; lista inválida → 400. Sem o campo,
+  comportamento anterior (cliente antigo).
 - `GET /renovacao/status` ganha `alvos`: `{"renovar_agora": [...], "liberar": [...], "automatica": [...]}` — o que
   cada controle atingiria agora (`automatica` vazio quando nada é elegível).
 
