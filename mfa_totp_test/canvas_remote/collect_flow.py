@@ -54,9 +54,11 @@ from canvas_remote.network_panel import (
     filter_field_line,
     layout_of,
     list_target,
+    module_rows,
     network_panel_open,
     nome_column,
     request_word,
+    request_words,
     sanitize_filter_text,
     selected_request,
     should_press_f12,
@@ -1348,8 +1350,12 @@ def _click_bash(view: View, bash) -> None:
     )
 
 
-def _locate_list(view: View, spec: dict, log: RunLog) -> ShotTarget:
-    """Alvo da cópia: a linha do módulo na lista desta captura."""
+def _locate_list(view: View, spec: dict, log: RunLog, linha_y: float | None = None) -> ShotTarget:
+    """Alvo da cópia: a linha do módulo na lista desta captura.
+
+    ``linha_y``: só a linha 200 nova gerada no caminho da aba ambígua (``_gerar_consulta_nova``);
+    sem ela exatamente nessa posição, para sem clicar (nunca cai na primeira linha da lista).
+    """
     rede = _rede(view)
     if rede is None:
         raise RuntimeError("rede ausente")
@@ -1359,6 +1365,18 @@ def _locate_list(view: View, spec: dict, log: RunLog) -> ShotTarget:
     layout = layout_of(panel, items)
     if layout is None:
         raise RuntimeError("lista sem coluna nome")
+    if linha_y is not None:
+        novas = [w for w in request_words(words, layout, spec["nome"]) if abs(w.center_y - linha_y) <= _TOL_LINHA]
+        if len(novas) != 1:
+            log.diagnostics.append(f"captura {view.capture_id} linha_nova={'ausente' if not novas else 'ambigua'} "
+                                   f"esperada_y={linha_y:.0f}")
+            raise RuntimeError("linha nova ausente" if not novas else "linha nova ambigua")
+        word = novas[0]
+        log.diagnostics.append(
+            f"captura {view.capture_id} linha linha_nova "
+            f"caixa ({word.box_left:.0f},{word.box_top:.0f})-({word.box_right:.0f},{word.box_bottom:.0f})"
+        )
+        return ShotTarget(view.capture_id, panel, word.center_x, word.center_y, word.text)
     word, how = list_target(words, layout, spec["nome"])
     note = url_ocr_note(items, layout, spec["nome"])
     if word is None:
@@ -1412,11 +1430,12 @@ def _aguardar_clipboard(before: str, deadline: float | None) -> tuple[str, int]:
     return "", len(_ESPERAS_CLIPBOARD)
 
 
-def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> dict[str, str]:
-    """Clica com o direito na linha da lista e copia só cURL (bash)."""
+def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None,
+                      linha_y: float | None = None) -> dict[str, str]:
+    """Clica com o direito na linha da lista e copia só cURL (bash). ``linha_y``: só a linha nova."""
     ensure_deadline(deadline)
     view = refresh(page)
-    target = _locate_list(view, spec, log)
+    target = _locate_list(view, spec, log, linha_y)
     click_target(view, target, button="right")
     _pause(0.45, deadline)
     view = refresh(page)
@@ -1702,6 +1721,73 @@ def _gerar_consulta_200(page, spec: dict, log: RunLog, deadline: float | None = 
     raise RuntimeError("requisicao 200 ausente")
 
 
+_TOL_LINHA = 6           # px: mesma linha da lista entre capturas
+_ESPERA_LINHA_NOVA_S = 20.0
+
+
+def _linhas_modulo(view: View, spec: dict) -> tuple[list[float], list[float]] | None:
+    """Posições (y) das linhas do módulo na lista: todas e só as com 200. None = lista ilegível."""
+    rede = _rede(view)
+    if rede is None:
+        return None
+    panel = _panel_box(view, rede)
+    lines, words = read_ocr(view, panel, psm=6)
+    layout = layout_of(panel, [*lines, *words])
+    if layout is None:
+        return None
+    todas = [w.center_y for w in module_rows(words, layout, spec["nome"])]
+    ok = [w.center_y for w in request_words(words, layout, spec["nome"])]
+    return todas, ok
+
+
+def _gerar_consulta_nova(page, spec: dict, log: RunLog, deadline: float | None = None) -> float:
+    """Aba ambígua: nunca reaproveita linha já visível. Um Buscar e exatamente uma linha 200 nova.
+
+    Linha nova = linha 200 do módulo numa posição que não existia antes do clique (linhas antigas,
+    inclusive pendentes que depois viram 200, não contam). Zero ou mais de uma nova → parada com
+    diagnóstico, sem cópia. Devolve a posição (y) da linha nova para a cópia.
+    """
+    modulo = spec["modulo"]
+    ensure_deadline(deadline)
+    view = refresh(page)
+    antes = _linhas_modulo(view, spec)
+    if antes is None:
+        log.diagnostics.append(f"aba_ambigua modulo={modulo} caminho=requisicao_nova lista=ilegivel")
+        raise RuntimeError("lista da rede ilegivel")
+    ys_antes = antes[0]
+    buscar = _button(view, _BUSCAR)
+    if buscar is None:
+        raise RuntimeError("buscar ausente")
+    _click_button(view, buscar)
+    limite = time.perf_counter() + _ESPERA_LINHA_NOVA_S
+    if deadline is not None:
+        limite = min(limite, deadline)
+    novas: list[float] = []
+    depois = ys_antes
+    while True:
+        ensure_deadline(deadline)
+        view = refresh(page)
+        lidas = _linhas_modulo(view, spec)
+        if lidas is not None:
+            depois = lidas[0]
+            novas = [y for y in lidas[1] if all(abs(y - a) > _TOL_LINHA for a in ys_antes)]
+            if len(novas) == 1:
+                break
+            if len(novas) > 1:
+                break
+        if time.perf_counter() + 0.5 >= limite:
+            break
+        _pause(0.5, deadline)
+    nota = (f"aba_ambigua modulo={modulo} caminho=requisicao_nova linhas_antes={len(ys_antes)} "
+            f"linhas_depois={len(depois)} novas_200={len(novas)}")
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+    if len(novas) != 1:
+        raise RuntimeError("requisicao nova ausente" if not novas else "requisicao nova ambigua")
+    log.recoveries.append(f"requisicao nova {modulo}")
+    return novas[0]
+
+
 def link_open_academic(cdp_url: str, timeout: float) -> int:
     """Consulta Acadêmica já aberta → Rede → um Buscar → cópia validada."""
     spec = next(item for item in _MODULES if item["modulo"] == "academico")
@@ -1903,7 +1989,7 @@ def _consulta_funcional(modulo: str, header: str) -> str:
     return "consulta buscar_financeiro_aluno http=200 login=nao " + " ".join(partes)
 
 
-def _confirmar_modulo(page, modulo: str) -> None:
+def _confirmar_modulo(page, modulo: str) -> ScreenFacts:
     view = refresh(page)
     facts = _facts(view)
     print(
@@ -1917,6 +2003,7 @@ def _confirmar_modulo(page, modulo: str) -> None:
     )
     if not module_confirmed(facts, modulo):
         _refuse_screen(view, facts, modulo)
+    return facts
 
 
 def _selecionar_bem_vindo(page, deadline: float | None = None) -> str:
@@ -1979,7 +2066,10 @@ def _coletar_modulo(
     with log.stage(f"{modulo}_menu"):
         open_consulta(page, spec, log, deadline)
     with log.stage(f"{modulo}_confirmacao"):
-        _confirmar_modulo(page, modulo)
+        facts = _confirmar_modulo(page, modulo)
+    # Só o destaque explícito do módulo garante que a lista da Rede é da página atual. Sem ele
+    # (aba ambígua, 24/11), a requisição visível pode ser anterior à sessão: gera uma nova.
+    explicita = getattr(facts, "highlight", None) == modulo
     if ate == "rede":
         with log.stage(f"{modulo}_bem_vindo"):
             resultado = _selecionar_bem_vindo(page, deadline)
@@ -1994,10 +2084,14 @@ def _coletar_modulo(
         if not painel:
             raise RuntimeError("rede ausente")
         return {}, ""
+    linha_y = None
     with log.stage(f"{modulo}_busca"):
-        _gerar_consulta_200(page, spec, log, deadline)
+        if explicita:
+            _gerar_consulta_200(page, spec, log, deadline)
+        else:
+            linha_y = _gerar_consulta_nova(page, spec, log, deadline)
     with log.stage(f"{modulo}_copia"):
-        item = copy_request_bash(page, spec, log, deadline)
+        item = copy_request_bash(page, spec, log, deadline, linha_y=linha_y)
     header = log.held_cookie
     log.held_cookie = ""
     return item, header

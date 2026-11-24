@@ -234,9 +234,19 @@ def request_word(
     layout: NetworkLayout,
     name_re: re.Pattern[str],
 ) -> OcrLine | None:
+    hits = request_words(words, layout, name_re)
+    return hits[0] if hits else None
+
+
+def request_words(
+    words: list[OcrLine],
+    layout: NetworkLayout,
+    name_re: re.Pattern[str],
+) -> list[OcrLine]:
+    """Todas as linhas do módulo com status 200, de cima para baixo."""
     span = nome_column(layout.columns)
     if span is None:
-        return None
+        return []
     left, right = span
     hits: list[OcrLine] = []
     for word in words:
@@ -252,10 +262,25 @@ def request_word(
         if not _row_has_200(words, layout, word):
             continue
         hits.append(word)
-    if not hits:
-        return None
     hits.sort(key=lambda word: (word.center_y, word.center_x))
-    return hits[0]
+    return hits
+
+
+def module_rows(
+    words: list[OcrLine],
+    layout: NetworkLayout,
+    name_re: re.Pattern[str],
+) -> list[OcrLine]:
+    """Todas as linhas do módulo na coluna Nome (qualquer status), de cima para baixo."""
+    region = details_region(words, layout)
+    names = [
+        word
+        for word in _column_words(words, layout)
+        if name_re.search(_compact(word.text))
+        and not (region is not None and _inside_details(word, region))
+    ]
+    names.sort(key=lambda word: (word.center_y, word.center_x))
+    return names
 
 
 def _compact(text: str) -> str:
