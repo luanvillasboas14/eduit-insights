@@ -1,6 +1,7 @@
 # Incidente 24/11/2026 — renovação presa (Financeiro 302, Acadêmico reexpirado)
 
-Horários em UTC (BRT = UTC−3). Investigação só com leitura; nenhum login, liberação, publicação ou deploy.
+Horários em UTC (BRT = UTC−3). A investigação (seções até "Fora deste marco") foi só com leitura. A implantação
+da correção A e a recuperação assistida, autorizadas depois, estão na seção final.
 
 ## Fatos
 
@@ -17,7 +18,8 @@ Horários em UTC (BRT = UTC−3). Investigação só com leitura; nenhum login, 
   `automatica = []`, `proxima_acao = revisar_e_liberar`. O episódio só termina com todos os módulos resolvidos:
   **operação presa** — nenhuma ação atingia o Acadêmico.
 - Aviso: #64 gravado em 24/11 01:13:33 (22:13 BRT de 23/11), urgente, só para Fabio e Marcelo. Fabio marcou como
-  lido em 24/11 14:46:20 (11:46 BRT); Marcelo não leu. **Marcação de leitura não comprova popup exibido.**
+  lido em 24/11 14:46:20 (11:46 BRT); Marcelo não tinha lido até ~14:50 e marcou como lido às 15:53:55.
+  **Marcação de leitura não comprova popup exibido.**
 
 ## Causa do 302 (conclusão corrigida)
 
@@ -32,10 +34,10 @@ Horários em UTC (BRT = UTC−3). Investigação só com leitura; nenhum login, 
   200 preexistente com cookie anterior ao login → sonda 302. Não há captura da lista para provar (o log não
   registra horário nem origem da linha copiada).
 
-## Correção A (PRs separados, sem deploy)
+## Correção A (implantada em 24/11 — ver seção final)
 
 Reexpiração de módulo resolvido + alvos confirmados em "Renovar agora"/"Liberar"
-(`fix/reexpiracao-modulo-resolvido` na API e `fix/renovacao-alvos-confirmados` no painel).
+(API #36 `fix/reexpiracao-modulo-resolvido`, painel #142 `fix/renovacao-alvos-confirmados`).
 
 ## Proposta C (não implementada) — aba financeira confirmada e requisição nova
 
@@ -63,7 +65,7 @@ Objetivo: nunca copiar uma requisição que pode ser anterior à sessão atual.
 ## Fora deste marco
 
 - B (recuo das verificações de sessões expiradas/bloqueadas).
-- Recuperação dos dois módulos: aguarda a correção A implantada e autorização.
+- (Recuperação dos dois módulos: feita depois da correção A — ver seção final.)
 
 ---
 
@@ -107,8 +109,20 @@ Contêineres de retenção (Exited): `siaa-retencao-pre-reexpiracao-{keepalive,i
 - Estado final: renovação `ativa=true`, `suspensa=false` (v18), sem episódio nem execução; monitor sem
   incidentes abertos; agenda, sessões e históricos preservados.
 
-### Pendências
+- Conferência às 16:29: Acadêmico e Financeiro `valida` (ciclo agendado 16:26:44, 200); última renovação
+  `rn-beea82f…` `concluida`/`completo`; sem execução, episódio, `atual.json` ou trava da prova ocupada; monitor sem
+  incidentes; agenda com o mesmo hash. Inscrições `atualizacao_manual` (302, fluxo manual).
+
+### O que foi validado ao vivo
+- Reabertura do módulo reexpirado (Acadêmico) só com evidência atual, sem tentativa automática.
+- "Renovar agora" exibindo e atingindo os dois módulos; uma execução manual, sem automática duplicada.
+- Publicação e validação dos dois; episódio encerrado; aviso #64 reescrito como recuperado.
+
+### Pendências (não validadas)
+- Caminho "Liberar" com alvos confirmados (uma tentativa por módulo) não foi usado ao vivo.
+- Causa do 302: hipótese consistente (na recuperação, `destaque=financeiro` e coleta 200), mas não comprovada; o
+  atalho `requisicao 200 ja visivel` continuou sendo usado (com a aba confirmada).
 - Proposta C (aba financeira ambígua → requisição nova) não implementada; B (recuo das verificações) fora.
-- Filtro da Rede (#24): a âncora não foi exercitada nesta execução (rótulo lido normalmente).
+- Filtro da Rede (#24): a âncora não foi exercitada (rótulo lido normalmente).
 - Popup de incidente real no painel continua não comprovado (há registro de leitura do aviso #64 por Fabio e
   Marcelo; leitura não prova popup).
