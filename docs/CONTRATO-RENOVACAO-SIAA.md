@@ -261,8 +261,11 @@ por cautela com `bloqueio_motivo=nao_executado`.
 - `solicitar` (manual) atinge os módulos **não resolvidos** do episódio aberto (inclusive bloqueados e reexpirados,
   decisão humana); sem episódio, os dois. Não consome tentativa automática; com ela ativa, a automática não é criada.
 - `liberar` e `solicitar` aceitam `"modulos": [...]` opcional — os alvos **mostrados na confirmação**. Diferente dos
-  alvos atuais → 409 `{"error": "alvos_mudaram", "atual": [...]}` e nada muda; lista inválida → 400. Sem o campo,
-  comportamento anterior (cliente antigo).
+  alvos atuais → 409 `{"error": "alvos_mudaram", "atual": [...]}` e nada muda; lista inválida → 400. Sem o campo
+  (cliente antigo), vale o alvo atual: um painel antigo que mostre só os bloqueados libera também um módulo
+  reexpirado (uma tentativa) sem tê-lo exibido — por isso o painel novo sempre envia `modulos`.
+- `alvos.liberar` é vazio com execução em andamento (a rota responderia 409 `execucao_ativa`). `reexpirado_em` é
+  limpo quando o módulo é liberado ou resolvido de novo.
 - `GET /renovacao/status` ganha `alvos`: `{"renovar_agora": [...], "liberar": [...], "automatica": [...]}` — o que
   cada controle atingiria agora (`automatica` vazio quando nada é elegível).
 

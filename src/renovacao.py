@@ -605,7 +605,8 @@ def alvos(estado: dict, obs: dict, agora: datetime) -> dict:
     else:
         me = ep["modulos_estado"]
         renovar = [m for m in MODULOS if m in me and not me[m]["resolvido"]] or list(MODULOS)
-        liberar_ = _alvos_liberar(ep)
+        # Com execução em andamento "Liberar" é recusado (409): não é oferecido.
+        liberar_ = [] if estado.get("execucao_atual") is not None else _alvos_liberar(ep)
     ok, _motivo = _elegivel_automatica(estado, obs, agora)
     return {"renovar_agora": renovar, "liberar": liberar_,
             "automatica": _alvos_automatica(estado, obs, agora) if ok else []}
@@ -718,7 +719,8 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
                 continue
             dados = ex["modulos"].get(m) or {}
             if _modulo_ok(dados):
-                me[m].update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None)
+                me[m].update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None,
+                             reexpirado_em=None)
             elif novo in ESTADOS_BLOQUEIAM:
                 motivo = "resultado_incerto" if dados.get("publicacao") in PUBLICACAO_INCERTA else _motivo_bloqueio(ex)
                 if (motivo != "resultado_incerto" and ex["estado"] != "interrompida" and _nao_tentado(dados)
@@ -1151,7 +1153,7 @@ def liberar(corpo, agora: datetime | None = None) -> dict:
         for m in alvo:
             # Exatamente uma tentativa automática para cada alvo; resolvidos não mudam.
             ep["modulos_estado"][m].update(bloqueado=False, bloqueio_motivo=None, tentativas_automaticas=0,
-                                           liberado_em=iso(agora))
+                                           liberado_em=iso(agora), reexpirado_em=None)
             liberados.append(m)
         ep["canceladas_automaticas"] = 0
         ep["ultima_cancelada_em"] = None

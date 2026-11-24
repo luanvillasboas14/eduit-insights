@@ -83,6 +83,11 @@ class EvidenciaTest(_Estado24):
         self.reexpirar(hashes=antigo)
         self.assertTrue(self.me()["academico"]["resolvido"])
 
+    def test_ciclo_iniciado_exatamente_na_resolucao_nao_reabre(self) -> None:
+        self.montar()
+        self.reexpirar(inicio=self.resolvido_em)  # fronteira: precisa ser estritamente depois
+        self.assertTrue(self.me()["academico"]["resolvido"])
+
     def test_publicacao_concorrente_nao_reabre(self) -> None:
         self.montar()
         # execução manual em andamento (publicação pode estar acontecendo)
@@ -94,7 +99,7 @@ class EvidenciaTest(_Estado24):
     def test_reinicio_mantem_o_estado_reaberto(self) -> None:
         self.montar()
         self.reexpirar()
-        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")  # transação de escrita do executor
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")  # status() e sondar() gravam o estado reaberto
         bruto = renovacao.ler_estado()[0]  # releitura do disco (= processo novo)
         self.assertFalse(bruto["episodio"]["modulos_estado"]["academico"]["resolvido"])
         self.assertEqual(bruto["episodio"]["modulos_estado"]["academico"]["tentativas_automaticas"], 1)
@@ -150,6 +155,57 @@ class LiberarTest(_Estado24):
             with self.assertRaises(renovacao.Recusa) as e:
                 renovacao.liberar({"episodio_id": self.ep()["id"], "versao": self.versao(), "modulos": ruim}, self.t)
             self.assertEqual(e.exception.http, 400)
+
+
+class RevisaoTest(_Estado24):
+    """Achados da revisão independente."""
+
+    def test_liberar_nao_e_oferecido_com_execucao_em_andamento(self) -> None:
+        self.montar()
+        self.reexpirar()
+        renovacao.solicitar({"pedido_id": PEDIDO, "confirmacao": "substituir_sessoes"}, self.t)
+        self.assertEqual(self.status(self.t)["alvos"]["liberar"], [])
+
+    def test_reexpirado_em_e_limpo_ao_liberar_e_ao_resolver(self) -> None:
+        self.montar()
+        self.reexpirar()
+        renovacao.liberar({"episodio_id": self.ep()["id"], "versao": self.versao(),
+                           "modulos": ["academico", "financeiro"]}, self.t)
+        self.assertIsNone(self.me()["academico"]["reexpirado_em"])
+        self.reexpirar(minutos=3)
+        r = self.sondar(self.t)
+        renovacao.progresso(r["execucao_id"], {"etapa": "credenciais_enviadas"}, self.t)
+        self.concluir_mods(r["execucao_id"], "falhou", {"academico": OK, "financeiro": FALHOU}, erro="coleta_falhou")
+        self.assertIsNone(self.me()["academico"]["reexpirado_em"])
+        self.assertTrue(self.me()["academico"]["resolvido"])
+
+    def test_mesmo_pedido_com_modulos_diferentes_devolve_a_execucao_original(self) -> None:
+        self.montar()
+        self.reexpirar()
+        h1, c1 = renovacao.solicitar({"pedido_id": PEDIDO, "confirmacao": "substituir_sessoes",
+                                      "modulos": ["academico", "financeiro"]}, self.t)
+        h2, c2 = renovacao.solicitar({"pedido_id": PEDIDO, "confirmacao": "substituir_sessoes",
+                                      "modulos": ["financeiro"]}, self.t)
+        self.assertEqual((h1, h2), (201, 200))
+        self.assertEqual(c1["execucao"]["id"], c2["execucao"]["id"])
+
+    def test_cancelamentos_apos_liberar_respeitam_o_teto(self) -> None:
+        self.montar()
+        self.reexpirar()
+        renovacao.liberar({"episodio_id": self.ep()["id"], "versao": self.versao(),
+                           "modulos": ["academico", "financeiro"]}, self.t)
+        for _ in range(renovacao.CANCELADAS_MAX + 2):
+            self.avancar(seconds=renovacao.ESPERA_APOS_CANCELADA_S + 5)
+            self.expira("academico", "financeiro", em=self.t)
+            r = self.sondar(self.t)
+            if r["acao"] != "renovar":
+                break
+            renovacao.concluir(r["execucao_id"], {"estado": "cancelada", "erro": "prova_ja_ativa",
+                                                  "credenciais_enviadas": False}, self.t)
+        me = self.me()
+        self.assertTrue(me["academico"]["bloqueado"] and me["financeiro"]["bloqueado"])
+        self.assertEqual(self.ep()["canceladas_automaticas"], renovacao.CANCELADAS_MAX)
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
 
 
 class RenovarAgoraTest(_Estado24):
