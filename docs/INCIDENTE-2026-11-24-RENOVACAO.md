@@ -64,3 +64,51 @@ Objetivo: nunca copiar uma requisição que pode ser anterior à sessão atual.
 
 - B (recuo das verificações de sessões expiradas/bloqueadas).
 - Recuperação dos dois módulos: aguarda a correção A implantada e autorização.
+
+---
+
+## Implantação da correção A e recuperação assistida (24/11, 15:14–16:20 UTC)
+
+Autorizadas pelo usuário. Renovações suspensas durante a troca (v16 → v17) e restauradas ao final
+(`ativa=true`, `suspensa=false`, v18).
+
+### Versões
+- API #36: head `8a7347d` → merge `f75da78` (`main`); um Deploy do Compose `eduit_insights` (o 1º clique, logo
+  após o login no EasyPanel, não disparou — confirmado no histórico de deploys antes do 2º); contêineres
+  recriados às 15:49:38. `renovacao.py` `4f5890140f` e `diagnostico.py` `882b86779a` iguais à `main` nos 4
+  serviços. Saúde, agenda (`4fe476b864e3eb66`), sessões e históricos preservados.
+- Painel #142: head `ffcbd6e` → merge `adf758b` (`master`); workflow 45430158566 ok; imagem `b7cf0021e27d`;
+  hashes iguais à `master`; `SIAA_AVISOS_INCIDENTES=1` preservada.
+
+### Backups (`docker save`) — `/var/lib/siaa-retencao/pre-reexpiracao-20261124/`
+| Arquivo | sha256 |
+|---|---|
+| `api.tar.gz` (4 imagens `banco_eduit_insights-*:pre-reexpiracao`) | `2a424c57e89c4c07bf04c95f9d0585b135d9ec4e076e812246745be80659a7c3` |
+| `painel.tar.gz` (`ghcr.io/mfpi1209/dcz-crm-sync:pre-reexpiracao`, imagem `cc6823366cc4`) | `b435909a949c2558232af74bd6d409362029f3f764b81f25288f2e77c744611f` |
+| `IDS.txt` | `d3402a6f89d0a909f9fcbc3b10627a8048a5f5698e0bc56b6f4b4c406721a1b5` |
+
+Contêineres de retenção (Exited): `siaa-retencao-pre-reexpiracao-{keepalive,insights-api,session-api,alertas,painel}`.
+
+### Antes da recuperação
+- Depois do deploy da API: Acadêmico reaberto (`reexpirado_em` 15:44:26, sem bloqueio, tentativa consumida);
+  Financeiro bloqueado; `renovar_agora` e `liberar` = Acadêmico e Financeiro; `automatica` vazia.
+- Painel (Conexão SIAA, admin): "Renovar agora atinge: Acadêmico e Financeiro"; Acadêmico "Expirou de novo
+  (… só por ação manual)". Os dois módulos em 302 às 16:04 (evidência atual). "Liberar" não foi usado.
+
+### Recuperação (um único pedido manual)
+- 16:06, pelo botão "Renovar agora" do painel; confirmação exibida: "Módulos atingidos: Acadêmico e Financeiro".
+- Execução `rn-beea82f…` (manual): login local e remoto, coleta e publicação dos dois. **`concluida`/`completo`
+  às 16:11:23**: Acadêmico 200/publicado/validado; Financeiro 200/publicado/validado
+  (`confirmacao … destaque=financeiro`). Episódio encerrado.
+- Keepalive às 16:11:40: acadêmico e financeiro 200 (`disponivel`); inscrições `sessao_expirada` (manual).
+- Alertas: incidente de renovação recuperado na API às 16:11:50; no painel, o aviso #64 foi reescrito como
+  "SIAA recuperado: Renovação SIAA bloqueada" (normal, expira em 01/12) às 16:12:29.
+- Próximo ciclo agendado do keepalive às 16:19:08 (~7,5 min): acadêmico e financeiro 200 (`disponivel`).
+- Estado final: renovação `ativa=true`, `suspensa=false` (v18), sem episódio nem execução; monitor sem
+  incidentes abertos; agenda, sessões e históricos preservados.
+
+### Pendências
+- Proposta C (aba financeira ambígua → requisição nova) não implementada; B (recuo das verificações) fora.
+- Filtro da Rede (#24): a âncora não foi exercitada nesta execução (rótulo lido normalmente).
+- Popup de incidente real no painel continua não comprovado (há registro de leitura do aviso #64 por Fabio e
+  Marcelo; leitura não prova popup).
