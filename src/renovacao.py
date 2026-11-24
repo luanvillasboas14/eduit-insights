@@ -267,6 +267,7 @@ def _validar_estado(dados) -> dict:
                 _checar(type(d.get("bloqueado")) is bool and type(d.get("resolvido")) is bool)
                 _checar(d.get("bloqueio_motivo") is None or d.get("bloqueio_motivo") in BLOQUEIO_MOTIVOS)
                 _checar(_iso_ou_none(d.get("resolvido_em")) and _iso_ou_none(d.get("liberado_em")))
+                _checar(_iso_ou_none(d.get("reexpirado_em")))
         _garantir_modulos_estado(ep)
     atual = dados.get("execucao_atual")
     if atual is not None:
@@ -589,6 +590,14 @@ def _alvos_automatica(estado: dict, obs: dict, agora: datetime) -> list[str]:
             and me[m]["tentativas_automaticas"] == 0 and _modulo_fresco(m, obs, agora, ep, estado)]
 
 
+def _alvos_liberar(ep: dict) -> list[str]:
+    """Bloqueados e pendentes com a tentativa automática já consumida (ex.: reexpirado depois de
+    resolvido). Liberar dá exatamente uma tentativa a cada um."""
+    me = ep["modulos_estado"]
+    return [m for m in MODULOS if m in me and not me[m]["resolvido"]
+            and (me[m]["bloqueado"] or me[m]["tentativas_automaticas"] > 0)]
+
+
 def alvos(estado: dict, obs: dict, agora: datetime) -> dict:
     ep = estado.get("episodio")
     if ep is None:
@@ -596,7 +605,8 @@ def alvos(estado: dict, obs: dict, agora: datetime) -> dict:
     else:
         me = ep["modulos_estado"]
         renovar = [m for m in MODULOS if m in me and not me[m]["resolvido"]] or list(MODULOS)
-        liberar_ = [m for m in MODULOS if m in me and me[m]["bloqueado"]]
+        # Com execução em andamento "Liberar" é recusado (409): não é oferecido.
+        liberar_ = [] if estado.get("execucao_atual") is not None else _alvos_liberar(ep)
     ok, _motivo = _elegivel_automatica(estado, obs, agora)
     return {"renovar_agora": renovar, "liberar": liberar_,
             "automatica": _alvos_automatica(estado, obs, agora) if ok else []}
@@ -709,7 +719,8 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
                 continue
             dados = ex["modulos"].get(m) or {}
             if _modulo_ok(dados):
-                me[m].update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None)
+                me[m].update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None,
+                             reexpirado_em=None)
             elif novo in ESTADOS_BLOQUEIAM:
                 motivo = "resultado_incerto" if dados.get("publicacao") in PUBLICACAO_INCERTA else _motivo_bloqueio(ex)
                 if (motivo != "resultado_incerto" and ex["estado"] != "interrompida" and _nao_tentado(dados)
@@ -798,14 +809,35 @@ def _atualizar_episodio(estado: dict, obs: dict, agora: datetime) -> None:
     novos = {m for m, em in expirados.items() if em >= desde} - set(me)
     for m in novos:
         me[m] = _modulo_estado_vazio()
-    # Módulo resolvido continua resolvido até o episódio terminar (sem reabertura no mesmo
-    # episódio): uma nova expiração dele vira episódio novo quando este fechar.
+    if estado.get("execucao_atual") is None:
+        _reabrir_reexpirados(me, mods, expirados, agora)
     _derivar_episodio(ep)
     if estado.get("execucao_atual") is not None:
         return  # não encerra no meio de uma execução
     validos = [mods[m]["em"] for m in MODULOS if mods[m]["classe"] == "disponivel" and mods[m]["em"] and mods[m]["em"] > desde]
     if len(validos) == len(MODULOS):
         _encerrar_episodio(estado, max(validos))
+
+
+def _reabrir_reexpirados(me: dict, mods: dict, expirados: dict, agora: datetime) -> None:
+    """Módulo resolvido que expirou de novo volta a pendente, sem tentativa automática nova.
+
+    Só com evidência válida (``_evidencia_valida``: cookie atual, ciclo depois do corte) registrada
+    **e** com ciclo iniciado depois de ``resolvido_em``: a sonda da versão publicada, não a de
+    antes da publicação. Nunca durante uma execução (publicação concorrente). Bloqueios e
+    tentativas não são apagados; a tentativa conta como consumida (``max(atual, 1)``): a volta
+    só acontece por ação humana ("Renovar agora" ou "Liberar").
+    """
+    for m, em in expirados.items():
+        d = me.get(m)
+        if d is None or not d["resolvido"]:
+            continue
+        resolvido = parse_iso(d.get("resolvido_em"))
+        inicio = mods[m].get("inicio_ciclo")
+        if resolvido is None or inicio is None or em <= resolvido or inicio <= resolvido:
+            continue
+        d.update(resolvido=False, reexpirado_em=iso(em, ms=True),
+                 tentativas_automaticas=max(d["tentativas_automaticas"], 1))
 
 
 def _manter(estado: dict, obs: dict, agora: datetime) -> None:
@@ -907,6 +939,17 @@ def _objeto(corpo, permitidos: tuple[str, ...], obrigatorios: tuple[str, ...]) -
         if campo not in corpo:
             raise Recusa(400, f"{campo}: obrigatorio")
     return corpo
+
+
+def _modulos_confirmados(corpo: dict) -> list[str] | None:
+    """``modulos`` mostrados na confirmação (opcional; ordem canônica). None = cliente antigo."""
+    if "modulos" not in corpo:
+        return None
+    lista = corpo["modulos"]
+    if (not isinstance(lista, list) or not lista or len(lista) > len(MODULOS)
+            or any(m not in MODULOS for m in lista) or len(set(lista)) != len(lista)):
+        raise Recusa(400, "modulos: lista de academico/financeiro sem repeticao")
+    return [m for m in MODULOS if m in lista]
 
 
 def _campo_seguro(nome) -> str:
@@ -1085,8 +1128,9 @@ def salvar_suspensao(corpo, agora: datetime | None = None) -> dict:
 
 def liberar(corpo, agora: datetime | None = None) -> dict:
     """POST /renovacao/liberar: zera bloqueio e tentativas daquele episódio; não inicia nada."""
-    corpo = _objeto(corpo, ("episodio_id", "versao"), ("episodio_id", "versao"))
+    corpo = _objeto(corpo, ("episodio_id", "versao", "modulos"), ("episodio_id", "versao"))
     ep_id = corpo.get("episodio_id")
+    confirmados = _modulos_confirmados(corpo)
     if not isinstance(ep_id, str) or not _EP_ID_RE.match(ep_id):
         raise Recusa(400, "episodio_id: formato ep-<16 hex>")
     versao = _versao(corpo)
@@ -1098,15 +1142,19 @@ def liberar(corpo, agora: datetime | None = None) -> dict:
         ep = tx.estado.get("episodio")
         if ep is None or ep["id"] != ep_id:
             raise Recusa(409, "episodio", atual=ep["id"] if ep else None)
-        if not ep["bloqueado"]:
+        if tx.estado.get("execucao_atual") is not None:
+            raise Recusa(409, "execucao_ativa")
+        alvo = _alvos_liberar(ep)
+        if not alvo:
             raise Recusa(409, "episodio_nao_bloqueado")
+        if confirmados is not None and confirmados != alvo:
+            raise Recusa(409, "alvos_mudaram", atual=alvo)
         liberados = []
-        for m in MODULOS:
-            d = ep["modulos_estado"].get(m)
-            if d is not None and d["bloqueado"]:
-                # Só o módulo bloqueado volta a ter tentativa; resolvidos não mudam.
-                d.update(bloqueado=False, bloqueio_motivo=None, tentativas_automaticas=0, liberado_em=iso(agora))
-                liberados.append(m)
+        for m in alvo:
+            # Exatamente uma tentativa automática para cada alvo; resolvidos não mudam.
+            ep["modulos_estado"][m].update(bloqueado=False, bloqueio_motivo=None, tentativas_automaticas=0,
+                                           liberado_em=iso(agora), reexpirado_em=None)
+            liberados.append(m)
         ep["canceladas_automaticas"] = 0
         ep["ultima_cancelada_em"] = None
         ep["liberado_em"] = iso(agora)
@@ -1125,8 +1173,9 @@ def _procurar_execucao(estado: dict, execucao_id: str) -> dict | None:
 
 def solicitar(corpo, agora: datetime | None = None) -> tuple[int, dict]:
     """POST /renovacao/solicitar (manual). 201 nova, 200 mesmo ``pedido_id``."""
-    corpo = _objeto(corpo, ("pedido_id", "confirmacao"), ("pedido_id", "confirmacao"))
+    corpo = _objeto(corpo, ("pedido_id", "confirmacao", "modulos"), ("pedido_id", "confirmacao"))
     pedido = corpo.get("pedido_id")
+    confirmados = _modulos_confirmados(corpo)
     if not isinstance(pedido, str) or not _PEDIDO_RE.match(pedido):
         raise Recusa(400, "pedido_id: 32 caracteres hexadecimais minusculos")
     if corpo.get("confirmacao") != CONFIRMACAO:
@@ -1147,6 +1196,8 @@ def solicitar(corpo, agora: datetime | None = None) -> tuple[int, dict]:
             raise Recusa(409, "disponibilidade_desconhecida")
         ep = estado.get("episodio")
         modulos = alvos(estado, obs, agora)["renovar_agora"]
+        if confirmados is not None and confirmados != modulos:
+            raise Recusa(409, "alvos_mudaram", atual=modulos)
         ex = _nova_execucao("manual", modulos, "manual", agora, ep["id"] if ep else None)
         ex["_pedido_id"] = pedido
         estado["execucao_atual"] = ex

@@ -207,7 +207,8 @@ class LiberarTest(_Sel):
         r2 = self.sondar(self.t)
         self.assertEqual((r2["acao"], r2["modulos"]), ("renovar", ["financeiro"]))
 
-    def test_resolvido_nao_reabre_no_mesmo_episodio(self) -> None:
+    def test_resolvido_reexpirado_volta_a_pendente_sem_tentativa_automatica(self) -> None:
+        # 24/11: acadêmico resolvido e depois expirado sobre o cookie publicado; financeiro bloqueado.
         r = self.atribuir("academico", "financeiro")
         self.concluir_mods(r["execucao_id"], "falhou", {"academico": OK, "financeiro": FALHOU}, erro="coleta_falhou")
         self.avancar(minutes=2)
@@ -215,8 +216,11 @@ class LiberarTest(_Sel):
         self.status(self.t)
         self.avancar(minutes=5)
         self.expira("academico", "financeiro", em=self.t)  # acadêmico expira de novo
-        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")  # resolvido não reabre; financeiro bloqueado
-        self.assertEqual(self.status(self.t)["alvos"]["renovar_agora"], ["financeiro"])
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")  # reexpiração não dá tentativa automática
+        st = self.status(self.t)
+        self.assertEqual(st["alvos"]["renovar_agora"], ["academico", "financeiro"])
+        self.assertEqual(st["alvos"]["liberar"], ["academico", "financeiro"])
+        self.assertEqual(st["alvos"]["automatica"], [])
 
 class ManualSeletivoTest(_Sel):
     def test_manual_atinge_os_nao_resolvidos(self) -> None:
@@ -273,7 +277,8 @@ class RevisaoTest(_Sel):
         self.avancar(minutes=3)
         self.expira("academico", "financeiro", em=self.t)
         st = self.status(self.t)
-        self.assertEqual(st["alvos"]["renovar_agora"], ["financeiro"])
+        # O acadêmico reexpirou sobre o cookie publicado: volta a ser alvo da ação manual.
+        self.assertEqual(st["alvos"]["renovar_agora"], ["academico", "financeiro"])
         self.assertEqual(st["alvos"]["automatica"], [])
 
     def test_cancelamentos_nao_apagam_bloqueio_anterior(self) -> None:

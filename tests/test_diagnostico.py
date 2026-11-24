@@ -26,7 +26,7 @@ CHAVES_RENOVACAO = {"criada_em", "inicio", "fim", "tipo", "estado", "gatilho", "
                     "erro", "janela_fechou_durante", "modulos_solicitados", "resultado"}
 CHAVES_RENOVACAO_MOD = {"coleta", "http", "publicacao", "vinculo", "sessao_validada", "situacao", "motivo_situacao"}
 CHAVES_MOD_ESTADO = {"tentativas_automaticas", "bloqueado", "bloqueio_motivo", "resolvido", "resolvido_em",
-                     "liberado_em"}
+                     "liberado_em", "reexpirado_em"}
 
 # Valores fictícios que nunca podem aparecer na exportação.
 SEGREDOS = (
