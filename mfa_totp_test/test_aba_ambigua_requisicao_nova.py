@@ -1,11 +1,14 @@
-"""Aba do módulo ambígua (incidente de 24/11/2026): requisição nova em vez da linha já visível.
+"""Aba do módulo ambígua (incidente de 24/11/2026): Rede limpa e requisição nova, sem reaproveitar linha.
 
 Sem navegador nem OCR real: capturas, leituras da lista e cliques simulados. Confere que
 - com o destaque explícito do módulo o fluxo continua igual (atalho da linha já visível permitido);
-- com a aba ambígua (inclusive fatos ausentes) a linha já visível nunca é usada: um Buscar e uma linha
-  200 nova com evidência suficiente (antigas no lugar, uma a mais, abaixo das antigas, em duas capturas);
-- rolagem, reordenação e OCR instável não fazem uma linha antiga parecer nova: parada sem cópia;
-- na captura da cópia a lista é reconferida e só a linha nova do módulo com 200 é clicada.
+- com a aba ambígua (inclusive fatos ausentes) a linha já visível nunca é usada: um clique em Limpar,
+  lista vazia com evidência POSITIVA (indicador confirmado) em duas capturas e de novo imediatamente
+  antes do Buscar, um Buscar e exatamente uma requisição do módulo com 200;
+- sem indicador confirmado neste ambiente, para antes de qualquer clique (validação pendente);
+- limpeza malsucedida, OCR sem linhas e sem indicador, tráfego concorrente: parada sem cópia;
+- na captura da cópia a lista é reconferida e só a requisição única do módulo com 200 é clicada.
+Comprova requisição posterior à limpeza; não prova que o Buscar a causou se houver tráfego automático.
 A causa do 302 de 24/11 continua hipótese; estes testes cobrem só o comportamento novo.
 """
 from __future__ import annotations
@@ -21,13 +24,18 @@ from canvas_remote.screen_nav import ScreenFacts
 FIN = next(m for m in cf._MODULES if m["modulo"] == "financeiro")
 SENSIVEIS = ("JSESSIONID", "TS01", "cookie", "curl", "ViewState", "Bearer", "@")
 A, B, C = 332.0, 350.0, 368.0  # posições de linhas consecutivas na lista
-VELHA, NOVA_SIG, OUTRA = "200 fetch 45ms", "200 fetch 61ms", "200 fetch 38ms"  # assinaturas (outras colunas)
+VAZIA_TXT = "indicador de lista vazia"  # marcador fictício (o real ainda não foi confirmado no Edge)
+MARC = (VAZIA_TXT,)
 
 
-def L(*linhas, ok=None):
-    """Leitura da lista: linhas (y, assinatura) e as posições com 200 (padrão: todas)."""
-    todas = [(y, s) for y, s in linhas]
-    return todas, (list(ok) if ok is not None else [y for y, _s in todas])
+def L(*ys, ok=None, textos=()):
+    """Leitura da lista: posições das linhas do módulo e as com 200 (padrão: todas)."""
+    return cf.LeituraLista(tuple(textos), tuple(ys), tuple(ok) if ok is not None else tuple(ys))
+
+
+def V():
+    """Lista vazia com o indicador visível."""
+    return L(textos=(VAZIA_TXT,))
 
 
 def _view(i=1):
@@ -44,7 +52,7 @@ class OrquestracaoTest(unittest.TestCase):
 
     def rodar(self, fatos):
         chamadas = []
-        nova = cf.LinhaNova(B, ((A, VELHA),))
+        nova = cf.LinhaNova(B)
         with patch.object(cf, "open_consulta"), patch.object(cf, "open_rede"), \
                 patch.object(cf, "_confirmar_modulo", return_value=fatos), \
                 patch.object(cf, "_gerar_consulta_200", side_effect=lambda *a, **k: chamadas.append("atalho_ou_buscar")), \
@@ -82,63 +90,54 @@ class ConfirmarModuloTest(unittest.TestCase):
                 cf._confirmar_modulo(SimpleNamespace(), "financeiro")
 
 
-class AvaliarLinhaNovaTest(unittest.TestCase):
-    """Regra pura: antigas no lugar e com a mesma assinatura, uma a mais, a nova com 200 e abaixo."""
+class AvaliarListaVaziaTest(unittest.TestCase):
+    """Evidência positiva de lista vazia: indicador confirmado presente e nenhuma linha do módulo."""
 
-    ANT = ((A, VELHA),)
+    def test_sem_indicador_confirmado_nunca_e_vazia(self) -> None:
+        self.assertEqual(cf.MARCADORES_LISTA_VAZIA, ())  # pendente de validação neste ambiente
+        self.assertEqual(cf.avaliar_lista_vazia(V()), "indicador_nao_confirmado")
 
-    def test_nova_abaixo_das_antigas(self) -> None:
-        self.assertEqual(cf.avaliar_linha_nova(self.ANT, L((A, VELHA), (B, NOVA_SIG))), (B, "ok"))
+    def test_indicador_e_nenhuma_linha_e_vazia(self) -> None:
+        self.assertEqual(cf.avaliar_lista_vazia(V(), MARC), "vazia")
 
-    def test_lista_vazia_e_nova_valida(self) -> None:
-        self.assertEqual(cf.avaliar_linha_nova((), L((A, NOVA_SIG))), (A, "ok"))
+    def test_ocr_sem_linhas_e_sem_indicador_nao_basta(self) -> None:
+        self.assertEqual(cf.avaliar_lista_vazia(L(), MARC), "sem_indicador")
 
-    def test_rolagem_desloca_as_antigas(self) -> None:
-        self.assertEqual(cf.avaliar_linha_nova(self.ANT, L((B, VELHA), (C, NOVA_SIG))), (None, "antigas_deslocadas"))
+    def test_ocr_sem_linhas_com_lista_nao_vazia_nao_passa(self) -> None:
+        # OCR não achou linhas, mas a lista não esvaziou: o indicador não aparece → não é vazia
+        self.assertEqual(cf.avaliar_lista_vazia(L(textos=("nome", "status", "tipo")), MARC), "sem_indicador")
 
-    def test_rolagem_sem_nova_nao_parece_nova(self) -> None:
-        # só a antiga, deslocada uma linha: a regra anterior (só posição) a aceitaria como nova
-        self.assertEqual(cf.avaliar_linha_nova(self.ANT, L((B, VELHA))), (None, "antigas_deslocadas"))
-
-    def test_reordenacao_mais_nova_no_topo_e_detectada_pela_assinatura(self) -> None:
-        # nova entrou em A (topo) e a antiga desceu para B: por posição seria igual a "nova em B"
-        self.assertEqual(cf.avaliar_linha_nova(self.ANT, L((A, NOVA_SIG), (B, VELHA))), (None, "antiga_trocada"))
-
-    def test_reordenacao_com_duas_antigas(self) -> None:
-        ant = ((A, VELHA), (B, OUTRA))
-        self.assertEqual(cf.avaliar_linha_nova(ant, L((A, NOVA_SIG), (B, VELHA), (C, OUTRA))), (None, "antiga_trocada"))
-
-    def test_ocr_leu_diferente_a_assinatura_da_antiga_para(self) -> None:
-        self.assertEqual(cf.avaliar_linha_nova(self.ANT, L((A, "200 fetch 4Sms"), (B, NOVA_SIG))), (None, "antiga_trocada"))
-
-    def test_ocr_perdeu_uma_antiga_depois(self) -> None:
-        ant = ((A, VELHA), (B, OUTRA))
-        self.assertEqual(cf.avaliar_linha_nova(ant, L((A, VELHA), (C, NOVA_SIG))), (None, "antigas_deslocadas"))
-
-    def test_linha_a_mais_sem_200(self) -> None:
-        self.assertEqual(cf.avaliar_linha_nova(self.ANT, L((A, VELHA), (B, "pendente"), ok=[A])), (None, "sem_200_nova"))
-
-    def test_duas_a_mais(self) -> None:
-        self.assertEqual(cf.avaliar_linha_nova(self.ANT, L((A, VELHA), (B, NOVA_SIG), (C, OUTRA))),
-                         (None, "total_inesperado"))
-
-    def test_nenhuma_a_mais(self) -> None:
-        self.assertEqual(cf.avaliar_linha_nova(self.ANT, L((A, VELHA))), (None, "sem_linha_nova"))
+    def test_indicador_com_linha_do_modulo_e_contradicao(self) -> None:
+        self.assertEqual(cf.avaliar_lista_vazia(L(A, textos=(VAZIA_TXT,)), MARC), "nao_vazia")
 
     def test_ilegivel(self) -> None:
-        self.assertEqual(cf.avaliar_linha_nova(self.ANT, None), (None, "lista_ilegivel"))
-
-    def test_limite_conhecido_assinatura_identica_nao_e_detectavel(self) -> None:
-        # Limitação documentada: nova no topo com assinatura idêntica à antiga (mesmo tamanho e tempo)
-        # é indistinguível por OCR; a sonda (validate_curl + probe) continua impedindo publicar cookie
-        # que não responde 200 autenticado.
-        self.assertEqual(cf.avaliar_linha_nova(self.ANT, L((A, VELHA), (B, VELHA))), (B, "ok"))
+        self.assertEqual(cf.avaliar_lista_vazia(None, MARC), "lista_ilegivel")
 
 
-class RequisicaoNovaTest(unittest.TestCase):
-    """_gerar_consulta_nova: duas leituras iguais antes; a mesma nova em duas capturas depois."""
+class AvaliarRequisicaoUnicaTest(unittest.TestCase):
+    def test_uma_requisicao_200(self) -> None:
+        self.assertEqual(cf.avaliar_requisicao_unica(L(A)), (A, "ok"))
 
-    def rodar(self, leituras, *, botao=True):
+    def test_nenhuma(self) -> None:
+        self.assertEqual(cf.avaliar_requisicao_unica(V()), (None, "sem_requisicao"))
+
+    def test_trafego_concorrente(self) -> None:
+        self.assertEqual(cf.avaliar_requisicao_unica(L(A, B)), (None, "trafego_concorrente"))
+
+    def test_sem_200(self) -> None:
+        self.assertEqual(cf.avaliar_requisicao_unica(L(A, ok=())), (None, "sem_200"))
+
+    def test_200_em_outra_linha_nao_conta(self) -> None:
+        self.assertEqual(cf.avaliar_requisicao_unica(L(A, ok=(C,))), (None, "sem_200"))
+
+    def test_ilegivel(self) -> None:
+        self.assertEqual(cf.avaliar_requisicao_unica(None), (None, "lista_ilegivel"))
+
+
+class LimpezaDaRedeTest(unittest.TestCase):
+    """_gerar_consulta_nova: Limpar uma vez, vazia positiva, reconferência antes do Buscar, um Buscar."""
+
+    def rodar(self, leituras, *, marcadores=MARC, botao=(900.0, 140.0), buscar=True):
         cliques = []
         log = RunLog()
         seq = iter(leituras)
@@ -157,8 +156,13 @@ class RequisicaoNovaTest(unittest.TestCase):
             relogio["t"] += 1.0
             return relogio["t"]
 
-        with patch.object(cf, "refresh", side_effect=lambda _p: _view()), patch.object(cf, "_linhas_modulo", side_effect=ler), \
-                patch.object(cf, "_button", return_value=object() if botao else None), \
+        with patch.object(cf, "MARCADORES_LISTA_VAZIA", marcadores), \
+                patch.object(cf, "refresh", side_effect=lambda _p: _view()), \
+                patch.object(cf, "_rede", return_value=object()), \
+                patch.object(cf, "_botao_limpar", return_value=botao), \
+                patch.object(cf, "_ler_lista", side_effect=ler), \
+                patch.object(cf, "click_shot", side_effect=lambda *a: cliques.append("limpar")), \
+                patch.object(cf, "_button", return_value=object() if buscar else None), \
                 patch.object(cf, "_click_button", side_effect=lambda *a: cliques.append("buscar")), \
                 patch.object(cf, "_pause"), patch.object(cf.time, "perf_counter", side_effect=agora):
             try:
@@ -168,64 +172,83 @@ class RequisicaoNovaTest(unittest.TestCase):
                 nova, erro = None, str(exc)
         return nova, erro, cliques, log
 
-    def test_aba_ambigua_com_requisicao_antiga_ignora_a_antiga(self) -> None:
-        antes, depois = L((A, VELHA)), L((A, VELHA), (B, NOVA_SIG))
-        nova, erro, cliques, log = self.rodar([antes, antes, depois, depois])
-        self.assertEqual((erro, nova), ("", cf.LinhaNova(B, ((A, VELHA),))))
-        self.assertEqual(cliques, ["buscar"])  # Buscar sempre, mesmo com 200 já visível
+    # leituras: [antes do Limpar, vazia 1, vazia 2, imediatamente antes do Buscar, depois do Buscar...]
+    def test_aba_ambigua_com_requisicao_antiga_limpa_e_usa_so_a_nova(self) -> None:
+        nova, erro, cliques, log = self.rodar([L(A), V(), V(), V(), L(B), L(B)])
+        self.assertEqual((erro, nova), ("", cf.LinhaNova(B)))
+        self.assertEqual(cliques, ["limpar", "buscar"])  # um clique em cada
+        self.assertIn("requisicao nova financeiro", log.recoveries)
         self.assertNotIn("requisicao 200 ja visivel financeiro", log.recoveries)
+        self.assertTrue(any("caminho=limpeza_rede linhas_antes=1 linhas_depois=1 resultado=ok" in d
+                            for d in log.diagnostics))
 
-    def test_nova_requisicao_valida_com_lista_vazia(self) -> None:
-        nova, erro, cliques, _ = self.rodar([L(), L(), L(), L((A, NOVA_SIG)), L((A, NOVA_SIG))])
-        self.assertEqual((erro, nova.y, cliques), ("", A, ["buscar"]))
+    def test_indicador_nao_confirmado_para_antes_de_qualquer_clique(self) -> None:
+        nova, erro, cliques, log = self.rodar([L(A)], marcadores=())
+        self.assertEqual((erro, cliques), ("requisicao nova sem evidencia indicador nao confirmado", []))
+        self.assertTrue(any("resultado=indicador_nao_confirmado" in d for d in log.diagnostics))
 
-    def test_nova_vista_uma_vez_so_nao_basta(self) -> None:
-        # OCR mostra a nova numa captura e depois ela some: sem duas capturas iguais, sem evidência
-        nova, erro, _c, _l = self.rodar([L((A, VELHA)), L((A, VELHA)), L((A, VELHA), (B, NOVA_SIG)), L((A, VELHA))])
-        self.assertTrue(erro.startswith("requisicao nova sem evidencia"), erro)
+    def test_botao_limpar_ausente_para_sem_clicar(self) -> None:
+        nova, erro, cliques, _ = self.rodar([L(A)], botao=None)
+        self.assertEqual((erro, cliques), ("requisicao nova sem evidencia botao limpar ausente", []))
 
-    def test_lista_instavel_antes_do_clique_para_sem_clicar(self) -> None:
-        # OCR perdeu a linha antiga numa das leituras de antes: não clica
-        nova, erro, cliques, log = self.rodar([L(), L((A, VELHA))])
-        self.assertEqual((erro, cliques), ("lista da rede instavel", []))
-        self.assertTrue(any("lista_antes=instavel" in d for d in log.diagnostics))
+    def test_limpeza_malsucedida_para_sem_buscar(self) -> None:
+        nova, erro, cliques, log = self.rodar([L(A), L(A)])  # a linha antiga continua
+        self.assertEqual((erro, cliques), ("requisicao nova sem evidencia limpeza malsucedida", ["limpar"]))
 
-    def test_reordenacao_depois_do_clique_para_sem_copia(self) -> None:
-        antes = L((A, VELHA))
-        nova, erro, cliques, _l = self.rodar([antes, antes, L((A, NOVA_SIG), (B, VELHA))])
-        self.assertEqual(erro, "requisicao nova sem evidencia antiga trocada")
+    def test_ocr_sem_linhas_com_lista_nao_vazia_para_sem_buscar(self) -> None:
+        # OCR deixou de ler a linha antiga, mas o indicador de vazia não aparece: não basta
+        nova, erro, cliques, _ = self.rodar([L(A), L()])
+        self.assertEqual((erro, cliques), ("requisicao nova sem evidencia sem indicador", ["limpar"]))
 
-    def test_rolagem_depois_do_clique_para_sem_copia(self) -> None:
-        nova, erro, cliques, log = self.rodar([L((A, VELHA)), L((A, VELHA)), L((B, VELHA), (C, NOVA_SIG))])
-        self.assertEqual(erro, "requisicao nova sem evidencia antigas deslocadas")
-        self.assertEqual(cliques, ["buscar"])
+    def test_vazia_vista_uma_vez_so_nao_basta(self) -> None:
+        nova, erro, cliques, _ = self.rodar([L(A), V(), L()])
+        self.assertEqual((erro, cliques), ("requisicao nova sem evidencia sem indicador", ["limpar"]))
 
-    def test_ambiguidade_persistente_para_com_diagnostico_sanitizado(self) -> None:
-        nova, erro, cliques, log = self.rodar([L((A, VELHA))])  # nada novo aparece
-        self.assertEqual((erro, nova, cliques), ("requisicao nova sem evidencia sem linha nova", None, ["buscar"]))
+    def test_trafego_entre_a_limpeza_e_o_buscar_para_sem_buscar(self) -> None:
+        nova, erro, cliques, _ = self.rodar([L(A), V(), V(), L(B)])
+        self.assertEqual((erro, cliques), ("requisicao nova sem evidencia trafego antes do buscar", ["limpar"]))
+
+    def test_trafego_concorrente_depois_do_buscar_para_sem_copia(self) -> None:
+        nova, erro, cliques, log = self.rodar([L(A), V(), V(), V(), L(B, C)])
+        self.assertEqual((erro, cliques), ("requisicao nova sem evidencia trafego concorrente", ["limpar", "buscar"]))
         nota = [d for d in log.diagnostics if d.startswith("aba_ambigua")][-1]
-        self.assertIn("modulo=financeiro caminho=requisicao_nova linhas_antes=1 linhas_depois=1 resultado=sem_linha_nova", nota)
+        self.assertIn("linhas_antes=1 linhas_depois=2 resultado=trafego_concorrente", nota)
         for s in SENSIVEIS:
             self.assertNotIn(s, " ".join(log.diagnostics))
 
-    def test_lista_ilegivel_antes_do_clique_para_sem_clicar(self) -> None:
-        nova, erro, cliques, _l = self.rodar([None])
-        self.assertEqual((erro, cliques), ("lista da rede ilegivel", []))
+    def test_requisicao_vista_uma_vez_so_nao_basta(self) -> None:
+        nova, erro, _c, _l = self.rodar([L(A), V(), V(), V(), L(B), V()])
+        self.assertEqual(erro, "requisicao nova sem evidencia sem requisicao")
+
+    def test_requisicao_sem_200_para(self) -> None:
+        nova, erro, _c, _l = self.rodar([L(A), V(), V(), V(), L(B, ok=())])
+        self.assertEqual(erro, "requisicao nova sem evidencia sem 200")
+
+    def test_nenhuma_requisicao_depois_do_buscar(self) -> None:
+        nova, erro, cliques, _ = self.rodar([V(), V(), V(), V()])
+        self.assertEqual((erro, cliques), ("requisicao nova sem evidencia sem requisicao", ["limpar", "buscar"]))
+
+    def test_lista_ilegivel_depois_da_limpeza(self) -> None:
+        nova, erro, cliques, _ = self.rodar([L(A), None])
+        self.assertEqual((erro, cliques), ("requisicao nova sem evidencia lista ilegivel", ["limpar"]))
 
     def test_sem_botao_buscar_para(self) -> None:
-        nova, erro, cliques, _l = self.rodar([L()], botao=False)
-        self.assertEqual((erro, cliques), ("buscar ausente", []))
+        nova, erro, cliques, _ = self.rodar([L(A), V(), V(), V()], buscar=False)
+        self.assertEqual((erro, cliques), ("buscar ausente", ["limpar"]))
+
+    def test_nunca_usa_ctrl_l(self) -> None:
+        import inspect
+        self.assertNotIn("ctrl+l", inspect.getsource(cf._gerar_consulta_nova).lower().replace("nunca ctrl+l", ""))
 
 
 class CopiaDaLinhaNovaTest(unittest.TestCase):
-    """_locate_list com linha_nova: reconfere a lista na captura da cópia; só a linha nova 200."""
+    """_locate_list com linha_nova: reconfere na captura da cópia; só a requisição única 200."""
 
-    def localizar(self, todas, ok_200, nova, sig=None):
+    def localizar(self, todas, ok_200, nova):
         log = RunLog()
         with patch.object(cf, "_rede", return_value=object()), patch.object(cf, "_panel_box", return_value=(0, 0, 1, 1)), \
                 patch.object(cf, "read_ocr", return_value=([], [])), patch.object(cf, "layout_of", return_value=object()), \
                 patch.object(cf, "module_rows", return_value=[_palavra(y) for y in todas]), \
-                patch.object(cf, "row_signature", side_effect=lambda _w, _l, y, _t: (sig or {}).get(y, VELHA if y == A else NOVA_SIG)), \
                 patch.object(cf, "request_words", return_value=[_palavra(y) for y in ok_200]), \
                 patch.object(cf, "list_target", side_effect=AssertionError("não pode cair na primeira linha")):
             try:
@@ -235,31 +258,30 @@ class CopiaDaLinhaNovaTest(unittest.TestCase):
                 alvo, erro = None, str(exc)
         return alvo, erro, log
 
-    def test_copia_mira_a_linha_nova_e_nao_a_antiga(self) -> None:
-        alvo, erro, log = self.localizar([A, B], [A, B], cf.LinhaNova(B, ((A, VELHA),)))
+    def test_copia_mira_a_requisicao_nova(self) -> None:
+        alvo, erro, log = self.localizar([B], [B], cf.LinhaNova(B))
         self.assertEqual((erro, alvo.shot_y), ("", B))
         self.assertTrue(any("linha linha_nova" in d for d in log.diagnostics))
 
-    def test_rolou_entre_a_busca_e_a_copia_para_sem_clicar(self) -> None:
-        alvo, erro, log = self.localizar([B, C], [B, C], cf.LinhaNova(B, ((A, VELHA),)))
-        self.assertEqual((alvo, erro), (None, "linha nova ausente antigas deslocadas"))
+    def test_trafego_entre_a_busca_e_a_copia_para_sem_clicar(self) -> None:
+        alvo, erro, _ = self.localizar([B, C], [B, C], cf.LinhaNova(B))
+        self.assertEqual((alvo, erro), (None, "linha nova ausente trafego concorrente"))
 
-    def test_reordenou_entre_a_busca_e_a_copia_para_sem_clicar(self) -> None:
-        alvo, erro, _ = self.localizar([A, B], [A, B], cf.LinhaNova(B, ((A, VELHA),)), sig={A: NOVA_SIG, B: VELHA})
-        self.assertEqual((alvo, erro), (None, "linha nova ausente antiga trocada"))
+    def test_linha_antiga_reapareceu_para_sem_clicar(self) -> None:
+        alvo, erro, _ = self.localizar([A, B], [A, B], cf.LinhaNova(B))
+        self.assertEqual((alvo, erro), (None, "linha nova ausente trafego concorrente"))
 
-    def test_linha_nova_perdeu_o_200_para_sem_clicar(self) -> None:
-        alvo, erro, _ = self.localizar([A, B], [A], cf.LinhaNova(B, ((A, VELHA),)))
-        self.assertEqual((alvo, erro), (None, "linha nova ausente sem 200 nova"))
+    def test_perdeu_o_200_para_sem_clicar(self) -> None:
+        alvo, erro, _ = self.localizar([B], [], cf.LinhaNova(B))
+        self.assertEqual((alvo, erro), (None, "linha nova ausente sem 200"))
 
-    def test_linha_nova_em_outra_posicao_para_sem_clicar(self) -> None:
-        alvo, erro, _ = self.localizar([A, C], [A, C], cf.LinhaNova(B, ((A, VELHA),)))
+    def test_rolou_para_outra_posicao_para_sem_clicar(self) -> None:
+        alvo, erro, _ = self.localizar([C], [C], cf.LinhaNova(B))
         self.assertEqual((alvo, erro), (None, "linha nova ausente linha deslocada"))
 
-    def test_linha_de_outro_modulo_nao_conta(self) -> None:
-        # module_rows/request_words já filtram pelo nome do módulo: outra requisição não entra na contagem
-        alvo, erro, _ = self.localizar([A], [A], cf.LinhaNova(B, ((A, VELHA),)))
-        self.assertEqual((alvo, erro), (None, "linha nova ausente sem linha nova"))
+    def test_sumiu_para_sem_clicar(self) -> None:
+        alvo, erro, _ = self.localizar([], [], cf.LinhaNova(B))
+        self.assertEqual((alvo, erro), (None, "linha nova ausente sem requisicao"))
 
     def test_sem_linha_nova_continua_o_comportamento_atual(self) -> None:
         log = RunLog()
@@ -271,24 +293,22 @@ class CopiaDaLinhaNovaTest(unittest.TestCase):
         self.assertEqual(alvo.shot_y, A)
 
 
-class AssinaturaRealTest(unittest.TestCase):
-    """row_signature real: outras colunas da mesma linha, sem a coluna Nome."""
+class LerListaTest(unittest.TestCase):
+    """_ler_lista: sem cabeçalho legível (lista vazia), conta menções ao nome do módulo."""
 
-    def test_assinatura_da_linha(self) -> None:
-        from canvas_remote import network_panel as np_
-        from remoteapp_ocr import OcrLine
+    def test_sem_layout_conta_mencoes_e_guarda_textos(self) -> None:
+        linha = SimpleNamespace(text="consultaTesouraria.jsf", center_y=A)
+        aviso = SimpleNamespace(text="Indicador de lista vazia", center_y=B)
+        with patch.object(cf, "_rede", return_value=object()), patch.object(cf, "_panel_box", return_value=(0, 0, 1, 1)), \
+                patch.object(cf, "read_ocr", return_value=([linha, aviso], [])), patch.object(cf, "layout_of", return_value=None):
+            leitura = cf._ler_lista(_view(), FIN)
+        self.assertEqual(leitura.modulo, (A,))
+        self.assertIn(VAZIA_TXT, leitura.textos)
+        self.assertEqual(cf.avaliar_lista_vazia(leitura, MARC), "nao_vazia")
 
-        def w(t, x, y):
-            return OcrLine(t, float(x), float(y), 1919, 838, x - 10.0, y - 5.0, x + 10.0, y + 5.0)
-
-        layout = np_.NetworkLayout(panel=(690, 107, 1917, 834), filter_band=(690, 160, 1917, 200), header_top=300.0,
-                                   header_bottom=318.0,
-                                   columns={"nome": (1345.0, 1520.0), "status": (1520.0, 1580.0), "tipo": (1580.0, 1650.0)},
-                                   data=(1345, 318, 1917, 776))
-        palavras = [w("consultaTesouraria.jsf", 1420, A), w("200", 1540, A), w("fetch", 1600, A),
-                    w("consultaTesouraria.jsf", 1420, B), w("200", 1540, B), w("xhr", 1600, B)]
-        self.assertEqual(np_.row_signature(palavras, layout, A), "200 fetch")
-        self.assertEqual(np_.row_signature(palavras, layout, B), "200 xhr")
+    def test_rede_ausente_e_ilegivel(self) -> None:
+        with patch.object(cf, "_rede", return_value=None):
+            self.assertIsNone(cf._ler_lista(_view(), FIN))
 
 
 class PainelHelpersTest(unittest.TestCase):

@@ -57,7 +57,6 @@ from canvas_remote.network_panel import (
     layout_of,
     list_target,
     module_rows,
-    row_signature,
     network_panel_open,
     nome_column,
     request_word,
@@ -1356,9 +1355,9 @@ def _click_bash(view: View, bash) -> None:
 def _locate_list(view: View, spec: dict, log: RunLog, linha_nova: "LinhaNova | None" = None) -> ShotTarget:
     """Alvo da cópia: a linha do módulo na lista desta captura.
 
-    ``linha_nova``: caminho da aba ambígua. Na captura da cópia a lista é reconferida com a mesma
-    regra (``avaliar_linha_nova``): antigas no lugar, uma linha a mais e a linha 200 do módulo na
-    posição esperada. Sem isso, para sem clicar (nunca cai na primeira linha da lista).
+    ``linha_nova``: caminho da aba ambígua (Rede limpa). Na captura da cópia a lista é reconferida:
+    exatamente uma requisição do módulo, com 200, na posição registrada. Sem isso, para sem clicar
+    (nunca cai na primeira linha da lista). ``validate_curl`` e a sonda continuam depois da cópia.
     """
     rede = _rede(view)
     if rede is None:
@@ -1370,10 +1369,9 @@ def _locate_list(view: View, spec: dict, log: RunLog, linha_nova: "LinhaNova | N
     if layout is None:
         raise RuntimeError("lista sem coluna nome")
     if linha_nova is not None:
-        todas = [(w.center_y, row_signature(words, layout, w.center_y, _TOL_LINHA))
-                 for w in module_rows(words, layout, spec["nome"])]
+        modulo_ys = tuple(w.center_y for w in module_rows(words, layout, spec["nome"]))
         ok_200 = request_words(words, layout, spec["nome"])
-        y, motivo = avaliar_linha_nova(linha_nova.antigas, (todas, [w.center_y for w in ok_200]))
+        y, motivo = avaliar_requisicao_unica(LeituraLista((), modulo_ys, tuple(w.center_y for w in ok_200)))
         novas = [w for w in ok_200 if abs(w.center_y - linha_nova.y) <= _TOL_LINHA]
         if y is None or abs(y - linha_nova.y) > _TOL_LINHA or len(novas) != 1:
             motivo = motivo if y is None else "linha_deslocada"
@@ -1730,88 +1728,161 @@ def _gerar_consulta_200(page, spec: dict, log: RunLog, deadline: float | None = 
 
 
 _TOL_LINHA = 6           # px: mesma linha da lista entre capturas
+_ESPERA_LIMPEZA_S = 6.0
 _ESPERA_LINHA_NOVA_S = 20.0
+
+# Indicador visual de lista da Rede VAZIA, confirmado no Edge deste ambiente (texto normalizado que o
+# DevTools mostra no lugar da lista). Vazio = ainda não confirmado: o caminho da aba ambígua para
+# antes de qualquer clique e a validação fica pendente. Ausência de linhas no OCR NÃO é evidência.
+MARCADORES_LISTA_VAZIA: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class LinhaNova:
-    """Evidência da requisição nova: posição da linha e as antigas (posição, assinatura) para reconferir."""
+    """Evidência: a única requisição do módulo surgida depois da limpeza confirmada da Rede."""
     y: float
-    antigas: tuple[tuple[float, str], ...]
 
 
-def _linhas_modulo(view: View, spec: dict) -> tuple[list[tuple[float, str]], list[float]] | None:
-    """Linhas do módulo na lista: todas como (y, assinatura) e só as posições com 200. None = ilegível."""
+@dataclass(frozen=True)
+class LeituraLista:
+    """Uma leitura da lista da Rede: textos normalizados, linhas do módulo (y) e as com 200 (y)."""
+    textos: tuple[str, ...]
+    modulo: tuple[float, ...]
+    ok_200: tuple[float, ...]
+
+
+def _ler_lista(view: View, spec: dict) -> LeituraLista | None:
+    """Lê a lista da Rede nesta captura. None = Rede ausente (ilegível)."""
     rede = _rede(view)
     if rede is None:
         return None
     panel = _panel_box(view, rede)
     lines, words = read_ocr(view, panel, psm=6)
+    textos = tuple(normalize_text(item.text) for item in [*lines, *words] if item.text)
     layout = layout_of(panel, [*lines, *words])
     if layout is None:
-        return None
-    todas = [(w.center_y, row_signature(words, layout, w.center_y, _TOL_LINHA))
-             for w in module_rows(words, layout, spec["nome"])]
-    ok = [w.center_y for w in request_words(words, layout, spec["nome"])]
-    return todas, ok
+        # lista vazia pode não ter cabeçalho legível: conta menções ao nome do módulo nos textos
+        modulo = tuple(item.center_y for item in lines
+                       if spec["nome"].search(re.sub(r"[^\w]", "", normalize_text(item.text))))
+        return LeituraLista(textos, modulo, ())
+    modulo = tuple(w.center_y for w in module_rows(words, layout, spec["nome"]))
+    ok = tuple(w.center_y for w in request_words(words, layout, spec["nome"]))
+    return LeituraLista(textos, modulo, ok)
 
 
-def _mesmas(a, b) -> bool:
-    """Mesmas linhas (posição e assinatura) — leitura estável entre capturas."""
-    if len(a) != len(b):
-        return False
-    return all(abs(x[0] - y[0]) <= _TOL_LINHA and x[1] == y[1] for x, y in zip(sorted(a), sorted(b)))
+def avaliar_lista_vazia(leitura: LeituraLista | None, marcadores=None) -> str:
+    """Função pura. ``vazia`` só com evidência POSITIVA: o indicador confirmado presente e nenhuma
+    linha do módulo. OCR sem linhas e sem indicador é ``sem_indicador`` (não basta)."""
+    marcadores = MARCADORES_LISTA_VAZIA if marcadores is None else marcadores
+    if not marcadores:
+        return "indicador_nao_confirmado"
+    if leitura is None:
+        return "lista_ilegivel"
+    if leitura.modulo:
+        return "nao_vazia"
+    if any(m in t for t in leitura.textos for m in marcadores):
+        return "vazia"
+    return "sem_indicador"
 
 
-def avaliar_linha_nova(antigas, lida) -> tuple[float | None, str]:
-    """Decide, numa captura, se há exatamente uma requisição nova. Função pura.
-
-    Só aceita com evidência suficiente: todas as linhas antigas no mesmo lugar e com a mesma
-    assinatura (sem rolagem nem reordenação), exatamente uma linha a mais no total, exatamente uma
-    linha 200 fora das posições antigas, e essa linha **abaixo** de todas as antigas (ordem
-    cronológica da lista). ``antigas`` = ((y, assinatura), ...). Qualquer outra coisa devolve
-    ``(None, motivo)``.
-    """
-    if lida is None:
+def avaliar_requisicao_unica(leitura: LeituraLista | None) -> tuple[float | None, str]:
+    """Função pura, depois da limpeza: exatamente uma requisição do módulo e ela com HTTP 200."""
+    if leitura is None:
         return None, "lista_ilegivel"
-    todas, ok = lida
-    for ya, sa in antigas:
-        mesmas = [s for y, s in todas if abs(y - ya) <= _TOL_LINHA]
-        if not mesmas:
-            return None, "antigas_deslocadas"
-        if sa not in mesmas:
-            return None, "antiga_trocada"  # outra linha no lugar de uma antiga (reordenação)
-    if len(todas) != len(antigas) + 1:
-        return None, "total_inesperado" if len(todas) > len(antigas) else "sem_linha_nova"
-    pos_antigas = [ya for ya, _sa in antigas]
-    novas = [y for y in ok if all(abs(y - a) > _TOL_LINHA for a in pos_antigas)]
-    if len(novas) != 1:
-        return None, "sem_200_nova" if not novas else "200_nova_ambigua"
-    if pos_antigas and novas[0] <= max(pos_antigas) + _TOL_LINHA:
-        return None, "nova_fora_da_ordem"
-    return novas[0], "ok"
+    if not leitura.modulo:
+        return None, "sem_requisicao"
+    if len(leitura.modulo) > 1:
+        return None, "trafego_concorrente"
+    y = leitura.modulo[0]
+    if len(leitura.ok_200) != 1 or abs(leitura.ok_200[0] - y) > _TOL_LINHA:
+        return None, "sem_200"
+    return y, "ok"
+
+
+def _botao_limpar(view: View, rede):
+    """Botão "Limpar" da Rede: o círculo logo à direita do botão de gravação (ponto vermelho).
+
+    Ícone sem texto: localizado só pela geometria da barra. Posição a confirmar no Edge deste
+    ambiente (mesma pendência do indicador de lista vazia). None = não localizado.
+    """
+    import cv2
+
+    gravacao = _record_point(view, rede)
+    if gravacao is None:
+        return None
+    x0, y0, x1, y1 = _toolbar_box(view, rede, 46)
+    gray = cv2.cvtColor(view.bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+    circles = cv2.HoughCircles(
+        gray, cv2.HOUGH_GRADIENT, 1, 18, param1=80, param2=16, minRadius=5, maxRadius=14
+    )
+    if circles is None:
+        return None
+    gx, gy = gravacao
+    candidatos = [
+        (x0 + float(c[0]), y0 + float(c[1]))
+        for c in circles[0]
+        if 12 <= (x0 + float(c[0])) - gx <= 48 and abs((y0 + float(c[1])) - gy) <= 6
+    ]
+    if len(candidatos) != 1:
+        return None
+    return candidatos[0]
+
+
+def _parar_aba_ambigua(log: RunLog, modulo: str, motivo: str, **contagens) -> None:
+    extra = "".join(f" {k}={v}" for k, v in contagens.items())
+    nota = f"aba_ambigua modulo={modulo} caminho=limpeza_rede{extra} resultado={motivo}"
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+    raise RuntimeError("requisicao nova sem evidencia " + motivo.replace("_", " "))
 
 
 def _gerar_consulta_nova(page, spec: dict, log: RunLog, deadline: float | None = None) -> LinhaNova:
-    """Aba ambígua: nunca reaproveita linha já visível. Um Buscar e exatamente uma linha 200 nova.
+    """Aba ambígua: limpa a Rede, exige lista vazia POSITIVA e aceita só uma requisição nova 200.
 
-    Antes do clique, a lista precisa de duas leituras iguais. Depois, a mesma linha nova precisa
-    aparecer em duas capturas seguidas (``avaliar_linha_nova``). Sem isso: parada com diagnóstico
-    sanitizado (só contagens e motivo), sem cópia.
+    1. Indicador de lista vazia não confirmado neste ambiente → para antes de qualquer clique
+       (validação pendente).
+    2. Um clique no botão Limpar (nunca Ctrl+L: foco e efeito não comprovados no canvas remoto).
+    3. Lista vazia confirmada (indicador presente e nenhuma linha do módulo) em duas capturas.
+    4. Na captura imediatamente anterior ao Buscar, a lista precisa continuar vazia.
+    5. Um Buscar; exatamente uma requisição do módulo, com 200, na mesma posição em duas capturas.
+    Qualquer falha → parada sem cópia, diagnóstico só com contagens e motivo.
+
+    Isso comprova que a requisição é POSTERIOR À LIMPEZA (sessão atual), mas não garante que foi
+    causada pelo Buscar se a página gerar tráfego automático para a mesma URL; duas requisições
+    do módulo fazem a coleta parar (``trafego_concorrente``).
     """
     modulo = spec["modulo"]
     ensure_deadline(deadline)
+    if not MARCADORES_LISTA_VAZIA:
+        _parar_aba_ambigua(log, modulo, "indicador_nao_confirmado")
     view = refresh(page)
-    l1 = _linhas_modulo(view, spec)
-    _pause(0.3, deadline)
+    rede = _rede(view)
+    botao = _botao_limpar(view, rede) if rede is not None else None
+    if botao is None:
+        _parar_aba_ambigua(log, modulo, "botao_limpar_ausente")
+    antes = _ler_lista(view, spec)
+    click_shot(view, botao[0], botao[1])
+    limite = time.perf_counter() + _ESPERA_LIMPEZA_S
+    if deadline is not None:
+        limite = min(limite, deadline)
+    estado, seguidas = "lista_ilegivel", 0
+    while True:
+        _pause(0.3, deadline)
+        view = refresh(page)
+        estado = avaliar_lista_vazia(_ler_lista(view, spec))
+        seguidas = seguidas + 1 if estado == "vazia" else 0
+        if seguidas >= 2 or time.perf_counter() + 0.3 >= limite:
+            break
+    linhas_antes = len(antes.modulo) if antes is not None else "ilegivel"
+    if seguidas < 2:
+        motivo = "limpeza_malsucedida" if estado in ("nao_vazia", "vazia") else estado
+        _parar_aba_ambigua(log, modulo, motivo, linhas_antes=linhas_antes)
+    # Reconferência imediatamente antes do Buscar, na mesma captura em que o botão é localizado.
     view = refresh(page)
-    l2 = _linhas_modulo(view, spec)
-    if l1 is None or l2 is None or not _mesmas(l1[0], l2[0]):
-        nota = f"aba_ambigua modulo={modulo} caminho=requisicao_nova lista_antes={'ilegivel' if l1 is None or l2 is None else 'instavel'}"
-        log.diagnostics.append(nota)
-        print(nota, flush=True)
-        raise RuntimeError("lista da rede ilegivel" if l1 is None or l2 is None else "lista da rede instavel")
-    antigas = tuple(sorted(l2[0]))
+    estado = avaliar_lista_vazia(_ler_lista(view, spec))
+    if estado != "vazia":
+        motivo = "trafego_antes_do_buscar" if estado == "nao_vazia" else estado
+        _parar_aba_ambigua(log, modulo, motivo, linhas_antes=linhas_antes)
     buscar = _button(view, _BUSCAR)
     if buscar is None:
         raise RuntimeError("buscar ausente")
@@ -1820,31 +1891,32 @@ def _gerar_consulta_nova(page, spec: dict, log: RunLog, deadline: float | None =
     if deadline is not None:
         limite = min(limite, deadline)
     anterior: float | None = None
-    motivo = "sem_linha_nova"
-    total = len(antigas)
     confirmada: float | None = None
+    motivo, total = "sem_requisicao", 0
     while True:
         ensure_deadline(deadline)
         view = refresh(page)
-        lida = _linhas_modulo(view, spec)
-        if lida is not None:
-            total = len(lida[0])
-        y, motivo = avaliar_linha_nova(antigas, lida)
+        leitura = _ler_lista(view, spec)
+        if leitura is not None:
+            total = len(leitura.modulo)
+        y, motivo = avaliar_requisicao_unica(leitura)
+        if motivo == "trafego_concorrente":
+            break  # linhas não somem da lista: esperar não resolve
         if y is not None and anterior is not None and abs(y - anterior) <= _TOL_LINHA:
-            confirmada = y  # a mesma linha nova em duas capturas seguidas
+            confirmada = y  # a mesma requisição em duas capturas seguidas
             break
         anterior = y
         if time.perf_counter() + 0.5 >= limite:
             break
         _pause(0.5, deadline)
-    nota = (f"aba_ambigua modulo={modulo} caminho=requisicao_nova linhas_antes={len(antigas)} "
-            f"linhas_depois={total} resultado={'ok' if confirmada is not None else motivo}")
+    if confirmada is None:
+        _parar_aba_ambigua(log, modulo, motivo, linhas_antes=linhas_antes, linhas_depois=total)
+    nota = (f"aba_ambigua modulo={modulo} caminho=limpeza_rede linhas_antes={linhas_antes} "
+            f"linhas_depois={total} resultado=ok")
     log.diagnostics.append(nota)
     print(nota, flush=True)
-    if confirmada is None:
-        raise RuntimeError("requisicao nova sem evidencia " + motivo.replace("_", " "))
     log.recoveries.append(f"requisicao nova {modulo}")
-    return LinhaNova(confirmada, antigas)
+    return LinhaNova(confirmada)
 
 
 def link_open_academic(cdp_url: str, timeout: float) -> int:

@@ -266,24 +266,6 @@ def request_words(
     return hits
 
 
-def row_signature(words: list[OcrLine], layout: NetworkLayout, row_y: float, tol: float = 6.0) -> str:
-    """Textos das outras colunas da linha (status, tipo, iniciador, tamanho, tempo), na ordem de x.
-
-    Serve só para reconhecer a MESMA linha entre capturas (identidade), não para decidir nada sozinha.
-    """
-    span = nome_column(layout.columns)
-    left, right = span if span is not None else (0.0, 0.0)
-    partes = [
-        word
-        for word in words
-        if abs(word.center_y - row_y) <= tol
-        and _inside(word, layout.data)
-        and not (left <= word.center_x < right)
-    ]
-    partes.sort(key=lambda word: word.center_x)
-    return " ".join(_compact(word.text) for word in partes if _compact(word.text))
-
-
 def module_rows(
     words: list[OcrLine],
     layout: NetworkLayout,
