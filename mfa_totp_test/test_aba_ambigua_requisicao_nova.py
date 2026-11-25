@@ -94,8 +94,7 @@ class AvaliarListaVaziaTest(unittest.TestCase):
     """Evidência positiva de lista vazia: indicador confirmado presente e nenhuma linha do módulo."""
 
     def test_sem_indicador_confirmado_nunca_e_vazia(self) -> None:
-        self.assertEqual(cf.MARCADORES_LISTA_VAZIA, ())  # pendente de validação neste ambiente
-        self.assertEqual(cf.avaliar_lista_vazia(V()), "indicador_nao_confirmado")
+        self.assertEqual(cf.avaliar_lista_vazia(V(), ()), "indicador_nao_confirmado")
 
     def test_indicador_e_nenhuma_linha_e_vazia(self) -> None:
         self.assertEqual(cf.avaliar_lista_vazia(V(), MARC), "vazia")
@@ -294,17 +293,28 @@ class CopiaDaLinhaNovaTest(unittest.TestCase):
 
 
 class LerListaTest(unittest.TestCase):
-    """_ler_lista: sem cabeçalho legível (lista vazia), conta menções ao nome do módulo."""
+    """_ler_lista sem cabeçalho (lista vazia): só conta o que está abaixo da linha de tipos."""
 
-    def test_sem_layout_conta_mencoes_e_guarda_textos(self) -> None:
+    def ler(self, linhas):
+        with patch.object(cf, "_rede", return_value=object()), patch.object(cf, "_panel_box", return_value=(0, 0, 1, 1)),                 patch.object(cf, "read_ocr", return_value=(linhas, [])), patch.object(cf, "layout_of", return_value=None):
+            return cf._ler_lista(_view(), FIN)
+
+    def test_filtro_acima_nao_conta_e_linha_abaixo_conta(self) -> None:
+        filtro = SimpleNamespace(text="consultaTesouraria.jsf", center_y=181.0)
+        tipos = SimpleNamespace(text="Tudo Fetch/XHR Doc CSS JS Fonte Img Midia Manifesto", center_y=206.0)
         linha = SimpleNamespace(text="consultaTesouraria.jsf", center_y=A)
         aviso = SimpleNamespace(text="Indicador de lista vazia", center_y=B)
-        with patch.object(cf, "_rede", return_value=object()), patch.object(cf, "_panel_box", return_value=(0, 0, 1, 1)), \
-                patch.object(cf, "read_ocr", return_value=([linha, aviso], [])), patch.object(cf, "layout_of", return_value=None):
-            leitura = cf._ler_lista(_view(), FIN)
+        leitura = self.ler([filtro, tipos, linha, aviso])
         self.assertEqual(leitura.modulo, (A,))
         self.assertIn(VAZIA_TXT, leitura.textos)
         self.assertEqual(cf.avaliar_lista_vazia(leitura, MARC), "nao_vazia")
+        vazia = self.ler([filtro, tipos, aviso])
+        self.assertEqual(vazia.modulo, ())
+        self.assertEqual(cf.avaliar_lista_vazia(vazia, MARC), "vazia")
+
+    def test_sem_linha_de_tipos_e_ilegivel(self) -> None:
+        aviso = SimpleNamespace(text="Indicador de lista vazia", center_y=B)
+        self.assertIsNone(self.ler([aviso]))
 
     def test_rede_ausente_e_ilegivel(self) -> None:
         with patch.object(cf, "_rede", return_value=None):

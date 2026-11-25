@@ -1731,10 +1731,13 @@ _TOL_LINHA = 6           # px: mesma linha da lista entre capturas
 _ESPERA_LIMPEZA_S = 6.0
 _ESPERA_LINHA_NOVA_S = 20.0
 
-# Indicador visual de lista da Rede VAZIA, confirmado no Edge deste ambiente (texto normalizado que o
-# DevTools mostra no lugar da lista). Vazio = ainda não confirmado: o caminho da aba ambígua para
-# antes de qualquer clique e a validação fica pendente. Ausência de linhas no OCR NÃO é evidência.
-MARCADORES_LISTA_VAZIA: tuple[str, ...] = ()
+# Indicador visual de lista da Rede VAZIA (texto normalizado que o DevTools mostra no lugar da lista).
+# Confirmado em 25/11/2026 num Edge 158 pt-BR ISOLADO, com página de teste local, painel de 575 px e
+# tela composta 1919x838 como no canvas (fixtures/rede_edge158_isolado, lido pelo Tesseract do
+# executor). Ainda NÃO confirmado no Edge do RemoteApp do SIAA, cuja versão pode ter outro texto: lá,
+# texto diferente dá ``sem_indicador`` e a coleta para sem copiar. Vazio = desligado (para antes de
+# qualquer clique). Ausência de linhas no OCR NÃO é evidência.
+MARCADORES_LISTA_VAZIA: tuple[str, ...] = ("no momento registrando a atividade",)
 
 
 @dataclass(frozen=True)
@@ -1761,10 +1764,18 @@ def _ler_lista(view: View, spec: dict) -> LeituraLista | None:
     textos = tuple(normalize_text(item.text) for item in [*lines, *words] if item.text)
     layout = layout_of(panel, [*lines, *words])
     if layout is None:
-        # lista vazia pode não ter cabeçalho legível: conta menções ao nome do módulo nos textos
-        modulo = tuple(item.center_y for item in lines
-                       if spec["nome"].search(re.sub(r"[^\w]", "", normalize_text(item.text))))
-        return LeituraLista(textos, modulo, ())
+        # Lista vazia não tem cabeçalho (Edge 158: o indicador ocupa a área). Só vale o que está
+        # abaixo da linha de tipos (Tudo, Fetch/XHR, ... Manifesto): o campo de filtro, acima, contém
+        # o próprio nome do módulo e não é linha da lista. Sem a linha de tipos → ilegível.
+        tipos = [item.center_y for item in lines
+                 if re.search(r"fetch.?xhr|manifesto|wasm", normalize_text(item.text))]
+        if not tipos:
+            return None
+        corte = max(tipos) + 12
+        abaixo = [item for item in [*lines, *words] if item.center_y > corte and item.text]
+        modulo = tuple(item.center_y for item in lines if item.center_y > corte
+                       and spec["nome"].search(re.sub(r"[^\w]", "", normalize_text(item.text))))
+        return LeituraLista(tuple(normalize_text(i.text) for i in abaixo), modulo, ())
     modulo = tuple(w.center_y for w in module_rows(words, layout, spec["nome"]))
     ok = tuple(w.center_y for w in request_words(words, layout, spec["nome"]))
     return LeituraLista(textos, modulo, ok)
@@ -1800,29 +1811,37 @@ def avaliar_requisicao_unica(leitura: LeituraLista | None) -> tuple[float | None
 
 
 def _botao_limpar(view: View, rede):
-    """Botão "Limpar" da Rede: o círculo logo à direita do botão de gravação (ponto vermelho).
+    """Botão "Limpar" da Rede: o círculo logo à direita do botão de gravação.
 
-    Ícone sem texto: localizado só pela geometria da barra. Posição a confirmar no Edge deste
-    ambiente (mesma pendência do indicador de lista vazia). None = não localizado.
+    Confirmado no Edge 158 pt-BR isolado (25/11/2026): barra da Rede com gravação (círculo vermelho) e,
+    28 px à direita, Limpar (círculo cortado). O botão de gravação é o único círculo da barra com
+    vermelho dentro; a média dos pixels vermelhos da faixa não serve (o ClearType deixa vermelho no
+    texto). None = não localizado sem ambiguidade.
     """
     import cv2
 
-    gravacao = _record_point(view, rede)
-    if gravacao is None:
-        return None
     x0, y0, x1, y1 = _toolbar_box(view, rede, 46)
-    gray = cv2.cvtColor(view.bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+    band = view.bgr[y0:y1, x0:x1]
+    if band.size == 0:
+        return None
+    gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
     circles = cv2.HoughCircles(
         gray, cv2.HOUGH_GRADIENT, 1, 18, param1=80, param2=16, minRadius=5, maxRadius=14
     )
     if circles is None:
         return None
-    gx, gy = gravacao
-    candidatos = [
-        (x0 + float(c[0]), y0 + float(c[1]))
-        for c in circles[0]
-        if 12 <= (x0 + float(c[0])) - gx <= 48 and abs((y0 + float(c[1])) - gy) <= 6
-    ]
+    red = (band[:, :, 2] > 150) & (band[:, :, 1] < 120) & (band[:, :, 0] < 120)
+
+    def _vermelho(cx: float, cy: float, r: float) -> bool:
+        sub = red[max(0, int(cy - r)):int(cy + r) + 1, max(0, int(cx - r)):int(cx + r) + 1]
+        return int(sub.sum()) >= 18
+
+    pontos = [(float(c[0]), float(c[1]), float(c[2])) for c in circles[0]]
+    gravacao = [p for p in pontos if _vermelho(*p)]
+    if len(gravacao) != 1:
+        return None
+    gx, gy, _r = gravacao[0]
+    candidatos = [(x0 + x, y0 + y) for x, y, _ in pontos if 12 <= x - gx <= 48 and abs(y - gy) <= 6]
     if len(candidatos) != 1:
         return None
     return candidatos[0]

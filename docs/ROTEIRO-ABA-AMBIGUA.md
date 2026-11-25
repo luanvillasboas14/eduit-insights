@@ -15,17 +15,34 @@ preexistente com cookie anterior ao login); o roteiro só verifica o comportamen
   automática no lugar da do Buscar não seria distinguida.
 - Ctrl+L não é usado: o foco e o efeito desse atalho no canvas remoto não foram comprovados.
 
-## Validação pendente: indicador visual de lista vazia (bloqueia o caminho ambíguo)
-- `MARCADORES_LISTA_VAZIA` em `collect_flow.py` está **vazio**, porque o texto que o Edge deste ambiente mostra
-  com a lista da Rede vazia ainda não foi confirmado. Enquanto estiver vazio, a aba ambígua **para antes de
-  qualquer clique** (`aba_ambigua … caminho=limpeza_rede resultado=indicador_nao_confirmado`), sem limpar, sem
-  Buscar e sem cópia. O módulo fica sem coleta e o episódio bloqueia como antes.
-- A posição do botão "Limpar" também está pendente. O ícone não tem texto e é localizado como o círculo logo à
-  direita do ponto vermelho de gravação.
-- Para confirmar, quando autorizado: numa prova manual autorizada, fora da agenda e sem publicação, com a Rede
-  aberta e filtrada, obter uma captura **sanitizada** do painel da Rede vazio e da barra com o botão "Limpar".
-  Registrar o texto normalizado do indicador e a posição do botão, preencher `MARCADORES_LISTA_VAZIA` em outro
-  commit revisado e acrescentar um teste com essa captura.
+## Indicador de lista vazia e botão Limpar
+
+**Validado em ambiente isolado em 25/11/2026.** O ambiente foi um Edge 158.0.4370.33 pt-BR, headless, com
+perfil descartável. A página de teste era local e sem credenciais, e o DevTools da própria versão foi
+controlado por CDP local. O painel tinha 575 px, como na captura real, e a tela foi composta em 1919x838
+como no canvas. Capturas em `fixtures/rede_edge158_isolado/`, teste em `test_rede_limpeza_edge158_ocr.py`.
+- Indicador de lista vazia: "No momento registrando a atividade de rede", lido pelo Tesseract do executor
+  como `no momento registrando a atividade de`. Com a lista vazia, o cabeçalho de colunas desaparece.
+  `MARCADORES_LISTA_VAZIA = ("no momento registrando a atividade",)`.
+- Botão Limpar: o círculo 28 px à direita do botão de gravação. O clique no ponto devolvido por
+  `_botao_limpar` esvaziou a lista no Edge.
+- Duas correções encontradas com as capturas:
+  - O ponto de gravação não pode vir da média dos pixels vermelhos, porque o ClearType deixa vermelho no
+    texto da barra. Agora ele é o único círculo da barra com vermelho dentro.
+  - O campo de filtro contém o nome do módulo. Agora só conta o que fica abaixo da linha de tipos
+    (Fetch/XHR, Manifesto, Wasm).
+
+**Ainda depende do SIAA real (Edge do RemoteApp):**
+- Versão do Edge e texto do indicador. Se forem diferentes, o resultado é `sem_indicador` e a coleta para
+  sem copiar.
+- Escala, compressão do Windows App Web e ClearType do canvas, que afetam a posição do Limpar e o OCR.
+  Se o botão não for localizado, o resultado é `botao_limpar_ausente` e a coleta para sem clicar.
+- DevTools acoplado à janela, em vez de hospedado numa aba.
+- Existência de tráfego automático da página para a mesma URL.
+
+Para confirmar, só com autorização: observar a primeira execução natural com aba ambígua depois de um
+deploy autorizado, ou fazer uma prova manual autorizada, fora da agenda e sem publicação. Uma captura
+sanitizada da Rede vazia no RemoteApp confirma ou corrige o marcador.
 
 ## Pré-condições (antes de qualquer implantação)
 1. Head do PR conferido; a base `feat/executor-linux` sem mudanças novas (se houver, revisar antes).
@@ -54,17 +71,16 @@ execução (`/estado/renovacao/rn-*.log`, só as linhas não sensíveis):
 | Situação | Esperado no log | Resultado esperado |
 |---|---|---|
 | Aba confirmada | `confirmacao … destaque=<modulo>` | Fluxo de antes (pode haver `requisicao 200 ja visivel`); coleta e sonda 200 |
-| Aba ambígua, indicador pendente (hoje) | `destaque=ausente`; `aba_ambigua … resultado=indicador_nao_confirmado`; `etapa_interrompida … requisicao nova sem evidencia indicador nao confirmado` | Parada **sem clique, sem cópia**; nada publicado do módulo; o episódio bloqueia como antes |
-| Aba ambígua, indicador confirmado, nova encontrada | `aba_ambigua … caminho=limpeza_rede linhas_antes=N linhas_depois=1 resultado=ok`; `requisicao nova <modulo>`; `captura … linha linha_nova` | Coleta e sonda 200; publicação ok |
+| Aba ambígua, texto do indicador diferente no RemoteApp | `aba_ambigua … resultado=sem_indicador` (depois de um clique em Limpar) | Parada **sem Buscar, sem cópia**; corrigir o marcador com captura sanitizada |
+| Aba ambígua, nova encontrada | `aba_ambigua … caminho=limpeza_rede linhas_antes=N linhas_depois=1 resultado=ok`; `requisicao nova <modulo>`; `captura … linha linha_nova` | Coleta e sonda 200; publicação ok |
 | Aba ambígua sem evidência | `resultado=` um destes: `botao_limpar_ausente`, `limpeza_malsucedida`, `sem_indicador`, `trafego_antes_do_buscar`, `trafego_concorrente`, `sem_requisicao`, `sem_200`, `lista_ilegivel`; ou `linha_nova=<motivo>` na cópia | Coleta parada **sem cópia**; nada publicado do módulo |
 
 Critérios:
-- **Validado:** um caso ambíguo real com `resultado=ok` e sonda 200, depois de o indicador ter sido confirmado.
+- **Validado:** um caso ambíguo real com `resultado=ok` e sonda 200.
   Isso também reforça a hipótese do 302, sem comprová-la.
 - **Seguro, mas não validado:** caso ambíguo parado sem cópia. Conferir o motivo e decidir; a recuperação é pela
   ação manual da correção A, sem repetir.
-- **Falha do PR:** qualquer cópia no caminho ambíguo sem `linha linha_nova` na mesma execução, qualquer clique
-  com `indicador_nao_confirmado`, ou publicação de cookie que a sonda não validou.
+- **Falha do PR:** qualquer cópia no caminho ambíguo sem `linha linha_nova` na mesma execução, ou publicação de cookie que a sonda não validou.
 - O diagnóstico deve conter só contagens, motivos e coordenadas. Conferir que não aparece cookie, cURL, token
   nem CPF.
 
