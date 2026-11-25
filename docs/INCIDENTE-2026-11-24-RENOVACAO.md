@@ -122,7 +122,34 @@ Contêineres de retenção (Exited): `siaa-retencao-pre-reexpiracao-{keepalive,i
 - Caminho "Liberar" com alvos confirmados (uma tentativa por módulo) não foi usado ao vivo.
 - Causa do 302: hipótese consistente (na recuperação, `destaque=financeiro` e coleta 200), mas não comprovada; o
   atalho `requisicao 200 ja visivel` continuou sendo usado (com a aba confirmada).
+  Em 25/11 (`rn-953d3b65`) houve aba ambígua com o atalho e coleta 200 (ver a seção de 25/11).
 - Proposta C (aba financeira ambígua → requisição nova) não implementada; B (recuo das verificações) fora.
 - Filtro da Rede (#24): a âncora não foi exercitada (rótulo lido normalmente).
 - Popup de incidente real no painel continua não comprovado (há registro de leitura do aviso #64 por Fabio e
   Marcelo; leitura não prova popup).
+
+## Evidência de 25/11 — duas renovações automáticas completas (sem a proposta C)
+
+Lido em 25/11 às 12:23 UTC, só por consulta (`/renovacao/status`, `renovacao_execucoes.jsonl` e linhas não
+sensíveis de `rn-*.log`). Nada foi forçado nem alterado.
+
+| Execução | Tipo / motivo | Início–fim (UTC) | BRT | Login | Acadêmico | Financeiro |
+|---|---|---|---|---|---|---|
+| `rn-953d3b65…` (ep `ep-f3bf28d6…`) | automática / `sessao_expirada` | 25/11 02:10:10–02:14:13 | 24/11 23:10–23:14 | ok | publicação ok, validada, 200 | publicação ok, validada, 200 |
+| `rn-4766ed85…` (ep `ep-398f4de6…`) | automática / `sessao_expirada` | 25/11 10:30:18–10:34:06 | 25/11 07:30–07:34 | ok | publicação ok, validada, 200 | publicação ok, validada, 200 |
+
+- As duas terminaram `concluida`/`completo`, e as consultas dos consumidores voltaram 200 sem login: acadêmico
+  encontrado, com 4 iframes; financeiro com 0 vencidos, 0 a vencer e 30 pagos.
+- Estado às 12:23 UTC: renovação ativa e não suspensa (versão 18). Sem execução em andamento e sem episódio
+  (`monitorando`). Keepalive às 12:20:24 com Acadêmico e Financeiro em 200 `disponivel`. Inscrições em 302,
+  que é o fluxo manual.
+- **Não atribuir à proposta C:** o executor em produção não contém C. O `collect_flow.py` do contêiner tem
+  sha256 `f23af793…` e não tem `_gerar_consulta_nova`, e o PR #38 continua sem merge e sem deploy. As
+  renovações rodaram com o código da correção A (API e painel) e do #24 (executor).
+- Confirmação da aba Financeiro: em `rn-4766ed85` foi `destaque=financeiro`. Em `rn-953d3b65` foi
+  **`destaque=ausente`**, com o atalho `requisicao 200 ja visivel financeiro`, e mesmo assim a coleta deu 200 e a
+  publicação foi validada.
+- Efeito sobre a hipótese do 302: contando as 8 coletas da investigação, a recuperação `rn-beea82f` e estas
+  duas, há 3 coletas com aba ambígua. Duas deram 302 e uma deu 200. Logo, a aba ambígua com reaproveitamento da
+  linha visível **nem sempre** falha. Isso é compatível com a hipótese (só falha quando a linha visível é
+  anterior ao login), mas não a comprova. A causa do 302 continua sendo **hipótese**.
