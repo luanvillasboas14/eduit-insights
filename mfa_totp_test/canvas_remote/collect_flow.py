@@ -243,6 +243,20 @@ def _coluna_da_arvore(view: View, box) -> tuple[int, int]:
     return box[0] + 10, box[0] + int(view.shot_w * 0.07)
 
 
+def _mesma_faixa(line: OcrLine, extra: OcrLine) -> bool:
+    """Linha do psm 6 sobre o rótulo lido invertido: centro dentro da altura do rótulo e
+    sobreposição horizontal. Itens vizinhos (outra linha da árvore, ~17 px acima ou abaixo)
+    têm o centro fora dessa altura e não entram."""
+    return (
+        line.has_box()
+        and extra.has_box()
+        and extra.box_top <= line.center_y <= extra.box_bottom
+        and line.box_top <= extra.center_y <= line.box_bottom
+        and line.box_left < extra.box_right
+        and extra.box_left < line.box_right
+    )
+
+
 def _menu(view: View):
     """Linhas do menu que são itens da árvore, com `box_left` = início do nó nos pixels.
 
@@ -268,6 +282,11 @@ def _menu(view: View):
             for line in lidas
         ):
             continue  # o psm 6 já leu o mesmo rótulo nessa linha
+        mesma_faixa = [line for line in lidas if _mesma_faixa(line, extra)]
+        # O psm 6 leu outra coisa sobre a faixa azul (26/11/2026: "OGD" no lugar de
+        # "Financeiro"). Essa leitura é o mesmo rótulo, não um item: fica só a invertida.
+        # Sem isso a linha falsa, 1 px abaixo e com o mesmo recuo, fecha o grupo do módulo.
+        lidas = [line for line in lidas if not any(line is outra for outra in mesma_faixa)]
         lidas.append(extra)
     x_inicio, x_fim = _coluna_da_arvore(view, box)
     lines: list[OcrLine] = []
