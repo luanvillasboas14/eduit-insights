@@ -23,3 +23,9 @@ x 0–422 da captura de 1919×838). Não há dados pessoais nos recortes.
   de item selecionado (cor medida na própria captura) e a linha de "Consultas" foi tomada
   de `menu_consultas_recolhido.png` (sem destaque). Serve ao caso "árvore expandida com
   o filho destacado".
+- `menu_financeiro_selecionado_ocr_falso.png`: **captura real** (diagnóstico do
+  executor, parada de 26/11/2026 10:32 UTC, `menu-captura-35-item-de-consulta-ausente.png`,
+  renovação `rn-1a5343b8`). "Financeiro" expandido e selecionado, "Consultas" recolhido.
+  O psm 6 lê o rótulo selecionado como "OGD" (y 316) e a faixa azul lê "Financeiro"
+  (y 315). No código de c1a0741 as duas linhas entravam no menu; "OGD", 1 px abaixo e
+  com o mesmo recuo, fechava o grupo do Financeiro e "Consultas" ficava ausente.
