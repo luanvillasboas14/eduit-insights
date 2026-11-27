@@ -626,7 +626,11 @@ def _guardar_diagnostico(outcome: Outcome) -> bool:
     ok, png = cv2.imencode(".png", bgr)
     if not ok:
         return False
-    (pasta / "parada-decisao.png").write_bytes(_ocultar_captura(png.tobytes()))
+    sanitizada = _ocultar_captura(png.tobytes())
+    (pasta / "parada-decisao.png").write_bytes(sanitizada)
+    from canvas_remote.paradas import preservar
+
+    preservar(sanitizada, texto, origem="login-decisao")
     return True
 
 
@@ -636,20 +640,27 @@ def _registrar_parada(page, mark, motivo: str) -> None:
     pasta = Path(__file__).resolve().parent / "diagnostics"
     pasta.mkdir(parents=True, exist_ok=True)
     (pasta / "parada-decisao.txt").write_text(motivo.strip() + "\n", encoding="utf-8")
+    sanitizada = None
     try:
-        _guardar_parada(page, "parada-decisao.png")
+        sanitizada = _guardar_parada(page, "parada-decisao.png")
         mark("captura sanitizada parada-decisao")
     except Exception:
         mark("captura sanitizada indisponivel")
+    from canvas_remote.paradas import preservar
+
+    nome = preservar(sanitizada, motivo, origem="login")
+    mark(f"parada preservada {nome}" if nome else "parada nao preservada")
 
 
-def _guardar_parada(page, nome: str) -> None:
+def _guardar_parada(page, nome: str) -> bytes:
     from pathlib import Path
 
     destino = Path(__file__).resolve().parent / "diagnostics" / nome
     destino.parent.mkdir(parents=True, exist_ok=True)
     png = page.screenshot(type="png", timeout=15000)
-    destino.write_bytes(_ocultar_captura(png))
+    sanitizada = _ocultar_captura(png)
+    destino.write_bytes(sanitizada)
+    return sanitizada
 
 
 def _observar_sem_acao(page, mark, segundos: float = 20.0) -> None:
@@ -1044,9 +1055,11 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 view = refresh(page)
                 fim()
             except RuntimeError:
+                holder["view"] = None
                 return Observation(
                     url, configured, expected, False, "canvas_ausente", True, ""
                 )
+            holder["view"] = view
             obs = observar(
                 view,
                 url=url,
@@ -1100,8 +1113,22 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             )
             mark(f"acao {step.kind} {step.reason}")
 
+        from canvas_remote.janela_remota import PreparoJanela
+
+        preparo = PreparoJanela(
+            lambda: refresh(page),
+            lambda vista, ponto: click_shot(vista, ponto[0], ponto[1]),
+            mark,
+        )
+
+        def ajustar(obs: Observation) -> bool:
+            vista = holder.get("view")
+            if vista is None:
+                return False
+            return preparo.ajustar(vista, obs.state_id not in _OCR_NOISE)
+
         try:
-            opening = _wait_known_remote(read, deadline, mark)
+            opening = _wait_known_remote(read, deadline, mark, ajustar=ajustar)
             if opening is None:
                 mark("parado tempo esgotado")
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
@@ -1187,8 +1214,12 @@ def unknown_diagnosis(blob: str) -> str:
     )
 
 
-def _wait_known_remote(read, deadline: float, mark) -> Observation | None:
-    """Espera o Edge remoto classificar. Não clica. Devolve a leitura já feita."""
+def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation | None:
+    """Espera o Edge remoto classificar. Devolve a leitura já feita.
+
+    Só clica por `ajustar` (janela do Edge remoto restaurada e aviso "Restaurar páginas"),
+    antes de qualquer credencial remota. Depois de um ajuste a tela é lida de novo.
+    """
     last = None
     unknown_since = None
     while time.monotonic() < deadline:
@@ -1200,6 +1231,11 @@ def _wait_known_remote(read, deadline: float, mark) -> Observation | None:
                 f"canvas={'sim' if obs.canvas_present else 'nao'}"
             )
             last = obs.state_id
+        if ajustar is not None and obs.canvas_present and ajustar(obs):
+            # Reclassifica a tela depois do ajuste; a espera limitada recomeça.
+            last = None
+            unknown_since = None
+            continue
         if obs.canvas_present and obs.state_id not in _OCR_NOISE:
             return obs
         if obs.state_id in _OCR_NOISE:
