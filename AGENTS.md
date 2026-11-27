@@ -533,3 +533,26 @@ Arquivos-chave:
 - Responder/registrar em português.
 - Não commitar `.env`, `cookies/` nem `.siaa_profile/` (já no `.gitignore`).
 - Cookies de sessão são sensíveis: nunca logar seus valores.
+
+### 2026-11-27 — Janela do Edge remoto restaurada antes do login remoto
+
+- Modelo: Claude Opus 5.5
+- Contexto: em 27/11 (10:31 e 22:17 UTC) o Edge do RemoteApp abriu em janela restaurada,
+  com "Restaurar páginas"; o login do SIAA ficou cortado, sem "Entrar com Office365" visível,
+  e a tela ficou desconhecida até a parada. As capturas de login que funcionaram mostram o
+  mesmo aviso com a janela maximizada: o que impede é o tamanho da janela, não o aviso.
+- Decisão: `canvas_remote/janela_remota.py` (`PreparoJanela`), chamado por
+  `_wait_known_remote` antes de qualquer credencial remota. Reusa `restored_window` e
+  `maximize_glyph`; só trata a janela cujo cabeçalho é do fluxo (aba/endereço do SIAA ou do
+  login Microsoft), com o X de fechar à direita do maximizar. Um clique em maximizar por
+  execução, confirmado pela captura seguinte (até 6 s); senão para. Controles não
+  identificáveis ou janela fora do fluxo, com tela desconhecida: para sem clique. O aviso
+  "Restaurar páginas" não é tocado (as capturas maximizadas com ele são reconhecidas). Depois
+  do ajuste a tela é reclassificada e a espera limitada de estado desconhecido continua valendo.
+- Preservação: `canvas_remote/paradas.py` grava cada parada em
+  `<SIAA_STATE_DIR>/diagnostics/paradas/<UTC>-<pid>-<origem>.{png,txt}` com criação exclusiva
+  (sem sobrescrever), além do `parada-decisao.*` de sempre. Só imagem sanitizada e motivo.
+  Retenção: até 200 paradas; acima disso apaga só as mais antigas com mais de 14 dias.
+- Alternativas descartadas: coordenadas fixas do botão; fechar o aviso (desnecessário);
+  reenviar credenciais ou repetir a maximização.
+- Impacto: login remoto do executor. Sem deploy, sem login real e com publicação 0.

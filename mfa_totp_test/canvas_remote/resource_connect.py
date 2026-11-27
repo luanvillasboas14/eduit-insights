@@ -420,7 +420,12 @@ def _registrar_decisao_recurso(page, snap: ResourceSnapshot, motivo: str, mark) 
         destino.write_bytes(png)
         mark("captura sanitizada parada-decisao")
     except Exception:
+        png = None
         mark("captura sanitizada indisponivel")
+    from canvas_remote.paradas import preservar
+
+    nome = preservar(png, texto, origem="recurso")
+    mark(f"parada preservada {nome}" if nome else "parada nao preservada")
 
 
 def _cobrir_campos_senha(png: bytes, page) -> bytes:
