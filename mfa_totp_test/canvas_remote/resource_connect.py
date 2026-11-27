@@ -414,6 +414,7 @@ def _registrar_decisao_recurso(page, snap: ResourceSnapshot, motivo: str, mark) 
     try:
         from canvas_remote.login_actions import _ocultar_captura
 
+        (pasta / "parada-decisao.png").unlink(missing_ok=True)
         png = page.screenshot(type="png", timeout=15000)
         png = _ocultar_captura(_cobrir_campos_senha(png, page))
         destino = pasta / "parada-decisao.png"

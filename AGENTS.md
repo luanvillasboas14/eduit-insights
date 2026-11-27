@@ -568,3 +568,8 @@ Arquivos-chave:
   clique, e a espera limitada de estado desconhecido (20 s) decide a parada. Só a maximização
   não confirmada pela captura seguinte para a prova.
 - Impacto: `janela_remota.py` e testes (captura real do FSLogix com o nome coberto). Sem deploy.
+- Sanitização das capturas: `_ocultar_captura` também cobre o nome exibido na tela de logon
+  do Windows (status "Aguarde o(a) FSLogix...", "Bem-vindo" etc.) e confere por novo OCR.
+  Texto restante, imagem ilegível ou falha de codificação levantam `CapturaInsegura`: grava-se
+  só o diagnóstico textual (`captura=omitida sanitizacao insegura`), e o `parada-decisao.png`
+  antigo é apagado antes, para nunca ficar a imagem de outra parada no lugar.
