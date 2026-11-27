@@ -5,11 +5,15 @@ aviso "Restaurar páginas" por cima, e a página de login do SIAA ficou cortada 
 "Entrar com Office365" fora da área visível). A tela nunca era reconhecida e a prova parava.
 
 Antes de qualquer credencial remota:
-- maximiza só a janela do Edge remoto (cabeçalho com aba/endereço do SIAA ou do login
-  Microsoft, botão maximizar vazado e o X de fechar à direita dele), com um único clique;
-- confirma pela captura seguinte que a janela ocupa a tela; senão para;
-- a tela é reclassificada depois; se continuar desconhecida, a espera limitada já existente
-  para a prova.
+- maximiza só com identificação positiva da janela do Edge remoto (janela restaurada, botão
+  maximizar vazado, cabeçalho com aba/endereço do SIAA ou do login Microsoft e o X de fechar à
+  direita do maximizar), com um único clique;
+- qualquer outra tela (logon do Windows/FSLogix, carregamento, janela sem controles
+  identificáveis ou que não é do fluxo) só aguarda, sem clique; a espera limitada já existente
+  para estado desconhecido decide a parada (implantação de 27/11 22:58 UTC parou na hora numa
+  tela de logon "Aguarde o(a) FSLogix Apps Services");
+- depois de clicar, confirma pela captura seguinte que a janela ocupa a tela; senão para;
+- a tela é reclassificada antes de qualquer credencial.
 
 O aviso "Restaurar páginas" não é tocado: as capturas reais de login com a janela maximizada
 têm o mesmo aviso e foram reconhecidas. Nada é clicado no aviso (nem o X, nem Restaurar).
@@ -83,8 +87,9 @@ def _fechar_da_janela(view: View, rect, maximizar, linhas) -> tuple[float, float
 def janela_restaurada(view: View, ler=read_region) -> tuple[str, JanelaRestaurada | None]:
     """Situação da janela nesta captura.
 
-    `restaurada` (com os controles), `maximizada`, `indefinida` (carregando ou outra coisa),
-    `sem_controles` ou `nao_e_edge`. Só `restaurada` traz alvo de clique.
+    `restaurada` (Edge do fluxo identificado, com os controles), `maximizada`, `indefinida`
+    (carregando, logon do Windows ou outra coisa), `sem_controles` ou `nao_e_edge`. Só
+    `restaurada` traz alvo de clique; as demais só aguardam.
     """
     rect = restored_window(view)
     if rect is None:
@@ -106,8 +111,9 @@ class PreparoJanela:
     """Ajuste único da janela do Edge remoto antes das credenciais remotas.
 
     `ajustar(view, conhecido)` recebe a captura já lida pelo login. Devolve True quando clicou
-    (a tela deve ser reclassificada). Levanta RuntimeError para parar sem clique quando a
-    janela restaurada não pode ser tratada com segurança ou não confirmou a maximização.
+    (a tela deve ser reclassificada). Sem identificação positiva do Edge, não clica e devolve
+    False: o login continua esperando dentro do prazo existente. Levanta RuntimeError só quando
+    clicou em maximizar e a captura seguinte não confirmou.
     """
 
     def __init__(
@@ -129,6 +135,7 @@ class PreparoJanela:
         self.agora = agora
         self.prazo_confirmacao = prazo_confirmacao
         self.maximizacao = "pendente"
+        self._ultima_espera = ""
 
     def ajustar(self, view: View, conhecido: bool) -> bool:
         if self.maximizacao != "pendente":
@@ -142,15 +149,13 @@ class PreparoJanela:
             self._confirmar_maximizada()
             self.maximizacao = "feita"
             return True
-        if situacao in ("sem_controles", "nao_e_edge"):
-            rotulo = situacao.replace("_", " ")
-            self.maximizacao = situacao
-            if not conhecido:
-                raise RuntimeError(f"janela edge remota {rotulo}")
-            # A tela já foi reconhecida: não clica e segue o login normal.
-            self.mark(f"observado janela restaurada {rotulo}; nenhum clique")
-        elif situacao == "maximizada" and conhecido:
+        if situacao == "maximizada" and conhecido:
             self.maximizacao = "nao_necessaria"
+            return False
+        if situacao in ("sem_controles", "nao_e_edge") and situacao != self._ultima_espera:
+            # Tela transitória ou janela não identificada: aguarda sem clicar.
+            self.mark(f"observado janela {situacao.replace('_', ' ')}; aguardando sem clique")
+        self._ultima_espera = situacao
         return False
 
     def _confirmar_maximizada(self) -> View:

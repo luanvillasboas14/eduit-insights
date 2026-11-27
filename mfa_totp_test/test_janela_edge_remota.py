@@ -31,6 +31,7 @@ _FIXTURES = Path(__file__).resolve().parent / "canvas_remote" / "fixtures" / "lo
 _REAIS = ("janela_restaurada_aviso_restaurar.png", "janela_restaurada_aviso_restaurar_2.png")
 _COM_AVISO = "entrar_office365.png"
 _SEM_AVISO = "../rede_linux/rede_financeiro_com_rede_do_academico.png"
+_FSLOGIX = "logon_windows_fslogix.png"
 
 # Geometria lida nas capturas reais (para conferir o resultado, não para clicar).
 _DIREITA_JANELA = 1341
@@ -171,29 +172,61 @@ class JanelaMaximizadaTest(unittest.TestCase):
 
 
 class ControlesNaoIdentificaveisTest(unittest.TestCase):
-    def test_sem_botoes_para_sem_clique(self):
+    def test_sem_botoes_aguarda_sem_clique(self):
         vista = _vista(_sem_controles())
         self.assertEqual(jr.janela_restaurada(vista), ("sem_controles", None))
-        cliques, marcas = [], []
-        preparo = _preparo([_sem_controles()], cliques, marcas)
-        with self.assertRaisesRegex(RuntimeError, "janela edge remota sem controles"):
-            preparo.ajustar(vista, conhecido=False)
-        self.assertEqual(cliques, [])
+        for conhecido in (False, True):
+            with self.subTest(conhecido=conhecido):
+                cliques, marcas = [], []
+                preparo = _preparo([_sem_controles()], cliques, marcas)
+                self.assertFalse(preparo.ajustar(vista, conhecido=conhecido))
+                self.assertEqual(cliques, [])
 
-    def test_sem_botoes_com_tela_reconhecida_segue_sem_clique(self):
-        cliques, marcas = [], []
-        preparo = _preparo([_sem_controles()], cliques, marcas)
-        self.assertFalse(preparo.ajustar(_vista(_sem_controles()), conhecido=True))
-        self.assertEqual(cliques, [])
-
-    def test_janela_que_nao_e_do_fluxo_nao_recebe_clique(self):
+    def test_janela_que_nao_e_do_fluxo_aguarda_sem_clique(self):
         vista = _vista(_sem_cabecalho_do_fluxo())
         self.assertEqual(jr.janela_restaurada(vista), ("nao_e_edge", None))
         cliques, marcas = [], []
         preparo = _preparo([_sem_cabecalho_do_fluxo()], cliques, marcas)
-        with self.assertRaisesRegex(RuntimeError, "janela edge remota nao e edge"):
-            preparo.ajustar(vista, conhecido=False)
+        self.assertFalse(preparo.ajustar(vista, conhecido=False))
         self.assertEqual(cliques, [])
+
+    def test_controles_aparecem_depois_e_entao_maximiza(self):
+        """Sem controles numa leitura, Edge identificado na seguinte: um clique só então."""
+        cliques, marcas = [], []
+        preparo = _preparo([_bgr(_SEM_AVISO)], cliques, marcas)
+        self.assertFalse(preparo.ajustar(_vista(_sem_controles()), conhecido=False))
+        self.assertEqual(cliques, [])
+        self.assertTrue(preparo.ajustar(_vista(_bgr(_REAIS[0])), conhecido=False))
+        self.assertEqual(len(cliques), 1)
+        self.assertTrue(_dentro(cliques[0], _BOTAO_MAXIMIZAR))
+
+
+class TelaTransitoriaFslogixTest(unittest.TestCase):
+    """Captura real de 27/11 22:59 UTC (rn-ea35641e): logon do Windows, "Aguarde o(a) FSLogix
+    Apps Services", sem Edge. A versão do PR #40 parou aqui (`sem controles`) em vez de esperar.
+    O nome exibido foi coberto na fixture."""
+
+    def test_nao_e_edge_identificado(self):
+        situacao, janela = jr.janela_restaurada(_vista(_bgr(_FSLOGIX)))
+        self.assertNotEqual(situacao, "restaurada")
+        self.assertIsNone(janela)
+
+    def test_aguarda_sem_clique_e_sem_parar(self):
+        cliques, marcas = [], []
+        preparo = _preparo([_bgr(_FSLOGIX)], cliques, marcas)
+        for _ in range(3):
+            self.assertFalse(preparo.ajustar(_vista(_bgr(_FSLOGIX)), conhecido=False))
+        self.assertEqual(cliques, [])
+        self.assertEqual(preparo.maximizacao, "pendente")
+
+    def test_fslogix_e_depois_edge_pequeno_maximiza_uma_vez(self):
+        cliques, marcas = [], []
+        preparo = _preparo([_bgr(_SEM_AVISO)], cliques, marcas)
+        self.assertFalse(preparo.ajustar(_vista(_bgr(_FSLOGIX)), conhecido=False))
+        self.assertTrue(preparo.ajustar(_vista(_bgr(_REAIS[0])), conhecido=False))
+        self.assertEqual(len(cliques), 1)
+        self.assertIn("observado janela edge remota maximizada", marcas)
+
 
 def _obs(estado: str) -> login_actions.Observation:
     return login_actions.Observation("u", "u", "e", True, estado, estado == "desconhecida", "")
@@ -214,14 +247,36 @@ class EsperaComAjusteTest(unittest.TestCase):
         self.assertEqual(obs.state_id, "entrar_office365")
         self.assertEqual(ajustes, ["desconhecida", "entrar_office365"])
 
-    def test_parada_do_ajuste_interrompe_antes_de_credencial(self):
+    def test_maximizacao_nao_confirmada_interrompe_antes_de_credencial(self):
         def ajustar(_obs):
-            raise RuntimeError("janela edge remota sem controles")
+            raise RuntimeError("janela edge remota nao maximizada")
 
-        with self.assertRaisesRegex(RuntimeError, "sem controles"):
+        with self.assertRaisesRegex(RuntimeError, "nao maximizada"):
             login_actions._wait_known_remote(
                 lambda: _obs("desconhecida"), 10**12, lambda _m: None, ajustar=ajustar
             )
+
+    def test_fslogix_ate_o_prazo_para_por_tempo_sem_clique(self):
+        """Tela transitória que não sai: nenhum clique e parada só pelo prazo existente (20 s)."""
+        relogio = [0.0]
+        cliques, marcas = [], []
+        preparo = _preparo([_bgr(_FSLOGIX)], cliques, marcas)
+        vista = _vista(_bgr(_FSLOGIX))
+
+        def monotonic():
+            relogio[0] += 1.0
+            return relogio[0]
+
+        with patch.object(login_actions.time, "monotonic", monotonic), patch.object(
+            login_actions.time, "sleep", lambda _s: None
+        ):
+            with self.assertRaisesRegex(RuntimeError, "diagnostico"):
+                login_actions._wait_known_remote(
+                    lambda: _obs("desconhecida"), 10**12, lambda _m: None,
+                    ajustar=lambda obs: preparo.ajustar(vista, obs.state_id != "desconhecida"),
+                )
+        self.assertEqual(cliques, [])
+        self.assertGreaterEqual(relogio[0], login_actions._UNKNOWN_LIMIT)
 
     def test_continua_desconhecida_depois_do_ajuste_para(self):
         relogio = [0.0]

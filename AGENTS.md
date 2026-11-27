@@ -556,3 +556,20 @@ Arquivos-chave:
 - Alternativas descartadas: coordenadas fixas do botão; fechar o aviso (desnecessário);
   reenviar credenciais ou repetir a maximização.
 - Impacto: login remoto do executor. Sem deploy, sem login real e com publicação 0.
+
+### 2026-11-27 — Telas transitórias aguardam sem clique antes de maximizar
+
+- Modelo: Claude Opus 5.5
+- Contexto: o PR #40 implantado parou na primeira leitura do canvas numa tela de logon do
+  Windows ("Aguarde o(a) FSLogix Apps Services"), classificada como janela sem controles,
+  em vez de esperar. Rollback para c7fe581 no mesmo dia.
+- Decisão: `PreparoJanela.ajustar` só clica com identificação positiva do Edge remoto; nas
+  demais situações (`sem_controles`, `nao_e_edge`, indefinida) registra uma vez e aguarda sem
+  clique, e a espera limitada de estado desconhecido (20 s) decide a parada. Só a maximização
+  não confirmada pela captura seguinte para a prova.
+- Impacto: `janela_remota.py` e testes (captura real do FSLogix com o nome coberto). Sem deploy.
+- Sanitização das capturas: `_ocultar_captura` também cobre o nome exibido na tela de logon
+  do Windows (status "Aguarde o(a) FSLogix...", "Bem-vindo" etc.) e confere por novo OCR.
+  Texto restante, imagem ilegível ou falha de codificação levantam `CapturaInsegura`: grava-se
+  só o diagnóstico textual (`captura=omitida sanitizacao insegura`), e o `parada-decisao.png`
+  antigo é apagado antes, para nunca ficar a imagem de outra parada no lugar.

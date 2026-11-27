@@ -546,8 +546,92 @@ def _camada_legivel(layer: str) -> str:
     }.get(layer, layer)
 
 
+class CapturaInsegura(RuntimeError):
+    """A captura não pôde ser sanitizada com segurança: grava-se só o diagnóstico textual."""
+
+
+# Tela de logon/logoff do Windows no host remoto (nome do usuário acima do status).
+_STATUS_LOGON = (
+    "fslogix",
+    "aguarde o",
+    "bem-vindo",
+    "bem vindo",
+    "welcome",
+    "preparando o windows",
+    "preparing windows",
+    "please wait for",
+    "fazendo logoff",
+    "signing out",
+)
+
+
+def _linhas_dos_dados(dados) -> list[tuple[str, int, int, int, int]]:
+    """Linhas do Tesseract (texto, x0, y0, x1, y1), agrupando as palavras."""
+    grupos: dict[tuple, list[int]] = {}
+    for indice, texto in enumerate(dados.get("text") or []):
+        if not (texto or "").strip():
+            continue
+        chave = (dados["block_num"][indice], dados["par_num"][indice], dados["line_num"][indice])
+        grupos.setdefault(chave, []).append(indice)
+    linhas = []
+    for indices in grupos.values():
+        x0 = min(int(dados["left"][i]) for i in indices)
+        y0 = min(int(dados["top"][i]) for i in indices)
+        x1 = max(int(dados["left"][i]) + int(dados["width"][i]) for i in indices)
+        y1 = max(int(dados["top"][i]) + int(dados["height"][i]) for i in indices)
+        texto = " ".join(dados["text"][i].strip() for i in indices)
+        linhas.append((texto, x0, y0, x1, y1))
+    return linhas
+
+
+def regioes_do_nome_logon(linhas, largura: int, altura: int):
+    """(cobrir, conferir) numa tela de logon do Windows; None se não for tela de logon.
+
+    O nome fica centralizado entre o avatar e o status ("Aguarde o(a) FSLogix..."). Cobre a
+    faixa central acima do status e confere uma faixa mais larga.
+    """
+    from remoteapp_ocr import normalize_text
+
+    status = [
+        linha for linha in linhas if any(token in normalize_text(linha[0]) for token in _STATUS_LOGON)
+    ]
+    if not status:
+        return None
+    topo = min(linha[2] for linha in status)
+    cobrir = (int(largura * 0.25), max(0, topo - int(altura * 0.25)), int(largura * 0.75), topo - 2)
+    conferir = (int(largura * 0.12), max(0, int(altura * 0.10)), int(largura * 0.88), topo - 2)
+    return cobrir, conferir
+
+
+def _cobrir_nome_logon(imagem, linhas) -> None:
+    """Cobre o nome numa tela de logon e confere por novo OCR. Levanta CapturaInsegura."""
+    import cv2
+    import pytesseract
+
+    altura, largura = imagem.shape[:2]
+    regioes = regioes_do_nome_logon(linhas, largura, altura)
+    if regioes is None:
+        return
+    (cx0, cy0, cx1, cy1), (vx0, vy0, vx1, vy1) = regioes
+    if cy1 <= cy0 or vy1 <= vy0:
+        raise CapturaInsegura("faixa do nome indefinida")
+    cv2.rectangle(imagem, (cx0, cy0), (cx1, cy1), (0, 0, 0), thickness=-1)
+    # Linhas de texto centralizadas acima do status também saem (nome mais alto que o comum).
+    for _texto, x0, y0, x1, y1 in linhas:
+        centro_x, centro_y = (x0 + x1) / 2, (y0 + y1) / 2
+        if vx0 <= centro_x <= vx1 and vy0 <= centro_y <= vy1:
+            cv2.rectangle(imagem, (x0 - 4, y0 - 4), (x1 + 4, y1 + 4), (0, 0, 0), thickness=-1)
+    restante = pytesseract.image_to_string(imagem[vy0:vy1, vx0:vx1])
+    if re.search(r"[^\W\d_]{3,}", restante or ""):
+        raise CapturaInsegura("texto restante na faixa do nome")
+
+
 def _ocultar_captura(png: bytes) -> bytes:
-    """Apaga da imagem trechos que parecem conta ou identificador. Não altera a página."""
+    """Apaga da imagem trechos que parecem conta, identificador ou nome no logon do Windows.
+
+    Não altera a página. Levanta CapturaInsegura quando não consegue garantir a sanitização
+    (imagem ilegível ou texto restante na faixa do nome): o chamador grava só o texto.
+    """
     import cv2
     import numpy as np
     import pytesseract
@@ -558,8 +642,9 @@ def _ocultar_captura(png: bytes) -> bytes:
     configure_pytesseract()
     imagem = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
     if imagem is None:
-        return png
+        raise CapturaInsegura("imagem ilegivel")
     dados = pytesseract.image_to_data(imagem, output_type=Output.DICT)
+    _cobrir_nome_logon(imagem, _linhas_dos_dados(dados))
     for indice, texto in enumerate(dados.get("text") or []):
         bruto = texto or ""
         if "@" not in bruto and len(bruto) < 24 and not re.fullmatch(r"\d{6}", bruto.strip()):
@@ -573,7 +658,7 @@ def _ocultar_captura(png: bytes) -> bytes:
         cv2.rectangle(imagem, (x, y), (x + largura, y + altura), (0, 0, 0), thickness=-1)
     ok, codificada = cv2.imencode(".png", imagem)
     if not ok:
-        return png
+        raise CapturaInsegura("codificacao recusada")
     return codificada.tobytes()
 
 
@@ -623,13 +708,18 @@ def _guardar_diagnostico(outcome: Outcome) -> bool:
         return False
     import cv2
 
-    ok, png = cv2.imencode(".png", bgr)
-    if not ok:
-        return False
-    sanitizada = _ocultar_captura(png.tobytes())
-    (pasta / "parada-decisao.png").write_bytes(sanitizada)
     from canvas_remote.paradas import preservar
 
+    (pasta / "parada-decisao.png").unlink(missing_ok=True)
+    ok, png = cv2.imencode(".png", bgr)
+    try:
+        if not ok:
+            raise CapturaInsegura("codificacao recusada")
+        sanitizada = _ocultar_captura(png.tobytes())
+    except CapturaInsegura:
+        preservar(None, texto + "captura=omitida sanitizacao insegura\n", origem="login-decisao")
+        return False
+    (pasta / "parada-decisao.png").write_bytes(sanitizada)
     preservar(sanitizada, texto, origem="login-decisao")
     return True
 
@@ -641,14 +731,18 @@ def _registrar_parada(page, mark, motivo: str) -> None:
     pasta.mkdir(parents=True, exist_ok=True)
     (pasta / "parada-decisao.txt").write_text(motivo.strip() + "\n", encoding="utf-8")
     sanitizada = None
+    texto = motivo.strip()
     try:
         sanitizada = _guardar_parada(page, "parada-decisao.png")
         mark("captura sanitizada parada-decisao")
+    except CapturaInsegura:
+        texto += "\ncaptura=omitida sanitizacao insegura"
+        mark("captura omitida sanitizacao insegura")
     except Exception:
         mark("captura sanitizada indisponivel")
     from canvas_remote.paradas import preservar
 
-    nome = preservar(sanitizada, motivo, origem="login")
+    nome = preservar(sanitizada, texto, origem="login")
     mark(f"parada preservada {nome}" if nome else "parada nao preservada")
 
 
@@ -657,6 +751,7 @@ def _guardar_parada(page, nome: str) -> bytes:
 
     destino = Path(__file__).resolve().parent / "diagnostics" / nome
     destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.unlink(missing_ok=True)  # nunca deixa a imagem de outra parada no lugar desta
     png = page.screenshot(type="png", timeout=15000)
     sanitizada = _ocultar_captura(png)
     destino.write_bytes(sanitizada)
