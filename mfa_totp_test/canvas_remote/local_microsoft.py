@@ -227,6 +227,9 @@ def complete_local(page, expected: str, deadline: float, *, mark, sent: set[str]
             # Registrado antes do envio: uma falha no meio (navegação, erro do Playwright) nunca
             # deixa a credencial fora do sinal e, por isso, nunca permite reenviá-la.
             sent.add(chave)
+            # Instrumentação: intenção antes do envio. Sem a linha "acao" depois, o envio fica
+            # em dúvida (desconhecido), nunca "não enviado".
+            mark(f"intencao credencial {chave} local")
         try:
             detail = _perform(page, expected, step, deadline)
         except RuntimeError as exc:

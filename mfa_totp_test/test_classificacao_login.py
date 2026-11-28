@@ -43,24 +43,37 @@ def _rc(linhas: list[str]) -> int | None:
 
 
 def _sintetico(motivo: str, *, local: bool = False, credencial_remota: bool = False,
-               completo: bool = True) -> list[str]:
-    """Prova parada por ``motivo``. ``local``: parada antes da leitura do Edge remoto."""
+               completo: bool = True, instrumentada: bool = True, intencao_sem_envio: bool = False) -> list[str]:
+    """Prova parada por ``motivo``. ``local``: parada antes da leitura do Edge remoto.
+
+    ``intencao_sem_envio``: a intenção remota foi registrada e a prova parou antes da linha de
+    envio (falha entre o envio e o registro)."""
     linhas = [
         "t=0.0s chrome ja_ativo",
         "t=0.1s login remoto",
         "inicio_execucao 2026-11-28T10:30:00",
-        "2026-11-28T10:30:05 t=5.0s acao senha senha do cofre",       # senha local
-        "2026-11-28T10:30:08 t=8.0s acao totp codigo do cofre",        # código local
+    ]
+    if instrumentada:
+        linhas.append("instrumentacao credencial ativa")
+    linhas += [
+        "2026-11-28T10:30:05 t=5.0s intencao credencial senha local",
+        "2026-11-28T10:30:05 t=5.1s acao senha senha do cofre",       # senha local
+        "2026-11-28T10:30:08 t=8.0s intencao credencial totp local",
+        "2026-11-28T10:30:08 t=8.1s acao totp codigo do cofre",        # código local
     ]
     if not local:
         linhas += [
-            "2026-11-28T10:30:20 t=20.0s acao preencher senha do cofre",
-            "2026-11-28T10:30:21 t=21.0s acao clicar entrar no recurso",
+            "2026-11-28T10:30:20 t=20.0s intencao credencial senha recurso",
+            "2026-11-28T10:30:20 t=20.1s acao preencher senha do cofre",
+            "2026-11-28T10:30:21 t=21.0s intencao credencial entrar recurso",
+            "2026-11-28T10:30:21 t=21.1s acao clicar entrar no recurso",
             "2026-11-28T10:30:25 t=25.0s observado remoto estado=entrar_office365 ambiguo=nao canvas=sim",
             "2026-11-28T10:30:26 t=26.0s acao clicar entrar com office365",
         ]
+        if credencial_remota or intencao_sem_envio:
+            linhas.append("2026-11-28T10:30:40 t=40.0s intencao credencial senha remoto")
         if credencial_remota:
-            linhas.append("2026-11-28T10:30:40 t=40.0s acao senha senha_siaa")
+            linhas.append("2026-11-28T10:30:40 t=40.1s acao senha senha_siaa")
     linhas.append(f"2026-11-28T10:31:00 t=60.0s parado {motivo}")
     if completo:
         linhas.append("termino_execucao 2026-11-28T10:31:00")
@@ -69,25 +82,27 @@ def _sintetico(motivo: str, *, local: bool = False, credencial_remota: bool = Fa
 
 
 class LogsReaisTest(unittest.TestCase):
-    def test_tela_desconhecida_na_abertura_sem_credencial_remota(self) -> None:
+    def test_tela_desconhecida_na_abertura_sem_instrumentacao_fica_desconhecido(self) -> None:
+        """Logs reais da versão anterior: não há registro de intenção, então a ausência da linha
+        de envio não prova nada."""
         for nome in ("rn-e5d0405a", "rn-a27eeaaf"):
             with self.subTest(nome=nome):
                 linhas = _real(nome)
                 r = rv.resultado_da_prova(linhas, _rc(linhas))
                 self.assertEqual((r.estado, r.erro, r.etapa_afetada), ("falhou", "tela_desconhecida", "login_remoto"))
-                self.assertEqual(r.evidencia, {"credencial_na_etapa": "nao"})
+                self.assertEqual(r.evidencia, {"credencial_na_etapa": "desconhecido", "etapa": "login_remoto"})
 
     def test_transicao_depois_da_senha_local_tem_credencial(self) -> None:
         linhas = _real("rn-5da0629e")
         r = rv.resultado_da_prova(linhas, _rc(linhas))
         self.assertEqual((r.erro, r.etapa_afetada), ("tela_desconhecida", "login_local"))
-        self.assertEqual(r.evidencia, {"credencial_na_etapa": "sim"})
+        self.assertEqual(r.evidencia, {"credencial_na_etapa": "sim", "etapa": "login_local"})
 
     def test_autenticacao_local_continua_generica(self) -> None:
         linhas = _real("rn-15126860")
         r = rv.resultado_da_prova(linhas, _rc(linhas))
         self.assertEqual(r.erro, "login_falhou")
-        self.assertEqual(r.evidencia, {"credencial_na_etapa": "nao"})
+        self.assertEqual(r.evidencia, {"credencial_na_etapa": "desconhecido", "etapa": "login_local"})
 
     def test_coleta_e_sucesso_nao_mudam(self) -> None:
         coleta = _real("rn-8467176b")
@@ -100,9 +115,9 @@ class LogsReaisTest(unittest.TestCase):
         linhas = _real("rn-e5d0405a")
         corte = next(i for i, t in enumerate(linhas) if "parado diagnostico" in t)
         r = rv.resultado_da_prova(linhas[: corte + 1], None)
-        self.assertEqual(r.evidencia, {"credencial_na_etapa": "desconhecido"})
+        self.assertEqual(r.evidencia["credencial_na_etapa"], "desconhecido")
         r = rv.resultado_da_prova(linhas[: corte + 1], 1)
-        self.assertEqual(r.evidencia, {"credencial_na_etapa": "desconhecido"})
+        self.assertEqual(r.evidencia["credencial_na_etapa"], "desconhecido")
 
     def test_logs_reais_sem_segredo(self) -> None:
         for arquivo in _LOGS.glob("*.txt"):
@@ -146,11 +161,26 @@ class ClassesSinteticasTest(unittest.TestCase):
         self.assertEqual(incompleto.evidencia["credencial_na_etapa"], "desconhecido")
         prazo = rv.resultado_da_prova(_sintetico("estado nao suportado"), 1, prazo_excedido=True)
         self.assertEqual(prazo.evidencia["credencial_na_etapa"], "desconhecido")
+        sem_instrumentacao = rv.resultado_da_prova(_sintetico("estado nao suportado", instrumentada=False), 1)
+        self.assertEqual(sem_instrumentacao.evidencia["credencial_na_etapa"], "desconhecido")
+
+    def test_falha_entre_envio_e_registro_fica_desconhecido(self) -> None:
+        r = rv.resultado_da_prova(_sintetico("estado nao suportado", intencao_sem_envio=True), 1)
+        self.assertEqual(r.evidencia, {"credencial_na_etapa": "desconhecido", "etapa": "login_remoto"})
+        self.assertTrue(r.credenciais_enviadas)  # intenção conta como possível envio
+
+    def test_etapa_vai_no_relato(self) -> None:
+        for kw, etapa in (({}, "login_remoto"), ({"local": True}, "login_local")):
+            corpo = rv.resultado_da_prova(_sintetico("desafio expirado", **kw), 1).corpo()
+            self.assertEqual(corpo["evidencia"]["etapa"], etapa)
+            self.assertIn(corpo["evidencia"]["etapa"], rv.ETAPAS_EVIDENCIA)
+        sucesso = rv.resultado_da_prova(_real("rn-6ad69bf0"), 0).corpo()
+        self.assertEqual(sucesso["evidencia"]["etapa"], "desconhecida")
 
     def test_evidencia_so_no_contrato_e_sem_segredo(self) -> None:
         for motivo in self.CASOS:
             corpo = rv.resultado_da_prova(_sintetico(motivo, credencial_remota=True), 1).corpo()
-            self.assertEqual(set(corpo["evidencia"]), {"credencial_na_etapa"})
+            self.assertEqual(set(corpo["evidencia"]), {"credencial_na_etapa", "etapa"})
             self.assertIn(corpo["evidencia"]["credencial_na_etapa"], rv.CREDENCIAL_NA_ETAPA)
             texto = json.dumps(corpo["evidencia"]).lower()
             for proibido in _PROIBIDO_NA_EVIDENCIA:
@@ -235,6 +265,31 @@ class CompatibilidadeApiAnteriorTest(unittest.TestCase):
         self.assertEqual(api.concluir("rn-" + "a" * 32, corpo), "recusado")
         self.assertEqual(len(enviados), 1)
 
+    def test_erro_de_validacao_comum_nao_e_mascarado(self) -> None:
+        for erro in ("modulos.academico.http: null ou inteiro 100..599", "erro: valor fora da lista",
+                     "evidencia.etapa: login_local, login_remoto ou desconhecida", None):
+            with self.subTest(erro=erro):
+                api, enviados = self._api([_Resp(400, {"error": erro} if erro else {})])
+                self.assertEqual(api.concluir("rn-" + "a" * 32, self.corpo()), "recusado")
+                self.assertEqual(len(enviados), 1)
+
+    def test_rede_timeout_e_5xx_nao_reenviam_no_formato_antigo(self) -> None:
+        for resposta, esperado in ((_Resp(500), "tentar"), (_Resp(503, {"error": "estado_ilegivel"}), "tentar"),
+                                   (_Resp(408), "tentar"), (None, "tentar")):
+            with self.subTest(resposta=getattr(resposta, "status_code", "rede")):
+                enviados = []
+
+                def post(url, json=None, **_kw):
+                    enviados.append(json)
+                    if resposta is None:
+                        raise TimeoutError("rede ficticia")
+                    return resposta
+
+                api = rv.ApiRenovacao("https://api.teste", "x", post=post)
+                self.assertEqual(api.concluir("rn-" + "a" * 32, self.corpo()), esperado)
+                self.assertEqual(len(enviados), 1)
+                self.assertIn("evidencia", enviados[0])
+
     def test_compativel_so_usa_valores_antigos(self) -> None:
         antigos = rv.ERROS - set(rv.ERRO_ANTERIOR)
         for motivo in ClassesSinteticasTest.CASOS:
@@ -253,9 +308,18 @@ class IntegracaoApiNovaTest(unittest.TestCase):
         for nome in ("rn-e5d0405a", "rn-5da0629e", "rn-15126860"):
             linhas = _real(nome)
             casos[nome] = rv.resultado_da_prova(linhas, _rc(linhas)).corpo()
+        # Efeito com a política ligada: evidência explícita de "não enviada" na etapa remota libera a
+        # repetição; o log real da versão anterior (sem instrumentação) bloqueia.
+        repete = {"tela_nao_enviada": rv.resultado_da_prova(_sintetico("estado nao suportado"), 1).corpo()}
+        linhas_reais = _real("rn-e5d0405a")
+        bloqueia = {"real_sem_instrumentacao": rv.resultado_da_prova(linhas_reais, _rc(linhas_reais)).corpo(),
+                    "intencao_sem_envio": rv.resultado_da_prova(
+                        _sintetico("estado nao suportado", intencao_sem_envio=True), 1).corpo()}
         with tempfile.TemporaryDirectory() as pasta:
             arquivo = Path(pasta) / "corpos.json"
             arquivo.write_text(json.dumps(casos), encoding="utf-8")
+            politica = Path(pasta) / "politica.json"
+            politica.write_text(json.dumps({"repete": repete, "bloqueia": bloqueia}), encoding="utf-8")
             script = (
                 "import json, sys, unittest\n"
                 "from datetime import timedelta\n"
@@ -270,7 +334,21 @@ class IntegracaoApiNovaTest(unittest.TestCase):
                 "            out = renovacao.concluir(ex, corpo, T0 + MIN)['execucao']\n"
                 "            assert out['erro'] == corpo['erro'], (nome, out['erro'])\n"
                 "            assert out['evidencia'] == corpo['evidencia'], (nome, out['evidencia'])\n"
-                "r = unittest.TextTestRunner(verbosity=0).run(unittest.defaultTestLoader.loadTestsFromTestCase(C))\n"
+                f"P = json.load(open({str(politica)!r}, encoding='utf-8'))\n"
+                "class Politica(_Repeticao):\n"
+                "    POLITICA = True\n"
+                "    def test(self):\n"
+                "        for grupo, esperado in (('repete', False), ('bloqueia', True)):\n"
+                "            for nome, corpo in P[grupo].items():\n"
+                "                self._novo_dir(); self.ativar()\n"
+                "                ex = self.iniciar(T0)\n"
+                "                renovacao.concluir(ex, corpo, T0 + MIN)\n"
+                "                d = self.ep(T0 + MIN)['modulos_estado']['financeiro']\n"
+                "                assert d['bloqueado'] is esperado, (nome, d)\n"
+                "                assert d['repetir'] is (not esperado), (nome, d)\n"
+                "r = unittest.TextTestRunner(verbosity=0).run(unittest.TestSuite([\n"
+                "    unittest.defaultTestLoader.loadTestsFromTestCase(C),\n"
+                "    unittest.defaultTestLoader.loadTestsFromTestCase(Politica)]))\n"
                 "sys.exit(0 if r.wasSuccessful() else 1)\n"
             )
             proc = subprocess.run([sys.executable, "-c", script], cwd=os.environ["SIAA_API_REPO"],
@@ -306,7 +384,7 @@ class IntegracaoApiAnteriorTest(unittest.TestCase):
                 "            try:",
                 "                renovacao.concluir(ex, novo, T0 + timedelta(seconds=30))",
                 "            except renovacao.Recusa as e:",
-                "                recusado = e.http == 400",
+                "                recusado = e.http == 400 and e.corpo.get('error') == 'evidencia: campo nao permitido'",
                 "            assert recusado == ('evidencia' in novo), (nome, recusado)",
                 "            if recusado:",
                 "                out = renovacao.concluir(ex, D['antigos'][nome], T0 + timedelta(seconds=31))",

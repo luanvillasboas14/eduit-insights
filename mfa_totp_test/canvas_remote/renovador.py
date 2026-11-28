@@ -314,10 +314,13 @@ class ApiRenovacao:
         if 200 <= codigo < 300:
             return "ok"
         _log(f"api concluir http={codigo}")
-        antigo = corpo_compativel(corpo)
-        if codigo == 400 and antigo != corpo:
-            _log("api concluir reenvio no contrato anterior")
-            return self._final(rota, antigo, "concluir_anterior")
+        # Reenvio no contrato anterior SÓ com a incompatibilidade identificada (API anterior ao
+        # #43 recusando o campo ``evidencia``). Outro 400 (erro de validação), timeout, rede ou
+        # 5xx nunca são mascarados.
+        erro = (self._json(r[1]) or {}).get("error")
+        if codigo == 400 and erro == _INCOMPATIBILIDADE_CONTRATO and "evidencia" in corpo:
+            _log("api concluir incompatibilidade de contrato; reenvio no contrato anterior")
+            return self._final(rota, corpo_compativel(corpo), "concluir_anterior")
         if 400 <= codigo < 500 and codigo not in (401, 408, 429):
             return "recusado"
         return "tentar"
@@ -337,6 +340,12 @@ _PREFIXO = re.compile(r"^(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\s+)?(?:t=[\d.]+s
 _CREDENCIAL = re.compile(
     r"^acao (?:senha|totp|entrar|entrar_preenchido)\b|^acao preencher senha|^acao clicar entrar no recurso"
 )
+# Intenção registrada antes de cada envio de credencial (instrumentação da prova).
+_INTENCAO = re.compile(r"^intencao credencial\b")
+_INSTRUMENTADA = "instrumentacao credencial ativa"
+ETAPAS_EVIDENCIA = ("login_local", "login_remoto", "desconhecida")
+# Única resposta que identifica a API anterior ao #43 (campo desconhecido no concluir).
+_INCOMPATIBILIDADE_CONTRATO = "evidencia: campo nao permitido"
 _COLETA = re.compile(
     r"^(academico|financeiro)(?: coleta [\d.]+s)? \| cookie=(\S+) \| http=(\S+) \| ([^|]+?) \| autenticado=(\S+)$"
 )
@@ -411,7 +420,7 @@ def limpar_linha(linha: str) -> str:
 def etapa_da_linha(linha: str) -> str | None:
     """Etapa do contrato que uma linha conhecida da prova indica. None se nenhuma."""
     texto = limpar_linha(linha)
-    if _CREDENCIAL.match(texto):
+    if _CREDENCIAL.match(texto) or _INTENCAO.match(texto):
         return "credenciais_enviadas"
     if texto == "abrindo chrome dedicado" or texto.startswith("chrome "):
         return "navegador"
@@ -467,7 +476,8 @@ def etapa_avanca(atual: str, nova: str) -> bool:
 
 
 def credenciais_na_linha(linha: str) -> bool:
-    return _CREDENCIAL.match(limpar_linha(linha)) is not None
+    texto = limpar_linha(linha)
+    return _CREDENCIAL.match(texto) is not None or _INTENCAO.match(texto) is not None
 
 
 def _paradas(textos: Iterable[str]) -> list[str]:
@@ -530,27 +540,37 @@ def evidencia_da_etapa(textos: list[str], rc: int | None, *, prazo_excedido: boo
     """(evidência, etapa afetada) a partir das linhas da prova, sem presumir.
 
     Etapa afetada: ``login_remoto`` se a primeira parada veio depois da primeira leitura do Edge
-    remoto; senão ``login_local`` (Microsoft local e recurso). ``sim``: há linha de envio de
-    credencial na etapa até a parada. ``nao``: nenhuma linha de envio E a prova terminou de forma
-    completa (``termino_execucao``, código de saída, sem prazo estourado). Qualquer outra situação
-    (log truncado, saída inesperada) é ``desconhecido``: ausência de registro não é "não enviada".
+    remoto; senão ``login_local`` (Microsoft local e recurso); sem parada, ``desconhecida``.
+
+    - ``sim``: há linha de envio de credencial (``acao …``) na etapa até a parada.
+    - ``desconhecido``: há intenção registrada (``intencao credencial …``) sem a linha de envio
+      (interrupção entre o envio e o registro), ou a prova não tem a instrumentação, ou não
+      terminou de forma completa (sem ``termino_execucao``, sem código de saída, prazo).
+    - ``nao``: só com a instrumentação ativa, prova completa e nenhuma intenção nem envio na etapa.
+      Ausência de linha, sozinha, nunca é "não enviada".
     """
     parada = next((i for i, t in enumerate(textos) if t.startswith("parado ")), None)
     if parada is None:
-        return {"credencial_na_etapa": "desconhecido"}, "nenhuma"
+        return {"credencial_na_etapa": "desconhecido", "etapa": "desconhecida"}, "desconhecida"
     remoto = next((i for i, t in enumerate(textos) if t.startswith("observado remoto estado=")), None)
     if remoto is not None and remoto < parada:
         inicio, etapa = remoto, "login_remoto"
     else:
         inicio, etapa = 0, "login_local"
-    if any(_CREDENCIAL.match(t) for t in textos[inicio : parada + 1]):
-        return {"credencial_na_etapa": "sim"}, etapa
-    completo = (
-        rc is not None
-        and not prazo_excedido
-        and any(t.startswith("termino_execucao") for t in textos[parada:])
-    )
-    return {"credencial_na_etapa": "nao" if completo else "desconhecido"}, etapa
+    trecho = textos[inicio : parada + 1]
+    if any(_CREDENCIAL.match(t) for t in trecho):
+        valor = "sim"
+    elif any(_INTENCAO.match(t) for t in trecho):
+        valor = "desconhecido"
+    else:
+        instrumentada = any(t.startswith(_INSTRUMENTADA) for t in textos)
+        completo = (
+            rc is not None
+            and not prazo_excedido
+            and any(t.startswith("termino_execucao") for t in textos[parada:])
+        )
+        valor = "nao" if instrumentada and completo else "desconhecido"
+    return {"credencial_na_etapa": valor, "etapa": etapa}, etapa
 
 
 def modulos_validos(valor) -> tuple[str, ...] | None:
@@ -572,7 +592,8 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
     solicitados = tuple(m for m in MODULOS if modulos is None or m in set(modulos))
     textos = [limpar_linha(l) for l in linhas if l and l.strip()]
     paradas = _paradas(textos)
-    credenciais = any(_CREDENCIAL.match(t) for t in textos)
+    # Intenção conta como possível envio (conservador).
+    credenciais = any(_CREDENCIAL.match(t) or _INTENCAO.match(t) for t in textos)
     login_iniciado = "login remoto" in textos
     login_ok = "login concluido" in textos
     fase_publicacao = "validacao" in textos

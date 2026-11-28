@@ -580,10 +580,11 @@ Arquivos-chave:
 - Decisão: o renovador classifica as paradas nas classes do contrato da API (#43):
   `conta_bloqueada`, `credencial_rejeitada`, `codigo_rejeitado`, `solicitacao_negada`,
   `desafio_expirado`, `transacao_invalida`, `tela_desconhecida` e `prazo_excedido` (timeout), e
-  envia `evidencia.credencial_na_etapa` (`sim`/`nao`/`desconhecido`; `nao` só com prova completa
-  de que nenhuma credencial saiu na etapa). Recusa de senha/código só com frase específica e
+  envia `evidencia.credencial_na_etapa` (`sim`/`nao`/`desconhecido`) com `evidencia.etapa`. A prova
+  registra `intencao credencial …` antes de cada envio; `nao` só com essa instrumentação ativa,
+  prova completa e nenhuma intenção nem envio na etapa (intenção sem envio = `desconhecido`). Recusa de senha/código só com frase específica e
   campo visível; a palavra genérica continua parando, como "recusa sem contexto". Conta
   bloqueada e senha recusada no OCR remoto só param (nenhum clique novo). TOTP não declara
   relógio nem código novo (sem repetição). Com a API anterior, o renovador reenvia uma vez no
-  contrato antigo depois de um 400.
+  contrato antigo só após o 400 `evidencia: campo nao permitido` (nunca em outro 400, rede ou 5xx).
 - Detalhes: `docs/CLASSIFICACAO-LOGIN.md`.

@@ -293,6 +293,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
             if "senha_recurso" in done:
                 _encerrar_senha_vazia(page, snap, mark)
                 return "parado", done, confirmed
+            mark("intencao credencial senha recurso")
             try:
                 _preencher_senha_recurso(page)
             except Exception:
@@ -336,6 +337,8 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                     mark(f"parado {reason}")
                     return "parado", done, confirmed
             else:
+                if action.state_id == "login_recurso":
+                    mark("intencao credencial entrar recurso")
                 click_resource(page, action)
                 clicked.add(action.state_id)
                 done.add(action.state_id)

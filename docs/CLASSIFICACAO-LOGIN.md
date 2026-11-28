@@ -22,25 +22,34 @@ novo). A política de repetição continua **desativada** na API até keepalive,
 A palavra genérica nunca vira recusa de senha: no login local ela continua parando o fluxo (como
 antes), com o motivo neutro `recusa sem contexto`.
 
-## Evidência (`evidencia.credencial_na_etapa`)
+## Evidência (`evidencia.credencial_na_etapa` + `evidencia.etapa`)
 
-- **Etapa afetada:** `login_remoto` se a primeira parada veio depois da primeira leitura do Edge
-  remoto (`observado remoto estado=`); senão `login_local` (Microsoft local e recurso).
-- **`sim`:** há linha de envio de credencial (senha, código, senha do recurso, Entrar) na etapa
-  até a parada.
-- **`nao`:** nenhuma linha de envio **e** a prova terminou de forma completa
-  (`termino_execucao`, código de saída presente, sem prazo estourado).
-- **`desconhecido`:** qualquer outra situação (log truncado, saída sem código, prazo). Ausência de
-  registro não é "não enviada".
-- Só esse campo vai para a API. `relogio_verificado` e `codigo_novo` nunca são enviados: TOTP
-  continua sem repetição automática. A etapa afetada fica no log local do renovador
-  (`etapa_afetada=… credencial_na_etapa=…`), porque o contrato não tem esse campo.
-- Nunca contém senha, código, cookie ou token (só o valor `nao`/`sim`/`desconhecido`).
+- **Instrumentação:** a prova imprime `instrumentacao credencial ativa` no início e registra
+  `intencao credencial <tipo> <local|recurso|remoto>` **antes** de cada envio de credencial
+  (senha e código locais, senha e Entrar do recurso, senha/código/Entrar remotos). Depois do envio
+  continua a linha `acao …` de sempre. Nenhum clique muda; só linhas de log.
+- **Etapa** (`evidencia.etapa`, vai para a API): `login_remoto` se a primeira parada veio depois da
+  primeira leitura do Edge remoto; `login_local` (Microsoft local e recurso) se antes; sem parada,
+  `desconhecida`.
+- **`sim`:** há linha de envio (`acao …`) na etapa até a parada.
+- **`desconhecido`:** há intenção sem a linha de envio (interrupção entre o envio e o registro);
+  ou a prova não tem a instrumentação (logs da versão anterior); ou não terminou de forma completa
+  (sem `termino_execucao`, sem código de saída, prazo estourado).
+- **`nao`:** só com a instrumentação ativa, prova completa e nenhuma intenção nem envio na etapa.
+  Ausência de linha, sozinha, nunca é "não enviada".
+- Intenção conta como possível envio também em `credenciais_enviadas` e no progresso
+  `credenciais_enviadas` (conservador).
+- `relogio_verificado` e `codigo_novo` nunca são enviados: TOTP continua sem repetição.
+- Nunca contém senha, código, cookie ou token (só os valores do contrato).
+- Na API (#43), sem `etapa` válida (`login_local`/`login_remoto`) ou sem `nao`, nada repete.
 
 ## Executor novo com API anterior ao #43
 
-A API anterior recusa `evidencia` e as classes novas com **400**. O renovador então reenvia
-**uma vez** o mesmo relato no contrato anterior: sem `evidencia` e com a classe nova trocada pela
+A API anterior recusa o campo `evidencia` com **400 `evidencia: campo nao permitido`**. Só essa
+resposta exata é tratada como incompatibilidade de contrato: o renovador então reenvia **uma vez**
+o mesmo relato no contrato anterior. Qualquer outro 400 (erro de validação), timeout, falha de rede
+ou 5xx segue o tratamento de sempre (recusado ou nova tentativa do mesmo corpo), sem mascarar. No
+reenvio vai sem `evidencia` e com a classe nova trocada pela
 equivalente antiga (`tela_desconhecida` → `login_falhou`; as recusas, bloqueio e vencimentos →
 `autenticacao_recusada`). `prazo_excedido` já existia e vai como está. A decisão da API anterior
 fica igual à de antes (bloqueio; intervenção ou revisão). Verificado contra a validação real de
