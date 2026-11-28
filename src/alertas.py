@@ -95,6 +95,25 @@ _MOTIVO = {
 }
 
 
+def _politica_ativa() -> bool:
+    try:
+        from src import renovacao
+
+        return renovacao.repeticao_ativa()
+    except Exception:
+        return False
+
+
+def _repeticao_prevista(ep: dict | None) -> bool:
+    """Política ativa, saldo no orçamento e algum módulo pendente marcado para repetir."""
+    if not ep or not _politica_ativa():
+        return False
+    orc = ep.get("orcamento") if isinstance(ep.get("orcamento"), dict) else {}
+    me = ep.get("modulos_estado") if isinstance(ep.get("modulos_estado"), dict) else {}
+    saldo = (orc.get("limite") or 0) - (orc.get("execucoes") or 0)
+    return saldo > 0 and any(isinstance(d, dict) and d.get("repetir") and not d.get("resolvido") for d in me.values())
+
+
 def motivo_txt(codigo) -> str:
     if not codigo:
         return "sem motivo informado"
@@ -315,6 +334,10 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
     # A falha só pede atenção enquanto o episódio continua aberto: se as sessões voltaram e o
     # episódio fechou (21/11 22:27), o incidente se encerra ("normalizado").
     falhou = ep is not None and ultima is not None and ultima.get("estado") in FALHAS and _do_episodio(ultima, ep)
+    if falhou and not bloqueados and _repeticao_prevista(ep):
+        # Política ativa e nova tentativa automática prevista: ninguém precisa agir ainda. O
+        # incidente só abre quando houver bloqueio/orçamento esgotado (uma vez por episódio).
+        falhou = False
     if falhou or bloqueados:
         partes = ["SIAA: renovação precisa de atenção."]
         motivos, modulos = [], []
@@ -325,6 +348,9 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
             partes.append(f"Última execução {estado_txt} ({erro}) em {_hora(fim)}. {_modulos_txt(ultima)}.")
             motivos.append(f"Última execução {estado_txt} em {_hora(fim)}: {motivo_txt(ultima.get('erro'))}.")
             modulos += [m for m in (ultima.get("modulos_solicitados") or (ultima.get("modulos") or {}).keys())]
+        orc = (ep or {}).get("orcamento") if isinstance((ep or {}).get("orcamento"), dict) else None
+        if bloqueados and orc and _politica_ativa():
+            motivos.append(f"Tentativas automáticas usadas: {orc.get('execucoes')} de {orc.get('limite')}.")
         if bloqueados:
             itens = ", ".join(f"{_ROTULO_MODULO.get(m, m)} ({mot or 'sem motivo'})" for m, mot in bloqueados)
             partes.append(f"Bloqueado: {itens}; nova tentativa só pelo painel (\"Liberar\").")
