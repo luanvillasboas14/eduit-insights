@@ -1,8 +1,37 @@
 # Checkpoint — renovação automática (28/11/2026)
 
-Ponto retomável. **Atualizado em 28/11/2026 22:05 UTC: tudo implantado e as duas flags ativas.**
+Ponto retomável. **Atualizado em 28/11/2026 22:45 UTC: #49 (API) e dcz-crm-sync#166 (painel)
+implantados; flags em 1; configuração da renovação restaurada.**
 
-## Em produção (28/11/2026, depois da implantação por etapas)
+## Implantação de #49 + #166 (28/11/2026, 22:37–22:43 UTC)
+
+| Etapa | Resultado |
+|---|---|
+| Pré-condições | SHAs conferidos (`62c73299…` e `d871f464…`); config antes: ativa, não suspensa, versão 34; suspensa às 22:37 (versão 35); sem execução, trava livre, sem `atual.json` |
+| API #49 | merge `95d4702` (árvore = `62c7329`); um deploy do Compose `eduit_insights` às 22:38:19 |
+| Conferência API | hashes de `src/` = `main`; `/health` ok; `funcoes` = `{repeticao_automatica: true, espacamento_pings: true}`; keepalive true/true, alertas repetição true (espaçamento não é repassado aos alertas, como no #47); volume `cookies` montado; agenda versão 2 inalterada; históricos 5049/95 linhas preservados |
+| Painel #166 | merge `1706cb0`; workflow `Deploy EasyPanel` 46197714306 sucesso; contêineres `painel_eduit`/`painel_worker` recriados 22:41:22 (imagem `04c99eca`) |
+| Conferência painel | `conexao_siaa.js`, `routes/conexao_siaa.py` e o template iguais a `master`; JS servido com `no-cache` e com `csRnFuncoesKv`; rota real `/api/conexao-siaa/renovacao/status`: admin 200 com `funcoes` true/true, comercial e sem sessão 403 |
+| Restauração | 22:42:01: ativa, não suspensa (versão 36: o contador sobe a cada gravação) |
+| Próximo keepalive | 22:42:48: Acadêmico 200, Financeiro 200; sem espaçamento; alertas sem incidente; status `monitorando`, sem episódio |
+
+- Inscrições seguiam `302 sessao_expirada` antes da implantação (22:35) e depois (22:42); não
+  foram alteradas.
+- **Conferência visual pendente:** não havia sessão autenticada no painel (o navegador caiu em
+  `/login`).
+- Validação pré-implantação: session-api real → rota do painel → JS real em 10 cenários
+  (saudável, tentativa agendada, bloqueio, recuperação parcial, API `1f26756` e `f75da78`).
+
+### Rollback desta implantação
+
+- API: `/var/lib/siaa-retencao/pre-api-49-20261128` (imagens session-api `6ba32b93`, keepalive
+  `7fabf4e9`, alertas `1ecdeb3c`, insights-api `6be9adac`, tags `:pre-api-49-20261128`, `docker
+  save` + estado + SHA256SUMS). Reverter o merge `95d4702` em `main` **e** fazer um deploy. O #49
+  não grava estado novo (só leitura das flags).
+- Painel: tags `painel-rollback:banco_painel_eduit-pre-166` e `…worker-pre-166` (imagem
+  `2cfbe720`, de `1073651`). Reverter o merge `1706cb0` em `master` dispara o deploy anterior.
+
+## Implantação anterior por etapas (28/11/2026, até 22:05 UTC)
 
 | Componente | Versão | Implantado (UTC) |
 |---|---|---|
