@@ -396,6 +396,35 @@ def _adiado(module: str, classe: str = "pausa") -> dict:
     }
 
 
+# Janela em que um ping autenticado (200) de outro módulo prova que a falha HTTP é isolada.
+ISOLADO_FRESCOR_S = 900
+
+
+def _outro_modulo_saudavel(module: str, agora_ms: int) -> bool:
+    """Evidência positiva de falha não compartilhada: outro módulo automático respondeu
+    autenticado (``disponivel``) há no máximo ``ISOLADO_FRESCOR_S``. Sem leitura = sem prova."""
+    try:
+        from src import conexao
+
+        modulos = (conexao.ler_status() or {}).get("modulos") or {}
+    except Exception:
+        return False
+    for outro in session_store.MODULOS_AUTOMATICOS:
+        if outro == module:
+            continue
+        ultimo = (modulos.get(outro) or {}).get("ultimo_resultado") or {}
+        if ultimo.get("classe") != "disponivel" or not ultimo.get("em"):
+            continue
+        try:
+            em = datetime.fromisoformat(str(ultimo["em"]).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        idade = int(agora_ms) / 1000 - em.timestamp()
+        if 0 <= idade <= ISOLADO_FRESCOR_S:
+            return True
+    return False
+
+
 def _pausa_confirmada(
     module: str,
     reserva,
@@ -404,7 +433,20 @@ def _pausa_confirmada(
     resultado: str,
     geracao: int,
     versao: str,
+    status_http: int = 0,
 ) -> bool:
+    if (
+        resultado == "indisponivel_siaa"
+        and status_http
+        and reserva is None
+        and not session_store.modulo_manual(module)
+        and _outro_modulo_saudavel(module, agora)
+    ):
+        # Resposta HTTP de falha (ex.: 503) de UM módulo enquanto outro responde autenticado:
+        # não há evidência de falha compartilhada; a pausa global não é aberta. Falha de rede
+        # (sem resposta HTTP, status 0) continua abrindo a pausa como antes.
+        log.warning("[%s] Indisponibilidade isolada (status=%s); pausa global não aberta.", module, status_http)
+        return session_store.read_module_cookies(module) == versao
     if session_store.modulo_manual(module):
         # Módulo manual não grava a disponibilidade global: a falha dele não
         # pausa nem expira acadêmico e financeiro. A gravação do cookie e da
@@ -431,7 +473,7 @@ def _apos_sonda(
     geracao: int,
     versao: str,
 ) -> dict:
-    _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao)
+    _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao, status)
     return {
         "module": module,
         "alive": False,
@@ -550,7 +592,8 @@ def _ciclo_jsf(
     if res.classe == jsf.INDISPONIVEL:
         # Mesmo tratamento do GET: não grava cookie nem visão.
         log.error("[%s] Ping JSF sem resposta útil do SIAA (%s).", module, res.motivo)
-        _pausa_confirmada(module, reserva, agora, jitter_minutos, res.classe, geracao, versao_original)
+        _pausa_confirmada(module, reserva, agora, jitter_minutos, res.classe, geracao, versao_original,
+                          res.status if isinstance(res.status, int) else 0)
         return _resultado_jsf(module, res.classe, res.status, res.motivo, "ping")
 
     if res.classe != jsf.DISPONIVEL:
@@ -720,7 +763,7 @@ def _jsf_get_inicial(
     if classe != "disponivel":
         if classe == "sessao_expirada":
             log.warning("[%s] Sessão expirada por evidência de login (status=%d).", module, status)
-        _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao_original)
+        _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao_original, status)
         return _resultado_jsf(module, classe, status, "get_inicial", "get_inicial")
 
     visao, motivo = jsf.extrair_visao(module, resp.text, url)

@@ -68,17 +68,24 @@ ETAPAS = (
     "preparacao", "navegador", "login_local", "login_remoto", "credenciais_enviadas",
     "autenticado", "coleta_academico", "coleta_financeiro", "publicacao", "finalizando",
 )
+# Classes de login mais finas (executor novo). Aceitas sempre (contrato); só a política de
+# repetição, quando ativada, as usa para decidir uma nova tentativa.
+ERROS_LOGIN_NOVOS = (
+    "tela_desconhecida", "desafio_expirado", "transacao_invalida", "credencial_rejeitada",
+    "conta_bloqueada", "codigo_rejeitado", "solicitacao_negada",
+)
 ERROS_EXECUTOR = (
     "prova_ja_ativa", "preparacao_recusada", "disponibilidade_bloqueia", "navegador_falhou",
     "canvas_indisponivel", "login_falhou", "mfa_herdado_ou_ambiguo", "conta_divergente", "autenticacao_recusada",
     "politica_inesperada", "coleta_falhou", "publicacao_incerta", "prazo_excedido",
     "saida_inesperada", "desconhecido",
-)
+) + ERROS_LOGIN_NOVOS
 # Atribuídos só pela própria API (ver "Ajustes" do contrato).
 ERROS_API = ("nao_atribuida", "lease_expirado", "sem_heartbeat", "reinicio_executor", "pausa_manual")
 ERROS = ERROS_EXECUTOR + ERROS_API
-ERROS_INTERVENCAO = ("mfa_herdado_ou_ambiguo", "conta_divergente", "autenticacao_recusada", "politica_inesperada")
-ERROS_LOGIN = ("login_falhou",) + ERROS_INTERVENCAO
+ERROS_INTERVENCAO = ("mfa_herdado_ou_ambiguo", "conta_divergente", "autenticacao_recusada", "politica_inesperada",
+                     "credencial_rejeitada", "conta_bloqueada", "codigo_rejeitado", "solicitacao_negada")
+ERROS_LOGIN = ("login_falhou", "tela_desconhecida", "desafio_expirado", "transacao_invalida") + ERROS_INTERVENCAO
 MOTIVOS_INTERROMPIDA = ("reinicio_executor", "prazo_excedido")
 
 LOGIN = ("ok", "falhou", "nao_executado")
@@ -96,7 +103,31 @@ MOTIVOS_NAO_EXECUTADO = ("falha_anterior", "falha_antes_da_coleta")
 ESTADOS_STATUS = ("desativada", "aguardando_agenda", "monitorando", "em_execucao", "concluida", "bloqueada", "falhou")
 PROXIMAS_ACOES = ("nenhuma", "aguardar", "revisar_e_liberar", "intervencao_humana", "renovacao_manual")
 BLOQUEIO_MOTIVOS = ("falha_login", "falha_execucao", "resultado_incerto", "execucao_interrompida",
-                    "cancelamentos_repetidos", "nao_executado")
+                    "cancelamentos_repetidos", "nao_executado", "orcamento_esgotado")
+
+# Evidência opcional do executor em ``concluir``. Ausente (executor antigo) = desconhecido.
+CREDENCIAL_NA_ETAPA = ("nao", "sim", "desconhecido")
+
+# Política de repetição (desligada por padrão; liga com SIAA_RENOVACAO_REPETICAO=1).
+REPETICAO_ENV = "SIAA_RENOVACAO_REPETICAO"
+LIMITE_EXECUCOES_AUTOMATICAS = 3      # por episódio = por contexto de login compartilhado
+ESPERAS_REPETICAO_S = (300, 900)      # depois da 1ª e da 2ª execução (a partir do fim)
+LIMITE_COLETA_302 = 1                 # repetições por coleta 302 depois de login ok
+LIMITE_TOTP = 1                       # repetições por código rejeitado
+TOTP_REPETICAO_HABILITADA = False     # sem verificação confiável de relógio e código novo
+# Só repetem com evidência de que nenhuma credencial saiu na etapa afetada.
+REPETIVEIS_SEM_CREDENCIAL = ("tela_desconhecida", "desafio_expirado", "transacao_invalida",
+                             "canvas_indisponivel", "navegador_falhou")
+LIBERACOES_MAX = 20
+
+
+def repeticao_ativa() -> bool:
+    return os.environ.get(REPETICAO_ENV, "").strip() == "1"
+
+
+def _orcamento_vazio() -> dict:
+    return {"limite": LIMITE_EXECUCOES_AUTOMATICAS, "execucoes": 0, "coleta_302": 0, "totp": 0,
+            "proxima_em": None, "ultima_falha": None, "liberacoes": []}
 ETAPA_AUTENTICADO = ETAPAS.index("autenticado")
 
 _EXEC_ID_RE = re.compile(r"^rn-[0-9a-f]{32}$")
@@ -234,6 +265,8 @@ def _validar_execucao(ex) -> None:
     _checar(sol is None or (isinstance(sol, list) and sol and all(m in MODULOS for m in sol)
                             and len(set(sol)) == len(sol)))
     _checar(ex.get("resultado") is None or ex.get("resultado") in RESULTADOS)
+    ev = ex.get("evidencia")
+    _checar(ev is None or (isinstance(ev, dict) and ev.get("credencial_na_etapa") in CREDENCIAL_NA_ETAPA))
 
 
 def _validar_estado(dados) -> dict:
@@ -256,6 +289,12 @@ def _validar_estado(dados) -> dict:
         ep.setdefault("ultima_cancelada_em", None)
         _checar(type(ep["canceladas_automaticas"]) is int and ep["canceladas_automaticas"] >= 0)
         _checar(_iso_ou_none(ep["ultima_cancelada_em"]))
+        orc = ep.setdefault("orcamento", _orcamento_vazio())
+        _checar(isinstance(orc, dict))
+        for chave, valor in _orcamento_vazio().items():
+            orc.setdefault(chave, valor)
+        _checar(all(type(orc[k]) is int and orc[k] >= 0 for k in ("limite", "execucoes", "coleta_302", "totp")))
+        _checar(_iso_ou_none(orc["proxima_em"]) and isinstance(orc["liberacoes"], list))
         me = ep.get("modulos_estado")
         if me is not None:
             _checar(isinstance(me, dict) and all(m in MODULOS for m in me))
@@ -445,7 +484,8 @@ def observar(agora: datetime) -> dict:
 
 def _modulo_estado_vazio() -> dict:
     return {"tentativas_automaticas": 0, "bloqueado": False, "bloqueio_motivo": None,
-            "resolvido": False, "resolvido_em": None, "liberado_em": None}
+            "resolvido": False, "resolvido_em": None, "liberado_em": None,
+            "repetir": False, "recuperacao_vista_em": None, "recuperacao_hash": None}
 
 
 def _garantir_modulos_estado(ep: dict) -> None:
@@ -463,6 +503,10 @@ def _garantir_modulos_estado(ep: dict) -> None:
         ep["modulos_estado"] = me
     for m in ep.get("modulos") or []:
         me.setdefault(m, _modulo_estado_vazio())
+    for d in me.values():
+        d.setdefault("repetir", False)
+        d.setdefault("recuperacao_vista_em", None)
+        d.setdefault("recuperacao_hash", None)
     _derivar_episodio(ep)
 
 
@@ -586,8 +630,38 @@ def _alvos_automatica(estado: dict, obs: dict, agora: datetime) -> list[str]:
     if ep is None:
         return []
     me = ep["modulos_estado"]
+    if repeticao_ativa():
+        return _alvos_politica(estado, obs, agora, ep)
     return [m for m in MODULOS if m in me and not me[m]["resolvido"] and not me[m]["bloqueado"]
             and me[m]["tentativas_automaticas"] == 0 and _modulo_fresco(m, obs, agora, ep, estado)]
+
+
+def _alvos_politica(estado: dict, obs: dict, agora: datetime, ep: dict) -> list[str]:
+    """Política ativa: orçamento por episódio (login compartilhado), espera e conferência fresca.
+
+    Módulo que entra depois no episódio não ganha orçamento próprio: usa o do episódio. A
+    conferência é uma sonda de sessão expirada feita depois da hora prevista da repetição.
+    """
+    me = ep["modulos_estado"]
+    orc = ep["orcamento"]
+    if orc["execucoes"] >= orc["limite"]:
+        return []
+    proxima = parse_iso(orc["proxima_em"])
+    if proxima is not None and agora < proxima:
+        return []
+    saida = []
+    for m in MODULOS:
+        d = me.get(m)
+        if d is None or d["resolvido"] or d["bloqueado"] or d.get("recuperacao_vista_em"):
+            continue
+        if d["tentativas_automaticas"] > 0 and not d.get("repetir"):
+            continue
+        if not _modulo_fresco(m, obs, agora, ep, estado):
+            continue
+        if proxima is not None and obs["modulos"][m]["em"] < proxima:
+            continue
+        saida.append(m)
+    return saida
 
 
 def _alvos_liberar(ep: dict) -> list[str]:
@@ -645,6 +719,7 @@ def _nova_execucao(tipo: str, modulos: list[str], motivo: str, agora: datetime, 
         "episodio_id": episodio_id,
         "credenciais_enviadas": False,
         "relato_tardio": None,
+        "evidencia": None,
         "_executor_id": None,
         "_pedido_id": None,
         "_atribuida_em": None,
@@ -714,6 +789,7 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
         # Por módulo: só os solicitados mudam. Publicação confirmada e validada resolve o
         # módulo (nunca é desfeita); o que falhou ou ficou incerto é bloqueado sozinho.
         me = ep["modulos_estado"]
+        reservas: dict = {}
         for m in solicitados:
             if m not in me:
                 continue
@@ -721,8 +797,12 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
             if _modulo_ok(dados):
                 me[m].update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None,
                              reexpirado_em=None)
+            elif novo in ESTADOS_BLOQUEIAM and _repetir_modulo(ep, ex, m, dados, agora, reservas):
+                pass  # fica pendente, sem bloqueio, aguardando a repetição prevista no orçamento
             elif novo in ESTADOS_BLOQUEIAM:
                 motivo = "resultado_incerto" if dados.get("publicacao") in PUBLICACAO_INCERTA else _motivo_bloqueio(ex)
+                if reservas.get("sem_orcamento") and _classe_repeticao(ex, dados) is not None:
+                    motivo = "orcamento_esgotado"
                 if (motivo != "resultado_incerto" and ex["estado"] != "interrompida" and _nao_tentado(dados)
                         and _motivo_nao_executado(ex, m) == "falha_anterior"):
                     # Bloqueio conservador de um módulo que nem foi tentado (a execução parou no
@@ -752,6 +832,90 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
     if ep is not None and ep["modulos_estado"] and all(d["resolvido"] for d in ep["modulos_estado"].values()):
         _encerrar_episodio(estado, agora)
     elif ep is None and novo == "concluida":
+        _encerrar_episodio(estado, agora)
+
+
+def _classe_repeticao(ex: dict, dados: dict) -> str | None:
+    """Classe que permite repetir (política ativa), ou None. Sem presumir: erro genérico, resultado
+    incerto, interrupção, recusa explícita e falta de evidência nunca repetem."""
+    if ex.get("estado") != "falhou" or ex.get("tipo") != "automatica":
+        return None
+    erro = ex.get("erro")
+    ev = ex.get("evidencia") or {}
+    if erro in REPETIVEIS_SEM_CREDENCIAL:
+        # Só com evidência de que nenhuma credencial saiu na etapa afetada.
+        return "transitorio" if ev.get("credencial_na_etapa") == "nao" else None
+    if (erro == "coleta_falhou" and ex.get("login") == "ok" and dados.get("coleta") == "falhou"
+            and dados.get("http") == 302):
+        return "coleta_302"
+    if (erro == "codigo_rejeitado" and TOTP_REPETICAO_HABILITADA and ev.get("relogio_verificado") is True
+            and ev.get("codigo_novo") is True):
+        return "totp"
+    return None
+
+
+def _repetir_modulo(ep: dict, ex: dict, m: str, dados: dict, agora: datetime, reservas: dict) -> bool:
+    """Marca o módulo para repetição se a política e o orçamento permitem. Reserva os limites
+    específicos uma vez por execução (login compartilhado)."""
+    if not repeticao_ativa() or ex.get("episodio_id") != ep["id"]:
+        return False
+    classe = _classe_repeticao(ex, dados)
+    if classe is None:
+        return False
+    orc = ep["orcamento"]
+    limites = {"coleta_302": LIMITE_COLETA_302, "totp": LIMITE_TOTP}
+    if orc["execucoes"] >= orc["limite"]:
+        reservas["sem_orcamento"] = True
+        return False
+    if classe in limites and classe not in reservas:
+        if orc[classe] >= limites[classe]:
+            reservas["sem_orcamento"] = True
+            return False
+        orc[classe] += 1
+        reservas[classe] = True
+    espera = ESPERAS_REPETICAO_S[min(max(orc["execucoes"] - 1, 0), len(ESPERAS_REPETICAO_S) - 1)]
+    orc["proxima_em"] = iso(agora + timedelta(seconds=espera), ms=True)
+    orc["ultima_falha"] = ex.get("erro")
+    ep["modulos_estado"][m].update(repetir=True, bloqueado=False, bloqueio_motivo=None)
+    return True
+
+
+def _confirmar_recuperacoes(estado: dict, obs: dict, agora: datetime) -> None:
+    """Política ativa: 200 autenticado (mesmo hash ou não) suspende a renovação do módulo e só fecha
+    depois de uma segunda sonda autenticada, de ciclo posterior, na mesma versão persistida.
+
+    Vale também para módulo bloqueado por resultado incerto (reconciliação): sem repetir, só a
+    evidência da versão gravada e da sonda autenticada resolve.
+    """
+    ep = estado.get("episodio")
+    if ep is None or estado.get("execucao_atual") is not None:
+        return
+    desde = parse_iso(ep["desde"])
+    me = ep["modulos_estado"]
+    for m, d in me.items():
+        if d["resolvido"]:
+            continue
+        o = obs["modulos"].get(m) or {}
+        if o.get("classe") == "sessao_expirada" and _evidencia_valida(o, estado, agora):
+            vista = parse_iso(d.get("recuperacao_vista_em"))
+            if vista is not None and o.get("inicio_ciclo") and o["inicio_ciclo"] > vista:
+                d.update(recuperacao_vista_em=None, recuperacao_hash=None)
+            continue
+        autenticada = (
+            o.get("classe") == "disponivel" and o.get("em") is not None and o["em"] > desde
+            and o.get("sonda_em") == o.get("em") and o.get("hash_sonda") and o.get("hash_sonda") == o.get("hash_atual")
+            and o.get("inicio_ciclo") is not None and (agora - o["em"]).total_seconds() <= FUTURO_MAX_S + 2 * obs["intervalo"]
+        )
+        if not autenticada:
+            continue
+        vista = parse_iso(d.get("recuperacao_vista_em"))
+        if vista is None or d.get("recuperacao_hash") != o["hash_atual"]:
+            d.update(recuperacao_vista_em=iso(o["inicio_ciclo"], ms=True), recuperacao_hash=o["hash_atual"])
+        elif o["inicio_ciclo"] > vista:
+            d.update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None,
+                     repetir=False, recuperacao_vista_em=None, recuperacao_hash=None, reexpirado_em=None)
+    _derivar_episodio(ep)
+    if me and all(d["resolvido"] for d in me.values()):
         _encerrar_episodio(estado, agora)
 
 
@@ -800,6 +964,7 @@ def _atualizar_episodio(estado: dict, obs: dict, agora: datetime) -> None:
                 "liberado_em": None,
                 "canceladas_automaticas": 0,
                 "ultima_cancelada_em": None,
+                "orcamento": _orcamento_vazio(),
                 "modulos_estado": {m: _modulo_estado_vazio() for m in sorted(validos)},
             }
             _derivar_episodio(estado["episodio"])
@@ -814,6 +979,9 @@ def _atualizar_episodio(estado: dict, obs: dict, agora: datetime) -> None:
     _derivar_episodio(ep)
     if estado.get("execucao_atual") is not None:
         return  # não encerra no meio de uma execução
+    if repeticao_ativa():
+        _confirmar_recuperacoes(estado, obs, agora)
+        return
     validos = [mods[m]["em"] for m in MODULOS if mods[m]["classe"] == "disponivel" and mods[m]["em"] and mods[m]["em"] > desde]
     if len(validos) == len(MODULOS):
         _encerrar_episodio(estado, max(validos))
@@ -838,6 +1006,9 @@ def _reabrir_reexpirados(me: dict, mods: dict, expirados: dict, agora: datetime)
             continue
         d.update(resolvido=False, reexpirado_em=iso(em, ms=True),
                  tentativas_automaticas=max(d["tentativas_automaticas"], 1))
+        if repeticao_ativa():
+            # Política ativa: a reexpiração usa o saldo restante do episódio (sem orçamento novo).
+            d["repetir"] = True
 
 
 def _manter(estado: dict, obs: dict, agora: datetime) -> None:
@@ -871,7 +1042,19 @@ def _elegivel_automatica(estado: dict, obs: dict, agora: datetime) -> tuple[bool
     livres = [m for m in pendentes if not me[m]["bloqueado"]]
     if pendentes and not livres:
         return False, "episodio_bloqueado"
-    if livres and all(me[m]["tentativas_automaticas"] > 0 for m in livres):
+    if repeticao_ativa():
+        livres = [m for m in livres if not me[m].get("recuperacao_vista_em")]
+        if pendentes and not livres:
+            return False, "confirmando_recuperacao"
+        orc = ep["orcamento"]
+        if livres and all(me[m]["tentativas_automaticas"] > 0 and not me[m].get("repetir") for m in livres):
+            return False, "tentativa_consumida"
+        if orc["execucoes"] >= orc["limite"]:
+            return False, "orcamento_esgotado"
+        proxima = parse_iso(orc["proxima_em"])
+        if proxima is not None and agora < proxima:
+            return False, "aguardando_repeticao"
+    elif livres and all(me[m]["tentativas_automaticas"] > 0 for m in livres):
         return False, "tentativa_consumida"
     if not pendentes:
         return False, "sem_evidencia"
@@ -1018,6 +1201,8 @@ def _resumo(estado: dict, obs: dict, agora: datetime) -> tuple[str, str, str]:
         return "monitorando", motivo, "aguardar" if ok else "nenhuma"
     if motivo == "tentativa_consumida":
         return "monitorando", motivo, "renovacao_manual"
+    if motivo == "orcamento_esgotado":
+        return "bloqueada", motivo, "revisar_e_liberar"
     return "monitorando", motivo, "aguardar"
 
 
@@ -1158,6 +1343,15 @@ def liberar(corpo, agora: datetime | None = None) -> dict:
         ep["canceladas_automaticas"] = 0
         ep["ultima_cancelada_em"] = None
         ep["liberado_em"] = iso(agora)
+        # Autorização auditada de um orçamento novo; não marca a sessão como recuperada.
+        orc = ep["orcamento"]
+        orc["liberacoes"] = (orc["liberacoes"] + [{
+            "em": iso(agora), "versao_config": cfg["versao"], "modulos": liberados,
+            "execucoes_antes": orc["execucoes"], "ultima_falha": orc["ultima_falha"],
+        }])[-LIBERACOES_MAX:]
+        orc.update(execucoes=0, coleta_302=0, totp=0, proxima_em=None)
+        for m in liberados:
+            ep["modulos_estado"][m]["repetir"] = False
         _derivar_episodio(ep)
         cfg["versao"] += 1
         cfg["atualizada_em"] = iso(agora)
@@ -1252,8 +1446,11 @@ def sondar(corpo, agora: datetime | None = None) -> dict:
         ep = estado["episodio"]
         ex = _nova_execucao("automatica", alvo, "sessao_expirada", agora, ep["id"])
         _atribuir(ex, executor_id, agora)
+        # Uma execução = um login compartilhado: conta uma vez para o episódio.
+        ep["orcamento"]["execucoes"] += 1
         for m in alvo:
             ep["modulos_estado"][m]["tentativas_automaticas"] += 1
+            ep["modulos_estado"][m]["repetir"] = False
         _derivar_episodio(ep)
         estado["execucao_atual"] = ex
         return _resposta_renovar(ex)
@@ -1332,13 +1529,35 @@ def _validar_modulos(valor) -> dict:
     return saida
 
 
+def _validar_evidencia(valor) -> dict:
+    """Evidência opcional do executor. Ausente = nada comprovado (``desconhecido``)."""
+    if valor is None:
+        return {"credencial_na_etapa": "desconhecido"}
+    if not isinstance(valor, dict):
+        raise Recusa(400, "evidencia: deve ser um objeto")
+    extras = sorted(set(valor) - {"credencial_na_etapa", "relogio_verificado", "codigo_novo"})
+    if extras:
+        raise Recusa(400, "evidencia: campo nao permitido")
+    cred = valor.get("credencial_na_etapa", "desconhecido")
+    if cred not in CREDENCIAL_NA_ETAPA:
+        raise Recusa(400, "evidencia.credencial_na_etapa: nao, sim ou desconhecido")
+    saida = {"credencial_na_etapa": cred}
+    for campo in ("relogio_verificado", "codigo_novo"):
+        if campo in valor:
+            if type(valor[campo]) is not bool:
+                raise Recusa(400, f"evidencia.{campo}: deve ser booleano")
+            saida[campo] = valor[campo]
+    return saida
+
+
 def concluir(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
     validar_id_execucao(execucao_id)
     corpo = _objeto(
         corpo,
-        ("estado", "login", "modulos", "erro", "credenciais_enviadas", "duracao_ms"),
+        ("estado", "login", "modulos", "erro", "credenciais_enviadas", "duracao_ms", "evidencia"),
         ("estado", "credenciais_enviadas"),
     )
+    evidencia = _validar_evidencia(corpo.get("evidencia"))
     relatado = corpo.get("estado")
     if relatado not in ESTADOS_CONCLUIR:
         raise Recusa(400, "estado: valor fora da lista")
@@ -1396,6 +1615,7 @@ def concluir(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
         ex["login"] = login
         ex["modulos"] = modulos
         ex["credenciais_enviadas"] = cred
+        ex["evidencia"] = evidencia
         _finalizar(tx.estado, ex, final, erro, agora, duracao)
         return {"execucao": execucao_publica(ex)}
 
