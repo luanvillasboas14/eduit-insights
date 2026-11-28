@@ -631,3 +631,13 @@ Arquivos-chave:
 - Alternativas descartadas: tratar `login_falhou` antigo como transitório; orçamento por módulo
   (duplicaria logins); fechar o episódio com um único 200.
 - Detalhes, diferenças esperadas e ordem de ativação: `docs/RENOVACAO-REPETICAO.md`.
+
+### 2026-11-28 — Espaçamento dos pings por módulo expirado ou bloqueado
+
+- Modelo: Claude Opus 5.5
+- Decisão: `src/espacamento_pings.py`, chamado por `keepalive_once` antes de cada ping, desligado
+  por padrão (`SIAA_KEEPALIVE_ESPACAMENTO=1`). Lê o estado da renovação: módulo válido/aguardando
+  a 1ª tentativa/confirmando recuperação pinga no ritmo normal; aguardando repetição espera até
+  `proxima_em` (conferência); bloqueado ou sem tentativa prevista pinga a 15, 30 e 60 min. Uma
+  publicação nova devolve o ritmo normal até a sessão publicada aparecer expirada. Falha de
+  leitura = ping normal. Detalhes: `docs/ESPACAMENTO-PINGS.md`.
