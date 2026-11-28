@@ -1,0 +1,49 @@
+t=0.1s chrome ja_ativo
+t=0.1s login remoto
+inicio_execucao 2026-11-26T02:48:53
+link=sim conta=sim cofre senha=sim totp=sim
+2026-11-26T02:48:54 t=1.4s diag camada=recurso ou canvas url=<url> estado=entrada motivo=aba escolhida acao=nenhuma esperado=classificar a camada
+2026-11-26T02:48:54 t=1.4s link direto ja aberto
+2026-11-26T02:48:54 t=1.4s diag camada=recurso ou canvas url=<url> estado=acompanhar motivo=follow=acompanhar link_aberto=nao acao=nenhuma esperado=proxima decisao acompanhar
+2026-11-26T02:48:54 t=1.6s observado canvas <url> canvas=1918x838
+2026-11-26T02:48:55 t=1.6s observado recurso=indefinida conta=nao_visivel senha_preenchida=nao
+2026-11-26T02:48:55 t=2.0s observado canvas=sim
+2026-11-26T02:48:55 t=2.0s inicio captura canvas
+2026-11-26T02:48:55 t=2.3s fim captura canvas duracao=0.3s
+2026-11-26T02:48:55 t=2.3s inicio ocr canvas
+2026-11-26T02:48:58 t=5.5s fim ocr canvas duracao=3.3s
+2026-11-26T02:48:58 t=5.5s observado remoto estado=desconhecida ambiguo=sim canvas=sim
+2026-11-26T02:48:59 t=6.5s inicio captura canvas
+2026-11-26T02:49:00 t=7.0s fim captura canvas duracao=0.5s
+2026-11-26T02:49:00 t=7.0s inicio ocr canvas
+2026-11-26T02:49:02 t=9.5s fim ocr canvas duracao=2.5s
+2026-11-26T02:49:03 t=10.5s inicio captura canvas
+2026-11-26T02:49:04 t=10.9s fim captura canvas duracao=0.4s
+2026-11-26T02:49:04 t=10.9s inicio ocr canvas
+2026-11-26T02:49:06 t=12.9s fim ocr canvas duracao=2.0s
+2026-11-26T02:49:07 t=13.9s inicio captura canvas
+2026-11-26T02:49:07 t=14.2s fim captura canvas duracao=0.3s
+2026-11-26T02:49:07 t=14.2s inicio ocr canvas
+2026-11-26T02:49:09 t=15.9s fim ocr canvas duracao=1.7s
+2026-11-26T02:49:10 t=16.9s inicio captura canvas
+2026-11-26T02:49:10 t=17.1s fim captura canvas duracao=0.3s
+2026-11-26T02:49:10 t=17.1s inicio ocr canvas
+2026-11-26T02:49:12 t=19.0s fim ocr canvas duracao=1.8s
+2026-11-26T02:49:13 t=20.0s inicio captura canvas
+2026-11-26T02:49:13 t=20.2s fim captura canvas duracao=0.3s
+2026-11-26T02:49:13 t=20.2s inicio ocr canvas
+2026-11-26T02:49:15 t=21.9s fim ocr canvas duracao=1.7s
+2026-11-26T02:49:16 t=22.9s inicio captura canvas
+2026-11-26T02:49:16 t=23.2s fim captura canvas duracao=0.3s
+2026-11-26T02:49:16 t=23.2s inicio ocr canvas
+2026-11-26T02:49:18 t=24.8s fim ocr canvas duracao=1.6s
+2026-11-26T02:49:19 t=25.8s inicio captura canvas
+2026-11-26T02:49:19 t=26.1s fim captura canvas duracao=0.3s
+2026-11-26T02:49:19 t=26.1s inicio ocr canvas
+2026-11-26T02:49:21 t=28.1s fim ocr canvas duracao=2.0s
+2026-11-26T02:49:21 t=28.1s parado diagnostico tempo_limite=0 use_sua_senha=0 avancar=0 transacao_invalida=0 aprovar_entrada=0
+2026-11-26T02:49:21 t=28.1s parado diagnostico tempo_limite=0 use_sua_senha=0 avancar=0 transacao_invalida=0 aprovar_entrada=0
+2026-11-26T02:49:22 t=29.5s captura sanitizada parada-decisao
+termino_execucao 2026-11-26T02:49:22
+t=29.6s parado login nao concluido
+renovador rc=1 prazo_excedido=nao encerrada_na_api=nao

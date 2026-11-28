@@ -1,0 +1,217 @@
+t=0.1s chrome ja_ativo
+t=0.1s login remoto
+inicio_execucao 2026-11-25T21:56:47
+link=sim conta=sim cofre senha=sim totp=sim
+2026-11-25T21:56:49 t=2.9s diag camada=recurso ou canvas url=<url> estado=entrada motivo=aba escolhida acao=nenhuma esperado=classificar a camada
+2026-11-25T21:56:49 t=2.9s link direto aberto
+2026-11-25T21:56:50 t=2.9s diag camada=recurso ou canvas url=<url> estado=acompanhar motivo=follow=acompanhar link_aberto=sim acao=nenhuma esperado=proxima decisao acompanhar
+2026-11-25T21:56:50 t=3.1s observado conectando <url> canvas=ausente conectar=0
+2026-11-25T21:56:51 t=4.9s observado canvas <url> canvas=1919x959
+2026-11-25T21:56:52 t=5.0s observado recurso=indefinida conta=nao_visivel senha_preenchida=nao
+2026-11-25T21:56:52 t=5.0s observado html=carregando canvas=nao
+2026-11-25T21:56:52 t=5.8s observado recurso=configuracoes_sessao conta=nao_visivel senha_preenchida=nao
+primeira_acao 2026-11-25T21:56:52
+2026-11-25T21:56:52 t=5.9s acao clicar conectar
+2026-11-25T21:56:53 t=6.7s observado recurso=indefinida conta=nao_visivel senha_preenchida=nao
+2026-11-25T21:56:53 t=6.7s observado html=abrindo_porta canvas=nao
+2026-11-25T21:56:55 t=8.4s observado recurso=login_recurso conta=confirmada senha_preenchida=nao
+2026-11-25T21:56:55 t=8.5s acao preencher senha do cofre
+2026-11-25T21:56:56 t=9.5s acao clicar entrar no recurso
+2026-11-25T21:56:57 t=10.3s observado recurso=indefinida conta=nao_visivel senha_preenchida=nao
+2026-11-25T21:56:58 t=11.1s observado canvas=sim
+2026-11-25T21:56:58 t=11.1s inicio captura canvas
+2026-11-25T21:56:58 t=11.8s fim captura canvas duracao=0.7s
+2026-11-25T21:56:58 t=11.8s inicio ocr canvas
+2026-11-25T21:57:05 t=18.0s fim ocr canvas duracao=6.2s
+2026-11-25T21:57:05 t=18.0s observado remoto estado=desconhecida ambiguo=sim canvas=sim
+2026-11-25T21:57:06 t=19.0s inicio captura canvas
+2026-11-25T21:57:06 t=19.3s fim captura canvas duracao=0.3s
+2026-11-25T21:57:06 t=19.3s inicio ocr canvas
+2026-11-25T21:57:07 t=20.1s fim ocr canvas duracao=0.9s
+2026-11-25T21:57:08 t=21.1s inicio captura canvas
+2026-11-25T21:57:08 t=21.4s fim captura canvas duracao=0.2s
+2026-11-25T21:57:08 t=21.4s inicio ocr canvas
+2026-11-25T21:57:09 t=22.5s fim ocr canvas duracao=1.1s
+2026-11-25T21:57:10 t=23.5s inicio captura canvas
+2026-11-25T21:57:10 t=23.8s fim captura canvas duracao=0.3s
+2026-11-25T21:57:10 t=23.8s inicio ocr canvas
+2026-11-25T21:57:12 t=25.3s fim ocr canvas duracao=1.5s
+2026-11-25T21:57:12 t=25.3s observado remoto estado=entrar_office365 ambiguo=nao canvas=sim
+2026-11-25T21:57:12 t=25.3s inicio captura confirmacao
+2026-11-25T21:57:12 t=25.5s fim captura confirmacao duracao=0.2s
+2026-11-25T21:57:12 t=25.5s inicio ocr canvas
+2026-11-25T21:57:13 t=26.5s fim ocr canvas duracao=1.0s
+2026-11-25T21:57:13 t=26.5s acao clicar entrar com office365
+2026-11-25T21:57:13 t=26.5s fim acao duracao=1.2s
+2026-11-25T21:57:13 t=26.5s inicio captura canvas
+2026-11-25T21:57:13 t=26.8s fim captura canvas duracao=0.3s
+2026-11-25T21:57:13 t=26.8s inicio ocr canvas
+2026-11-25T21:57:15 t=28.1s fim ocr canvas duracao=1.3s
+2026-11-25T21:57:15 t=28.1s espera estado=entrar_office365 ambiguo=nao canvas=sim
+2026-11-25T21:57:15 t=28.9s inicio captura canvas
+2026-11-25T21:57:16 t=29.3s fim captura canvas duracao=0.4s
+2026-11-25T21:57:16 t=29.3s inicio ocr canvas
+2026-11-25T21:57:17 t=30.5s fim ocr canvas duracao=1.2s
+2026-11-25T21:57:17 t=30.7s variantes pagina_psm6=exato recorte_psm7=vazio
+2026-11-25T21:57:17 t=30.7s espera estado=escolha_conta ambiguo=nao canvas=sim
+2026-11-25T21:57:17 t=30.7s fim transicao entrar_office365 duracao=4.2s resultado=proximo
+2026-11-25T21:57:17 t=30.7s inicio captura confirmacao
+2026-11-25T21:57:18 t=31.0s fim captura confirmacao duracao=0.3s
+2026-11-25T21:57:18 t=31.0s inicio ocr canvas
+2026-11-25T21:57:19 t=32.1s fim ocr canvas duracao=1.1s
+2026-11-25T21:57:19 t=32.3s variantes pagina_psm6=exato recorte_psm7=vazio
+2026-11-25T21:57:19 t=32.3s acao clicar conta institucional
+2026-11-25T21:57:19 t=32.3s fim acao duracao=1.6s
+2026-11-25T21:57:19 t=32.3s inicio captura canvas
+2026-11-25T21:57:19 t=32.5s fim captura canvas duracao=0.2s
+2026-11-25T21:57:19 t=32.5s inicio ocr canvas
+2026-11-25T21:57:20 t=33.9s fim ocr canvas duracao=1.4s
+2026-11-25T21:57:21 t=34.1s variantes pagina_psm6=exato recorte_psm7=vazio
+2026-11-25T21:57:21 t=34.1s espera estado=escolha_conta ambiguo=nao canvas=sim
+2026-11-25T21:57:21 t=34.9s inicio captura canvas
+2026-11-25T21:57:22 t=35.2s fim captura canvas duracao=0.3s
+2026-11-25T21:57:22 t=35.2s inicio ocr canvas
+2026-11-25T21:57:23 t=36.7s fim ocr canvas duracao=1.5s
+2026-11-25T21:57:24 t=37.5s ocr_link use_senha titulo=sim alvo=sim origem=ampliada
+2026-11-25T21:57:24 t=37.5s espera estado=aprovar_entrada ambiguo=nao canvas=sim
+2026-11-25T21:57:24 t=37.5s fim transicao escolha_conta duracao=5.2s resultado=proximo
+2026-11-25T21:57:24 t=37.5s inicio captura confirmacao
+2026-11-25T21:57:24 t=37.8s fim captura confirmacao duracao=0.3s
+2026-11-25T21:57:24 t=37.8s inicio ocr canvas
+2026-11-25T21:57:26 t=39.1s fim ocr canvas duracao=1.3s
+2026-11-25T21:57:26 t=39.8s ocr_link use_senha titulo=sim alvo=sim origem=ampliada
+2026-11-25T21:57:26 t=39.9s acao clicar use sua senha
+2026-11-25T21:57:26 t=39.9s fim acao duracao=2.3s
+2026-11-25T21:57:26 t=39.9s inicio captura canvas
+2026-11-25T21:57:27 t=40.1s fim captura canvas duracao=0.2s
+2026-11-25T21:57:27 t=40.1s inicio ocr canvas
+2026-11-25T21:57:28 t=41.2s fim ocr canvas duracao=1.1s
+2026-11-25T21:57:29 t=41.9s ocr_link use_senha titulo=sim alvo=nao origem=ausente
+2026-11-25T21:57:29 t=41.9s espera estado=aprovar_entrada ambiguo=sim canvas=sim
+2026-11-25T21:57:29 t=42.7s inicio captura canvas
+2026-11-25T21:57:30 t=43.0s fim captura canvas duracao=0.2s
+2026-11-25T21:57:30 t=43.0s inicio ocr canvas
+2026-11-25T21:57:31 t=44.0s fim ocr canvas duracao=1.0s
+2026-11-25T21:57:31 t=44.1s espera estado=insira_senha ambiguo=nao canvas=sim
+2026-11-25T21:57:31 t=44.1s fim transicao aprovar_entrada duracao=4.3s resultado=proximo
+2026-11-25T21:57:31 t=44.1s inicio captura confirmacao
+2026-11-25T21:57:31 t=44.4s fim captura confirmacao duracao=0.2s
+2026-11-25T21:57:31 t=44.4s inicio ocr canvas
+2026-11-25T21:57:32 t=45.3s fim ocr canvas duracao=1.0s
+2026-11-25T21:57:32 t=45.8s acao senha senha_siaa
+2026-11-25T21:57:32 t=45.8s fim acao duracao=1.6s
+2026-11-25T21:57:32 t=45.8s inicio captura canvas
+2026-11-25T21:57:33 t=46.0s fim captura canvas duracao=0.2s
+2026-11-25T21:57:33 t=46.0s inicio ocr canvas
+2026-11-25T21:57:34 t=47.3s fim ocr canvas duracao=1.2s
+2026-11-25T21:57:34 t=47.3s espera estado=insira_senha ambiguo=nao canvas=sim
+2026-11-25T21:57:35 t=48.1s inicio captura canvas
+2026-11-25T21:57:35 t=48.4s fim captura canvas duracao=0.3s
+2026-11-25T21:57:35 t=48.4s inicio ocr canvas
+2026-11-25T21:57:36 t=49.6s fim ocr canvas duracao=1.2s
+2026-11-25T21:57:37 t=49.9s ocr_link metodo_alternativo titulo=sim alvo=sim origem=faixa
+2026-11-25T21:57:37 t=49.9s espera estado=aprovar_solicitacao ambiguo=nao canvas=sim
+2026-11-25T21:57:37 t=49.9s fim transicao insira_senha duracao=4.2s resultado=proximo
+2026-11-25T21:57:37 t=49.9s inicio captura confirmacao
+2026-11-25T21:57:37 t=50.2s fim captura confirmacao duracao=0.3s
+2026-11-25T21:57:37 t=50.2s inicio ocr canvas
+2026-11-25T21:57:38 t=51.4s fim ocr canvas duracao=1.2s
+2026-11-25T21:57:38 t=51.7s ocr_link metodo_alternativo titulo=sim alvo=sim origem=faixa
+2026-11-25T21:57:38 t=51.7s acao clicar nao consigo usar o authenticator
+2026-11-25T21:57:38 t=51.7s fim acao duracao=1.8s
+2026-11-25T21:57:38 t=51.7s inicio captura canvas
+2026-11-25T21:57:39 t=52.0s fim captura canvas duracao=0.3s
+2026-11-25T21:57:39 t=52.0s inicio ocr canvas
+2026-11-25T21:57:40 t=53.0s fim ocr canvas duracao=1.1s
+2026-11-25T21:57:40 t=53.3s ocr_link metodo_alternativo titulo=sim alvo=nao origem=faixa
+2026-11-25T21:57:40 t=53.3s espera estado=aprovar_solicitacao ambiguo=nao canvas=sim
+2026-11-25T21:57:41 t=54.1s inicio captura canvas
+2026-11-25T21:57:41 t=54.4s fim captura canvas duracao=0.3s
+2026-11-25T21:57:41 t=54.4s inicio ocr canvas
+2026-11-25T21:57:42 t=55.5s fim ocr canvas duracao=1.1s
+2026-11-25T21:57:42 t=55.5s espera estado=verifique_identidade ambiguo=nao canvas=sim
+2026-11-25T21:57:42 t=55.5s fim transicao aprovar_solicitacao duracao=3.8s resultado=proximo
+2026-11-25T21:57:42 t=55.5s inicio captura confirmacao
+2026-11-25T21:57:42 t=55.7s fim captura confirmacao duracao=0.2s
+2026-11-25T21:57:42 t=55.7s inicio ocr canvas
+2026-11-25T21:57:43 t=56.7s fim ocr canvas duracao=1.0s
+2026-11-25T21:57:43 t=56.7s acao clicar metodo de codigo
+2026-11-25T21:57:43 t=56.7s fim acao duracao=1.2s
+2026-11-25T21:57:43 t=56.7s inicio captura canvas
+2026-11-25T21:57:44 t=57.0s fim captura canvas duracao=0.3s
+2026-11-25T21:57:44 t=57.0s inicio ocr canvas
+2026-11-25T21:57:45 t=58.2s fim ocr canvas duracao=1.2s
+2026-11-25T21:57:45 t=58.2s espera estado=verifique_identidade ambiguo=sim canvas=sim
+2026-11-25T21:57:46 t=59.0s inicio captura canvas
+2026-11-25T21:57:46 t=59.3s fim captura canvas duracao=0.2s
+2026-11-25T21:57:46 t=59.3s inicio ocr canvas
+2026-11-25T21:57:47 t=60.1s fim ocr canvas duracao=0.9s
+2026-11-25T21:57:47 t=60.1s espera estado=inserir_codigo ambiguo=nao canvas=sim
+2026-11-25T21:57:47 t=60.1s fim transicao verifique_identidade duracao=3.4s resultado=proximo
+2026-11-25T21:57:47 t=60.1s inicio captura confirmacao
+2026-11-25T21:57:47 t=60.4s fim captura confirmacao duracao=0.2s
+2026-11-25T21:57:47 t=60.4s inicio ocr canvas
+2026-11-25T21:57:48 t=61.3s fim ocr canvas duracao=0.9s
+2026-11-25T21:57:49 t=62.7s campo localizado
+2026-11-25T21:57:49 t=62.7s variantes botao pagina=ausente recorte=exato
+2026-11-25T21:58:00 t=73.7s totp gerado
+2026-11-25T21:58:00 t=73.7s campo preenchido
+2026-11-25T21:58:03 t=76.7s campo localizado
+2026-11-25T21:58:03 t=76.7s variantes botao pagina=ausente recorte=exato
+2026-11-25T21:58:03 t=76.7s clique verificar
+2026-11-25T21:58:03 t=76.7s acao totp totp
+2026-11-25T21:58:03 t=76.7s fim acao duracao=16.6s
+2026-11-25T21:58:03 t=76.7s inicio captura canvas
+2026-11-25T21:58:04 t=77.0s fim captura canvas duracao=0.3s
+2026-11-25T21:58:04 t=77.0s inicio ocr canvas
+2026-11-25T21:58:05 t=78.0s fim ocr canvas duracao=1.0s
+2026-11-25T21:58:05 t=78.0s espera estado=inserir_codigo ambiguo=nao canvas=sim
+2026-11-25T21:58:05 t=78.8s inicio captura canvas
+2026-11-25T21:58:06 t=79.1s fim captura canvas duracao=0.3s
+2026-11-25T21:58:06 t=79.1s inicio ocr canvas
+2026-11-25T21:58:07 t=80.0s fim ocr canvas duracao=0.9s
+2026-11-25T21:58:07 t=80.0s espera estado=siaa_autenticado ambiguo=nao canvas=sim
+2026-11-25T21:58:07 t=80.0s fim transicao inserir_codigo duracao=3.4s resultado=proximo
+2026-11-25T21:58:07 t=80.0s concluido siaa autenticado acoes 7
+termino_execucao 2026-11-25T21:58:07
+t=80.2s login concluido
+t=80.2s coleta e consultas
+modulos solicitados academico
+canvas shot=1919x838 css=1918x838
+aviso fechado restaurar clique=(1895,103)
+etapa inicio 6.9s ok
+etapa academico_menu 29.8s ok
+confirmacao modulo=academico formulario=sim aba=academico destaque=academico corpo=ausente
+etapa academico_confirmacao 3.4s ok
+filtro localizado nenhum
+filtro painel=(690,107)-(1917,834) campo=(1332,170)-(1494,188) clique=(1413,179) texto=acconsultaacademicojsf
+etapa academico_rede 15.4s ok
+etapa academico_busca 8.4s ok
+/app/src/session_service.py:346: SyntaxWarning: invalid escape sequence '\s'
+  const acRe = /===\s*ACADEMICO\s*===/i;
+etapa academico_copia 8.6s ok
+academico coleta 65.6s | cookie=sim | http=302 | redirect_sessao_expirada_ou_apm | autenticado=nao
+etapas
+  inicio | 6.9s | ok
+  academico_menu | 29.8s | ok
+  academico_confirmacao | 3.4s | ok
+  academico_rede | 15.4s | ok
+  academico_busca | 8.4s | ok
+  academico_copia | 8.6s | ok
+recuperacoes
+  aviso fechado restaurar
+cliques_sem_efeito
+  nenhum
+diagnostico
+  menu inicial modulo=academico grupo_expandido=nao consultas=incerto filho=ausente
+  recorte gravado menu-observacao-inicial-academico.png
+  localizado nenhum
+  painel=(690,107)-(1917,834) campo=(1332,170)-(1494,188) clique=(1413,179) texto=acconsultaacademicojsf
+  captura 47 linha tabela_200 caixa (1368,332)-(1484,344) ocr_url painel_ausente
+diagnostico menu inicial modulo=academico grupo_expandido=nao consultas=incerto filho=ausente; recorte gravado menu-observacao-inicial-academico.png; localizado nenhum; painel=(690,107)-(1917,834) campo=(1332,170)-(1494,188) clique=(1413,179) texto=acconsultaacademicojsf; captura 47 linha tabela_200 caixa (1368,332)-(1484,344) ocr_url painel_ausente
+intervencao_externa nenhuma
+etapa_interrompida academico_copia probe nao autenticado
+validacao
+  academico | cookie=sim | http=302 | redirect_sessao_expirada_ou_apm | autenticado=nao
+t=153.6s parado coleta nao concluida
+renovador rc=1 prazo_excedido=nao encerrada_na_api=nao

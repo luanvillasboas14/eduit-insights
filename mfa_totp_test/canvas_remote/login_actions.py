@@ -44,6 +44,8 @@ _UNSUPPORTED = {
     "canvas_ausente": "canvas remoto ausente",
     "desconectado": "desconectado",
     "codigo_rejeitado": "erro de codigo",
+    "conta_bloqueada": "conta bloqueada",
+    "senha_rejeitada": "credencial rejeitada",
 }
 _TERMINAL = frozenset(
     {
@@ -53,9 +55,15 @@ _TERMINAL = frozenset(
         "erro",
         "desconectado",
         "codigo_rejeitado",
+        "conta_bloqueada",
+        "senha_rejeitada",
     }
 )
 _OCR_NOISE = frozenset({"desconhecida", "canvas_ausente"})
+# Passos que entregam credencial no Edge remoto (senha, código, Entrar com senha preenchida).
+_ENVIA_CREDENCIAL = frozenset({"senha", "totp", "entrar", "entrar_preenchido"})
+# Marca, no log da prova, que esta versão registra a intenção antes de cada envio de credencial.
+INSTRUMENTACAO_CREDENCIAL = "instrumentacao credencial ativa"
 _SENHA_JA_ENVIADA = frozenset(
     {"aprovar_solicitacao", "verifique_identidade", "falha_verificacao_conta", "inserir_codigo"}
 )
@@ -1062,6 +1070,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
         )
 
     print(f"inicio_execucao {datetime.now().isoformat(timespec='seconds')}", flush=True)
+    print(INSTRUMENTACAO_CREDENCIAL, flush=True)
     print(readiness_line(), flush=True)
 
     try:
@@ -1180,6 +1189,9 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 mark=mark,
             )
             confirmar_acao(step, atual)
+            if step.kind in _ENVIA_CREDENCIAL:
+                # Instrumentação: intenção antes do envio (ver renovador.evidencia_da_etapa).
+                mark(f"intencao credencial {step.kind} remoto")
             if step.kind == "totp":
                 resultado = _enviar_totp(page, mark)
                 if resultado != "enviado":
