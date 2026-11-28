@@ -1301,6 +1301,19 @@ def _executor_publico(estado: dict) -> dict:
     return {"visto_em": estado["executor"].get("visto_em"), "ocupado": bool(ocupado)}
 
 
+def funcoes_habilitadas() -> dict:
+    """Valores efetivos das flags neste processo (as mesmas variáveis do Compose que o keepalive
+    recebe). Função habilitada não significa atividade em andamento: sem episódio não há tentativa
+    agendada nem ping espaçado."""
+    try:
+        from src import espacamento_pings
+
+        espacamento = espacamento_pings.ativo()
+    except Exception:
+        espacamento = None
+    return {"repeticao_automatica": repeticao_ativa(), "espacamento_pings": espacamento}
+
+
 def _status_corpo(estado: dict, obs: dict, agora: datetime, ilegivel: bool) -> dict:
     if ilegivel:
         resumo = ("bloqueada", "estado_ilegivel", "intervencao_humana")
@@ -1321,6 +1334,7 @@ def _status_corpo(estado: dict, obs: dict, agora: datetime, ilegivel: bool) -> d
         "ultima_renovacao_ok": estado.get("ultima_renovacao_ok"),
         "proxima_acao": resumo[2],
         "alvos": {"renovar_agora": [], "liberar": [], "automatica": []} if ilegivel else alvos(estado, obs, agora),
+        "funcoes": funcoes_habilitadas(),
     }
 
 

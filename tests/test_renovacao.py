@@ -778,7 +778,8 @@ class RotasTest(_Base):
                    {"estado": "concluida", "credenciais_enviadas": True}, 409)
             st = chamar("get", "/renovacao/status")
             self.assertEqual(set(st), {"gerado_em", "estado", "motivo_estado", "config", "executor", "episodio",
-                                       "execucao_atual", "ultima_execucao", "ultima_renovacao_ok", "proxima_acao", "alvos"})
+                                       "execucao_atual", "ultima_execucao", "ultima_renovacao_ok", "proxima_acao", "alvos",
+                                       "funcoes"})
             self.assertIn(st["estado"], renovacao.ESTADOS_STATUS)
             self.assertIn(st["proxima_acao"], renovacao.PROXIMAS_ACOES)
             ult = st["ultima_execucao"]
