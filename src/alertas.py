@@ -82,6 +82,16 @@ _MOTIVO = {
     "sessao_expirada": "a sessão expirou",
     "evidencia_nao_fresca": "a sessão coletada não estava fresca",
     "sem_evidencia": "não houve evidência de sessão válida",
+    "tela_desconhecida": "o login parou numa tela não reconhecida",
+    "desafio_expirado": "o desafio de login expirou",
+    "transacao_invalida": "a transação de login ficou inválida",
+    "credencial_rejeitada": "a senha foi recusada",
+    "conta_bloqueada": "a conta está bloqueada",
+    "codigo_rejeitado": "o código de verificação foi recusado",
+    "solicitacao_negada": "a solicitação de login foi negada",
+    "orcamento_esgotado": "as tentativas automáticas do episódio se esgotaram",
+    "aguardando_repeticao": "aguardando a próxima tentativa automática",
+    "confirmando_recuperacao": "confirmando a recuperação da sessão",
 }
 
 

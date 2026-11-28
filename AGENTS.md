@@ -609,3 +609,25 @@ Arquivos-chave:
 - Responder/registrar em português.
 - Não commitar `.env`, `cookies/` nem `.siaa_profile/` (já no `.gitignore`).
 - Cookies de sessão são sensíveis: nunca logar seus valores.
+
+### 2026-11-28 — Contrato de classes de login e política de repetição (desligada)
+
+- Modelo: Claude Opus 5.5
+- Decisão: a API aceita classes de login mais finas (`tela_desconhecida`, `desafio_expirado`,
+  `transacao_invalida`, `credencial_rejeitada`, `conta_bloqueada`, `codigo_rejeitado`,
+  `solicitacao_negada`) e `evidencia.credencial_na_etapa` em `concluir`. A política de repetição
+  (até 3 execuções automáticas por episódio/login compartilhado, esperas de 5 e 15 min,
+  conferência fresca, coleta 302 e TOTP com no máximo 1 repetição, TOTP desativado) só liga com
+  `SIAA_RENOVACAO_REPETICAO=1`. Tela desconhecida e transitórias só repetem com prova de que
+  nenhuma credencial saiu na etapa. Recuperação sem execução (200 autenticado, mesmo hash ou não)
+  suspende a renovação do módulo e só fecha com uma segunda sonda autenticada de ciclo
+  posterior; publicação incerta reconcilia pela mesma regra e nunca repete. "Liberar" vira
+  autorização auditada de orçamento novo. Toda execução automática seguinte do episódio respeita a
+  espera; só módulos pendentes com expiração válida e fresca entram. No keepalive, falha HTTP de
+  um módulo só espaça esse módulo (5, 15, 30, 60 min); a pausa global só abre com falha
+  compartilhada ou de rede. `python -m src.renovacao_rebaixar` prepara o estado para voltar à
+  versão anterior da API (nunca restaurar backup antigo). Ativação da política por último, depois
+  de executor, keepalive e painel/alertas compatíveis.
+- Alternativas descartadas: tratar `login_falhou` antigo como transitório; orçamento por módulo
+  (duplicaria logins); fechar o episódio com um único 200.
+- Detalhes, diferenças esperadas e ordem de ativação: `docs/RENOVACAO-REPETICAO.md`.

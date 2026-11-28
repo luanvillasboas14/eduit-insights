@@ -229,6 +229,9 @@ def keepalive_once(
         em_pausa = False
     if em_pausa and agora < int(pausa.get("proxima_sonda") or 0):
         return _adiado(module)
+    if not manual and not em_pausa and session_store.modulo_espacado(module, agora):
+        # Falha HTTP isolada deste módulo: espera própria; os outros seguem o ritmo normal.
+        return _adiado(module)
 
     # Versão e header saem da mesma leitura. A sonda só grava se ela permanecer.
     versao_original = session_store.read_module_cookies(module)
@@ -404,7 +407,20 @@ def _pausa_confirmada(
     resultado: str,
     geracao: int,
     versao: str,
+    status_http: int = 0,
 ) -> bool:
+    automatico = not session_store.modulo_manual(module)
+    if automatico and resultado == "indisponivel_siaa" and status_http and reserva is None:
+        # Resposta HTTP de falha (ex.: 503) de UM módulo: espaçamento só dele. A pausa global só
+        # abre se outro módulo também estiver falhando (falha compartilhada). Falha de rede (sem
+        # resposta HTTP, status 0) continua abrindo a pausa global como antes. Indisponibilidade
+        # nunca é evidência de sessão expirada: não dispara login.
+        if not session_store.registrar_falha_modulo(module, agora, jitter_minutos):
+            log.warning("[%s] Indisponibilidade isolada (status=%s); só este módulo fica espaçado.",
+                        module, status_http)
+            return session_store.read_module_cookies(module) == versao
+    elif automatico and resultado != "indisponivel_siaa":
+        session_store.limpar_falha_modulo(module)
     if session_store.modulo_manual(module):
         # Módulo manual não grava a disponibilidade global: a falha dele não
         # pausa nem expira acadêmico e financeiro. A gravação do cookie e da
@@ -431,7 +447,7 @@ def _apos_sonda(
     geracao: int,
     versao: str,
 ) -> dict:
-    _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao)
+    _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao, status)
     return {
         "module": module,
         "alive": False,
@@ -550,7 +566,8 @@ def _ciclo_jsf(
     if res.classe == jsf.INDISPONIVEL:
         # Mesmo tratamento do GET: não grava cookie nem visão.
         log.error("[%s] Ping JSF sem resposta útil do SIAA (%s).", module, res.motivo)
-        _pausa_confirmada(module, reserva, agora, jitter_minutos, res.classe, geracao, versao_original)
+        _pausa_confirmada(module, reserva, agora, jitter_minutos, res.classe, geracao, versao_original,
+                          res.status if isinstance(res.status, int) else 0)
         return _resultado_jsf(module, res.classe, res.status, res.motivo, "ping")
 
     if res.classe != jsf.DISPONIVEL:
@@ -720,7 +737,7 @@ def _jsf_get_inicial(
     if classe != "disponivel":
         if classe == "sessao_expirada":
             log.warning("[%s] Sessão expirada por evidência de login (status=%d).", module, status)
-        _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao_original)
+        _pausa_confirmada(module, reserva, agora, jitter_minutos, classe, geracao, versao_original, status)
         return _resultado_jsf(module, classe, status, "get_inicial", "get_inicial")
 
     visao, motivo = jsf.extrair_visao(module, resp.text, url)

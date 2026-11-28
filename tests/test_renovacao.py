@@ -41,7 +41,16 @@ class Relogio:
 
 
 class _Base(unittest.TestCase):
+    # Comportamento antigo (política de repetição desligada) por padrão, independente do ambiente.
+    # As subclasses de ``test_renovacao_politica_cenarios`` ligam a política com POLITICA = True.
+    POLITICA = False
+
     def setUp(self) -> None:
+        self._env_politica = os.environ.get(renovacao.REPETICAO_ENV)
+        if self.POLITICA:
+            os.environ[renovacao.REPETICAO_ENV] = "1"
+        else:
+            os.environ.pop(renovacao.REPETICAO_ENV, None)
         self._old_dir = session_store.COOKIES_DIR
         self._old_files = dict(session_store.COOKIE_FILES)
         self._tmp = None
@@ -65,6 +74,10 @@ class _Base(unittest.TestCase):
             session_store.save_module_cookies(m, _COOKIE, publicacao_id="e" * 32)
 
     def tearDown(self) -> None:
+        if self._env_politica is None:
+            os.environ.pop(renovacao.REPETICAO_ENV, None)
+        else:
+            os.environ[renovacao.REPETICAO_ENV] = self._env_politica
         self._patch.stop()
         session_store.COOKIES_DIR = self._old_dir
         session_store.COOKIE_FILES = self._old_files

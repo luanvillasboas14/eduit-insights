@@ -596,6 +596,91 @@ def _disponibilidade_lock():
         handle.close()
 
 
+# ---------------------------------------------------------------------------
+# Indisponibilidade por módulo (falha HTTP de UM módulo, sem evidência compartilhada)
+# ---------------------------------------------------------------------------
+
+DEGRAUS_MODULO_MINUTOS = (5, 15, 30, 60)
+# Falha de outro módulo só conta como compartilhada se for recente (sem sucesso depois).
+FALHA_COMPARTILHADA_MAX_MS = 2 * 60 * 60 * 1000
+
+
+def _modulos_indisponiveis_path() -> Path:
+    return COOKIES_DIR / "indisponibilidade_modulos.json"
+
+
+def _ler_modulos_indisponiveis() -> dict:
+    path = _modulos_indisponiveis_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    saida = {}
+    if isinstance(data, dict):
+        for m, d in data.items():
+            if m in MODULOS_AUTOMATICOS and isinstance(d, dict) and all(
+                    type(d.get(k)) is int and d[k] >= 0 for k in ("degrau", "proxima_sonda", "ultima_falha")):
+                saida[m] = {k: d[k] for k in ("degrau", "proxima_sonda", "ultima_falha")}
+    return saida
+
+
+def _gravar_modulos_indisponiveis(dados: dict) -> None:
+    path = _modulos_indisponiveis_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(dados, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def registrar_falha_modulo(module: str, agora_ms: int, jitter_minutos: float = 0) -> bool:
+    """Falha HTTP (ex.: 503) de um módulo. Devolve True se a falha é compartilhada (outro módulo
+    automático também está falhando, sem sucesso depois): o chamador abre a pausa global.
+
+    Sem falha compartilhada, só este módulo recebe espaçamento próprio (5, 15, 30 e 60 min); os
+    outros seguem o ritmo normal. Não usa o 200 antigo de outro módulo como prova de nada.
+    """
+    agora = int(agora_ms)
+    with _disponibilidade_lock():
+        dados = _ler_modulos_indisponiveis()
+        compartilhada = any(
+            m != module and agora - d["ultima_falha"] <= FALHA_COMPARTILHADA_MAX_MS for m, d in dados.items()
+        )
+        if compartilhada:
+            # A pausa global assume (com a sonda reservada dela); nenhum espaçamento por módulo
+            # sobra para atrasar a retomada depois que ela acabar.
+            _gravar_modulos_indisponiveis({})
+            return True
+        anterior = dados.get(module)
+        degrau = 0 if anterior is None else min(anterior["degrau"] + 1, len(DEGRAUS_MODULO_MINUTOS) - 1)
+        espera = DEGRAUS_MODULO_MINUTOS[degrau] + max(0.0, float(jitter_minutos))
+        dados[module] = {"degrau": degrau, "proxima_sonda": agora + int(espera * 60_000), "ultima_falha": agora}
+        _gravar_modulos_indisponiveis(dados)
+        return False
+
+
+def limpar_falha_modulo(module: str) -> None:
+    """Resposta útil do módulo (válida ou expirada): o espaçamento próprio acaba."""
+    with _disponibilidade_lock():
+        dados = _ler_modulos_indisponiveis()
+        if module in dados:
+            dados.pop(module)
+            _gravar_modulos_indisponiveis(dados)
+
+
+def modulo_espacado(module: str, agora_ms: int) -> bool:
+    """O módulo está em espaçamento próprio e ainda não chegou a hora da próxima sonda."""
+    with _disponibilidade_lock():
+        d = _ler_modulos_indisponiveis().get(module)
+    return d is not None and int(agora_ms) < d["proxima_sonda"]
+
+
+def ler_modulos_indisponiveis() -> dict:
+    with _disponibilidade_lock():
+        return _ler_modulos_indisponiveis()
+
+
 def ler_disponibilidade() -> dict:
     with _disponibilidade_lock():
         return _ler_estado()
