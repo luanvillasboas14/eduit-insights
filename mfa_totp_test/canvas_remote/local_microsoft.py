@@ -36,22 +36,37 @@ class LocalStep:
 
 
 _STOP = {
+    "bloqueada": "conta bloqueada",
     "negada": "solicitacao negada",
     "expirada": "desafio expirado",
     "rejeitada": "credencial rejeitada",
+    "codigo_rejeitado": "erro de codigo",
+    # Página com "incorreto"/"não corresponde" sem frase nem campo que diga o que foi recusado:
+    # para como antes, mas não afirma que a senha foi recusada.
+    "recusa_sem_contexto": "recusa sem contexto",
     "aprovacao_obrigatoria": "aprovacao obrigatoria",
     "nao_suportado": "metodo local nao suportado",
 }
 
 
 def classify_local(signals: dict) -> str:
-    """Prioridade das telas locais. Aprovação com alternativa não vira método recusado."""
+    """Prioridade das telas locais. Aprovação com alternativa não vira método recusado.
+
+    A recusa só é atribuída à senha (ou ao código) com a frase específica E o campo
+    correspondente visível; a palavra genérica para como antes, com motivo neutro.
+    """
+    if signals.get("locked"):
+        return "bloqueada"
     if signals.get("denied"):
         return "negada"
     if signals.get("expired"):
         return "expirada"
     if signals.get("rejected"):
-        return "rejeitada"
+        if signals.get("rejected_password") and signals.get("password"):
+            return "rejeitada"
+        if signals.get("rejected_code") and signals.get("code"):
+            return "codigo_rejeitado"
+        return "recusa_sem_contexto"
     if signals.get("code"):
         return "codigo"
     if signals.get("password"):
@@ -288,6 +303,13 @@ def read_local(page, expected: str) -> LocalView:
                 expired: text.includes('expirou') || text.includes('has expired')
                     || text.includes('timed out') || text.includes('tempo limite'),
                 rejected: text.includes('incorret') || text.includes('nao corresponde'),
+                rejected_password: text.includes('senha esta incorreta') || text.includes('senha incorreta')
+                    || text.includes('password is incorrect'),
+                rejected_code: text.includes('codigo incorreto') || text.includes('codigo esta incorreto')
+                    || text.includes('code is incorrect') || text.includes('codigo nao corresponde'),
+                locked: text.includes('conta esta bloqueada') || text.includes('conta foi bloqueada')
+                    || text.includes('temporariamente bloqueada') || text.includes('account has been locked')
+                    || text.includes('account is locked') || text.includes('aadsts50053'),
                 code: !!code,
                 email,
                 password: !!password,

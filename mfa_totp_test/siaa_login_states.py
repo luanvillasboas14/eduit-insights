@@ -115,6 +115,34 @@ def classify_login_state(page: OcrPage) -> StateResult:
             "transacao invalida",
         )
 
+    # Recusas e bloqueio explícitos: só param (nenhum clique). Frases específicas, nunca a
+    # palavra "incorreto" sozinha.
+    if _match(
+        blob,
+        r"conta (esta |foi )?(temporariamente )?bloqueada",
+        r"account (has been |is )?(temporarily )?locked",
+        r"aadsts50053",
+    ):
+        return StateResult(
+            "conta_bloqueada",
+            "Conta bloqueada",
+            "A conta está bloqueada; não enviar credencial nem repetir.",
+            False,
+        )
+    if _match(
+        blob,
+        r"conta ou senha (esta )?incorreta",
+        r"senha (esta )?incorreta",
+        r"account or password is incorrect",
+        r"password is incorrect",
+    ):
+        return StateResult(
+            "senha_rejeitada",
+            "Senha rejeitada",
+            "A senha foi recusada; não repetir.",
+            False,
+        )
+
     has_use_sua_senha = _match(blob, r"use sua senha", r"use your password")
     if _match(
         blob,

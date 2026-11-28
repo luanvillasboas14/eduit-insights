@@ -1,0 +1,14 @@
+t=0.1s chrome ja_ativo
+t=0.1s login remoto
+inicio_execucao 2026-11-20T10:30:34
+link=sim conta=sim cofre senha=sim totp=sim
+2026-11-20T10:30:42 t=7.9s diag camada=recurso ou canvas url=<url> estado=entrada motivo=aba escolhida acao=nenhuma esperado=classificar a camada
+2026-11-20T10:30:42 t=7.9s link direto aberto
+2026-11-20T10:30:42 t=7.9s diag camada=recurso ou canvas url=<url> estado=acompanhar motivo=follow=acompanhar link_aberto=sim acao=nenhuma esperado=proxima decisao acompanhar
+2026-11-20T10:30:43 t=8.4s observado conectando <url> canvas=ausente conectar=0
+2026-11-20T10:30:44 t=9.6s observado canvas <url> canvas=1919x959
+2026-11-20T10:30:45 t=11.1s observado recurso=indefinida conta=nao_visivel senha_preenchida=nao
+2026-11-20T10:30:46 t=11.9s parado autenticacao do windows app local
+termino_execucao 2026-11-20T10:30:46
+t=12.1s parado login nao concluido
+renovador rc=1 prazo_excedido=nao encerrada_na_api=nao

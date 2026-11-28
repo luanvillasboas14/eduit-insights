@@ -136,7 +136,12 @@ class LocalMicrosoftTest(unittest.TestCase):
         )
         self.assertEqual(classify_local({"denied": True, "expired": True}), "negada")
         self.assertEqual(classify_local({"expired": True}), "expirada")
-        self.assertEqual(classify_local({"rejected": True}), "rejeitada")
+        # Palavra genérica sem frase nem campo: para, mas não afirma recusa de senha.
+        self.assertEqual(classify_local({"rejected": True}), "recusa_sem_contexto")
+        self.assertEqual(classify_local({"rejected": True, "rejected_password": True, "password": True}), "rejeitada")
+        self.assertEqual(classify_local({"rejected": True, "rejected_password": True}), "recusa_sem_contexto")
+        self.assertEqual(classify_local({"rejected": True, "rejected_code": True, "code": True}), "codigo_rejeitado")
+        self.assertEqual(classify_local({"locked": True, "password": True}), "bloqueada")
 
     def test_continuidade_so_depois_da_conta_confirmada(self) -> None:
         sem = local_action(LocalView("use_senha", "nao_visivel"), frozenset())

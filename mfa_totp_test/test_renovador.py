@@ -256,7 +256,8 @@ class ExecucaoTest(Base):
         self.assertEqual((aca["coleta"], aca["http"], aca["publicacao"], aca["sessao_validada"]), ("ok", 200, "ok", True))
         self.assertEqual(aca["vinculo"], "publicacao")
         self.assertEqual((fin["publicacao"], fin["vinculo"], fin["sessao_validada"]), ("ok", "sonda_da_publicacao", True))
-        self.assertEqual(set(corpo), {"estado", "login", "modulos", "erro", "credenciais_enviadas", "duracao_ms"})
+        self.assertEqual(set(corpo), {"estado", "login", "modulos", "erro", "credenciais_enviadas", "duracao_ms",
+                                      "evidencia"})
         self.assertFalse((self.dir / "atual.json").exists())
         self.assertTrue((self.dir / f"{_EXEC}.log").exists())
 
@@ -309,12 +310,19 @@ class ExecucaoTest(Base):
             "tela antiga de inserir codigo": "mfa_herdado_ou_ambiguo",
             "tela antiga de mfa aprovar_solicitacao": "mfa_herdado_ou_ambiguo",
             "estado ambiguo": "mfa_herdado_ou_ambiguo",
-            "solicitacao negada": "autenticacao_recusada",
-            "credencial rejeitada": "autenticacao_recusada",
-            "erro de codigo": "autenticacao_recusada",
+            # Classes finas do contrato #43 (antes: autenticacao_recusada / politica_inesperada /
+            # login_falhou).
+            "solicitacao negada": "solicitacao_negada",
+            "credencial rejeitada": "credencial_rejeitada",
+            "erro de codigo": "codigo_rejeitado",
+            "conta bloqueada": "conta_bloqueada",
+            "desafio expirado": "desafio_expirado",
+            "transacao expirada apos credencial": "desafio_expirado",
+            "transacao de autenticacao invalida": "transacao_invalida",
+            "recusa sem contexto": "autenticacao_recusada",
             "aprovacao obrigatoria": "politica_inesperada",
-            "estado nao suportado": "politica_inesperada",
-            "tempo esgotado": "login_falhou",
+            "estado nao suportado": "tela_desconhecida",
+            "tempo esgotado": "prazo_excedido",
         }
         for motivo, erro in casos.items():
             r = rv.resultado_da_prova(_login_parado(motivo), 1)

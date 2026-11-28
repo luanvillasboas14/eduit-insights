@@ -1,0 +1,16 @@
+t=0.1s chrome ja_ativo
+t=0.1s login remoto
+inicio_execucao 2026-11-20T19:36:19
+link=sim conta=sim cofre senha=sim totp=sim
+2026-11-20T19:36:21 t=1.9s diag camada=Microsoft local url=<url> estado=entrada motivo=aba escolhida acao=nenhuma esperado=classificar a camada
+2026-11-20T19:36:21 t=1.9s autenticacao microsoft local
+2026-11-20T19:36:21 t=2.1s observado local=use_senha conta=confirmada
+primeira_acao 2026-11-20T19:36:22
+2026-11-20T19:36:23 t=3.8s observado local=senha_vazia conta=confirmada
+2026-11-20T19:36:23 t=4.1s acao senha senha do cofre
+2026-11-20T19:36:24 t=5.2s observado local=aguardando conta=nao_visivel
+2026-11-20T19:36:25 t=6.0s observado local=senha_vazia conta=confirmada
+2026-11-20T19:36:56 t=36.7s parado transicao nao ocorreu
+termino_execucao 2026-11-20T19:36:56
+t=36.8s parado login nao concluido
+renovador rc=1 prazo_excedido=nao encerrada_na_api=nao

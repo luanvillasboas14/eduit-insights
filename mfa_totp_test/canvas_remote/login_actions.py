@@ -44,6 +44,8 @@ _UNSUPPORTED = {
     "canvas_ausente": "canvas remoto ausente",
     "desconectado": "desconectado",
     "codigo_rejeitado": "erro de codigo",
+    "conta_bloqueada": "conta bloqueada",
+    "senha_rejeitada": "credencial rejeitada",
 }
 _TERMINAL = frozenset(
     {
@@ -53,6 +55,8 @@ _TERMINAL = frozenset(
         "erro",
         "desconectado",
         "codigo_rejeitado",
+        "conta_bloqueada",
+        "senha_rejeitada",
     }
 )
 _OCR_NOISE = frozenset({"desconhecida", "canvas_ausente"})
