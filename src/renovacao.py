@@ -1350,11 +1350,92 @@ def _repeticao_publica(estado: dict, obs: dict, agora: datetime) -> dict:
     }
 
 
+def _proxima_verificacao(m: str, agora: datetime) -> dict | None:
+    """Próximo ping do módulo quando ele está espaçado (não é tentativa de login)."""
+    agora_ms = int(agora.timestamp() * 1000)
+    candidatos = []
+    try:
+        from src import espacamento_pings
+
+        d = espacamento_pings.ler().get(m)
+        if d and espacamento_pings.ativo() and d["proxima_sonda"] > agora_ms:
+            candidatos.append((d["proxima_sonda"], "espacamento"))
+    except Exception:
+        pass
+    try:
+        d = session_store.ler_modulos_indisponiveis().get(m)
+        if d and d["proxima_sonda"] > agora_ms:
+            candidatos.append((d["proxima_sonda"], "indisponibilidade"))
+    except Exception:
+        pass
+    if not candidatos:
+        return None
+    em, motivo = max(candidatos)
+    return {"em": iso(datetime.fromtimestamp(em / 1000, tz=timezone.utc), ms=True), "motivo": motivo}
+
+
+def _visao_modulos(estado: dict, obs: dict, agora: datetime) -> dict:
+    """Por módulo do episódio, o que o painel mostra. Nunca apresenta repetição se desligada.
+
+    ``estado``: ``resolvido`` | ``confirmando_recuperacao`` | ``aguardando_tentativa`` (repetição
+    prevista) | ``aguardando_primeira_tentativa`` | ``acao_manual``. ``proxima_tentativa`` (login) e
+    ``proxima_verificacao`` (ping) são campos distintos.
+    """
+    ep = estado["episodio"]
+    me = ep["modulos_estado"]
+    orc = ep["orcamento"]
+    ativa = repeticao_ativa()
+    ult = estado.get("ultima_execucao") or {}
+    saldo = max(orc["limite"] - orc["execucoes"], 0)
+    saida = {}
+    for m in MODULOS:
+        d = me.get(m)
+        if d is None:
+            continue
+        falha = None
+        if ult.get("episodio_id") == ep["id"] and m in _solicitados(ult) and ult.get("estado") in ESTADOS_BLOQUEIAM:
+            falha = ult.get("erro") or ult.get("estado")
+        if ativa:
+            tentativas = {"compartilhado": True, "usadas": orc["execucoes"], "limite": orc["limite"], "restantes": saldo}
+        else:
+            usadas = d["tentativas_automaticas"]
+            tentativas = {"compartilhado": False, "usadas": usadas, "limite": 1, "restantes": 0 if usadas else 1}
+        proxima_tentativa = None
+        if d["resolvido"]:
+            situacao = "resolvido"
+        elif d.get("recuperacao_vista_em"):
+            situacao = "confirmando_recuperacao"
+        elif d["bloqueado"]:
+            situacao = "acao_manual"
+        elif ativa and d.get("repetir"):
+            if saldo > 0:
+                situacao = "aguardando_tentativa"
+                proxima_tentativa = orc["proxima_em"]
+            else:
+                situacao = "acao_manual"
+        elif d["tentativas_automaticas"] > 0:
+            situacao = "acao_manual"
+        else:
+            situacao = "aguardando_primeira_tentativa"
+        saida[m] = {
+            "estado": situacao,
+            "motivo": d["bloqueio_motivo"] if d["bloqueado"] else None,
+            "ultima_falha": falha,
+            "proxima_tentativa": proxima_tentativa,
+            "proxima_verificacao": None if d["resolvido"] else _proxima_verificacao(m, agora),
+            "tentativas": tentativas,
+            "repeticao_ativa": ativa,
+            "acao_manual": situacao == "acao_manual",
+        }
+    return saida
+
+
 def _episodio_publico(estado: dict, obs: dict, agora: datetime) -> dict | None:
     if not estado.get("episodio"):
         return None
     ep = dict(estado["episodio"])
     ep["repeticao"] = _repeticao_publica(estado, obs, agora)
+    ep["modulos_visao"] = _visao_modulos(estado, obs, agora)
     return ep
 
 
