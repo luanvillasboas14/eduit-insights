@@ -18,8 +18,14 @@ Campo opcional `evidencia`:
 | Campo | Valores | Ausente |
 |---|---|---|
 | `credencial_na_etapa` | `nao`, `sim`, `desconhecido` | `desconhecido` |
+| `etapa` | `login_local`, `login_remoto`, `desconhecida` | `desconhecida` |
 | `relogio_verificado` | booleano | não comprovado |
 | `codigo_novo` | booleano | não comprovado |
+
+`prazo_excedido` (timeout) já fazia parte do contrato e continua aceito.
+
+A API anterior a este PR recusa o campo `evidencia` com **400 `evidencia: campo nao permitido`**;
+é essa resposta exata que o executor (PR 2) trata como incompatibilidade de contrato.
 
 Com a política desligada, as classes novas bloqueiam como hoje: `credencial_rejeitada`,
 `conta_bloqueada`, `codigo_rejeitado` e `solicitacao_negada` pedem intervenção humana; as demais,
@@ -34,7 +40,8 @@ revisão e liberação. Erros antigos e genéricos (`login_falhou`, `desconhecid
 - **Esperas:** toda execução automática seguinte do episódio (repetição ou reexpiração) espera
   5 min depois do fim da 1ª e 15 min depois do fim da 2ª. Antes de executar, exige uma sonda de
   sessão expirada **posterior** à hora prevista (conferência).
-- **Elegíveis** (todas exigem `evidencia.credencial_na_etapa == "nao"`): `tela_desconhecida`,
+- **Elegíveis** (todas exigem `evidencia.credencial_na_etapa == "nao"` **e** `evidencia.etapa` em
+  `login_local`/`login_remoto`; sem etapa ou com etapa desconhecida, nada repete): `tela_desconhecida`,
   `desafio_expirado`, `transacao_invalida`, `canvas_indisponivel`, `navegador_falhou`. Se houve
   envio de credencial, ou se isso é desconhecido, bloqueia para análise.
 - **Coleta 302 depois de login ok:** no máximo **1** repetição, dentro do teto geral.

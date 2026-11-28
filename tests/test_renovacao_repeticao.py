@@ -16,6 +16,8 @@ from src import conexao, renovacao, session_keepalive, session_store
 from tests.test_renovacao import T0, _Base
 
 ATIVA = {renovacao.REPETICAO_ENV: "1"}
+# Evidência explícita do executor: nenhuma credencial na etapa identificada.
+EV_NAO = {"credencial_na_etapa": "nao", "etapa": "login_remoto"}
 MIN = timedelta(minutes=1)
 
 
@@ -76,7 +78,7 @@ class ContratoCompativelTest(_Repeticao):
                 self._novo_dir()
                 self.ativar()
                 ex_id = self.iniciar(T0)
-                corpo = self.falhar(ex_id, T0 + MIN, erro, evidencia={"credencial_na_etapa": "nao"})
+                corpo = self.falhar(ex_id, T0 + MIN, erro, evidencia=EV_NAO)
                 self.assertEqual(corpo["execucao"]["erro"], erro)
                 self.assertEqual(corpo["execucao"]["proxima_acao"], acao)
                 ep = self.ep(T0 + MIN)
@@ -94,8 +96,10 @@ class ContratoCompativelTest(_Repeticao):
             self.falhar(ex_id, T0 + MIN, "tela_desconhecida", evidencia={"outro": True})
         with self.assertRaises(renovacao.Recusa):
             self.falhar(ex_id, T0 + MIN, "erro_inventado")
+        with self.assertRaises(renovacao.Recusa):
+            self.falhar(ex_id, T0 + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao", "etapa": "coleta"})
         corpo = self.falhar(ex_id, T0 + MIN, "tela_desconhecida")
-        self.assertEqual(corpo["execucao"]["evidencia"], {"credencial_na_etapa": "desconhecido"})
+        self.assertEqual(corpo["execucao"]["evidencia"], {"credencial_na_etapa": "desconhecido", "etapa": "desconhecida"})
 
     def test_estado_gravado_pela_versao_anterior_continua_legivel(self) -> None:
         self.ativar()
@@ -117,7 +121,7 @@ class ContratoCompativelTest(_Repeticao):
     def test_desligada_nao_repete_mesmo_com_evidencia(self) -> None:
         self.ativar()
         ex_id = self.iniciar(T0)
-        self.falhar(ex_id, T0 + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        self.falhar(ex_id, T0 + MIN, "tela_desconhecida", evidencia=EV_NAO)
         self.expira("financeiro", em=T0 + 20 * MIN)
         self.assertEqual(self.sondar(T0 + 20 * MIN + timedelta(seconds=5))["acao"], "nenhuma")
         self.assertEqual(self.status(T0 + 21 * MIN)["estado"], "bloqueada")
@@ -131,7 +135,7 @@ class PoliticaTest(_Repeticao):
 
     def test_tela_desconhecida_sem_credencial_repete_depois_de_5_e_15_min(self) -> None:
         ex1 = self.iniciar(T0)
-        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia=EV_NAO)
         ep = self.ep(T0 + MIN)
         self.assertFalse(ep["bloqueado"])
         self.assertEqual(ep["orcamento"]["execucoes"], 1)
@@ -143,13 +147,13 @@ class PoliticaTest(_Repeticao):
         # Depois: conferência fresca, posterior à hora prevista.
         ex2 = self.iniciar(T0 + 6 * MIN + timedelta(seconds=10))
         self.assertEqual(self.ep(T0 + 7 * MIN)["orcamento"]["execucoes"], 2)
-        self.falhar(ex2, T0 + 7 * MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        self.falhar(ex2, T0 + 7 * MIN, "tela_desconhecida", evidencia=EV_NAO)
         proxima = conexao.parse_iso(self.ep(T0 + 7 * MIN)["orcamento"]["proxima_em"])
         self.assertEqual(proxima, T0 + 22 * MIN)
         self.expira("financeiro", em=T0 + 20 * MIN)
         self.assertEqual(self.sondar(T0 + 20 * MIN + timedelta(seconds=5))["acao"], "nenhuma")
         ex3 = self.iniciar(T0 + 23 * MIN)
-        self.falhar(ex3, T0 + 24 * MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        self.falhar(ex3, T0 + 24 * MIN, "tela_desconhecida", evidencia=EV_NAO)
         ep = self.ep(T0 + 24 * MIN)
         self.assertTrue(ep["bloqueado"])
         self.assertEqual(ep["bloqueio_motivo"], "orcamento_esgotado")
@@ -158,7 +162,11 @@ class PoliticaTest(_Repeticao):
         self.assertEqual(self.sondar(T0 + 60 * MIN + timedelta(seconds=5))["acao"], "nenhuma")
 
     def test_tela_desconhecida_com_credencial_ou_sem_prova_bloqueia(self) -> None:
-        for ev in ({"credencial_na_etapa": "sim"}, {"credencial_na_etapa": "desconhecido"}, None):
+        for ev in ({"credencial_na_etapa": "sim", "etapa": "login_remoto"},
+                   {"credencial_na_etapa": "desconhecido", "etapa": "login_remoto"},
+                   {"credencial_na_etapa": "nao"},                          # sem etapa
+                   {"credencial_na_etapa": "nao", "etapa": "desconhecida"},  # etapa desconhecida
+                   None):
             with self.subTest(evidencia=ev):
                 self._novo_dir()
                 self.ativar()
@@ -176,7 +184,7 @@ class PoliticaTest(_Repeticao):
                 self._novo_dir()
                 self.ativar()
                 ex_id = self.iniciar(T0)
-                self.falhar(ex_id, T0 + MIN, erro, evidencia={"credencial_na_etapa": "nao"})
+                self.falhar(ex_id, T0 + MIN, erro, evidencia=EV_NAO)
                 self.assertTrue(self.ep(T0 + MIN)["bloqueado"])
 
     def test_totp_fica_desligado_mesmo_com_evidencia(self) -> None:
@@ -211,7 +219,7 @@ class PoliticaTest(_Repeticao):
         agora = T0
         for i in range(3):
             ex_id = self.iniciar(agora)
-            self.falhar(ex_id, agora + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+            self.falhar(ex_id, agora + MIN, "tela_desconhecida", evidencia=EV_NAO)
             agora += 20 * MIN
         self.assertEqual(self.ep(agora)["orcamento"]["execucoes"], 3)
         self.expira("academico", "financeiro", em=agora)
@@ -222,7 +230,7 @@ class PoliticaTest(_Repeticao):
 
     def test_reinicio_mantem_orcamento_e_espera(self) -> None:
         ex1 = self.iniciar(T0)
-        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia=EV_NAO)
         gravado = json.loads(renovacao.estado_path().read_text(encoding="utf-8"))
         self.assertEqual(gravado["episodio"]["orcamento"]["execucoes"], 1)
         self.assertIsNotNone(gravado["episodio"]["orcamento"]["proxima_em"])
@@ -234,7 +242,7 @@ class PoliticaTest(_Repeticao):
 
     def test_agenda_fechada_e_virada_do_dia_nao_renovam_orcamento(self) -> None:
         ex1 = self.iniciar(T0)
-        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia=EV_NAO)
         self.agenda("08:00", "09:00")  # fechada às 12:00 de São Paulo
         self.expira("financeiro", em=T0 + 10 * MIN)
         self.assertEqual(self.sondar(T0 + 10 * MIN + timedelta(seconds=5))["acao"], "nenhuma")
@@ -247,7 +255,7 @@ class PoliticaTest(_Repeticao):
 
     def test_concorrencia_uma_atribuicao_por_repeticao(self) -> None:
         ex1 = self.iniciar(T0)
-        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia=EV_NAO)
         agora = T0 + 7 * MIN
         self.expira("financeiro", em=agora - timedelta(seconds=2))
         respostas = []
@@ -302,7 +310,7 @@ class PoliticaTest(_Repeticao):
         agora = T0
         for _ in range(3):
             ex_id = self.iniciar(agora)
-            self.falhar(ex_id, agora + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+            self.falhar(ex_id, agora + MIN, "tela_desconhecida", evidencia=EV_NAO)
             agora += 20 * MIN
         ep = self.ep(agora)
         versao = renovacao.ler_estado()[0]["config"]["versao"]
@@ -456,7 +464,7 @@ class DesligarDepoisDeLigarTest(_Repeticao):
         self.ligar()
         self.ativar()
         ex1 = self.iniciar(T0)
-        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia=EV_NAO)
         self.assertTrue(self.ep(T0 + MIN)["modulos_estado"]["financeiro"]["repetir"])
         os.environ.pop(renovacao.REPETICAO_ENV)
         self.expira("financeiro", em=T0 + 10 * MIN)
@@ -521,7 +529,7 @@ class RebaixamentoTest(_Repeticao):
         agora = T0
         for _ in range(3):
             ex_id = self.iniciar(agora)
-            self.falhar(ex_id, agora + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+            self.falhar(ex_id, agora + MIN, "tela_desconhecida", evidencia=EV_NAO)
             agora += 20 * MIN
         self.assertEqual(self.ep(agora)["modulos_estado"]["financeiro"]["bloqueio_motivo"], "orcamento_esgotado")
         ok_antes = renovacao.ler_estado()[0]["ultima_renovacao_ok"]
@@ -544,7 +552,7 @@ class ResumoNoStatusTest(_Repeticao):
         self.ligar()
         self.ativar()
         ex1 = self.iniciar(T0)
-        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia=EV_NAO)
         rep = self.ep(T0 + 2 * MIN)["repeticao"]
         self.assertEqual((rep["politica_ativa"], rep["saldo"], rep["aguardando_repeticao"]), (True, 2, ["financeiro"]))
         self.assertEqual(conexao.parse_iso(rep["proxima_tentativa_em"]), T0 + 6 * MIN)

@@ -107,6 +107,8 @@ BLOQUEIO_MOTIVOS = ("falha_login", "falha_execucao", "resultado_incerto", "execu
 
 # Evidência opcional do executor em ``concluir``. Ausente (executor antigo) = desconhecido.
 CREDENCIAL_NA_ETAPA = ("nao", "sim", "desconhecido")
+# Etapa a que ``credencial_na_etapa`` se refere. Sem etapa conhecida, nada repete.
+ETAPAS_EVIDENCIA = ("login_local", "login_remoto", "desconhecida")
 
 # Política de repetição (desligada por padrão; liga com SIAA_RENOVACAO_REPETICAO=1).
 REPETICAO_ENV = "SIAA_RENOVACAO_REPETICAO"
@@ -266,7 +268,8 @@ def _validar_execucao(ex) -> None:
                             and len(set(sol)) == len(sol)))
     _checar(ex.get("resultado") is None or ex.get("resultado") in RESULTADOS)
     ev = ex.get("evidencia")
-    _checar(ev is None or (isinstance(ev, dict) and ev.get("credencial_na_etapa") in CREDENCIAL_NA_ETAPA))
+    _checar(ev is None or (isinstance(ev, dict) and ev.get("credencial_na_etapa") in CREDENCIAL_NA_ETAPA
+                           and ev.get("etapa", "desconhecida") in ETAPAS_EVIDENCIA))
 
 
 def _validar_estado(dados) -> dict:
@@ -849,8 +852,10 @@ def _classe_repeticao(ex: dict, dados: dict) -> str | None:
     erro = ex.get("erro")
     ev = ex.get("evidencia") or {}
     if erro in REPETIVEIS_SEM_CREDENCIAL:
-        # Só com evidência de que nenhuma credencial saiu na etapa afetada.
-        return "transitorio" if ev.get("credencial_na_etapa") == "nao" else None
+        # Só com evidência explícita de que nenhuma credencial saiu na etapa afetada, e com a
+        # etapa identificada. Sem etapa, ou com dúvida sobre o envio, não repete.
+        etapa_ok = ev.get("etapa") in ("login_local", "login_remoto")
+        return "transitorio" if etapa_ok and ev.get("credencial_na_etapa") == "nao" else None
     if (erro == "coleta_falhou" and ex.get("login") == "ok" and dados.get("coleta") == "falhou"
             and dados.get("http") == 302):
         return "coleta_302"
@@ -1649,16 +1654,19 @@ def _validar_modulos(valor) -> dict:
 def _validar_evidencia(valor) -> dict:
     """Evidência opcional do executor. Ausente = nada comprovado (``desconhecido``)."""
     if valor is None:
-        return {"credencial_na_etapa": "desconhecido"}
+        return {"credencial_na_etapa": "desconhecido", "etapa": "desconhecida"}
     if not isinstance(valor, dict):
         raise Recusa(400, "evidencia: deve ser um objeto")
-    extras = sorted(set(valor) - {"credencial_na_etapa", "relogio_verificado", "codigo_novo"})
+    extras = sorted(set(valor) - {"credencial_na_etapa", "etapa", "relogio_verificado", "codigo_novo"})
     if extras:
         raise Recusa(400, "evidencia: campo nao permitido")
     cred = valor.get("credencial_na_etapa", "desconhecido")
     if cred not in CREDENCIAL_NA_ETAPA:
         raise Recusa(400, "evidencia.credencial_na_etapa: nao, sim ou desconhecido")
-    saida = {"credencial_na_etapa": cred}
+    etapa = valor.get("etapa", "desconhecida")
+    if etapa not in ETAPAS_EVIDENCIA:
+        raise Recusa(400, "evidencia.etapa: login_local, login_remoto ou desconhecida")
+    saida = {"credencial_na_etapa": cred, "etapa": etapa}
     for campo in ("relogio_verificado", "codigo_novo"):
         if campo in valor:
             if type(valor[campo]) is not bool:
