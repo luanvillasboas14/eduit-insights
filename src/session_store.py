@@ -172,6 +172,13 @@ def save_module_cookies(
         if expected is not None and base != expected:
             raise SessionReplaced(module)
         _gravar_unlocked(module, cookie_header, base, expected, publicacao_id)
+    if expected is None:
+        # Publicação (não rotação do keepalive): sessão nova, o espaçamento por indisponibilidade
+        # isolada deste módulo não vale mais; o próximo ciclo sonda no ritmo normal.
+        try:
+            limpar_falha_modulo(module)
+        except Exception:
+            pass
     return target
 
 

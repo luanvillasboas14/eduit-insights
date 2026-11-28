@@ -111,3 +111,22 @@ class ProximaVerificacaoTest(_Visao):
         session_store.registrar_falha_modulo("financeiro", int((T0 + 2 * MIN).timestamp() * 1000), 0)
         v = self.visao(T0 + 3 * MIN)
         self.assertEqual(v["proxima_verificacao"]["motivo"], "indisponibilidade")
+
+
+class PublicacaoRetomaPingsTest(_Visao):
+    """Revisão conjunta #43–#45: publicação nova devolve o ritmo normal nos dois espaçamentos."""
+
+    def test_publicacao_limpa_espacamento_por_indisponibilidade(self) -> None:
+        agora = int(T0.timestamp() * 1000)
+        session_store.registrar_falha_modulo("financeiro", agora, 0)
+        self.assertTrue(session_store.modulo_espacado("financeiro", agora + 60_000))
+        session_store.save_module_cookies("financeiro", "JSESSIONID=novo-ficticio; TS01x=novo", publicacao_id="d" * 32)
+        self.assertFalse(session_store.modulo_espacado("financeiro", agora + 60_000))
+
+    def test_rotacao_do_keepalive_nao_limpa(self) -> None:
+        agora = int(T0.timestamp() * 1000)
+        session_store.registrar_falha_modulo("financeiro", agora, 0)
+        atual = session_store.read_module_cookies("financeiro")
+        session_store.save_module_cookies("financeiro", "JSESSIONID=rotacionado; TS01x=r", expected=atual)
+        self.assertTrue(session_store.modulo_espacado("financeiro", agora + 60_000))
+
