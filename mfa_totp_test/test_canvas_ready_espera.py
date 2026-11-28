@@ -250,7 +250,7 @@ class ResultadoTest(unittest.TestCase):
         self.assertEqual((r.estado, r.erro, r.credenciais_enviadas), ("falhou", "canvas_indisponivel", False))
         self.assertIn("canvas_indisponivel", rv.ERROS)
         recusa = rv.resultado_da_prova(["t=1.2s login remoto", "t=9s parado solicitacao negada"], 1)
-        self.assertEqual(recusa.erro, "autenticacao_recusada")
+        self.assertEqual(recusa.erro, "solicitacao_negada")  # classe do contrato #43 (antes: autenticacao_recusada)
 
     def test_excecao_nao_tratada_nao_vira_falha_de_login(self) -> None:
         linhas = ["t=1.2s login remoto", "Traceback (most recent call last):",
