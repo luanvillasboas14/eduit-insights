@@ -622,8 +622,12 @@ Arquivos-chave:
   nenhuma credencial saiu na etapa. Recuperação sem execução (200 autenticado, mesmo hash ou não)
   suspende a renovação do módulo e só fecha com uma segunda sonda autenticada de ciclo
   posterior; publicação incerta reconcilia pela mesma regra e nunca repete. "Liberar" vira
-  autorização auditada de orçamento novo. No keepalive, 503 HTTP de um módulo não abre a pausa
-  global quando outro módulo respondeu autenticado há até 15 min; falha de rede continua pausando.
+  autorização auditada de orçamento novo. Toda execução automática seguinte do episódio respeita a
+  espera; só módulos pendentes com expiração válida e fresca entram. No keepalive, falha HTTP de
+  um módulo só espaça esse módulo (5, 15, 30, 60 min); a pausa global só abre com falha
+  compartilhada ou de rede. `python -m src.renovacao_rebaixar` prepara o estado para voltar à
+  versão anterior da API (nunca restaurar backup antigo). Ativação da política por último, depois
+  de executor, keepalive e painel/alertas compatíveis.
 - Alternativas descartadas: tratar `login_falhou` antigo como transitório; orçamento por módulo
   (duplicaria logins); fechar o episódio com um único 200.
 - Detalhes, diferenças esperadas e ordem de ativação: `docs/RENOVACAO-REPETICAO.md`.

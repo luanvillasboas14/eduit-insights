@@ -34,16 +34,6 @@ _C302 = {"coleta": "falhou", "http": 302, "publicacao": "nao_executada"}
 
 
 class _Repeticao(_Base):
-    def setUp(self) -> None:
-        super().setUp()
-        self._env_rep = os.environ.pop(renovacao.REPETICAO_ENV, None)
-
-    def tearDown(self) -> None:
-        os.environ.pop(renovacao.REPETICAO_ENV, None)
-        if self._env_rep is not None:
-            os.environ[renovacao.REPETICAO_ENV] = self._env_rep
-        super().tearDown()
-
     def ligar(self) -> None:
         os.environ[renovacao.REPETICAO_ENV] = "1"
 
@@ -348,25 +338,222 @@ class PoliticaTest(_Repeticao):
         self.assertEqual(ep["orcamento"]["execucoes"], 0)
 
 
+class _Resp:
+    def __init__(self, status: int, texto: str = "") -> None:
+        self.status_code = status
+        self.headers = {}
+        self.text = texto
+        self.url = "https://siaa.teste/"
+
+
+def _http(status: int):
+    return lambda _url: _Resp(status)
+
+
+def _rede(_url):
+    import requests
+
+    raise requests.ConnectionError("rede ficticia")
+
+
+def _proibido(_url):
+    raise AssertionError("não devia sondar o SIAA")
+
+
 class IndisponibilidadeIsoladaTest(_Base):
-    def _pausa(self, modulo: str, status: int) -> str:
-        versao = session_store.read_module_cookies(modulo)
-        agora = int(T0.timestamp() * 1000)
-        session_keepalive._pausa_confirmada(modulo, None, agora, 0, "indisponivel_siaa", 0, versao, status)
+    """503 de um módulo: espaçamento só dele; pausa global só com falha compartilhada ou rede."""
+
+    def ms(self, delta: timedelta = timedelta(0)) -> int:
+        return int((T0 + delta).timestamp() * 1000)
+
+    def sonda(self, modulo: str, transporte, delta: timedelta = timedelta(0)) -> dict:
+        return session_keepalive.keepalive_once(modulo, agora_ms=self.ms(delta), jitter_minutos=0,
+                                                transport=transporte)
+
+    def global_(self) -> str:
         return session_store.ler_disponibilidade()["estado"]
 
-    def test_503_isolado_com_outro_modulo_saudavel_nao_pausa(self) -> None:
-        self.ka({"financeiro": "indisponivel_siaa"}, T0 - MIN)
-        self.assertEqual(self._pausa("financeiro", 503), "disponivel")
+    def test_503_isolado_espaca_so_o_modulo_afetado(self) -> None:
+        r = self.sonda("financeiro", _http(503))
+        self.assertEqual(r["classe"], "indisponivel_siaa")
+        self.assertEqual(self.global_(), "disponivel")
+        self.assertTrue(session_store.modulo_espacado("financeiro", self.ms(4 * MIN)))
+        self.assertFalse(session_store.modulo_espacado("academico", self.ms(4 * MIN)))
+        # Dentro da espera o módulo afetado nem sonda; o saudável sonda normalmente.
+        self.assertTrue(self.sonda("financeiro", _proibido, 2 * MIN).get("adiado"))
+        self.assertEqual(self.sonda("academico", _http(200), 2 * MIN)["status"], 200)
+        self.assertFalse(session_store.modulo_espacado("financeiro", self.ms(5 * MIN + timedelta(seconds=1))))
+
+    def test_espacamento_cresce_e_sucesso_limpa(self) -> None:
+        self.sonda("financeiro", _http(503))
+        self.sonda("financeiro", _http(503), 6 * MIN)
+        dados = session_store.ler_modulos_indisponiveis()["financeiro"]
+        self.assertEqual(dados["degrau"], 1)
+        self.assertEqual(dados["proxima_sonda"], self.ms(21 * MIN))
+        self.sonda("financeiro", _http(200), 22 * MIN)
+        self.assertNotIn("financeiro", session_store.ler_modulos_indisponiveis())
+
+    def test_falha_compartilhada_abre_a_pausa_global(self) -> None:
+        self.sonda("academico", _http(503))
+        self.assertEqual(self.global_(), "disponivel")
+        self.sonda("financeiro", _http(503), MIN)
+        self.assertEqual(self.global_(), "pausa")
+        self.assertEqual(session_store.ler_modulos_indisponiveis(), {})  # a pausa global assume
 
     def test_falha_de_rede_continua_pausando(self) -> None:
-        self.ka({"financeiro": "indisponivel_siaa"}, T0 - MIN)
-        self.assertEqual(self._pausa("financeiro", 0), "pausa")
+        self.sonda("financeiro", _rede)
+        self.assertEqual(self.global_(), "pausa")
 
-    def test_503_sem_prova_de_saude_do_outro_pausa(self) -> None:
-        self.ka({"academico": "indisponivel_siaa", "financeiro": "indisponivel_siaa"}, T0 - MIN)
-        self.assertEqual(self._pausa("financeiro", 503), "pausa")
+    def test_200_antigo_do_outro_nao_impede_espacamento_nem_prova_saude(self) -> None:
+        self.ka({"financeiro": "indisponivel_siaa"}, T0 - timedelta(hours=3))  # 200 antigo do acadêmico
+        self.sonda("financeiro", _http(503))
+        self.assertTrue(session_store.modulo_espacado("financeiro", self.ms(MIN)))
+        self.assertEqual(self.global_(), "disponivel")
 
-    def test_saude_antiga_do_outro_nao_vale(self) -> None:
-        self.ka({"financeiro": "indisponivel_siaa"}, T0 - timedelta(minutes=30))
-        self.assertEqual(self._pausa("financeiro", 503), "pausa")
+    def test_indisponibilidade_nao_abre_episodio_nem_login(self) -> None:
+        self.ativar()
+        self.ka({"financeiro": "indisponivel_siaa"}, T0)
+        self.assertIsNone(self.status(T0 + timedelta(seconds=5))["episodio"])
+        self.assertEqual(self.sondar(T0 + timedelta(seconds=5))["acao"], "nenhuma")
+
+
+class ParcialSoPendentesTest(_Repeticao):
+    """Módulo confirmado como válido não sofre nova coleta nem login."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ligar()
+        self.ativar()
+
+    def test_repeticao_parcial_so_pede_o_pendente(self) -> None:
+        ex1 = self.iniciar(T0, "academico", "financeiro")
+        self.falhar(ex1, T0 + MIN, "coleta_falhou", login="ok",
+                    mods=_mods(["academico", "financeiro"], academico=_OK, financeiro=_C302))
+        resolvido_em = self.ep(T0 + MIN)["modulos_estado"]["academico"]["resolvido_em"]
+        # Pings seguintes: acadêmico 200 (válido), financeiro 302.
+        for minutos in (3, 7):
+            self.ka({"financeiro": "sessao_expirada"}, T0 + minutos * MIN)
+            self.status(T0 + minutos * MIN + timedelta(seconds=1))
+        r = self.sondar(T0 + 7 * MIN + timedelta(seconds=5))
+        self.assertEqual((r["acao"], r["modulos"]), ("renovar", ["financeiro"]))
+        me = self.ep(T0 + 7 * MIN + timedelta(seconds=6))["modulos_estado"]
+        self.assertTrue(me["academico"]["resolvido"])
+        self.assertEqual(me["academico"]["resolvido_em"], resolvido_em)
+        self.assertEqual(me["academico"]["tentativas_automaticas"], 1)
+
+    def test_resolvido_com_evidencia_anterior_a_resolucao_nao_volta(self) -> None:
+        ex1 = self.iniciar(T0, "academico", "financeiro")
+        self.falhar(ex1, T0 + MIN, "coleta_falhou", login="ok",
+                    mods=_mods(["academico", "financeiro"], academico=_OK, financeiro=_C302))
+        # Sonda do acadêmico com ciclo iniciado antes da resolução: não reabre.
+        self.expira("academico", "financeiro", em=T0 + 7 * MIN, inicio=T0 + 30 * timedelta(seconds=1))
+        r = self.sondar(T0 + 7 * MIN + timedelta(seconds=5))
+        self.assertEqual(r["modulos"], ["financeiro"])
+
+
+class DesligarDepoisDeLigarTest(_Repeticao):
+    def test_desligar_impede_novas_repeticoes_e_estado_continua_legivel(self) -> None:
+        self.ligar()
+        self.ativar()
+        ex1 = self.iniciar(T0)
+        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        self.assertTrue(self.ep(T0 + MIN)["modulos_estado"]["financeiro"]["repetir"])
+        os.environ.pop(renovacao.REPETICAO_ENV)
+        self.expira("financeiro", em=T0 + 10 * MIN)
+        self.assertEqual(self.sondar(T0 + 10 * MIN + timedelta(seconds=5))["acao"], "nenhuma")
+        st = self.status(T0 + 10 * MIN + timedelta(seconds=6))
+        self.assertEqual((st["motivo_estado"], st["proxima_acao"]), ("tentativa_consumida", "renovacao_manual"))
+        rep = st["episodio"]["repeticao"]
+        self.assertFalse(rep["politica_ativa"])
+        self.assertIsNone(rep["proxima_tentativa_em"])
+        self.assertFalse(renovacao.ler_estado()[1])
+
+
+# Valores aceitos pela versão anterior (main f75da78), para conferir o rebaixamento.
+_ERROS_F75 = {"prova_ja_ativa", "preparacao_recusada", "disponibilidade_bloqueia", "navegador_falhou",
+              "canvas_indisponivel", "login_falhou", "mfa_herdado_ou_ambiguo", "conta_divergente",
+              "autenticacao_recusada", "politica_inesperada", "coleta_falhou", "publicacao_incerta",
+              "prazo_excedido", "saida_inesperada", "desconhecido", "nao_atribuida", "lease_expirado",
+              "sem_heartbeat", "reinicio_executor", "pausa_manual"}
+_BLOQUEIOS_F75 = {None, "falha_login", "falha_execucao", "resultado_incerto", "execucao_interrompida",
+                  "cancelamentos_repetidos", "nao_executado"}
+
+
+class RebaixamentoTest(_Repeticao):
+    def _conferir_compativel(self) -> dict:
+        estado = renovacao.ler_estado()[0]
+        for chave in ("execucao_atual", "ultima_execucao"):
+            ex = estado.get(chave)
+            if ex:
+                self.assertIn(ex["erro"], _ERROS_F75 | {None})
+        ep = estado["episodio"]
+        self.assertIn(ep["bloqueio_motivo"], _BLOQUEIOS_F75)
+        for d in ep["modulos_estado"].values():
+            self.assertIn(d["bloqueio_motivo"], _BLOQUEIOS_F75)
+        return estado
+
+    def _linhas(self) -> int:
+        p = renovacao.execucoes_path()
+        return len(p.read_text(encoding="utf-8").splitlines()) if p.is_file() else 0
+
+    def test_classe_nova_rebaixada_sem_perder_bloqueio_nem_historico(self) -> None:
+        self.ativar()
+        ex_id = self.iniciar(T0)
+        self.falhar(ex_id, T0 + MIN, "conta_bloqueada")
+        linhas = self._linhas()
+        simulado = renovacao.rebaixar_para_versao_anterior(aplicar=False, agora=T0 + 2 * MIN)
+        self.assertFalse(simulado["aplicado"])
+        self.assertEqual(renovacao.ler_estado()[0]["ultima_execucao"]["erro"], "conta_bloqueada")
+        r = renovacao.rebaixar_para_versao_anterior(aplicar=True, agora=T0 + 2 * MIN)
+        self.assertTrue(r["aplicado"])
+        estado = self._conferir_compativel()
+        ult = estado["ultima_execucao"]
+        self.assertEqual((ult["erro"], ult["erro_detalhado"]), ("autenticacao_recusada", "conta_bloqueada"))
+        self.assertTrue(estado["episodio"]["bloqueado"])
+        self.assertEqual(self._linhas(), linhas)  # histórico intacto
+        copias = list(renovacao.estado_path().parent.glob("renovacao_estado.json.antes-rebaixar-*"))
+        self.assertEqual(len(copias), 1)
+        self.assertEqual(renovacao.rebaixar_para_versao_anterior(aplicar=True)["mudancas"], [])  # idempotente
+
+    def test_orcamento_esgotado_rebaixado_continua_bloqueado(self) -> None:
+        self.ligar()
+        self.ativar()
+        agora = T0
+        for _ in range(3):
+            ex_id = self.iniciar(agora)
+            self.falhar(ex_id, agora + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+            agora += 20 * MIN
+        self.assertEqual(self.ep(agora)["modulos_estado"]["financeiro"]["bloqueio_motivo"], "orcamento_esgotado")
+        ok_antes = renovacao.ler_estado()[0]["ultima_renovacao_ok"]
+        renovacao.rebaixar_para_versao_anterior(aplicar=True, agora=agora)
+        estado = self._conferir_compativel()
+        self.assertEqual(estado["episodio"]["modulos_estado"]["financeiro"]["bloqueio_motivo"], "falha_login")
+        self.assertTrue(estado["episodio"]["bloqueado"])
+        self.assertEqual(estado["ultima_renovacao_ok"], ok_antes)
+
+    def test_recusa_com_execucao_ativa(self) -> None:
+        self.ativar()
+        self.iniciar(T0)
+        with self.assertRaises(renovacao.Recusa) as ctx:
+            renovacao.rebaixar_para_versao_anterior(aplicar=True, agora=T0 + timedelta(seconds=30))
+        self.assertEqual(ctx.exception.http, 409)
+
+
+class ResumoNoStatusTest(_Repeticao):
+    def test_saldo_proxima_tentativa_e_intervencao(self) -> None:
+        self.ligar()
+        self.ativar()
+        ex1 = self.iniciar(T0)
+        self.falhar(ex1, T0 + MIN, "tela_desconhecida", evidencia={"credencial_na_etapa": "nao"})
+        rep = self.ep(T0 + 2 * MIN)["repeticao"]
+        self.assertEqual((rep["politica_ativa"], rep["saldo"], rep["aguardando_repeticao"]), (True, 2, ["financeiro"]))
+        self.assertEqual(conexao.parse_iso(rep["proxima_tentativa_em"]), T0 + 6 * MIN)
+        self.assertFalse(rep["intervencao_necessaria"])
+        self.assertEqual(rep["ultima_falha"], "tela_desconhecida")
+        ex2 = self.iniciar(T0 + 7 * MIN)
+        self.falhar(ex2, T0 + 8 * MIN, "credencial_rejeitada", evidencia={"credencial_na_etapa": "sim"})
+        st = self.status(T0 + 9 * MIN)
+        rep = st["episodio"]["repeticao"]
+        self.assertTrue(rep["intervencao_necessaria"])
+        self.assertIsNone(rep["proxima_tentativa_em"])
+        self.assertEqual(st["proxima_acao"], "intervencao_humana")

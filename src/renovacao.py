@@ -811,6 +811,12 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
                 if motivo == "resultado_incerto" and ex["estado"] == "interrompida":
                     motivo = "execucao_interrompida"
                 me[m].update(bloqueado=True, bloqueio_motivo=motivo)
+        if ex["tipo"] == "automatica" and ex.get("episodio_id") == ep["id"]:
+            # Qualquer execução automática seguinte do episódio (repetição ou reexpiração) espera
+            # 5 min depois da 1ª e 15 min depois da 2ª, contados do fim desta.
+            orc = ep["orcamento"]
+            espera = ESPERAS_REPETICAO_S[min(max(orc["execucoes"] - 1, 0), len(ESPERAS_REPETICAO_S) - 1)]
+            orc["proxima_em"] = iso(agora + timedelta(seconds=espera), ms=True)
         _derivar_episodio(ep)
     elif novo == "cancelada" and ep is not None and ex["tipo"] == "automatica" and ex.get("episodio_id") == ep["id"]:
         # Devolve a tentativa dos solicitados, com teto e espera por episódio: availability
@@ -873,8 +879,6 @@ def _repetir_modulo(ep: dict, ex: dict, m: str, dados: dict, agora: datetime, re
             return False
         orc[classe] += 1
         reservas[classe] = True
-    espera = ESPERAS_REPETICAO_S[min(max(orc["execucoes"] - 1, 0), len(ESPERAS_REPETICAO_S) - 1)]
-    orc["proxima_em"] = iso(agora + timedelta(seconds=espera), ms=True)
     orc["ultima_falha"] = ex.get("erro")
     ep["modulos_estado"][m].update(repetir=True, bloqueado=False, bloqueio_motivo=None)
     return True
@@ -917,6 +921,81 @@ def _confirmar_recuperacoes(estado: dict, obs: dict, agora: datetime) -> None:
     _derivar_episodio(ep)
     if me and all(d["resolvido"] for d in me.values()):
         _encerrar_episodio(estado, agora)
+
+
+# Valores que a versão anterior (main f75da78) aceita; usados só no rebaixamento.
+_ERROS_ANTERIORES = (
+    "prova_ja_ativa", "preparacao_recusada", "disponibilidade_bloqueia", "navegador_falhou",
+    "canvas_indisponivel", "login_falhou", "mfa_herdado_ou_ambiguo", "conta_divergente", "autenticacao_recusada",
+    "politica_inesperada", "coleta_falhou", "publicacao_incerta", "prazo_excedido",
+    "saida_inesperada", "desconhecido",
+) + ERROS_API
+_BLOQUEIOS_ANTERIORES = ("falha_login", "falha_execucao", "resultado_incerto", "execucao_interrompida",
+                         "cancelamentos_repetidos", "nao_executado")
+# Classe nova -> classe antiga equivalente, preservando "intervenção" vs "revisar e liberar".
+_ERRO_ANTERIOR = {
+    "tela_desconhecida": "login_falhou",
+    "desafio_expirado": "login_falhou",
+    "transacao_invalida": "login_falhou",
+    "credencial_rejeitada": "autenticacao_recusada",
+    "codigo_rejeitado": "autenticacao_recusada",
+    "solicitacao_negada": "autenticacao_recusada",
+    "conta_bloqueada": "autenticacao_recusada",
+}
+
+
+def rebaixar_estado(estado: dict) -> list[str]:
+    """Deixa o estado legível pela versão anterior, sem perder execuções nem publicações.
+
+    Só troca valores que a versão anterior recusaria: classe nova de erro -> equivalente antiga (a
+    original fica em ``erro_detalhado``) e bloqueio ``orcamento_esgotado`` -> ``falha_login`` ou
+    ``falha_execucao`` (continua bloqueado). Campos novos ficam (a versão anterior os ignora).
+    Idempotente. Devolve a lista do que mudou (sem segredos).
+    """
+    mudancas: list[str] = []
+    for chave in ("execucao_atual", "ultima_execucao"):
+        ex = estado.get(chave)
+        if ex and ex.get("erro") is not None and ex["erro"] not in _ERROS_ANTERIORES:
+            ex["erro_detalhado"] = ex["erro"]
+            ex["erro"] = _ERRO_ANTERIOR.get(ex["erro"], "desconhecido")
+            if ex.get("proxima_acao") not in PROXIMAS_ACOES:
+                ex["proxima_acao"] = "revisar_e_liberar"
+            mudancas.append(f"{chave}.erro {ex['erro_detalhado']} -> {ex['erro']}")
+    ep = estado.get("episodio")
+    if ep:
+        ult = estado.get("ultima_execucao") or {}
+        substituto = "falha_login" if (ult.get("erro_detalhado") or ult.get("erro")) in ERROS_LOGIN else "falha_execucao"
+        for m, d in (ep.get("modulos_estado") or {}).items():
+            if d.get("bloqueio_motivo") not in (None,) + _BLOQUEIOS_ANTERIORES:
+                mudancas.append(f"{m}.bloqueio_motivo {d['bloqueio_motivo']} -> {substituto}")
+                d["bloqueio_motivo"] = substituto
+        if ep.get("bloqueio_motivo") not in (None,) + _BLOQUEIOS_ANTERIORES:
+            ep["bloqueio_motivo"] = substituto
+            mudancas.append(f"episodio.bloqueio_motivo -> {substituto}")
+    return mudancas
+
+
+def rebaixar_para_versao_anterior(*, aplicar: bool = False, agora: datetime | None = None) -> dict:
+    """Prepara o estado gravado para voltar ao binário anterior. Sem ``aplicar``, só simula.
+
+    Recusa com execução ativa. Antes de gravar, guarda uma cópia do arquivo atual ao lado
+    (``renovacao_estado.json.antes-rebaixar-<UTC>``); nunca restaura backup antigo, e o
+    histórico de execuções (arquivo só de acréscimo) não é reescrito.
+    """
+    agora = _agora(agora)
+    with _renovacao_lock():
+        estado, ilegivel = _ler_estado_unlocked()
+        if ilegivel:
+            raise Recusa(503, "estado_ilegivel")
+        if estado.get("execucao_atual") is not None:
+            raise Recusa(409, "execucao_ativa")
+        mudancas = rebaixar_estado(estado)
+        if aplicar and mudancas:
+            caminho = estado_path()
+            copia = caminho.with_name(caminho.name + ".antes-rebaixar-" + agora.strftime("%Y%m%dT%H%M%SZ"))
+            copia.write_bytes(caminho.read_bytes())
+            _gravar_estado(estado)
+        return {"mudancas": mudancas, "aplicado": bool(aplicar and mudancas)}
 
 
 def _expirar(estado: dict, obs: dict, agora: datetime) -> None:
@@ -1179,6 +1258,10 @@ def _resumo(estado: dict, obs: dict, agora: datetime) -> tuple[str, str, str]:
     ult = estado.get("ultima_execucao")
     if estado.get("execucao_atual") is not None:
         return "em_execucao", "execucao_ativa", "aguardar"
+    if repeticao_ativa() and ep is not None and _elegivel_automatica(estado, obs, agora)[1] == "aguardando_repeticao":
+        # Há módulo aguardando a próxima tentativa; um eventual bloqueado aparece em
+        # ``episodio.repeticao.intervencao_necessaria``.
+        return "monitorando", "aguardando_repeticao", "aguardar"
     elegivel = _elegivel_automatica(estado, obs, agora)[0] if ep is not None and ep["bloqueado"] else False
     if ep is not None and ep["bloqueado"] and ep.get("bloqueio_motivo") == "cancelamentos_repetidos" and not elegivel:
         return "bloqueada", "cancelamentos_repetidos", "revisar_e_liberar"
@@ -1227,13 +1310,47 @@ def _status_corpo(estado: dict, obs: dict, agora: datetime, ilegivel: bool) -> d
         "motivo_estado": resumo[1],
         "config": config,
         "executor": _executor_publico(estado),
-        "episodio": dict(estado["episodio"]) if estado.get("episodio") else None,
+        "episodio": _episodio_publico(estado, obs, agora),
         "execucao_atual": execucao_publica(estado.get("execucao_atual")),
         "ultima_execucao": execucao_publica(estado.get("ultima_execucao")),
         "ultima_renovacao_ok": estado.get("ultima_renovacao_ok"),
         "proxima_acao": resumo[2],
         "alvos": {"renovar_agora": [], "liberar": [], "automatica": []} if ilegivel else alvos(estado, obs, agora),
     }
+
+
+def _repeticao_publica(estado: dict, obs: dict, agora: datetime) -> dict:
+    """O que o painel precisa antes de ativar a política: saldo, próxima tentativa, intervenção."""
+    ep = estado["episodio"]
+    me = ep["modulos_estado"]
+    orc = ep["orcamento"]
+    ativa = repeticao_ativa()
+    saldo = max(orc["limite"] - orc["execucoes"], 0)
+    pendentes = [m for m in MODULOS if m in me and not me[m]["resolvido"]]
+    aguardando = [m for m in pendentes if not me[m]["bloqueado"] and me[m].get("repetir")]
+    confirmando = [m for m in pendentes if me[m].get("recuperacao_vista_em")]
+    bloqueados = [m for m in pendentes if me[m]["bloqueado"]]
+    proxima = orc["proxima_em"] if ativa and aguardando and saldo > 0 else None
+    return {
+        "politica_ativa": ativa,
+        "limite": orc["limite"],
+        "execucoes": orc["execucoes"],
+        "saldo": saldo,
+        "proxima_tentativa_em": proxima,
+        "aguardando_repeticao": aguardando if ativa else [],
+        "confirmando_recuperacao": confirmando if ativa else [],
+        "intervencao_necessaria": bool(bloqueados) or (bool(pendentes) and ativa and saldo == 0 and not confirmando),
+        "ultima_falha": orc["ultima_falha"],
+        "liberacoes": len(orc["liberacoes"]),
+    }
+
+
+def _episodio_publico(estado: dict, obs: dict, agora: datetime) -> dict | None:
+    if not estado.get("episodio"):
+        return None
+    ep = dict(estado["episodio"])
+    ep["repeticao"] = _repeticao_publica(estado, obs, agora)
+    return ep
 
 
 def status(agora: datetime | None = None) -> dict:

@@ -229,6 +229,9 @@ def keepalive_once(
         em_pausa = False
     if em_pausa and agora < int(pausa.get("proxima_sonda") or 0):
         return _adiado(module)
+    if not manual and not em_pausa and session_store.modulo_espacado(module, agora):
+        # Falha HTTP isolada deste módulo: espera própria; os outros seguem o ritmo normal.
+        return _adiado(module)
 
     # Versão e header saem da mesma leitura. A sonda só grava se ela permanecer.
     versao_original = session_store.read_module_cookies(module)
@@ -396,35 +399,6 @@ def _adiado(module: str, classe: str = "pausa") -> dict:
     }
 
 
-# Janela em que um ping autenticado (200) de outro módulo prova que a falha HTTP é isolada.
-ISOLADO_FRESCOR_S = 900
-
-
-def _outro_modulo_saudavel(module: str, agora_ms: int) -> bool:
-    """Evidência positiva de falha não compartilhada: outro módulo automático respondeu
-    autenticado (``disponivel``) há no máximo ``ISOLADO_FRESCOR_S``. Sem leitura = sem prova."""
-    try:
-        from src import conexao
-
-        modulos = (conexao.ler_status() or {}).get("modulos") or {}
-    except Exception:
-        return False
-    for outro in session_store.MODULOS_AUTOMATICOS:
-        if outro == module:
-            continue
-        ultimo = (modulos.get(outro) or {}).get("ultimo_resultado") or {}
-        if ultimo.get("classe") != "disponivel" or not ultimo.get("em"):
-            continue
-        try:
-            em = datetime.fromisoformat(str(ultimo["em"]).replace("Z", "+00:00"))
-        except ValueError:
-            continue
-        idade = int(agora_ms) / 1000 - em.timestamp()
-        if 0 <= idade <= ISOLADO_FRESCOR_S:
-            return True
-    return False
-
-
 def _pausa_confirmada(
     module: str,
     reserva,
@@ -435,18 +409,18 @@ def _pausa_confirmada(
     versao: str,
     status_http: int = 0,
 ) -> bool:
-    if (
-        resultado == "indisponivel_siaa"
-        and status_http
-        and reserva is None
-        and not session_store.modulo_manual(module)
-        and _outro_modulo_saudavel(module, agora)
-    ):
-        # Resposta HTTP de falha (ex.: 503) de UM módulo enquanto outro responde autenticado:
-        # não há evidência de falha compartilhada; a pausa global não é aberta. Falha de rede
-        # (sem resposta HTTP, status 0) continua abrindo a pausa como antes.
-        log.warning("[%s] Indisponibilidade isolada (status=%s); pausa global não aberta.", module, status_http)
-        return session_store.read_module_cookies(module) == versao
+    automatico = not session_store.modulo_manual(module)
+    if automatico and resultado == "indisponivel_siaa" and status_http and reserva is None:
+        # Resposta HTTP de falha (ex.: 503) de UM módulo: espaçamento só dele. A pausa global só
+        # abre se outro módulo também estiver falhando (falha compartilhada). Falha de rede (sem
+        # resposta HTTP, status 0) continua abrindo a pausa global como antes. Indisponibilidade
+        # nunca é evidência de sessão expirada: não dispara login.
+        if not session_store.registrar_falha_modulo(module, agora, jitter_minutos):
+            log.warning("[%s] Indisponibilidade isolada (status=%s); só este módulo fica espaçado.",
+                        module, status_http)
+            return session_store.read_module_cookies(module) == versao
+    elif automatico and resultado != "indisponivel_siaa":
+        session_store.limpar_falha_modulo(module)
     if session_store.modulo_manual(module):
         # Módulo manual não grava a disponibilidade global: a falha dele não
         # pausa nem expira acadêmico e financeiro. A gravação do cookie e da
