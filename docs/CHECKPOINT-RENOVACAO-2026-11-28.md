@@ -1,8 +1,60 @@
 # Checkpoint — renovação automática (28/11/2026)
 
-Ponto retomável. Nada mesclado, implantado ou ativado nesta sequência.
+Ponto retomável. **Atualizado em 28/11/2026 22:05 UTC: tudo implantado e as duas flags ativas.**
 
-## Em produção (inalterado)
+## Em produção (28/11/2026, depois da implantação por etapas)
+
+| Componente | Versão | Implantado (UTC) |
+|---|---|---|
+| API `eduit_insights` | `main` `1f26756` (#43, #45, #46, #47); imagens session-api/keepalive/alertas recriadas a cada ativação, insights-api `6be9adac` | 21:31 (código), 21:50 e 21:55 (flags) |
+| Executor `siaa-executor-linux` | `feat/executor-linux` `d9f7200` (#44); imagem `e2f946ba` | 21:44 |
+| Painel `painel_eduit`/`painel_worker` | `master` `1073651` (dcz-crm-sync#164), deploy pelo workflow | 21:47 |
+| `SIAA_KEEPALIVE_ESPACAMENTO` | `1` em session-api e keepalive | 21:50 |
+| `SIAA_RENOVACAO_REPETICAO` | `1` em session-api, keepalive e alertas | 21:55 |
+| Configuração da renovação | ativa, não suspensa (versão 34; mesmos valores de antes) | — |
+
+As flags ficam nas variáveis do Compose no Easypanel (`.env` do projeto, junto com o
+`SIAA_SESSION_TOKEN`, preservado). Cada recriação foi feita com a renovação suspensa, sem execução
+ativa e com a trava livre; a configuração anterior foi restaurada depois de cada etapa.
+
+### Verificações feitas (sem forçar expiração, falha, login, renovação manual ou Liberar)
+
+- Hashes do código em produção iguais a `main`/`feat/executor-linux`; árvore de `main` igual ao
+  conjunto testado (`14defce`).
+- Valores efetivos lidos pelo próprio código em cada serviço (`repeticao_ativa`, `ativo`).
+- `/health`, `GET /renovacao/status` (também pela rota do painel), agenda inalterada, volumes
+  `cookies`/`perfil`/`estado` montados, `/segredos` somente leitura, executor sondando a API nova.
+- Keepalive depois de cada etapa: 200 nos dois módulos (21:35, 21:47, 21:54, 22:01); sem
+  espaçamento registrado (nenhum módulo expirado/bloqueado).
+- Alertas sem incidente; painel servindo o JS novo (`csRnVisaoModulos`) e a rota da renovação.
+
+### Ainda depende de execução natural (não comprovado só pela implantação)
+
+- Relato do executor com `evidencia` (classe + etapa + credencial) aceito pela API.
+- Visão por módulo, orçamento, próxima tentativa/verificação e confirmação de recuperação no
+  painel (só aparecem com episódio aberto); conferência visual da tela exige login no painel.
+- Repetição automática (espera de 5/15 min, conferência, orçamento de 3) e espaçamento dos pings
+  de módulo bloqueado/aguardando.
+- Alertas por transição (abrir só com ação manual; não abrir durante a espera).
+- Estabilidade das renovações automáticas nas próximas janelas da agenda.
+
+### Backups e rollback
+
+- API: `/var/lib/siaa-retencao/pre-api-43-47-20261128/` (imagens dos 4 serviços com tag
+  `banco_eduit_insights-<serviço>:pre-api-43-47-20261128`, estado e SHA256SUMS).
+- Executor: `/var/lib/siaa-retencao/pre-exec44-20261128/` (imagem com tag
+  `siaa-executor-linux:pre-exec44-20261128`, estado e SHA256SUMS).
+- Desligar a política: trocar `SIAA_RENOVACAO_REPETICAO=1` por `0` (ou remover a linha) nas
+  variáveis do Compose e fazer deploy; idem `SIAA_KEEPALIVE_ESPACAMENTO`. Efeito na próxima
+  transação; o estado continua legível.
+- Voltar o binário da API: se houver classes novas ou `orcamento_esgotado` gravados, rodar antes
+  `python -m src.renovacao_rebaixar --aplicar` com a API nova no ar; depois retaguear as imagens
+  de backup e `docker compose up -d --no-build --force-recreate`; reverter os merges em `main`.
+  Nunca restaurar o backup antigo do estado.
+- Executor: retaguear a imagem de backup e `compose up --no-build`; reverter o merge #44.
+- Painel: reverter o merge em `master` (o workflow reimplanta).
+
+## Antes da implantação (registro de 28/11, até 21:30 UTC)
 
 | Componente | Versão |
 |---|---|
