@@ -17,8 +17,8 @@ Ponto retomável. Nada mesclado, implantado ou ativado nesta sequência.
 | #43 API: contrato + política (desligada) | eduit-insights / `main` | `feat/renovacao-repeticao-contrato` | `a5fc9c9` | — |
 | #44 Executor: classes + evidência | eduit-insights / `feat/executor-linux` | `feat/executor-classificacao-login` | `971dba4` | #43 implantado antes |
 | #45 Keepalive: pings espaçados (desligado) | eduit-insights / branch do #43 | `feat/keepalive-espacamento-modulo` | `ebe6755` | #43 |
-| PR 4 API: visão por módulo + alertas | eduit-insights / branch do #45 | `feat/renovacao-visao-modulos` | (ver PR) | #45 |
-| PR 4 painel | dcz-crm-sync / `master` | `feat/conexao-siaa-visao-modulos` | (ver PR) | compatível com API antiga |
+| #46 API: visão por módulo + alertas | eduit-insights / branch do #45 | `feat/renovacao-visao-modulos` | `b7c743e` + este checkpoint | #45 |
+| [mfpi1209/dcz-crm-sync#164](https://github.com/mfpi1209/dcz-crm-sync/pull/164) painel | dcz-crm-sync / `master` | `feat/conexao-siaa-visao-modulos` | `74623b4c687c98611f8788c21a3454538c0295a6` | compatível com API antiga |
 | #42 docs (recuperação #41) | eduit-insights / `feat/executor-linux` | `docs/recuperacao-pr41-20261127` | `c6367fd` | — |
 | #38 (separado, não mexer) | — | — | — | — |
 
@@ -63,7 +63,9 @@ Ponto retomável. Nada mesclado, implantado ou ativado nesta sequência.
    `concluir` do executor atual aceito. Efeitos imediatos: espaçamento por 503 isolado; visão por
    módulo no status; alertas iguais aos de hoje (política desligada).
 2. **Executor #44.** Conferir relato com `evidencia` aceito.
-3. **Painel** (PR 4 painel) — compatível também com a API antiga.
+3. **Painel** (mfpi1209/dcz-crm-sync#164) — compatível também com a API antiga. Atenção: o merge em
+   `master` desse repositório **dispara deploy automático** (workflow `deploy-easypanel.yml`); o PR
+   em si só roda verificações (o job de deploy não roda em `pull_request`).
 4. **Observação** com tudo desligado: classificação e evidência contra falhas reais.
 5. **Ligar** `SIAA_KEEPALIVE_ESPACAMENTO=1` no keepalive.
 6. **Ativar por último** `SIAA_RENOVACAO_REPETICAO=1` na session-api **e** no keepalive.
