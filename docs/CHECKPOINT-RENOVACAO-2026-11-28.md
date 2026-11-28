@@ -19,8 +19,29 @@ Ponto retomável. Nada mesclado, implantado ou ativado nesta sequência.
 | #45 Keepalive: pings espaçados (desligado) | eduit-insights / branch do #43 | `feat/keepalive-espacamento-modulo` | `ebe6755` | #43 |
 | #46 API: visão por módulo + alertas | eduit-insights / branch do #45 | `feat/renovacao-visao-modulos` | `b7c743e` + este checkpoint | #45 |
 | [mfpi1209/dcz-crm-sync#164](https://github.com/mfpi1209/dcz-crm-sync/pull/164) painel | dcz-crm-sync / `master` | `feat/conexao-siaa-visao-modulos` | `74623b4c687c98611f8788c21a3454538c0295a6` | compatível com API antiga |
+| [#47](https://github.com/luanvillasboas14/eduit-insights/pull/47) Compose: flags repassadas (padrão 0) | eduit-insights / `main` | `chore/compose-flags-renovacao` | `b5abb8db51313b15d9ca3a8538636ee88fab312e` | — (independente) |
 | #42 docs (recuperação #41) | eduit-insights / `feat/executor-linux` | `docs/recuperacao-pr41-20261127` | `c6367fd` | — |
 | #38 (separado, não mexer) | — | — | — | — |
+
+## Produção observada (28/11, só leitura)
+
+- Sem mudança de versão: executor `b8b11c3`, API `f75da78`, nenhuma flag nova nos contêineres.
+- Renovações depois do #41: `rn-6ad69bf0` (27/11 23:41, manual, ok), `rn-8a31c3da` (28/11 10:30,
+  automática, ok) e `rn-3b15eeb0` (28/11 21:04, automática, só Financeiro, ok).
+- A sessão renovada às 10:34 UTC respondeu 200 nos dois módulos até 20:56 UTC (mais de 10 h): o
+  "teto de ~8 h" não se confirmou neste dia (era inferência).
+- **Financeiro 28/11 (fatos):**
+  - 20:56:16 UTC ping JSF 200 (`ping_ok`).
+  - 21:03:41 UTC 302, `login_confirmado_get` (sessão expirada confirmada por GET), sem rotação
+    (versão sondada = a do ping anterior). Acadêmico 200 no mesmo ciclo e em todos os seguintes.
+  - Renovação automática `rn-3b15eeb0` só do Financeiro: 21:04:03–21:06:57 UTC; login concluído
+    (a janela já estava maximizada: só espera, sem clique), `financeiro_menu` ok, coleta 200,
+    consulta 200 sem login, publicação ok, sessão validada; episódio encerrado às 21:06:57.
+  - 21:10:18 UTC 200 (`visao_aberta`, GET inicial) com a versão publicada (`publicacao_id` novo).
+  - Classificação: **recuperação por renovação** (houve 302 confirmado, execução e publicação
+    nova antes do 200), não indisponibilidade temporária (não houve 5xx/rede nem 200 na mesma
+    versão). Causa da expiração do Financeiro: **sem evidência** (o Acadêmico, da mesma
+    renovação de 10:34, continuou válido).
 
 ## Testes (último resultado)
 
@@ -57,9 +78,17 @@ Ponto retomável. Nada mesclado, implantado ou ativado nesta sequência.
 4. Estabilidade automática: observar as próximas janelas da agenda.
 5. #38 segue separado.
 
+## Bloqueios para a ativação
+
+- Resolvido por #47: o Compose não repassava as flags (o keepalive não tinha `environment`).
+- Pilha #43 → #45 → #46 com bases em ramos: mesclar #43 em `main` e retargetar #45/#46 (um só deploy
+  da API no fim).
+- O merge do painel (#164) em `master` **implanta** automaticamente.
+- `eduit-insights` sem CI nos PRs: resultados de teste são os locais/contêiner registrados.
+
 ## Ordem de implantação e ativação
 
-1. **API** com #43 + #45 + PR 4 API (flags desligadas). Conferir status, agenda, suspensão,
+1. **API** com #43 + #45 + #46 + #47 (flags em 0). Conferir status, agenda, suspensão,
    `concluir` do executor atual aceito. Efeitos imediatos: espaçamento por 503 isolado; visão por
    módulo no status; alertas iguais aos de hoje (política desligada).
 2. **Executor #44.** Conferir relato com `evidencia` aceito.
