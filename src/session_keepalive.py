@@ -1365,8 +1365,10 @@ class Agendador:
             ultimo = dict(ev)
             ultimo.pop("modulo", None)
             dados["ultimo_resultado"] = ultimo
-            if session_store.modulo_manual(m):
+            if session_store.modulo_manual(m) and not session_store.modulo_renovavel(m):
                 # Módulo manual: sem evidência para a renovação e sem "precisa_renovacao".
+                # Com a renovação de Inscrições ligada, segue o caminho dos automáticos abaixo
+                # (só a evidência; pausa e disponibilidade continuam as do módulo manual).
                 dados["ultima_verificacao"] = cx.iso(fim)
                 dados["modo_usado"] = modo_usado
                 dados["precisa_renovacao"] = False

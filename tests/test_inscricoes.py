@@ -438,6 +438,18 @@ class TestarSessaoTest(_Dir):
 # ---------------------------------------------------------------------------
 
 class _InscBase:
+    """Modo manual (sem renovação de Inscrições), independente do ambiente."""
+
+    def setUp(self) -> None:
+        self._env_renov_insc = os.environ.pop(session_store.INSCRICOES_RENOVACAO_ENV, None)
+        super().setUp()
+
+    def tearDown(self) -> None:
+        super().tearDown()
+        os.environ.pop(session_store.INSCRICOES_RENOVACAO_ENV, None)
+        if self._env_renov_insc is not None:
+            os.environ[session_store.INSCRICOES_RENOVACAO_ENV] = self._env_renov_insc
+
     def _gravado_antes(self) -> None:
         """Arquivo gravado antes da última verificação (o relógio do teste é falso; a mtime é real)."""
         antigo = self.relogio().timestamp() - 24 * 3600

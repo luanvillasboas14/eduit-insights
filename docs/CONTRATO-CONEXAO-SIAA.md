@@ -174,5 +174,27 @@ Esclarecimentos da implementação; nenhuma forma acima foi removida ou renomead
   for mais nova que a última verificação (o resultado anterior era da sessão antiga); `modo_usado` é sempre
   `jsf`/`get_fallback`, mesmo com o worker em modo `get`; demais estados como os outros módulos.
   `precisa_renovacao` é sempre `false`. Histórico (`modulo=inscricoes`) e exportação de diagnóstico incluem o módulo.
-- Renovação automática: `renovacao.MODULOS` continua `academico`, `financeiro`. Inscrições não entra no gatilho,
-  no fluxo nem no critério de sucesso; o executor não muda.
+- Renovação automática: por padrão `renovacao.MODULOS` continua `academico`, `financeiro`, e Inscrições não entra
+  no gatilho, no fluxo nem no critério de sucesso.
+
+### Renovação automática de Inscrições (`SIAA_RENOVACAO_INSCRICOES`, desligada por padrão)
+
+- Liga com `SIAA_RENOVACAO_INSCRICOES=1` em session-api, keepalive e alertas (o Compose repassa, padrão `0`).
+  Inscrições só entra na renovação com a configuração ligada **e** sessão já cadastrada
+  (`session_store.modulos_renovacao()` / `renovacao.modulos_ativos()`, lidos a cada chamada).
+- Com ela ligada:
+  - o keepalive grava a evidência da sonda de Inscrições (hash da versão, início do ciclo), como nos outros;
+    `precisa_renovacao` volta a valer e a sessão expirada aparece `expirada` (não `atualizacao_manual`);
+  - Inscrições entra no gatilho, no episódio, nos alvos, nas tentativas e na visão por módulo, com a mesma
+    renovação seletiva: só o módulo expirado é pedido; falha dele bloqueia só ele;
+  - etapa nova de progresso `coleta_inscricoes` (entre `coleta_financeiro` e `publicacao`);
+  - `concluir` aceita `modulos.inscricoes`; o executor publica por `POST /session/inscricoes` com o cURL do
+    **GET de abertura** de `wsvcon01.jsf` (sem corpo: sem CPF, sem ViewState), o mesmo caminho do Salvar manual
+    (trava, CAS, sonda JSF síncrona, recibo `publicacao`).
+- Continua igual: pausa e disponibilidade do módulo manual (falha de Inscrições não pausa nem expira
+  acadêmico/financeiro), espaçamento de pings só para os automáticos, card manual do painel (Testar/Salvar).
+- Estado gravado é validado contra os módulos possíveis: execução antiga com dois módulos continua legível
+  ao ligar, e episódio/execução com Inscrições continua legível ao desligar (a execução usa a própria lista
+  `modulos_solicitados`).
+- Ordem: executor com suporte a Inscrições implantado **antes** de ligar a configuração (executor antigo
+  recusa `inscricoes` em `modulos`).
