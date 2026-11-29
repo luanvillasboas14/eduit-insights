@@ -39,9 +39,16 @@ Valores efetivos lidos pelo próprio código: session-api e keepalive com `inscr
 - **Fatos:** a parada foi dentro das ~20 etapas de DDL de `app.py` (as subidas saudáveis passam nelas
   em ~0,2 s); em ambiente isolado (rede interna, Postgres descartável, web+worker juntos) a imagem
   `24d99180` responde em 3 s; desde 12:46 a imagem `144e280`, que contém o #167 (hashes iguais), está
-  saudável; o Postgres não registrou nada entre 03:15 e 03:40 (log de espera por trava desligado).
+  saudável.
+- **Correção (29/11 15:35):** a frase anterior "Postgres sem registro entre 03:15 e 03:40" foi checada no
+  Postgres local errado (`banco_banco`); o banco do painel é o `dcz_sync`, em outro servidor. Não há
+  log desse banco nesta investigação. Nele: `lock_timeout=0`, `statement_timeout=0`,
+  `idle_in_transaction_session_timeout=0`, `log_lock_waits=off` (uma espera por trava na subida não
+  tem limite nem deixa log). O worker faz `import app` e executa as mesmas 39 alterações de tabela que
+  o web, ao mesmo tempo; os serviços atualizam com `start-first`, sem healthcheck.
 - **Hipótese (não confirmada):** espera por trava/conexão no banco de produção durante o DDL de
-  subida. Sem log que a confirme, não é causa.
+  subida. Sem log que a confirme, não é causa. Menor correção proposta: `SET lock_timeout` nas
+  conexões de inicialização + healthcheck `/login` no serviço web (com `FailureAction: rollback`).
 - Reversão mfpi1209/dcz-crm-sync#168 **fechada sem merge** (o #167 permanece em produção).
 
 ### Backups e rollback
