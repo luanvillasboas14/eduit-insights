@@ -50,6 +50,30 @@ def modulo_manual(module: str) -> bool:
     return module in MODULOS_MANUAIS
 
 
+# Renovação automática de Inscrições (desligada por padrão). Com "1", Inscrições entra no gatilho,
+# no episódio, nas tentativas e no critério de sucesso da renovação, além do fluxo manual (cURL no
+# painel), que continua igual. Ler a cada chamada: vale o ambiente do processo.
+INSCRICOES_RENOVACAO_ENV = "SIAA_RENOVACAO_INSCRICOES"
+
+
+def inscricoes_renovaveis() -> bool:
+    return os.environ.get(INSCRICOES_RENOVACAO_ENV, "").strip() == "1"
+
+
+def modulos_renovacao() -> tuple:
+    """Módulos que a renovação automática trata agora (ordem estável).
+
+    Inscrições só entra com a configuração ligada e com sessão já cadastrada: sem sessão não há
+    sonda nem evidência, e o episódio de acadêmico/financeiro não pode ficar esperando por ela."""
+    if inscricoes_renovaveis() and modulo_configurado("inscricoes"):
+        return MODULOS_AUTOMATICOS + ("inscricoes",)
+    return MODULOS_AUTOMATICOS
+
+
+def modulo_renovavel(module: str) -> bool:
+    return module in modulos_renovacao()
+
+
 def configurado_em(module: str):
     """Última gravação do arquivo do módulo (datetime UTC) ou None. Sem rede."""
     caminho = COOKIE_FILES.get(module)

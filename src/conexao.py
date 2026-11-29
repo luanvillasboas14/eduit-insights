@@ -857,8 +857,10 @@ def status_publico(agora: datetime | None = None) -> dict:
             disponibilidade=disp_modulo,
         )
         estado = corpo.pop("estado")
+        renovavel = manual and session_store.modulo_renovavel(modulo)
         if manual:
-            corpo["precisa_renovacao"] = False
+            if not renovavel:
+                corpo["precisa_renovacao"] = False
             ultima_v = parse_iso(corpo.get("ultima_verificacao"))
             if (
                 gravado is not None
@@ -867,7 +869,7 @@ def status_publico(agora: datetime | None = None) -> dict:
             ):
                 # Sessão gravada depois da última verificação: o resultado era da sessão anterior.
                 estado = "sem_dados"
-            if estado == "expirada":
+            if estado == "expirada" and not renovavel:
                 estado = "atualizacao_manual"
         modulos[modulo] = {"estado": estado, **corpo}
 

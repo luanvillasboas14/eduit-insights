@@ -53,9 +53,21 @@ EXECUCOES_LIMITE_MAX = 100
 INTERVALO_PADRAO_S = 300
 
 CONFIRMACAO = "substituir_sessoes"
-# Só os módulos automáticos: inscricoes (manual) nunca entra no gatilho, no
-# fluxo nem no critério de sucesso da renovação.
-MODULOS = tuple(session_store.MODULOS_AUTOMATICOS)
+# Módulos da renovação: acadêmico e financeiro; Inscrições só com SIAA_RENOVACAO_INSCRICOES=1
+# (``modulos_ativos()``, lido a cada chamada). O estado gravado é validado contra todos os módulos
+# possíveis, para continuar legível quando a configuração muda (execução antiga com dois módulos
+# ou episódio com Inscrições depois de desligar).
+MODULOS_POSSIVEIS = tuple(session_store.MODULOS_AUTOMATICOS) + tuple(session_store.MODULOS_MANUAIS)
+
+
+def modulos_ativos() -> tuple:
+    return session_store.modulos_renovacao()
+
+
+def __getattr__(nome):  # compatibilidade: ``renovacao.MODULOS`` de quem importa o módulo
+    if nome == "MODULOS":
+        return modulos_ativos()
+    raise AttributeError(nome)
 
 ESTADOS_ATIVOS = ("pendente", "atribuida", "em_execucao")
 ESTADOS_FINAIS = ("concluida", "falhou", "incerta", "cancelada", "interrompida")
@@ -66,7 +78,7 @@ TIPOS = ("automatica", "manual")
 
 ETAPAS = (
     "preparacao", "navegador", "login_local", "login_remoto", "credenciais_enviadas",
-    "autenticado", "coleta_academico", "coleta_financeiro", "publicacao", "finalizando",
+    "autenticado", "coleta_academico", "coleta_financeiro", "coleta_inscricoes", "publicacao", "finalizando",
 )
 # Classes de login mais finas (executor novo). Aceitas sempre (contrato); só a política de
 # repetição, quando ativada, as usa para decidir uma nova tentativa.
@@ -256,15 +268,15 @@ def _validar_execucao(ex) -> None:
         _checar(_iso_ou_none(ex.get(chave)))
     g = ex.get("gatilho")
     _checar(isinstance(g, dict) and g.get("motivo") in ("sessao_expirada", "manual"))
-    _checar(isinstance(g.get("modulos"), list) and all(m in MODULOS for m in g["modulos"]))
+    _checar(isinstance(g.get("modulos"), list) and all(m in MODULOS_POSSIVEIS for m in g["modulos"]))
     _checar(type(ex.get("janela_fechou_durante")) is bool and type(ex.get("credenciais_enviadas")) is bool)
     _checar(ex.get("login") in LOGIN and (ex.get("erro") is None or ex.get("erro") in ERROS))
-    _checar(isinstance(ex.get("modulos"), dict) and set(ex["modulos"]) == set(MODULOS))
+    _checar(isinstance(ex.get("modulos"), dict) and set(session_store.MODULOS_AUTOMATICOS) <= set(ex["modulos"]) <= set(MODULOS_POSSIVEIS))
     _checar(ex.get("episodio_id") is None or bool(_EP_ID_RE.match(str(ex.get("episodio_id")))))
     _checar(ex.get("proxima_acao") in PROXIMAS_ACOES)
     _checar(ex.get("_etapa_max") is None or (type(ex.get("_etapa_max")) is int and 0 <= ex["_etapa_max"] < len(ETAPAS)))
     sol = ex.get("modulos_solicitados")
-    _checar(sol is None or (isinstance(sol, list) and sol and all(m in MODULOS for m in sol)
+    _checar(sol is None or (isinstance(sol, list) and sol and all(m in MODULOS_POSSIVEIS for m in sol)
                             and len(set(sol)) == len(sol)))
     _checar(ex.get("resultado") is None or ex.get("resultado") in RESULTADOS)
     ev = ex.get("evidencia")
@@ -283,7 +295,7 @@ def _validar_estado(dados) -> dict:
     if ep is not None:
         _checar(isinstance(ep, dict) and bool(_EP_ID_RE.match(str(ep.get("id")))))
         _checar(parse_iso(ep.get("desde")) is not None and ep.get("motivo") == "sessao_expirada")
-        _checar(isinstance(ep.get("modulos"), list) and all(m in MODULOS for m in ep["modulos"]))
+        _checar(isinstance(ep.get("modulos"), list) and all(m in MODULOS_POSSIVEIS for m in ep["modulos"]))
         _checar(type(ep.get("tentativas_automaticas")) is int and ep["tentativas_automaticas"] >= 0)
         _checar(type(ep.get("bloqueado")) is bool)
         _checar(ep.get("bloqueio_motivo") is None or ep.get("bloqueio_motivo") in BLOQUEIO_MOTIVOS)
@@ -300,7 +312,7 @@ def _validar_estado(dados) -> dict:
         _checar(_iso_ou_none(orc["proxima_em"]) and isinstance(orc["liberacoes"], list))
         me = ep.get("modulos_estado")
         if me is not None:
-            _checar(isinstance(me, dict) and all(m in MODULOS for m in me))
+            _checar(isinstance(me, dict) and all(m in MODULOS_POSSIVEIS for m in me))
             for d in me.values():
                 _checar(isinstance(d, dict))
                 _checar(all(k in d for k in ("tentativas_automaticas", "bloqueado", "bloqueio_motivo",
@@ -364,7 +376,8 @@ def execucao_publica(ex: dict | None) -> dict | None:
     pub["modulos_solicitados"] = _solicitados(ex)
     pub["resultado"] = _resultado(ex)
     pub["modulos"] = {}
-    for m in MODULOS:
+    sol = _solicitados(ex)
+    for m in [m for m in MODULOS_POSSIVEIS if m in modulos_ativos() or m in sol or m in ex["modulos"]]:
         situacao = _situacao(ex, m)
         pub["modulos"][m] = {**(ex["modulos"].get(m) or {}), "situacao": situacao,
                              "motivo_situacao": _motivo_nao_executado(ex, m) if situacao == "nao_executado" else None}
@@ -442,7 +455,7 @@ def observar(agora: datetime) -> dict:
         intervalo = conexao.espera_maxima_s(st["worker"], agenda) or INTERVALO_PADRAO_S
         sondas = bruto.get("sondas") if isinstance(bruto, dict) and isinstance(bruto.get("sondas"), dict) else {}
         modulos = {}
-        for m in MODULOS:
+        for m in modulos_ativos():
             ur = (st["modulos"].get(m) or {}).get("ultimo_resultado") or {}
             sonda = sondas.get(m) if isinstance(sondas.get(m), dict) else {}
             hash_sonda = sonda.get("hash_versao")
@@ -477,7 +490,7 @@ def observar(agora: datetime) -> dict:
             "pausa_ativa": False, "pausa_ilegivel": True, "disponibilidade": "desconhecido",
             "ativo_desde": None, "estado_worker": None, "intervalo": INTERVALO_PADRAO_S,
             "modulos": {m: {"classe": None, "em": None, "sonda_em": None, "inicio_ciclo": None,
-                            "hash_sonda": None, "hash_atual": None} for m in MODULOS},
+                            "hash_sonda": None, "hash_atual": None} for m in modulos_ativos()},
         }
 
 
@@ -518,7 +531,7 @@ def _derivar_episodio(ep: dict) -> None:
     me = ep["modulos_estado"]
     ep["modulos"] = sorted(set(ep.get("modulos") or []) | set(me))
     ep["tentativas_automaticas"] = max([d["tentativas_automaticas"] for d in me.values()], default=0)
-    bloqueados = [m for m in MODULOS if m in me and me[m]["bloqueado"]]
+    bloqueados = [m for m in modulos_ativos() if m in me and me[m]["bloqueado"]]
     ep["bloqueado"] = bool(bloqueados)
     ep["bloqueio_motivo"] = me[bloqueados[0]]["bloqueio_motivo"] if bloqueados else None
 
@@ -526,7 +539,10 @@ def _derivar_episodio(ep: dict) -> None:
 def _solicitados(ex: dict) -> list[str]:
     """Execução antiga (sem ``modulos_solicitados``) atingia os dois módulos."""
     sol = ex.get("modulos_solicitados")
-    return [m for m in MODULOS if m in sol] if isinstance(sol, list) and sol else list(MODULOS)
+    if isinstance(sol, list) and sol:
+        # A lista gravada vale mesmo que a configuração tenha mudado depois.
+        return [m for m in MODULOS_POSSIVEIS if m in sol]
+    return list(session_store.MODULOS_AUTOMATICOS)
 
 
 def _modulo_ok(dados: dict) -> bool:
@@ -624,7 +640,7 @@ def _modulo_fresco(m: str, obs: dict, agora: datetime, ep: dict, estado: dict) -
 
 def _evidencia_fresca(obs: dict, agora: datetime, ep: dict, estado: dict) -> bool:
     """Algum módulo com evidência válida, fresca, depois da abertura e do início do episódio."""
-    return any(_modulo_fresco(m, obs, agora, ep, estado) for m in MODULOS)
+    return any(_modulo_fresco(m, obs, agora, ep, estado) for m in modulos_ativos())
 
 
 def _alvos_automatica(estado: dict, obs: dict, agora: datetime) -> list[str]:
@@ -635,7 +651,7 @@ def _alvos_automatica(estado: dict, obs: dict, agora: datetime) -> list[str]:
     me = ep["modulos_estado"]
     if repeticao_ativa():
         return _alvos_politica(estado, obs, agora, ep)
-    return [m for m in MODULOS if m in me and not me[m]["resolvido"] and not me[m]["bloqueado"]
+    return [m for m in modulos_ativos() if m in me and not me[m]["resolvido"] and not me[m]["bloqueado"]
             and me[m]["tentativas_automaticas"] == 0 and _modulo_fresco(m, obs, agora, ep, estado)]
 
 
@@ -653,7 +669,7 @@ def _alvos_politica(estado: dict, obs: dict, agora: datetime, ep: dict) -> list[
     if proxima is not None and agora < proxima:
         return []
     saida = []
-    for m in MODULOS:
+    for m in modulos_ativos():
         d = me.get(m)
         if d is None or d["resolvido"] or d["bloqueado"] or d.get("recuperacao_vista_em"):
             continue
@@ -671,17 +687,17 @@ def _alvos_liberar(ep: dict) -> list[str]:
     """Bloqueados e pendentes com a tentativa automática já consumida (ex.: reexpirado depois de
     resolvido). Liberar dá exatamente uma tentativa a cada um."""
     me = ep["modulos_estado"]
-    return [m for m in MODULOS if m in me and not me[m]["resolvido"]
+    return [m for m in modulos_ativos() if m in me and not me[m]["resolvido"]
             and (me[m]["bloqueado"] or me[m]["tentativas_automaticas"] > 0)]
 
 
 def alvos(estado: dict, obs: dict, agora: datetime) -> dict:
     ep = estado.get("episodio")
     if ep is None:
-        renovar, liberar_ = list(MODULOS), []
+        renovar, liberar_ = list(modulos_ativos()), []
     else:
         me = ep["modulos_estado"]
-        renovar = [m for m in MODULOS if m in me and not me[m]["resolvido"]] or list(MODULOS)
+        renovar = [m for m in modulos_ativos() if m in me and not me[m]["resolvido"]] or list(modulos_ativos())
         # Com execução em andamento "Liberar" é recusado (409): não é oferecido.
         liberar_ = [] if estado.get("execucao_atual") is not None else _alvos_liberar(ep)
     ok, _motivo = _elegivel_automatica(estado, obs, agora)
@@ -693,11 +709,12 @@ def alvos(estado: dict, obs: dict, agora: datetime) -> dict:
 # Transições
 # ---------------------------------------------------------------------------
 
-def _modulos_vazios() -> dict:
+def _modulos_vazios(extra=()) -> dict:
+    """Módulos atuais da renovação mais os de ``extra`` (os já pedidos por uma execução gravada)."""
     return {
         m: {"coleta": "nao_executada", "http": None, "publicacao": "nao_executada", "vinculo": None,
             "sessao_validada": None}
-        for m in MODULOS
+        for m in MODULOS_POSSIVEIS if m in modulos_ativos() or m in extra
     }
 
 
@@ -707,7 +724,7 @@ def _nova_execucao(tipo: str, modulos: list[str], motivo: str, agora: datetime, 
         "tipo": tipo,
         "estado": "pendente",
         "gatilho": {"modulos": sorted(modulos), "motivo": motivo},
-        "modulos_solicitados": [m for m in MODULOS if m in modulos],
+        "modulos_solicitados": [m for m in modulos_ativos() if m in modulos],
         "resultado": None,
         "criada_em": iso(agora, ms=True),
         "inicio": None,
@@ -1066,8 +1083,8 @@ def _atualizar_episodio(estado: dict, obs: dict, agora: datetime) -> None:
     if repeticao_ativa():
         _confirmar_recuperacoes(estado, obs, agora)
         return
-    validos = [mods[m]["em"] for m in MODULOS if mods[m]["classe"] == "disponivel" and mods[m]["em"] and mods[m]["em"] > desde]
-    if len(validos) == len(MODULOS):
+    validos = [mods[m]["em"] for m in modulos_ativos() if mods[m]["classe"] == "disponivel" and mods[m]["em"] and mods[m]["em"] > desde]
+    if len(validos) == len(modulos_ativos()):
         _encerrar_episodio(estado, max(validos))
 
 
@@ -1122,7 +1139,7 @@ def _elegivel_automatica(estado: dict, obs: dict, agora: datetime) -> tuple[bool
     if ep is None:
         return False, "sem_evidencia"
     me = ep["modulos_estado"]
-    pendentes = [m for m in MODULOS if m in me and not me[m]["resolvido"]]
+    pendentes = [m for m in modulos_ativos() if m in me and not me[m]["resolvido"]]
     livres = [m for m in pendentes if not me[m]["bloqueado"]]
     if pendentes and not livres:
         return False, "episodio_bloqueado"
@@ -1213,10 +1230,10 @@ def _modulos_confirmados(corpo: dict) -> list[str] | None:
     if "modulos" not in corpo:
         return None
     lista = corpo["modulos"]
-    if (not isinstance(lista, list) or not lista or len(lista) > len(MODULOS)
-            or any(m not in MODULOS for m in lista) or len(set(lista)) != len(lista)):
-        raise Recusa(400, "modulos: lista de academico/financeiro sem repeticao")
-    return [m for m in MODULOS if m in lista]
+    if (not isinstance(lista, list) or not lista or len(lista) > len(modulos_ativos())
+            or any(m not in modulos_ativos() for m in lista) or len(set(lista)) != len(lista)):
+        raise Recusa(400, "modulos: lista de modulos da renovacao sem repeticao")
+    return [m for m in modulos_ativos() if m in lista]
 
 
 def _campo_seguro(nome) -> str:
@@ -1253,7 +1270,7 @@ def _validada_depois(obs: dict, instante: datetime | None) -> bool:
         return False
     return all(
         obs["modulos"][m]["classe"] == "disponivel" and obs["modulos"][m]["em"] and obs["modulos"][m]["em"] > instante
-        for m in MODULOS
+        for m in modulos_ativos()
     )
 
 
@@ -1311,7 +1328,8 @@ def funcoes_habilitadas() -> dict:
         espacamento = espacamento_pings.ativo()
     except Exception:
         espacamento = None
-    return {"repeticao_automatica": repeticao_ativa(), "espacamento_pings": espacamento}
+    return {"repeticao_automatica": repeticao_ativa(), "espacamento_pings": espacamento,
+            "renovacao_inscricoes": session_store.inscricoes_renovaveis()}
 
 
 def _status_corpo(estado: dict, obs: dict, agora: datetime, ilegivel: bool) -> dict:
@@ -1345,7 +1363,7 @@ def _repeticao_publica(estado: dict, obs: dict, agora: datetime) -> dict:
     orc = ep["orcamento"]
     ativa = repeticao_ativa()
     saldo = max(orc["limite"] - orc["execucoes"], 0)
-    pendentes = [m for m in MODULOS if m in me and not me[m]["resolvido"]]
+    pendentes = [m for m in modulos_ativos() if m in me and not me[m]["resolvido"]]
     aguardando = [m for m in pendentes if not me[m]["bloqueado"] and me[m].get("repetir")]
     confirmando = [m for m in pendentes if me[m].get("recuperacao_vista_em")]
     bloqueados = [m for m in pendentes if me[m]["bloqueado"]]
@@ -1402,7 +1420,7 @@ def _visao_modulos(estado: dict, obs: dict, agora: datetime) -> dict:
     ult = estado.get("ultima_execucao") or {}
     saldo = max(orc["limite"] - orc["execucoes"], 0)
     saida = {}
-    for m in MODULOS:
+    for m in modulos_ativos():
         d = me.get(m)
         if d is None:
             continue
@@ -1712,10 +1730,11 @@ def progresso(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
 def _validar_modulos(valor) -> dict:
     if not isinstance(valor, dict):
         raise Recusa(400, "modulos: deve ser um objeto")
-    extras = sorted(set(valor) - set(MODULOS))
-    if extras:
+    # Nome fora dos módulos possíveis: recusa já. Módulo possível mas fora da renovação atual só
+    # vale se a execução o pediu (conferido em ``concluir``, com a execução em mãos).
+    if sorted(set(valor) - set(MODULOS_POSSIVEIS)):
         raise Recusa(400, "modulos: modulo desconhecido")
-    saida = _modulos_vazios()
+    saida = _modulos_vazios(extra=tuple(valor))
     for m, dados in valor.items():
         if not isinstance(dados, dict):
             raise Recusa(400, f"modulos.{m}: deve ser um objeto")
@@ -1806,8 +1825,15 @@ def concluir(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
         tx.estado["executor"]["visto_em"] = iso(agora)
         cred = cred or ex["credenciais_enviadas"]
         solicitados = _solicitados(ex)
+        if set(modulos) - set(modulos_ativos()) - set(solicitados) - {
+                m for m in modulos if modulos[m] == _modulos_vazios(extra=(m,))[m]}:
+            raise Recusa(400, "modulos: modulo desconhecido")
+        for m in solicitados:
+            modulos.setdefault(m, _modulos_vazios(extra=(m,))[m])
+        for m in [m for m in modulos if m not in modulos_ativos() and m not in solicitados]:
+            del modulos[m]  # vazio e fora da renovação atual: não grava
         fora = False
-        for m in MODULOS:
+        for m in list(modulos):
             if m in solicitados:
                 continue
             if modulos[m]["publicacao"] != "nao_executada":
@@ -1815,7 +1841,7 @@ def concluir(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
                 # guardar o que foi relatado; o episódio desse módulo não muda.
                 fora = True
             else:
-                modulos[m] = _modulos_vazios()[m]
+                modulos[m] = _modulos_vazios(extra=(m,))[m]
         incerta_pub = fora or any(modulos[m]["publicacao"] in PUBLICACAO_INCERTA for m in solicitados)
         etapa_max = ex.get("_etapa_max")
         final = relatado
