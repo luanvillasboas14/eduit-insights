@@ -180,7 +180,7 @@ def publish_validated(
     efetiva = config or capture_publish_config(env)
     results: list[PublishResult] = []
     for module, header in cookies.items():
-        if module not in {"academico", "financeiro"} or not jsessionid_value(header):
+        if module not in {"academico", "financeiro", "inscricoes"} or not jsessionid_value(header):
             results.append(PublishResult(module, "recusado"))
             continue
         if efetiva.erro or not efetiva.enabled or not efetiva.token:
@@ -231,10 +231,20 @@ def _post_one(base, module, header, token, post, get, timeout) -> PublishResult:
     sender = post or requests.post
     url = base.rstrip("/") + f"/session/{module}"
     publicacao_id = uuid.uuid4().hex
+    corpo = {"cookie": header, "publicacao_id": publicacao_id}
+    if module == "inscricoes":
+        # Módulo manual na API: o Salvar só aceita cURL. Vai um cURL mínimo (URL exata + Cookie
+        # já normalizado como a API normaliza): o hash do recibo confere com ``header``.
+        from canvas_remote.inscricoes_flow import curl_minimo
+
+        curl = curl_minimo(header)
+        if not curl:
+            return PublishResult(module, "recusado")
+        corpo = {"curl": curl, "publicacao_id": publicacao_id}
     try:
         response = sender(
             url,
-            json={"cookie": header, "publicacao_id": publicacao_id},
+            json=corpo,
             headers={"Authorization": f"Bearer {token}"},
             timeout=timeout,
             verify=True,

@@ -29,3 +29,6 @@ x 0–422 da captura de 1919×838). Não há dados pessoais nos recortes.
   O psm 6 lê o rótulo selecionado como "OGD" (y 316) e a faixa azul lê "Financeiro"
   (y 315). No código de c1a0741 as duas linhas entravam no menu; "OGD", 1 px abaixo e
   com o mesmo recuo, fechava o grupo do Financeiro e "Consultas" ficava ausente.
+- `menu_vestibular_selecionado.png` e `menu_vestibular_expandido_selecionado.png`: prova do #51 em
+  29/11/2026 (Inscrições), "Vestibular" selecionado antes e depois do clique que expande o grupo.
+  Recorte da caixa do menu (x 0–422, y 167–770), sem a barra do usuário.

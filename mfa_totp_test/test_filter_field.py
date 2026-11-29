@@ -40,6 +40,22 @@ class FilterFieldTest(unittest.TestCase):
         lista = lines[-1]
         self.assertFalse(filter_confirmed(lista, "consultatesouraria", list_top=382))
 
+    def test_campo_com_wsvcon01_de_uma_execucao_anterior(self) -> None:
+        """Prova de 29/11/2026: com ``wsvcon01`` já no campo, o ícone do filtro (lido como ``=``) e o
+        botão de limpar (lido como ``°``) não podem ser escolhidos no lugar do campo."""
+        lines = [
+            _line("=", 1460, 172, 1467, 186),
+            _line("wsvcon01", 1482, 172, 1540, 186),
+            _line("°", 1705, 172, 1713, 186),
+            _line("o inverter", 1740, 170, 1800, 188),
+            _line("mais filtros", 1828, 171, 1900, 186),
+            _line("wsvcon01 jsf", 1470, 374, 1540, 388),
+        ]
+        field = filter_field_line(lines, list_top=340)
+        assert field is not None
+        self.assertEqual(field.text, "wsvcon01")
+        self.assertTrue(filter_confirmed(field, "wsvcon01", list_top=340))
+
     def test_mais_filtros_nao_e_o_campo(self) -> None:
         field = filter_field_line(self._captura(), list_top=382)
         assert field is not None
