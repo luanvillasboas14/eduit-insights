@@ -94,7 +94,7 @@ class SelecaoTest(_Fluxo):
         self.assertEqual(self.coletados(), ["academico", "financeiro"])
 
     def test_modulos_invalidos_param(self) -> None:
-        self.assertEqual(self.rodar(("inscricoes",)), 1)
+        self.assertEqual(self.rodar(("vestibular",)), 1)
         self.assertEqual(self.coletados(), [])
         self.assertIn("parado modulos invalidos", self.saida)
 
@@ -221,8 +221,9 @@ class ProvaArgumentosTest(unittest.TestCase):
         self.assertEqual(ps.modulos_da_prova(["480", "--modulos", "financeiro"]), ("financeiro",))
         self.assertEqual(ps.modulos_da_prova(["480", "--modulos", "financeiro,academico"]),
                          ("academico", "financeiro"))
+        self.assertEqual(ps.modulos_da_prova(["480", "--modulos", "inscricoes"]), ("inscricoes",))
         with self.assertRaises(RuntimeError):
-            ps.modulos_da_prova(["480", "--modulos", "inscricoes"])
+            ps.modulos_da_prova(["480", "--modulos", "vestibular"])
         self.assertEqual(ps.argumentos_prova(["480", "--modulos", "academico"]), (480.0, None))
 
     def test_comando_prova(self) -> None:
@@ -248,7 +249,8 @@ class RenovadorSeletivoTest(Base):
         self.assertNotIn("--modulos", self.iniciados[0][0])
 
     def test_modulos_invalidos_nao_rodam(self) -> None:
-        self.assertIsNone(rv.modulos_validos(["inscricoes"]))
+        self.assertIsNone(rv.modulos_validos(["vestibular"]))
+        self.assertEqual(rv.modulos_validos(["inscricoes"]), ("inscricoes",))
         self.assertIsNone(rv.modulos_validos([]))
         self.assertIsNone(rv.modulos_validos(["academico", "academico"]))
         self.assertEqual(rv.modulos_validos(["financeiro", "academico"]), ("academico", "financeiro"))

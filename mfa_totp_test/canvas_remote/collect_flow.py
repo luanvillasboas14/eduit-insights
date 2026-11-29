@@ -76,6 +76,7 @@ from canvas_remote.screen_nav import (
     confirmation_block,
     module_confirmed,
 )
+from canvas_remote import inscricoes_flow as _inscricoes
 from canvas_remote.session_publish import (
     PublishConfig,
     candidatos_publicaveis,
@@ -113,7 +114,11 @@ _MODULES = (
         "needles": ("/siaa_financeiro/", "consultatesouraria.jsf"),
         "url_parts": ("siaa_financeiro", "consultatesouraria"),
     },
+    # Inscrições (renovação seletiva, só quando a API pede): GET de abertura, sem CPF.
+    _inscricoes.SPEC,
 )
+# Sem ``modulos`` (prova manual, API antiga): os dois de sempre. Inscrições só entra pedida.
+MODULOS_PADRAO = ("academico", "financeiro")
 
 
 class SessionExpired(RuntimeError):
@@ -842,6 +847,7 @@ def _filter_line(view: View, rede):
             or text.startswith("filtro")
             or "consultaacademico" in text.replace(" ", "")
             or "consultatesouraria" in text.replace(" ", "")
+            or "wsvcon01" in text.replace(" ", "")
         ):
             hits.append(line)
     if not hits:
@@ -864,7 +870,8 @@ def _screen_module(view: View) -> str | None:
 
 
 def _filter_stem(filtro: str) -> str:
-    return "consultaacademico" if "academico" in filtro.lower() else "consultatesouraria"
+    """Texto esperado na caixa de filtro: o nome da página, sem ``.jsf`` e em minúsculas."""
+    return re.sub(r"\.jsf$", "", filtro.strip().lower())
 
 
 def _read_filter(view: View, rede):
@@ -1477,12 +1484,29 @@ def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> 
         raise RuntimeError("clipboard nao mudou")
     if leituras > 1:
         log.recoveries.append(f"clipboard atrasado {spec['modulo']} leituras={leituras}")
-    item = validate_curl(after, spec["modulo"], spec["needles"])
     from src.session_service import extract_cookie_header
 
+    if spec["modulo"] == _inscricoes.MODULO:
+        item, log.held_cookie = _validar_copia_inscricoes(after, extract_cookie_header)
+        clear_clipboard()
+        return item
+    item = validate_curl(after, spec["modulo"], spec["needles"])
     log.held_cookie = extract_cookie_header(after) or ""
     clear_clipboard()
     return item
+
+
+def _validar_copia_inscricoes(raw: str, extrair) -> tuple[dict[str, str], str]:
+    """URL exata e JSESSIONID (curl_guard), cookie normalizado como a API e validação JSF."""
+    from canvas_remote.curl_guard import assess_curl
+
+    verdict = assess_curl(raw or "", _inscricoes.MODULO)
+    if not verdict.ok:
+        return {"modulo": _inscricoes.MODULO, "cookie": "sim" if verdict.cookie_name_ok else "nao",
+                "http": "-", "classe": verdict.reason, "autenticado": "nao"}, ""
+    header = _inscricoes.normalizar_cookie(extrair(raw or "") or "")
+    item = _inscricoes.validar(header)
+    return {k: item[k] for k in ("modulo", "cookie", "http", "classe", "autenticado")}, header
 
 
 def _line_is_copia(line) -> bool:
@@ -1866,6 +1890,14 @@ def _consulta_funcional(modulo: str, header: str) -> str:
 
     if not jsessionid_value(header):
         raise RuntimeError("cookie em memoria ausente")
+    if modulo == _inscricoes.MODULO:
+        # Consulta de leitura de Inscrições: um novo GET + ping JSF, sem CPF.
+        item = _inscricoes.validar(header)
+        if item["classe"] == "sessao_expirada":
+            raise SessionExpired("sessao expirada")
+        if item["autenticado"] != "sim":
+            raise RuntimeError("consulta inscricoes nao autenticada")
+        return _inscricoes.linha_consulta(item)
     logging.getLogger("siaa_http").disabled = True
     rgm = _rgm_autorizado()
     try:
@@ -1995,6 +2027,8 @@ def _coletar_modulo(
     ate: str | None = None,
 ) -> tuple[dict[str, str], str]:
     modulo = spec["modulo"]
+    if modulo == _inscricoes.MODULO and ate is None:
+        return _coletar_inscricoes(page, spec, log, deadline)
     with log.stage(f"{modulo}_menu"):
         open_consulta(page, spec, log, deadline)
     with log.stage(f"{modulo}_confirmacao"):
@@ -2022,13 +2056,68 @@ def _coletar_modulo(
     return item, header
 
 
+def _recarregar_portal(page, log: RunLog, deadline: float | None) -> None:
+    """F5 no portal (home.jsf) com a Rede aberta: o quadro de Inscrições, depois de aberto uma
+    vez, é reaproveitado e não gera GET novo. Foco num ponto neutro do cabeçalho, nunca num link."""
+    ensure_deadline(deadline)
+    view = refresh(page)
+    click_shot(view, view.shot_w * 0.42, view.shot_h * 0.15)
+    _pause(0.3, deadline)
+    page.keyboard.press("F5")
+    log.recoveries.append("portal recarregado para inscricoes")
+    _pause(2.0, deadline)
+
+    def _pronto(current: View) -> bool:
+        _box, lines = _menu(current)
+        return _closest(lines, _inscricoes.SPEC["menu"], 0, current.shot_h) is not None
+
+    view = wait_refresh(page, _pronto, timeout=30, deadline=deadline)
+    _raise_if_expired(view)
+    if not _pronto(view):
+        raise RuntimeError("portal nao recarregou")
+
+
+def _aguardar_200(page, spec: dict, deadline: float | None, segundos: float = 20.0) -> None:
+    """Espera a linha do GET de abertura com 200. Não clica em nada."""
+    limite = time.perf_counter() + segundos
+    while True:
+        ensure_deadline(deadline)
+        if _finished_word(refresh(page), spec) is not None:
+            return
+        if time.perf_counter() >= limite:
+            raise RuntimeError("requisicao 200 ausente")
+        _pause(0.5, deadline)
+
+
+def _coletar_inscricoes(page, spec: dict, log: RunLog, deadline: float) -> tuple[dict[str, str], str]:
+    """Rede aberta e filtrada antes de abrir o item; portal recarregado; item pelo menu; cópia do
+    GET de abertura (200, documento). Sem CPF e sem POST de consulta."""
+    modulo = spec["modulo"]
+    with log.stage(f"{modulo}_rede"):
+        open_rede(page, spec["filtro"], log, deadline)
+    with log.stage(f"{modulo}_recarga"):
+        _recarregar_portal(page, log, deadline)
+    with log.stage(f"{modulo}_menu"):
+        open_consulta(page, spec, log, deadline)
+    with log.stage(f"{modulo}_confirmacao"):
+        _confirmar_modulo(page, modulo)
+    with log.stage(f"{modulo}_abertura"):
+        _aguardar_200(page, spec, deadline)
+    with log.stage(f"{modulo}_copia"):
+        item = copy_request_bash(page, spec, log, deadline)
+    header = log.held_cookie
+    log.held_cookie = ""
+    return item, header
+
+
 MODULOS_VALIDOS = tuple(item["modulo"] for item in _MODULES)
 
 
 def modulos_pedidos(modulos) -> tuple[str, ...]:
-    """Módulos a coletar, na ordem do fluxo. ``None`` = todos (prova manual inalterada)."""
+    """Módulos a coletar, na ordem do fluxo. ``None`` = os dois de sempre (prova manual
+    inalterada); Inscrições só quando pedida."""
     if modulos is None:
-        return MODULOS_VALIDOS
+        return MODULOS_PADRAO
     pedidos = tuple(m for m in MODULOS_VALIDOS if m in set(modulos))
     if not pedidos or set(modulos) - set(MODULOS_VALIDOS):
         raise RuntimeError("modulos invalidos")

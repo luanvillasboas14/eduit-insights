@@ -31,7 +31,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
 
-MODULOS = ("academico", "financeiro")
+MODULOS = ("academico", "financeiro", "inscricoes")
+# Sempre relatados no `concluir` (como antes). Inscrições só vai quando a API a pediu: a API
+# anterior recusa o nome no relato.
+MODULOS_SEMPRE = ("academico", "financeiro")
 PRAZO_PROVA_S = 480
 # A API declara `interrompida` (prazo_excedido) em atribuição + 600 s. O prazo duro local
 # (480 + 30 = 510 s, contado desde o recebimento de `renovar`) mais o encerramento ordenado do
@@ -60,6 +63,7 @@ ETAPAS = (
     "autenticado",
     "coleta_academico",
     "coleta_financeiro",
+    "coleta_inscricoes",
     "publicacao",
     "finalizando",
 )
@@ -347,10 +351,10 @@ ETAPAS_EVIDENCIA = ("login_local", "login_remoto", "desconhecida")
 # Única resposta que identifica a API anterior ao #43 (campo desconhecido no concluir).
 _INCOMPATIBILIDADE_CONTRATO = "evidencia: campo nao permitido"
 _COLETA = re.compile(
-    r"^(academico|financeiro)(?: coleta [\d.]+s)? \| cookie=(\S+) \| http=(\S+) \| ([^|]+?) \| autenticado=(\S+)$"
+    r"^(academico|financeiro|inscricoes)(?: coleta [\d.]+s)? \| cookie=(\S+) \| http=(\S+) \| ([^|]+?) \| autenticado=(\S+)$"
 )
-_CONSULTA = re.compile(r"^(academico|financeiro) consulta buscar_\S+ .*\bhttp=200\b.*\blogin=nao\b")
-_PUBLICACAO = re.compile(r"^publicacao (academico|financeiro) (\S+) http=\S+(.*)$")
+_CONSULTA = re.compile(r"^(academico|financeiro|inscricoes) consulta buscar_\S+ .*\bhttp=200\b.*\blogin=nao\b")
+_PUBLICACAO = re.compile(r"^publicacao (academico|financeiro|inscricoes) (\S+) http=\S+(.*)$")
 
 _PREPARACAO = (
     "publicacao diferente de 0",
@@ -438,11 +442,16 @@ def etapa_da_linha(linha: str) -> str | None:
         return "autenticado"
     if texto.startswith("modulos solicitados "):
         # Renovação seletiva: o primeiro módulo pedido define a etapa de coleta inicial.
-        return "coleta_financeiro" if texto.split(" ", 2)[2].startswith("financeiro") else "coleta_academico"
+        primeiro = texto.split(" ", 2)[2]
+        if primeiro.startswith("inscricoes"):
+            return "coleta_inscricoes"
+        return "coleta_financeiro" if primeiro.startswith("financeiro") else "coleta_academico"
     if texto == "coleta e consultas" or texto.startswith("confirmacao modulo=academico"):
         return "coleta_academico"
     if texto.startswith("confirmacao modulo=financeiro"):
         return "coleta_financeiro"
+    if texto.startswith("confirmacao modulo=inscricoes"):
+        return "coleta_inscricoes"
     if texto == "validacao":
         # Na renovação seletiva a linha "publicacao <m>" sai logo após cada módulo, antes da
         # coleta do próximo: só a fase final de validação marca a etapa de publicação.
@@ -462,8 +471,9 @@ _ORDEM_ETAPA = {
     "autenticado": 4,
     "coleta_academico": 5,
     "coleta_financeiro": 6,
-    "publicacao": 7,
-    "finalizando": 8,
+    "coleta_inscricoes": 7,
+    "publicacao": 8,
+    "finalizando": 9,
 }
 
 
@@ -589,7 +599,7 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
     ``modulos``: os solicitados (None = os dois). Só eles contam para `concluida`; os
     outros vão como `nao_executada` (a API os trata como não solicitados).
     """
-    solicitados = tuple(m for m in MODULOS if modulos is None or m in set(modulos))
+    solicitados = tuple(m for m in MODULOS if (m in MODULOS_SEMPRE if modulos is None else m in set(modulos)))
     textos = [limpar_linha(l) for l in linhas if l and l.strip()]
     paradas = _paradas(textos)
     # Intenção conta como possível envio (conservador).
@@ -624,6 +634,8 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
     esperados = set() if sessao_expirada else {m for m in consulta if coleta.get(m, ("",))[0] == "ok"}
     modulos: dict[str, dict] = {}
     for modulo in MODULOS:
+        if modulo not in solicitados and modulo not in MODULOS_SEMPRE:
+            continue  # Inscrições não pedida: fora do relato (a API anterior recusa o nome)
         if modulo not in solicitados:
             modulos[modulo] = {"coleta": "nao_executada", "http": None, "publicacao": "nao_executada",
                                "vinculo": None, "sessao_validada": None}

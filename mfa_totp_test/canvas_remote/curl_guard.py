@@ -12,6 +12,8 @@ EXACT_PATHS = {
         "/siaa_academico/secure/academico/consulta/wacdcon18/consultaAcademico.jsf"
     ),
     "financeiro": "/siaa_financeiro/secure/fin/wteseve02/consultaTesouraria.jsf",
+    # GET de abertura da Consulta de Candidatos por CPF (sem corpo).
+    "inscricoes": "/siaa_vestibular/secure/ves/wsvcon01/wsvcon01.jsf",
 }
 
 _HEADER_ARG = re.compile(
