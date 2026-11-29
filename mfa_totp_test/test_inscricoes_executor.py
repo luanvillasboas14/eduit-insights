@@ -239,6 +239,8 @@ class RelatoTest(unittest.TestCase):
 
     def test_etapas_e_lista_da_api(self):
         self.assertEqual(rv.etapa_da_linha("modulos solicitados inscricoes"), "coleta_inscricoes")
+        self.assertIsNone(rv.etapa_da_linha("t=3.8s coleta e consultas"))
+        self.assertEqual(rv.etapa_da_linha("modulos solicitados academico,financeiro"), "coleta_academico")
         self.assertEqual(rv.etapa_da_linha("confirmacao modulo=inscricoes formulario=sim"), "coleta_inscricoes")
         self.assertEqual(rv.modulos_validos(["inscricoes", "financeiro"]), ("financeiro", "inscricoes"))
         self.assertIsNone(rv.modulos_validos(["vestibular"]))

@@ -446,7 +446,9 @@ def etapa_da_linha(linha: str) -> str | None:
         if primeiro.startswith("inscricoes"):
             return "coleta_inscricoes"
         return "coleta_financeiro" if primeiro.startswith("financeiro") else "coleta_academico"
-    if texto == "coleta e consultas" or texto.startswith("confirmacao modulo=academico"):
+    # "coleta e consultas" não define o módulo: a linha seguinte ("modulos solicitados …", que a
+    # coleta sempre imprime) define. Antes ela virava "coleta do Acadêmico" mesmo só com Inscrições.
+    if texto.startswith("confirmacao modulo=academico"):
         return "coleta_academico"
     if texto.startswith("confirmacao modulo=financeiro"):
         return "coleta_financeiro"
