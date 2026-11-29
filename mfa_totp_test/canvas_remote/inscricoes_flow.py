@@ -26,7 +26,7 @@ SPEC = {
     "modulo": MODULO,
     "menu": re.compile(r"\bvestibular\b"),
     "child": re.compile(r"consulta de candidatos"),
-    "filtro": "wsvcon01",
+    "filtro": "wsvcon01.jsf",
     "nome": re.compile(r"wsvcon01"),
     "needles": ("/siaa_vestibular/", "wsvcon01.jsf"),
     "url_parts": ("siaa_vestibular", "wsvcon01"),

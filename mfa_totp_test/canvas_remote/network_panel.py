@@ -464,7 +464,7 @@ def filter_field_line(lines: list[OcrLine], *, list_top: float | None = None) ->
     def rank(line: OcrLine) -> tuple[int, int, float]:
         compact = _filter_compact(line)
         valued = int(
-            any(token in compact for token in ("consultatesouraria", "consultaacademico", "jsf", "filtro"))
+            any(token in compact for token in ("consultatesouraria", "consultaacademico", "wsvcon01", "jsf", "filtro"))
         )
         return (-valued, len(compact), line.center_x)
 
