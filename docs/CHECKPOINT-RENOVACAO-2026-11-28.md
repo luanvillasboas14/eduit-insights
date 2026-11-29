@@ -1,56 +1,63 @@
 # Checkpoint — renovação automática (28–29/11/2026)
 
-Ponto retomável. **Atualizado em 29/11/2026 14:35 UTC.**
+## 29/11 — Inscrições: publicação validada e automação ativada
 
-## 29/11 — Inscrições: implantação parcial, incidente do painel e pendências
+Ponto retomável. **Atualizado em 29/11/2026 15:10 UTC.**
 
 ### Em produção agora
 
 | Componente | Versão | Observação |
 |---|---|---|
-| API `eduit_insights` | `main` `755fd6f` (#50, árvore `ee40565`), deploy 03:16 UTC | `SIAA_RENOVACAO_INSCRICOES=0` (session-api, keepalive, alertas); repetição=1, espaçamento=1 mantidos |
-| Executor `siaa-executor-linux` | `feat/executor-linux` `606eace` (#51, árvore `a85a59e`), imagem `137e10e9`, deploy 03:19 | renovador ativo; serviço com publicação 0 |
-| Painel | imagem `cfa478ac` = `master` `144e280` (#165, mesclado por terceiro às 12:44; **contém o #167**) | responde 200 (domínio e porta interna) desde 12:46 |
-| Renovação | ativa, não suspensa, versão 38 (restaurada 03:37) | sem execução, sem episódio, trava livre |
+| API `eduit_insights` | `main` `755fd6f` (#50); recriada 15:07 UTC para a configuração | `SIAA_RENOVACAO_INSCRICOES=1` (session-api, keepalive, alertas); repetição=1, espaçamento=1 |
+| Executor `siaa-executor-linux` | `feat/executor-linux` `606eace` (#51), imagem `137e10e9` | renovador ativo; publicação só no processo filho |
+| Painel | imagem `cfa478ac` = `master` `144e280` (#165, contém o #167) | saudável desde 12:46; **sem novo deploy** |
+| Renovação | ativa, não suspensa, versão 40 (restaurada 15:08) | sem execução, sem episódio, trava livre |
 | Agenda | versão 2, seg–sáb 07:30–23:51 BRT | domingo: fechada; não alterada |
 
+Valores efetivos lidos pelo próprio código: session-api e keepalive com `inscricoes=True`,
+`modulos_ativos=(academico, financeiro, inscricoes)`, repetição e espaçamento `True`; alertas com
+`inscricoes=True` e repetição `True` (espaçamento não é repassado aos alertas, como antes). Status:
+`funcoes.renovacao_inscricoes=true`; `alvos.renovar_agora` inclui Inscrições.
+
 ### Inscrições
-- Sessão recuperada manualmente em 29/11 01:36 UTC (Testar VIVO + Salvar, GET de abertura sem CPF);
-  keepalive 01:39 `ping_ok` modo JSF.
-- Prova controlada do #51 com publicação 0 **aprovada** (03:01 UTC, 70,9 s, `ping_ok`), após duas
-  correções (filtro `wsvcon01.jsf`, leitura do rótulo azul "Vestibular") e o rótulo de etapa.
-- **Pausado:** prova única com publicação ligada e ativação de `SIAA_RENOVACAO_INSCRICOES`.
-- Publicação pelo cURL mínimo ainda **não exercitada ao vivo**; renovação por expiração natural pendente.
+- **Publicação validada agora** (prova única com publicação ligada, 15:03–15:05 UTC, código
+  implantado do executor, `prova.lock` da própria prova, renovação suspensa): login completo 93,9 s
+  (7 ações remotas), coleta 66,8 s (Rede 18,8; recarga 4,5; menu 31,1; confirmação 2,8; abertura 1,8;
+  cópia 7,8), `ping_ok`, `publicacao inscricoes ok http=200 vinculo=sonda_da_publicacao`; total 169,9 s.
+  Recibo: `publicacao_id` novo, versão consistente, origem `sonda` (a sonda síncrona da API rotacionou).
+  **Validação JSF imediata** do cookie publicado, sem gravar: GET + ping `ping_ok`, HTTP 200,
+  `formParametros`. Acadêmico e Financeiro intocados.
+- **Pendente:** confirmação pelo **próximo keepalive agendado (segunda 30/11 07:30 BRT, 10:30 UTC)**
+  e renovação automática de Inscrições por **expiração natural** (ainda não observada).
 - Serviço consumidor (`banco_inscricao`) não usa esta sessão (usa cURL próprio do `svrel28.jsf`).
 
-### Incidente do painel (#167)
-- 03:21 UTC: deploy automático do #167 (imagem `24d99180`); o web terminou "Suporte Comercial" e
-  parou de responder (porta interna e domínio). 03:26: reinício único só do web → mesmo ponto.
-- 03:32: rollback de web e worker para `04c99eca` (`1706cb0`) → 200. Logs em
+### Incidente do painel (#167) — causa **não comprovada**
+- 03:21 UTC: deploy automático do #167 (imagem `24d99180`); o web parou logo após "Suporte
+  Comercial: logins sem cadastro" (porta interna e domínio sem resposta). 03:26: reinício único só do
+  web → mesmo ponto. 03:32: rollback de web e worker para `04c99eca` → 200. Logs em
   `/var/lib/siaa-retencao/painel-167-regressao-20261129` (root, 0700).
-- Investigação: nas duas subidas travadas, web e worker pararam logo após "logins sem cadastro"
-  (as saudáveis seguem em ~0,2 s pelas ~20 etapas de DDL de `app.py`). Em ambiente isolado (rede
-  interna, Postgres descartável, web+worker juntos) a imagem `24d99180` responde em 3 s, como a de
-  rollback. Desde 12:46 a imagem `144e280`, que contém o #167 (hashes iguais), está saudável.
-  Postgres sem log entre 03:15 e 03:40 (sem log de trava). **Conclusão:** o código do #167 não
-  reproduz; causa provável = espera por trava/conexão no banco durante o DDL de subida — **hipótese
-  sem prova**.
-- PR de reversão preparado em rascunho, sem merge: mfpi1209/dcz-crm-sync#168.
+- **Fatos:** a parada foi dentro das ~20 etapas de DDL de `app.py` (as subidas saudáveis passam nelas
+  em ~0,2 s); em ambiente isolado (rede interna, Postgres descartável, web+worker juntos) a imagem
+  `24d99180` responde em 3 s; desde 12:46 a imagem `144e280`, que contém o #167 (hashes iguais), está
+  saudável; o Postgres não registrou nada entre 03:15 e 03:40 (log de espera por trava desligado).
+- **Hipótese (não confirmada):** espera por trava/conexão no banco de produção durante o DDL de
+  subida. Sem log que a confirme, não é causa.
+- Reversão mfpi1209/dcz-crm-sync#168 **fechada sem merge** (o #167 permanece em produção).
 
 ### Backups e rollback
 - API: `/var/lib/siaa-retencao/pre-insc-api-20261129-insc` (imagens `:pre-insc-20261129-insc` + estado).
 - Executor: `/var/lib/siaa-retencao/pre-insc-exec-20261129-insc` (`siaa-executor-linux:pre-insc-20261129-insc`).
 - Painel: `painel-rollback:banco_painel_{eduit,worker}-pre-167` (`04c99eca`).
+- Desligar Inscrições: remover/zerar `SIAA_RENOVACAO_INSCRICOES` no ambiente do Compose e recriar
+  (estado gravado continua legível nos dois sentidos).
 
 ### Pendências
-1. **Próximo keepalive: segunda 30/11 07:30 BRT (10:30 UTC)** — confirmar a validade atual dos cookies
-   (último keepalive 29/11 02:49:52 UTC, os três com 200).
-2. Decidir sobre #168 (reversão) diante da investigação; se o #167 ficar, observar a próxima subida do
-   painel (e, se possível, ligar log de espera por trava no Postgres).
-3. Prova única com publicação ligada de Inscrições; só depois ativar `SIAA_RENOVACAO_INSCRICOES=1`.
-4. Renovação automática de Inscrições por expiração natural (depois da ativação).
-5. Linha do `renovador` 08:00 UTC `sondar falha=ReadTimeout` (isolada; observar).
-6. #38 segue separado; PRs de documentação #42, #35 e este (#48) abertos.
+1. **Segunda 30/11 07:30 BRT:** primeiro keepalive — confirmar os três módulos (Inscrições com a sessão
+   publicada às 15:05).
+2. Observar a primeira renovação automática de Inscrições por expiração natural.
+3. Próxima subida do painel: observar; considerar ligar o log de espera por trava no Postgres.
+4. Linha do renovador 29/11 08:00 UTC `sondar falha=ReadTimeout` (isolada; observar).
+5. #38 separado; PRs de documentação #42, #35 e este (#48) abertos.
 
 ## Implantação de #49 + #166 (28/11/2026, 22:37–22:43 UTC)
 
