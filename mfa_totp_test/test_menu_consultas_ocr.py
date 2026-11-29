@@ -291,6 +291,27 @@ class ModuloSelecionadoTest(unittest.TestCase):
         filho = alvo_filho(linhas, palavras, "financeiro", _PADROES, self._FINANCEIRO["child"], cf._CONSULTAS)
         self.assertEqual(filho.motivo, "ausente")
 
+    def test_vestibular_selecionado_antes_e_depois_do_clique(self) -> None:
+        """Prova de 29/11/2026 (Inscrições): "Vestibular" selecionado ficou ilegível depois do
+        clique que expandiu o grupo; a leitura invertida na faixa exata devolvia só "|"."""
+        insc = cf._inscricoes.SPEC
+        padroes = {item["modulo"]: item["menu"] for item in cf._MODULES}
+        for nome in ("menu_vestibular_selecionado.png", "menu_vestibular_expandido_selecionado.png"):
+            with self.subTest(nome=nome):
+                vista = _vista(nome)
+                box = cf._menu_box(vista)
+                achados = cf.rotulos_selecionados(vista.bgr, box, vista.shot_w, vista.shot_h)
+                self.assertEqual(len(achados), 1)
+                self.assertIn("vestibular", achados[0].normalized())
+                self.assertTrue(320 < achados[0].center_y < 345)
+                _box, linhas, palavras = _menu(vista)
+                self.assertIsNotNone(cf._closest(linhas, insc["menu"], 0, vista.shot_h))
+        vista = _vista("menu_vestibular_expandido_selecionado.png")
+        _box, linhas, palavras = _menu(vista)
+        alvo = alvo_consultas(linhas, palavras, "inscricoes", padroes, cf._CONSULTAS)
+        self.assertEqual(alvo.motivo, "ok")
+        self.assertTrue(355 < alvo.y < 375)
+
     def test_academico_continua_com_o_proprio_grupo(self) -> None:
         vista = _vista("menu_financeiro_selecionado.png")
         _box, linhas, palavras = _menu(vista)

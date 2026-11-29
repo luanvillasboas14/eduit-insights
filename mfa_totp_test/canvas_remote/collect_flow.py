@@ -231,16 +231,29 @@ def rotulos_selecionados(bgr, box, shot_w: int, shot_h: int) -> list[OcrLine]:
         if not (30 <= w <= 320 and 10 <= h <= 28 and area / (w * h) > 0.45):
             continue
         esquerda, topo = x0 + x, y0 + y
-        lidas = [
-            linha
-            for linha in ocr_lines_from_bgr_crop(
-                cv2.bitwise_not(bgr), esquerda, topo, esquerda + w, topo + h, shot_w, shot_h, scale=4.0, psm=7
-            )
-            if normalize_text(linha.text) and linha.has_box()
-        ]
-        if len(lidas) == 1:
-            achados.append(lidas[0])
+        invertida = cv2.bitwise_not(bgr)
+        # 1ª leitura: a de sempre (faixa exata, 4x). "Vestibular" selecionado (prova de
+        # 29/11/2026) sai como "|" ou vazio nela; com 2 px de margem ou em escala menor sai o
+        # rótulo. As alternativas só entram quando a anterior não devolve um rótulo com letras.
+        for margem, escala in ((0, 4.0), (2, 4.0), (0, 3.0), (0, 2.0)):
+            lidas = [
+                linha
+                for linha in ocr_lines_from_bgr_crop(
+                    invertida, max(0, esquerda - margem), max(0, topo - margem),
+                    min(shot_w, esquerda + w + margem), min(shot_h, topo + h + margem),
+                    shot_w, shot_h, scale=escala, psm=7,
+                )
+                if normalize_text(linha.text) and linha.has_box()
+            ]
+            if len(lidas) == 1 and _rotulo_com_letras(lidas[0].text):
+                achados.append(lidas[0])
+                break
     return achados
+
+
+def _rotulo_com_letras(texto: str) -> bool:
+    """Leitura que serve como rótulo: pelo menos três letras (``|`` ou ``)`` não servem)."""
+    return sum(ch.isalpha() for ch in normalize_text(texto)) >= 3
 
 
 def _coluna_da_arvore(view: View, box) -> tuple[int, int]:
