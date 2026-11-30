@@ -1188,14 +1188,58 @@ def _parar_rede(view: View, log: RunLog, lines, motivo: str) -> None:
     raise RuntimeError("rede ausente")
 
 
-def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> View:
+# Filtro da Rede de cada módulo e telas do SIAA (aba ativa / item destacado) aceitas antes de
+# abrir a Rede. ``None`` (nenhum módulo identificado, ex.: só "Início") continua aceito como antes.
+# Acadêmico e Financeiro exigem a própria tela (o filtro é aplicado sobre o formulário já aberto).
+# Inscrições recarrega o portal e abre o item pelo menu depois da Rede, e a confirmação do módulo
+# vem depois disso; então qualquer um dos três módulos reconhecidos serve de ponto de partida.
+# 30/11/2026 (rn-133e0333): o módulo era deduzido do filtro, ``wsvcon01.jsf`` virava "financeiro"
+# e a tela de Inscrições deixada pela execução anterior foi recusada como "tela academica".
+_FILTRO_REDE = {
+    "academico": "consultaAcademico.jsf",
+    "financeiro": "consultaTesouraria.jsf",
+    "inscricoes": _inscricoes.SPEC["filtro"],
+}
+_TELAS_ANTES_DA_REDE = {
+    "academico": frozenset({"academico"}),
+    "financeiro": frozenset({"financeiro"}),
+    "inscricoes": frozenset({"academico", "financeiro", "inscricoes"}),
+}
+_RECUSA_TELA = {"academico": "tela caf", "financeiro": "tela academica", "inscricoes": "tela fora do siaa"}
+
+
+def filtro_do_modulo(modulo: str, filtro: str) -> bool:
+    esperado = _FILTRO_REDE.get(modulo)
+    return esperado is not None and (filtro or "").strip().lower() == esperado.lower()
+
+
+def tela_para_rede(facts: ScreenFacts, modulo: str, filtro: str) -> str | None:
+    """Motivo da recusa antes de abrir a Rede, ou ``None`` se a tela serve. Módulo explícito:
+    filtro que não é o do módulo é recusado sem olhar a tela."""
+    if not filtro_do_modulo(modulo, filtro):
+        return "filtro desconhecido"
+    aceitas = _TELAS_ANTES_DA_REDE[modulo]
+    for valor in (facts.identified, facts.highlight):
+        if valor is not None and valor not in aceitas:
+            return _RECUSA_TELA[modulo]
+    return None
+
+
+def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None, *, modulo: str) -> View:
     ensure_deadline(deadline)
+    if not filtro_do_modulo(modulo, filtro):
+        raise RuntimeError("filtro desconhecido")
     dismiss_edge_banners(page, log, deadline)
     view = refresh(page)
     facts = _facts(view)
-    expected = "academico" if "academico" in filtro.lower() else "financeiro"
-    if facts.identified not in (None, expected) or facts.highlight not in (None, expected):
-        raise RuntimeError("tela caf" if expected == "academico" else "tela academica")
+    recusa = tela_para_rede(facts, modulo, filtro)
+    if recusa is not None:
+        print(
+            f"rede recusada modulo={modulo} aba={facts.identified or 'ausente'} "
+            f"destaque={facts.highlight or 'ausente'} motivo={recusa}",
+            flush=True,
+        )
+        raise RuntimeError(recusa)
     page_lines = read_region(view, _full_box(view), psm=11)
     rede = _rede(view)
     panel_open = network_panel_open(page_lines)
@@ -1830,7 +1874,7 @@ def link_open_academic(cdp_url: str, timeout: float) -> int:
                 if not module_confirmed(facts, spec["modulo"]):
                     _refuse_screen(view, facts, spec["modulo"])
             with log.stage("rede"):
-                open_rede(page, spec["filtro"], log, deadline)
+                open_rede(page, spec["filtro"], log, deadline, modulo=spec["modulo"])
             with log.stage("busca"):
                 _gerar_consulta_200(page, spec, log, deadline)
             with log.stage("copia"):
@@ -2093,7 +2137,7 @@ def _coletar_modulo(
             resultado = _selecionar_bem_vindo(page, deadline)
             print(f"bem_vindo {resultado}", flush=True)
     with log.stage(f"{modulo}_rede"):
-        open_rede(page, spec["filtro"], log, deadline)
+        open_rede(page, spec["filtro"], log, deadline, modulo=spec["modulo"])
     if ate == "rede":
         view = refresh(page)
         lines = read_region(view, _full_box(view), psm=11)
@@ -2149,7 +2193,7 @@ def _coletar_inscricoes(page, spec: dict, log: RunLog, deadline: float) -> tuple
     GET de abertura (200, documento). Sem CPF e sem POST de consulta."""
     modulo = spec["modulo"]
     with log.stage(f"{modulo}_rede"):
-        open_rede(page, spec["filtro"], log, deadline)
+        open_rede(page, spec["filtro"], log, deadline, modulo=spec["modulo"])
     with log.stage(f"{modulo}_recarga"):
         _recarregar_portal(page, log, deadline)
     with log.stage(f"{modulo}_menu"):
