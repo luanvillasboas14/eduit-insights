@@ -52,6 +52,7 @@ from canvas_remote.network_panel import (
     compact_mark,
     devtools_note,
     filter_confirmed,
+    filter_line_ok,
     filter_field_line,
     layout_of,
     list_target,
@@ -972,8 +973,7 @@ def _filter_evidence(view: View, stem: str, ancora=None) -> tuple[bool, str]:
         f"clique=({field.center_x:.0f},{field.center_y:.0f}) texto={text}"
     )
     ok = filter_confirmed(field, stem, list_top=list_top)
-    # Mesma checagem sem o texto (``""`` está em qualquer linha): só a geometria do campo.
-    if not ok and filter_confirmed(field, "", list_top=list_top):
+    if not ok and filter_line_ok(field, list_top=list_top):
         relido = releitura_do_filtro(
             view.bgr,
             (int(field.box_left), int(field.box_top), int(field.box_right), int(field.box_bottom)),

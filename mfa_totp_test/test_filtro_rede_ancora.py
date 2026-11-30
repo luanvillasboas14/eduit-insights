@@ -96,7 +96,7 @@ class AncoraTest(unittest.TestCase):
         primeira = _view()
         confirmacoes = iter([False, True])
         log = RunLog()
-        with patch.object(cf, "_read_filter", return_value=((690, 107, 1917, 834), [], 330, campo)),                 patch.object(cf, "_rede", side_effect=lambda v: _REDE if v is primeira else next(estados)),                 patch.object(cf, "refresh", side_effect=lambda _p: _view()), patch.object(cf, "click_shot"),                 patch.object(cf, "_pause"), patch.object(cf, "read_region", return_value=[]),                 patch.object(cf, "filter_confirmed", side_effect=lambda *_a, **_k: next(confirmacoes)),                 patch.object(cf, "network_panel_open", return_value=True),                 patch.object(cf, "devtools_note", return_value="localizado"):
+        with patch.object(cf, "_read_filter", return_value=((690, 107, 1917, 834), [], 330, campo)),                 patch.object(cf, "_rede", side_effect=lambda v: _REDE if v is primeira else next(estados)),                 patch.object(cf, "refresh", side_effect=lambda _p: _view()), patch.object(cf, "click_shot"),                 patch.object(cf, "_pause"), patch.object(cf, "read_region", return_value=[]),                 patch.object(cf, "filter_confirmed", side_effect=lambda *_a, **_k: next(confirmacoes)),                 patch.object(cf, "releitura_do_filtro", return_value=None),                 patch.object(cf, "network_panel_open", return_value=True),                 patch.object(cf, "devtools_note", return_value="localizado"):
             try:
                 cf._apply_network_filter(page, primeira, _REDE, "consultaTesouraria.jsf", log, None)
                 erro = ""
