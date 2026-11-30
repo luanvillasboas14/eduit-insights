@@ -6,6 +6,8 @@ Cada módulo: menu → DevTools/Rede → Buscar vazio → cURL (bash) → probe 
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import argparse
 import re
 import sys
@@ -55,9 +57,11 @@ from canvas_remote.network_panel import (
     filter_field_line,
     layout_of,
     list_target,
+    module_rows,
     network_panel_open,
     nome_column,
     request_word,
+    request_words,
     sanitize_filter_text,
     selected_request,
     should_press_f12,
@@ -1429,8 +1433,13 @@ def _click_bash(view: View, bash) -> None:
     )
 
 
-def _locate_list(view: View, spec: dict, log: RunLog) -> ShotTarget:
-    """Alvo da cópia: a linha do módulo na lista desta captura."""
+def _locate_list(view: View, spec: dict, log: RunLog, linha_nova: "LinhaNova | None" = None) -> ShotTarget:
+    """Alvo da cópia: a linha do módulo na lista desta captura.
+
+    ``linha_nova``: caminho da aba ambígua (Rede limpa). Na captura da cópia a lista é reconferida:
+    exatamente uma requisição do módulo, com 200, na posição registrada. Sem isso, para sem clicar
+    (nunca cai na primeira linha da lista). ``validate_curl`` e a sonda continuam depois da cópia.
+    """
     rede = _rede(view)
     if rede is None:
         raise RuntimeError("rede ausente")
@@ -1440,6 +1449,21 @@ def _locate_list(view: View, spec: dict, log: RunLog) -> ShotTarget:
     layout = layout_of(panel, items)
     if layout is None:
         raise RuntimeError("lista sem coluna nome")
+    if linha_nova is not None:
+        modulo_ys = tuple(w.center_y for w in module_rows(words, layout, spec["nome"]))
+        ok_200 = request_words(words, layout, spec["nome"])
+        y, motivo = avaliar_requisicao_unica(LeituraLista((), modulo_ys, tuple(w.center_y for w in ok_200)))
+        novas = [w for w in ok_200 if abs(w.center_y - linha_nova.y) <= _TOL_LINHA]
+        if y is None or abs(y - linha_nova.y) > _TOL_LINHA or len(novas) != 1:
+            motivo = motivo if y is None else "linha_deslocada"
+            log.diagnostics.append(f"captura {view.capture_id} linha_nova={motivo} esperada_y={linha_nova.y:.0f}")
+            raise RuntimeError("linha nova ausente " + motivo.replace("_", " "))
+        word = novas[0]
+        log.diagnostics.append(
+            f"captura {view.capture_id} linha linha_nova "
+            f"caixa ({word.box_left:.0f},{word.box_top:.0f})-({word.box_right:.0f},{word.box_bottom:.0f})"
+        )
+        return ShotTarget(view.capture_id, panel, word.center_x, word.center_y, word.text)
     word, how = list_target(words, layout, spec["nome"])
     note = url_ocr_note(items, layout, spec["nome"])
     if word is None:
@@ -1493,11 +1517,12 @@ def _aguardar_clipboard(before: str, deadline: float | None) -> tuple[str, int]:
     return "", len(_ESPERAS_CLIPBOARD)
 
 
-def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> dict[str, str]:
-    """Clica com o direito na linha da lista e copia só cURL (bash)."""
+def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None,
+                      linha_nova: "LinhaNova | None" = None) -> dict[str, str]:
+    """Clica com o direito na linha da lista e copia só cURL (bash). ``linha_nova``: só a linha nova."""
     ensure_deadline(deadline)
     view = refresh(page)
-    target = _locate_list(view, spec, log)
+    target = _locate_list(view, spec, log, linha_nova)
     click_target(view, target, button="right")
     _pause(0.45, deadline)
     view = refresh(page)
@@ -1800,6 +1825,217 @@ def _gerar_consulta_200(page, spec: dict, log: RunLog, deadline: float | None = 
     raise RuntimeError("requisicao 200 ausente")
 
 
+_TOL_LINHA = 6           # px: mesma linha da lista entre capturas
+_ESPERA_LIMPEZA_S = 6.0
+_ESPERA_LINHA_NOVA_S = 20.0
+
+# Indicador visual de lista da Rede VAZIA (texto normalizado que o DevTools mostra no lugar da lista).
+# Confirmado em 25/11/2026 num Edge 158 pt-BR ISOLADO, com página de teste local, painel de 575 px e
+# tela composta 1919x838 como no canvas (fixtures/rede_edge158_isolado, lido pelo Tesseract do
+# executor). Ainda NÃO confirmado no Edge do RemoteApp do SIAA, cuja versão pode ter outro texto: lá,
+# texto diferente dá ``sem_indicador`` e a coleta para sem copiar. Vazio = desligado (para antes de
+# qualquer clique). Ausência de linhas no OCR NÃO é evidência.
+MARCADORES_LISTA_VAZIA: tuple[str, ...] = ("no momento registrando a atividade",)
+
+
+@dataclass(frozen=True)
+class LinhaNova:
+    """Evidência: a única requisição do módulo surgida depois da limpeza confirmada da Rede."""
+    y: float
+
+
+@dataclass(frozen=True)
+class LeituraLista:
+    """Uma leitura da lista da Rede: textos normalizados, linhas do módulo (y) e as com 200 (y)."""
+    textos: tuple[str, ...]
+    modulo: tuple[float, ...]
+    ok_200: tuple[float, ...]
+
+
+def _ler_lista(view: View, spec: dict) -> LeituraLista | None:
+    """Lê a lista da Rede nesta captura. None = Rede ausente (ilegível)."""
+    rede = _rede(view)
+    if rede is None:
+        return None
+    panel = _panel_box(view, rede)
+    lines, words = read_ocr(view, panel, psm=6)
+    textos = tuple(normalize_text(item.text) for item in [*lines, *words] if item.text)
+    layout = layout_of(panel, [*lines, *words])
+    if layout is None:
+        # Lista vazia não tem cabeçalho (Edge 158: o indicador ocupa a área). Só vale o que está
+        # abaixo da linha de tipos (Tudo, Fetch/XHR, ... Manifesto): o campo de filtro, acima, contém
+        # o próprio nome do módulo e não é linha da lista. Sem a linha de tipos → ilegível.
+        tipos = [item.center_y for item in lines
+                 if re.search(r"fetch.?xhr|manifesto|wasm", normalize_text(item.text))]
+        if not tipos:
+            return None
+        corte = max(tipos) + 12
+        abaixo = [item for item in [*lines, *words] if item.center_y > corte and item.text]
+        modulo = tuple(item.center_y for item in lines if item.center_y > corte
+                       and spec["nome"].search(re.sub(r"[^\w]", "", normalize_text(item.text))))
+        return LeituraLista(tuple(normalize_text(i.text) for i in abaixo), modulo, ())
+    modulo = tuple(w.center_y for w in module_rows(words, layout, spec["nome"]))
+    ok = tuple(w.center_y for w in request_words(words, layout, spec["nome"]))
+    return LeituraLista(textos, modulo, ok)
+
+
+def avaliar_lista_vazia(leitura: LeituraLista | None, marcadores=None) -> str:
+    """Função pura. ``vazia`` só com evidência POSITIVA: o indicador confirmado presente e nenhuma
+    linha do módulo. OCR sem linhas e sem indicador é ``sem_indicador`` (não basta)."""
+    marcadores = MARCADORES_LISTA_VAZIA if marcadores is None else marcadores
+    if not marcadores:
+        return "indicador_nao_confirmado"
+    if leitura is None:
+        return "lista_ilegivel"
+    if leitura.modulo:
+        return "nao_vazia"
+    if any(m in t for t in leitura.textos for m in marcadores):
+        return "vazia"
+    return "sem_indicador"
+
+
+def avaliar_requisicao_unica(leitura: LeituraLista | None) -> tuple[float | None, str]:
+    """Função pura, depois da limpeza: exatamente uma requisição do módulo e ela com HTTP 200."""
+    if leitura is None:
+        return None, "lista_ilegivel"
+    if not leitura.modulo:
+        return None, "sem_requisicao"
+    if len(leitura.modulo) > 1:
+        return None, "trafego_concorrente"
+    y = leitura.modulo[0]
+    if len(leitura.ok_200) != 1 or abs(leitura.ok_200[0] - y) > _TOL_LINHA:
+        return None, "sem_200"
+    return y, "ok"
+
+
+def _botao_limpar(view: View, rede):
+    """Botão "Limpar" da Rede: o círculo logo à direita do botão de gravação.
+
+    Confirmado no Edge 158 pt-BR isolado (25/11/2026): barra da Rede com gravação (círculo vermelho) e,
+    28 px à direita, Limpar (círculo cortado). O botão de gravação é o único círculo da barra com
+    vermelho dentro; a média dos pixels vermelhos da faixa não serve (o ClearType deixa vermelho no
+    texto). None = não localizado sem ambiguidade.
+    """
+    import cv2
+
+    x0, y0, x1, y1 = _toolbar_box(view, rede, 46)
+    band = view.bgr[y0:y1, x0:x1]
+    if band.size == 0:
+        return None
+    gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
+    circles = cv2.HoughCircles(
+        gray, cv2.HOUGH_GRADIENT, 1, 18, param1=80, param2=16, minRadius=5, maxRadius=14
+    )
+    if circles is None:
+        return None
+    red = (band[:, :, 2] > 150) & (band[:, :, 1] < 120) & (band[:, :, 0] < 120)
+
+    def _vermelho(cx: float, cy: float, r: float) -> bool:
+        sub = red[max(0, int(cy - r)):int(cy + r) + 1, max(0, int(cx - r)):int(cx + r) + 1]
+        return int(sub.sum()) >= 18
+
+    pontos = [(float(c[0]), float(c[1]), float(c[2])) for c in circles[0]]
+    gravacao = [p for p in pontos if _vermelho(*p)]
+    if len(gravacao) != 1:
+        return None
+    gx, gy, _r = gravacao[0]
+    candidatos = [(x0 + x, y0 + y) for x, y, _ in pontos if 12 <= x - gx <= 48 and abs(y - gy) <= 6]
+    if len(candidatos) != 1:
+        return None
+    return candidatos[0]
+
+
+def _parar_aba_ambigua(log: RunLog, modulo: str, motivo: str, **contagens) -> None:
+    extra = "".join(f" {k}={v}" for k, v in contagens.items())
+    nota = f"aba_ambigua modulo={modulo} caminho=limpeza_rede{extra} resultado={motivo}"
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+    raise RuntimeError("requisicao nova sem evidencia " + motivo.replace("_", " "))
+
+
+def _gerar_consulta_nova(page, spec: dict, log: RunLog, deadline: float | None = None) -> LinhaNova:
+    """Aba ambígua: limpa a Rede, exige lista vazia POSITIVA e aceita só uma requisição nova 200.
+
+    1. Indicador de lista vazia não confirmado neste ambiente → para antes de qualquer clique
+       (validação pendente).
+    2. Um clique no botão Limpar (nunca Ctrl+L: foco e efeito não comprovados no canvas remoto).
+    3. Lista vazia confirmada (indicador presente e nenhuma linha do módulo) em duas capturas.
+    4. Na captura imediatamente anterior ao Buscar, a lista precisa continuar vazia.
+    5. Um Buscar; exatamente uma requisição do módulo, com 200, na mesma posição em duas capturas.
+    Qualquer falha → parada sem cópia, diagnóstico só com contagens e motivo.
+
+    Isso comprova que a requisição é POSTERIOR À LIMPEZA (sessão atual), mas não garante que foi
+    causada pelo Buscar se a página gerar tráfego automático para a mesma URL; duas requisições
+    do módulo fazem a coleta parar (``trafego_concorrente``).
+    """
+    modulo = spec["modulo"]
+    ensure_deadline(deadline)
+    if not MARCADORES_LISTA_VAZIA:
+        _parar_aba_ambigua(log, modulo, "indicador_nao_confirmado")
+    view = refresh(page)
+    rede = _rede(view)
+    botao = _botao_limpar(view, rede) if rede is not None else None
+    if botao is None:
+        _parar_aba_ambigua(log, modulo, "botao_limpar_ausente")
+    antes = _ler_lista(view, spec)
+    click_shot(view, botao[0], botao[1])
+    limite = time.perf_counter() + _ESPERA_LIMPEZA_S
+    if deadline is not None:
+        limite = min(limite, deadline)
+    estado, seguidas = "lista_ilegivel", 0
+    while True:
+        _pause(0.3, deadline)
+        view = refresh(page)
+        estado = avaliar_lista_vazia(_ler_lista(view, spec))
+        seguidas = seguidas + 1 if estado == "vazia" else 0
+        if seguidas >= 2 or time.perf_counter() + 0.3 >= limite:
+            break
+    linhas_antes = len(antes.modulo) if antes is not None else "ilegivel"
+    if seguidas < 2:
+        motivo = "limpeza_malsucedida" if estado in ("nao_vazia", "vazia") else estado
+        _parar_aba_ambigua(log, modulo, motivo, linhas_antes=linhas_antes)
+    # Reconferência imediatamente antes do Buscar, na mesma captura em que o botão é localizado.
+    view = refresh(page)
+    estado = avaliar_lista_vazia(_ler_lista(view, spec))
+    if estado != "vazia":
+        motivo = "trafego_antes_do_buscar" if estado == "nao_vazia" else estado
+        _parar_aba_ambigua(log, modulo, motivo, linhas_antes=linhas_antes)
+    buscar = _button(view, _BUSCAR)
+    if buscar is None:
+        raise RuntimeError("buscar ausente")
+    _click_button(view, buscar)
+    limite = time.perf_counter() + _ESPERA_LINHA_NOVA_S
+    if deadline is not None:
+        limite = min(limite, deadline)
+    anterior: float | None = None
+    confirmada: float | None = None
+    motivo, total = "sem_requisicao", 0
+    while True:
+        ensure_deadline(deadline)
+        view = refresh(page)
+        leitura = _ler_lista(view, spec)
+        if leitura is not None:
+            total = len(leitura.modulo)
+        y, motivo = avaliar_requisicao_unica(leitura)
+        if motivo == "trafego_concorrente":
+            break  # linhas não somem da lista: esperar não resolve
+        if y is not None and anterior is not None and abs(y - anterior) <= _TOL_LINHA:
+            confirmada = y  # a mesma requisição em duas capturas seguidas
+            break
+        anterior = y
+        if time.perf_counter() + 0.5 >= limite:
+            break
+        _pause(0.5, deadline)
+    if confirmada is None:
+        _parar_aba_ambigua(log, modulo, motivo, linhas_antes=linhas_antes, linhas_depois=total)
+    nota = (f"aba_ambigua modulo={modulo} caminho=limpeza_rede linhas_antes={linhas_antes} "
+            f"linhas_depois={total} resultado=ok")
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+    log.recoveries.append(f"requisicao nova {modulo}")
+    return LinhaNova(confirmada)
+
+
 def link_open_academic(cdp_url: str, timeout: float) -> int:
     """Consulta Acadêmica já aberta → Rede → um Buscar → cópia validada."""
     spec = next(item for item in _MODULES if item["modulo"] == "academico")
@@ -2009,7 +2245,7 @@ def _consulta_funcional(modulo: str, header: str) -> str:
     return "consulta buscar_financeiro_aluno http=200 login=nao " + " ".join(partes)
 
 
-def _confirmar_modulo(page, modulo: str) -> None:
+def _confirmar_modulo(page, modulo: str) -> ScreenFacts:
     view = refresh(page)
     facts = _facts(view)
     print(
@@ -2023,6 +2259,7 @@ def _confirmar_modulo(page, modulo: str) -> None:
     )
     if not module_confirmed(facts, modulo):
         _refuse_screen(view, facts, modulo)
+    return facts
 
 
 def _selecionar_bem_vindo(page, deadline: float | None = None) -> str:
@@ -2087,7 +2324,10 @@ def _coletar_modulo(
     with log.stage(f"{modulo}_menu"):
         open_consulta(page, spec, log, deadline)
     with log.stage(f"{modulo}_confirmacao"):
-        _confirmar_modulo(page, modulo)
+        facts = _confirmar_modulo(page, modulo)
+    # Só o destaque explícito do módulo garante que a lista da Rede é da página atual. Sem ele
+    # (aba ambígua, 24/11), a requisição visível pode ser anterior à sessão: gera uma nova.
+    explicita = getattr(facts, "highlight", None) == modulo
     if ate == "rede":
         with log.stage(f"{modulo}_bem_vindo"):
             resultado = _selecionar_bem_vindo(page, deadline)
@@ -2102,10 +2342,14 @@ def _coletar_modulo(
         if not painel:
             raise RuntimeError("rede ausente")
         return {}, ""
+    linha_nova = None
     with log.stage(f"{modulo}_busca"):
-        _gerar_consulta_200(page, spec, log, deadline)
+        if explicita:
+            _gerar_consulta_200(page, spec, log, deadline)
+        else:
+            linha_nova = _gerar_consulta_nova(page, spec, log, deadline)
     with log.stage(f"{modulo}_copia"):
-        item = copy_request_bash(page, spec, log, deadline)
+        item = copy_request_bash(page, spec, log, deadline, linha_nova=linha_nova)
     header = log.held_cookie
     log.held_cookie = ""
     return item, header

@@ -51,6 +51,9 @@ class DiagnosticoRedeTest(unittest.TestCase):
                 etapas.append(nome)
                 if nome == "copia":
                     return {"cookie": "nao", "http": "-", "classe": "simulada", "autenticado": "nao"}
+                if nome == "confirmacao":  # aba confirmada explicitamente (destaque do módulo)
+                    from canvas_remote.screen_nav import ScreenFacts
+                    return ScreenFacts(True, "academico", "academico", None)
                 return None
 
             return _acao
