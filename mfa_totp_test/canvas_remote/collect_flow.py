@@ -974,13 +974,7 @@ def _filter_evidence(view: View, stem: str, ancora=None) -> tuple[bool, str]:
     )
     ok = filter_confirmed(field, stem, list_top=list_top)
     if not ok and filter_line_ok(field, list_top=list_top):
-        relido = releitura_do_filtro(
-            view.bgr,
-            (int(field.box_left), int(field.box_top), int(field.box_right), int(field.box_bottom)),
-            view.shot_w,
-            view.shot_h,
-            stem,
-        )
+        relido = _reler_campo(view, field, stem)
         if relido is not None:
             ok = True
             evidence += f" releitura={sanitize_filter_text(relido)}"
@@ -992,6 +986,11 @@ def _filter_evidence(view: View, stem: str, ancora=None) -> tuple[bool, str]:
 # painel deu "c_wsveon01jsf" duas vezes. No mesmo recorte, psm 7 sobre a caixa do campo, sem
 # margem, leu "wsvcon01" em 4x e em 2x; 3x leu "wsveondl" e margens maiores perderam o texto.
 _RELEITURA_FILTRO = ((0, 4.0), (0, 2.0))
+
+
+def _reler_campo(view: View, field, stem: str) -> str | None:
+    caixa = (int(field.box_left), int(field.box_top), int(field.box_right), int(field.box_bottom))
+    return releitura_do_filtro(view.bgr, caixa, view.shot_w, view.shot_h, stem)
 
 
 def releitura_do_filtro(bgr, caixa, shot_w: int, shot_h: int, stem: str) -> str | None:
