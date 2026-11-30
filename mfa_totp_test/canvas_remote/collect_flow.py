@@ -971,7 +971,52 @@ def _filter_evidence(view: View, stem: str, ancora=None) -> tuple[bool, str]:
         f"campo=({field.box_left:.0f},{field.box_top:.0f})-({field.box_right:.0f},{field.box_bottom:.0f}) "
         f"clique=({field.center_x:.0f},{field.center_y:.0f}) texto={text}"
     )
-    return filter_confirmed(field, stem, list_top=list_top), evidence
+    ok = filter_confirmed(field, stem, list_top=list_top)
+    # Mesma checagem sem o texto (``""`` está em qualquer linha): só a geometria do campo.
+    if not ok and filter_confirmed(field, "", list_top=list_top):
+        relido = releitura_do_filtro(
+            view.bgr,
+            (int(field.box_left), int(field.box_top), int(field.box_right), int(field.box_bottom)),
+            view.shot_w,
+            view.shot_h,
+            stem,
+        )
+        if relido is not None:
+            ok = True
+            evidence += f" releitura={sanitize_filter_text(relido)}"
+    return ok, evidence
+
+
+# Releitura do próprio campo do filtro quando a leitura do painel não traz o nome exato.
+# 30/11/2026 (prova do #54): o campo tinha "wsvcon01.jsf" (recorte conferido) e a leitura do
+# painel deu "c_wsveon01jsf" duas vezes. No mesmo recorte, psm 7 sobre a caixa do campo, sem
+# margem, leu "wsvcon01" em 4x e em 2x; 3x leu "wsveondl" e margens maiores perderam o texto.
+_RELEITURA_FILTRO = ((0, 4.0), (0, 2.0))
+
+
+def releitura_do_filtro(bgr, caixa, shot_w: int, shot_h: int, stem: str) -> str | None:
+    """Texto do campo relido que confirma ``stem``, ou ``None``.
+
+    Comparação exata (sem tolerância de letra). Todas as leituras são feitas: se alguma trouxer o
+    nome de outro filtro conhecido (ou de outro módulo), o resultado é ambíguo e nada confirma."""
+    from remoteapp_ocr import ocr_lines_from_bgr_crop
+
+    x0, y0, x1, y1 = caixa
+    outros = {_filter_stem(f) for f in _FILTRO_REDE.values()} - {stem}
+    confirmou = None
+    for margem, escala in _RELEITURA_FILTRO:
+        texto = "".join(
+            normalize_text(linha.text).replace(" ", "")
+            for linha in ocr_lines_from_bgr_crop(
+                bgr, max(0, x0 - margem), max(0, y0 - margem), min(shot_w, x1 + margem),
+                min(shot_h, y1 + margem), shot_w, shot_h, scale=escala, psm=7,
+            )
+        )
+        if any(outro in texto for outro in outros) or "maisfiltro" in texto or "morefilter" in texto:
+            return None
+        if stem and stem in texto and confirmou is None:
+            confirmou = texto
+    return confirmou
 
 
 def _replace_filter_text(page, view: View, field, filtro: str, deadline: float | None) -> None:
