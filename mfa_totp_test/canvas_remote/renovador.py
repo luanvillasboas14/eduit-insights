@@ -585,6 +585,16 @@ def evidencia_da_etapa(textos: list[str], rc: int | None, *, prazo_excedido: boo
     return {"credencial_na_etapa": valor, "etapa": etapa}, etapa
 
 
+def etapa_interrompida(textos: list[str]) -> str | None:
+    """Etapa da linha ``etapa_interrompida <etapa> …`` da coleta (a primeira), ou None."""
+    for texto in textos:
+        if texto.startswith("etapa_interrompida "):
+            partes = texto.split()
+            if len(partes) >= 2 and re.fullmatch(r"[a-z_]+", partes[1]):
+                return partes[1]
+    return None
+
+
 def modulos_validos(valor) -> tuple[str, ...] | None:
     """Lista de módulos da atribuição (renovação seletiva), na ordem do fluxo; None se inválida."""
     if not isinstance(valor, list) or not valor or len(set(valor)) != len(valor):
@@ -677,7 +687,15 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
         # Depois de credencial enviada não existe `cancelada`.
         if estado == "cancelada" and credenciais:
             estado = "incerta"
-        return Resultado(estado, login, modulos, erro, credenciais, evidencia=evidencia, etapa_afetada=etapa)
+        ev, afetada = evidencia, etapa
+        if erro == "coleta_falhou" and login_ok:
+            # 30/11/2026 (rn-133e0333): login concluído e parada na coleta eram relatados como
+            # `login_remoto`. O contrato só conhece etapas de login, então a API recebe
+            # `desconhecida`; a etapa real fica no registro local. `coleta_falhou` só repete pela
+            # classe `coleta_302`, que não usa a etapa: a política de repetição não muda.
+            ev = {**evidencia, "etapa": "desconhecida"}
+            afetada = f"coleta:{etapa_interrompida(textos) or 'desconhecida'}"
+        return Resultado(estado, login, modulos, erro, credenciais, evidencia=ev, etapa_afetada=afetada)
 
     if "prova ja ativa" in paradas:
         return r("cancelada", "prova_ja_ativa")

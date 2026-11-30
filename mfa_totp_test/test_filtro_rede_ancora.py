@@ -51,7 +51,7 @@ class AncoraTest(unittest.TestCase):
         with patch.object(cf, "_read_filter", side_effect=ler_filtro), patch.object(cf, "_rede", side_effect=rede), \
                 patch.object(cf, "refresh", side_effect=lambda _p: _view(*tamanho_depois)), \
                 patch.object(cf, "click_shot"), patch.object(cf, "_pause"), \
-                patch.object(cf, "filter_confirmed", side_effect=lambda *_a, **_k: confirma), \
+                patch.object(cf, "filter_confirmed", side_effect=lambda *_a, **_k: confirma), patch.object(cf, "_reler_campo", return_value=None), \
                 patch.object(cf, "read_region", return_value=[]), \
                 patch.object(cf, "devtools_note", return_value="localizado mais_filtro=1 inverter=1"),                 patch.object(cf, "network_panel_open", return_value=painel_visivel):
             try:
@@ -96,7 +96,7 @@ class AncoraTest(unittest.TestCase):
         primeira = _view()
         confirmacoes = iter([False, True])
         log = RunLog()
-        with patch.object(cf, "_read_filter", return_value=((690, 107, 1917, 834), [], 330, campo)),                 patch.object(cf, "_rede", side_effect=lambda v: _REDE if v is primeira else next(estados)),                 patch.object(cf, "refresh", side_effect=lambda _p: _view()), patch.object(cf, "click_shot"),                 patch.object(cf, "_pause"), patch.object(cf, "read_region", return_value=[]),                 patch.object(cf, "filter_confirmed", side_effect=lambda *_a, **_k: next(confirmacoes)),                 patch.object(cf, "network_panel_open", return_value=True),                 patch.object(cf, "devtools_note", return_value="localizado"):
+        with patch.object(cf, "_read_filter", return_value=((690, 107, 1917, 834), [], 330, campo)),                 patch.object(cf, "_rede", side_effect=lambda v: _REDE if v is primeira else next(estados)),                 patch.object(cf, "refresh", side_effect=lambda _p: _view()), patch.object(cf, "click_shot"),                 patch.object(cf, "_pause"), patch.object(cf, "read_region", return_value=[]),                 patch.object(cf, "filter_confirmed", side_effect=lambda *_a, **_k: next(confirmacoes)),                 patch.object(cf, "_reler_campo", return_value=None),                 patch.object(cf, "network_panel_open", return_value=True),                 patch.object(cf, "devtools_note", return_value="localizado"):
             try:
                 cf._apply_network_filter(page, primeira, _REDE, "consultaTesouraria.jsf", log, None)
                 erro = ""

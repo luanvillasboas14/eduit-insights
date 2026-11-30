@@ -19,3 +19,8 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   **bruta** o recorte de `_rede` não lia a aba "Rede"; depois da sanitização o
   OCR volta a lê-la, por isso os testes simulam a leitura do recorte principal
   sem o rótulo.
+- `filtro_wsvcon01_lido_wsveon01.png`: recorte **real** (30/11/2026 ~17:16 UTC, depois
+  da prova do #54, só leitura) do campo de filtro da Rede, canvas 1919x838, região
+  x 1430–1600, y 164–192. Contém apenas o ícone do filtro e o texto `wsvcon01.jsf`
+  digitado pela prova. A leitura do painel deu `c_wsveon01jsf`; os testes usam o recorte
+  na posição original (campo em x 1454–1549, y 170–186).

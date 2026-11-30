@@ -472,16 +472,19 @@ def filter_field_line(lines: list[OcrLine], *, list_top: float | None = None) ->
     return row[0]
 
 
-def filter_confirmed(line: OcrLine | None, stem: str, *, list_top: float | None = None) -> bool:
-    """O texto precisa estar na linha do campo, acima da lista."""
+def filter_line_ok(line: OcrLine | None, *, list_top: float | None = None) -> bool:
+    """A linha é o campo do filtro, acima da lista (sem olhar o texto digitado)."""
     if line is None or _more_filters(line):
         return False
     if list_top is not None and line.center_y >= list_top - 4:
         return False
     compact = _filter_compact(line)
-    if "maisfiltro" in compact or "morefilter" in compact:
-        return False
-    return stem in compact
+    return "maisfiltro" not in compact and "morefilter" not in compact
+
+
+def filter_confirmed(line: OcrLine | None, stem: str, *, list_top: float | None = None) -> bool:
+    """O texto precisa estar na linha do campo, acima da lista."""
+    return filter_line_ok(line, list_top=list_top) and stem in _filter_compact(line)
 
 
 def sanitize_filter_text(text: str) -> str:

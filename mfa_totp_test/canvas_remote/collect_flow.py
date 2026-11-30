@@ -52,6 +52,7 @@ from canvas_remote.network_panel import (
     compact_mark,
     devtools_note,
     filter_confirmed,
+    filter_line_ok,
     filter_field_line,
     layout_of,
     list_target,
@@ -971,7 +972,50 @@ def _filter_evidence(view: View, stem: str, ancora=None) -> tuple[bool, str]:
         f"campo=({field.box_left:.0f},{field.box_top:.0f})-({field.box_right:.0f},{field.box_bottom:.0f}) "
         f"clique=({field.center_x:.0f},{field.center_y:.0f}) texto={text}"
     )
-    return filter_confirmed(field, stem, list_top=list_top), evidence
+    ok = filter_confirmed(field, stem, list_top=list_top)
+    if not ok and filter_line_ok(field, list_top=list_top):
+        relido = _reler_campo(view, field, stem)
+        if relido is not None:
+            ok = True
+            evidence += f" releitura={sanitize_filter_text(relido)}"
+    return ok, evidence
+
+
+# Releitura do próprio campo do filtro quando a leitura do painel não traz o nome exato.
+# 30/11/2026 (prova do #54): o campo tinha "wsvcon01.jsf" (recorte conferido) e a leitura do
+# painel deu "c_wsveon01jsf" duas vezes. No mesmo recorte, psm 7 sobre a caixa do campo, sem
+# margem, leu "wsvcon01" em 4x e em 2x; 3x leu "wsveondl" e margens maiores perderam o texto.
+_RELEITURA_FILTRO = ((0, 4.0), (0, 2.0))
+
+
+def _reler_campo(view: View, field, stem: str) -> str | None:
+    caixa = (int(field.box_left), int(field.box_top), int(field.box_right), int(field.box_bottom))
+    return releitura_do_filtro(view.bgr, caixa, view.shot_w, view.shot_h, stem)
+
+
+def releitura_do_filtro(bgr, caixa, shot_w: int, shot_h: int, stem: str) -> str | None:
+    """Texto do campo relido que confirma ``stem``, ou ``None``.
+
+    Comparação exata (sem tolerância de letra). Todas as leituras são feitas: se alguma trouxer o
+    nome de outro filtro conhecido (ou de outro módulo), o resultado é ambíguo e nada confirma."""
+    from remoteapp_ocr import ocr_lines_from_bgr_crop
+
+    x0, y0, x1, y1 = caixa
+    outros = {_filter_stem(f) for f in _FILTRO_REDE.values()} - {stem}
+    confirmou = None
+    for margem, escala in _RELEITURA_FILTRO:
+        texto = "".join(
+            normalize_text(linha.text).replace(" ", "")
+            for linha in ocr_lines_from_bgr_crop(
+                bgr, max(0, x0 - margem), max(0, y0 - margem), min(shot_w, x1 + margem),
+                min(shot_h, y1 + margem), shot_w, shot_h, scale=escala, psm=7,
+            )
+        )
+        if any(outro in texto for outro in outros) or "maisfiltro" in texto or "morefilter" in texto:
+            return None
+        if stem and stem in texto and confirmou is None:
+            confirmou = texto
+    return confirmou
 
 
 def _replace_filter_text(page, view: View, field, filtro: str, deadline: float | None) -> None:
@@ -1188,14 +1232,58 @@ def _parar_rede(view: View, log: RunLog, lines, motivo: str) -> None:
     raise RuntimeError("rede ausente")
 
 
-def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None) -> View:
+# Filtro da Rede de cada módulo e telas do SIAA (aba ativa / item destacado) aceitas antes de
+# abrir a Rede. ``None`` (nenhum módulo identificado, ex.: só "Início") continua aceito como antes.
+# Acadêmico e Financeiro exigem a própria tela (o filtro é aplicado sobre o formulário já aberto).
+# Inscrições recarrega o portal e abre o item pelo menu depois da Rede, e a confirmação do módulo
+# vem depois disso; então qualquer um dos três módulos reconhecidos serve de ponto de partida.
+# 30/11/2026 (rn-133e0333): o módulo era deduzido do filtro, ``wsvcon01.jsf`` virava "financeiro"
+# e a tela de Inscrições deixada pela execução anterior foi recusada como "tela academica".
+_FILTRO_REDE = {
+    "academico": "consultaAcademico.jsf",
+    "financeiro": "consultaTesouraria.jsf",
+    "inscricoes": _inscricoes.SPEC["filtro"],
+}
+_TELAS_ANTES_DA_REDE = {
+    "academico": frozenset({"academico"}),
+    "financeiro": frozenset({"financeiro"}),
+    "inscricoes": frozenset({"academico", "financeiro", "inscricoes"}),
+}
+_RECUSA_TELA = {"academico": "tela caf", "financeiro": "tela academica", "inscricoes": "tela fora do siaa"}
+
+
+def filtro_do_modulo(modulo: str, filtro: str) -> bool:
+    esperado = _FILTRO_REDE.get(modulo)
+    return esperado is not None and (filtro or "").strip().lower() == esperado.lower()
+
+
+def tela_para_rede(facts: ScreenFacts, modulo: str, filtro: str) -> str | None:
+    """Motivo da recusa antes de abrir a Rede, ou ``None`` se a tela serve. Módulo explícito:
+    filtro que não é o do módulo é recusado sem olhar a tela."""
+    if not filtro_do_modulo(modulo, filtro):
+        return "filtro desconhecido"
+    aceitas = _TELAS_ANTES_DA_REDE[modulo]
+    for valor in (facts.identified, facts.highlight):
+        if valor is not None and valor not in aceitas:
+            return _RECUSA_TELA[modulo]
+    return None
+
+
+def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None, *, modulo: str) -> View:
     ensure_deadline(deadline)
+    if not filtro_do_modulo(modulo, filtro):
+        raise RuntimeError("filtro desconhecido")
     dismiss_edge_banners(page, log, deadline)
     view = refresh(page)
     facts = _facts(view)
-    expected = "academico" if "academico" in filtro.lower() else "financeiro"
-    if facts.identified not in (None, expected) or facts.highlight not in (None, expected):
-        raise RuntimeError("tela caf" if expected == "academico" else "tela academica")
+    recusa = tela_para_rede(facts, modulo, filtro)
+    if recusa is not None:
+        print(
+            f"rede recusada modulo={modulo} aba={facts.identified or 'ausente'} "
+            f"destaque={facts.highlight or 'ausente'} motivo={recusa}",
+            flush=True,
+        )
+        raise RuntimeError(recusa)
     page_lines = read_region(view, _full_box(view), psm=11)
     rede = _rede(view)
     panel_open = network_panel_open(page_lines)
@@ -1830,7 +1918,7 @@ def link_open_academic(cdp_url: str, timeout: float) -> int:
                 if not module_confirmed(facts, spec["modulo"]):
                     _refuse_screen(view, facts, spec["modulo"])
             with log.stage("rede"):
-                open_rede(page, spec["filtro"], log, deadline)
+                open_rede(page, spec["filtro"], log, deadline, modulo=spec["modulo"])
             with log.stage("busca"):
                 _gerar_consulta_200(page, spec, log, deadline)
             with log.stage("copia"):
@@ -2093,7 +2181,7 @@ def _coletar_modulo(
             resultado = _selecionar_bem_vindo(page, deadline)
             print(f"bem_vindo {resultado}", flush=True)
     with log.stage(f"{modulo}_rede"):
-        open_rede(page, spec["filtro"], log, deadline)
+        open_rede(page, spec["filtro"], log, deadline, modulo=spec["modulo"])
     if ate == "rede":
         view = refresh(page)
         lines = read_region(view, _full_box(view), psm=11)
@@ -2149,7 +2237,7 @@ def _coletar_inscricoes(page, spec: dict, log: RunLog, deadline: float) -> tuple
     GET de abertura (200, documento). Sem CPF e sem POST de consulta."""
     modulo = spec["modulo"]
     with log.stage(f"{modulo}_rede"):
-        open_rede(page, spec["filtro"], log, deadline)
+        open_rede(page, spec["filtro"], log, deadline, modulo=spec["modulo"])
     with log.stage(f"{modulo}_recarga"):
         _recarregar_portal(page, log, deadline)
     with log.stage(f"{modulo}_menu"):

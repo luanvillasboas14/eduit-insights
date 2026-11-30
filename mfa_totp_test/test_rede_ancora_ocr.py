@@ -128,7 +128,7 @@ class SequenciaAcademicoFinanceiroTest(unittest.TestCase):
             cf, "click_shot", side_effect=lambda _v, x, y, **_k: cliques.append((x, y))
         ):
             with self.assertRaises(RuntimeError) as erro:
-                cf.open_rede(page, _FINANCEIRO["filtro"], log, None)
+                cf.open_rede(page, _FINANCEIRO["filtro"], log, None, modulo="financeiro")
             gravados = sorted(p.name for p in (Path(estado) / "diagnostics").glob("*.png")) if (
                 Path(estado) / "diagnostics"
             ).exists() else []
