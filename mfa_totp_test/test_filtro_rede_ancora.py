@@ -51,7 +51,7 @@ class AncoraTest(unittest.TestCase):
         with patch.object(cf, "_read_filter", side_effect=ler_filtro), patch.object(cf, "_rede", side_effect=rede), \
                 patch.object(cf, "refresh", side_effect=lambda _p: _view(*tamanho_depois)), \
                 patch.object(cf, "click_shot"), patch.object(cf, "_pause"), \
-                patch.object(cf, "filter_confirmed", side_effect=lambda *_a, **_k: confirma), \
+                patch.object(cf, "filter_confirmed", side_effect=lambda *_a, **_k: confirma), patch.object(cf, "releitura_do_filtro", return_value=None), \
                 patch.object(cf, "read_region", return_value=[]), \
                 patch.object(cf, "devtools_note", return_value="localizado mais_filtro=1 inverter=1"),                 patch.object(cf, "network_panel_open", return_value=painel_visivel):
             try:
