@@ -65,6 +65,14 @@ revisão e liberação. Erros antigos e genéricos (`login_falhou`, `desconhecid
   módulo (`confirmando_recuperacao`); só uma segunda sonda autenticada, de ciclo posterior e na
   mesma versão, fecha. Uma expiração no meio desfaz a suspensão. Hash novo indica troca de sessão,
   mas não é exigido.
+- **Linhagem com rotação (30/11/2026):** o keepalive grava, para cada sonda, a versão que ela testou
+  (`hash_versao`, a mesma leitura usada no CAS) e a versão que gravou depois da rotação dos cookies
+  (`hash_persistido`, devolvido pelo commit CAS, sob a trava do módulo). A sonda só vale se a versão
+  gravada ainda for a atual; a segunda confirma só se testou exatamente a versão gravada pela
+  primeira. Publicação concorrente ou qualquer outra escrita quebra a cadeia (recomeça na sonda
+  seguinte); a mesma sonda vista de novo não conta. Sem `hash_persistido` (keepalive anterior), vale
+  a regra antiga (testada == atual), que só se cumpre sem rotação. Antes disso, com o TS01
+  rotacionando a cada 200, nenhum episódio fechava por reconciliação.
 - **Liberar:** autorização auditada de orçamento novo (`orcamento.liberacoes`: quando, versão,
   módulos, execuções antes, última falha). Não marca a sessão como recuperada; só evidência
   validada encerra a indisponibilidade.

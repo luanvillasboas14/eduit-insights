@@ -459,6 +459,7 @@ def observar(agora: datetime) -> dict:
             ur = (st["modulos"].get(m) or {}).get("ultimo_resultado") or {}
             sonda = sondas.get(m) if isinstance(sondas.get(m), dict) else {}
             hash_sonda = sonda.get("hash_versao")
+            hash_persistido = sonda.get("hash_persistido")
             try:
                 hash_atual = session_store.read_module_state(m)[1].get("hash")
             except Exception:
@@ -469,6 +470,7 @@ def observar(agora: datetime) -> dict:
                 "sonda_em": parse_iso(sonda.get("em")),
                 "inicio_ciclo": parse_iso(sonda.get("inicio_ciclo")),
                 "hash_sonda": hash_sonda if isinstance(hash_sonda, str) and hash_sonda else None,
+                "hash_persistido": hash_persistido if isinstance(hash_persistido, str) and hash_persistido else None,
                 "hash_atual": hash_atual or None,
             }
         return {
@@ -490,7 +492,8 @@ def observar(agora: datetime) -> dict:
             "pausa_ativa": False, "pausa_ilegivel": True, "disponibilidade": "desconhecido",
             "ativo_desde": None, "estado_worker": None, "intervalo": INTERVALO_PADRAO_S,
             "modulos": {m: {"classe": None, "em": None, "sonda_em": None, "inicio_ciclo": None,
-                            "hash_sonda": None, "hash_atual": None} for m in modulos_ativos()},
+                            "hash_sonda": None, "hash_persistido": None, "hash_atual": None}
+                       for m in modulos_ativos()},
         }
 
 
@@ -908,7 +911,15 @@ def _repetir_modulo(ep: dict, ex: dict, m: str, dados: dict, agora: datetime, re
 
 def _confirmar_recuperacoes(estado: dict, obs: dict, agora: datetime) -> None:
     """Política ativa: 200 autenticado (mesmo hash ou não) suspende a renovação do módulo e só fecha
-    depois de uma segunda sonda autenticada, de ciclo posterior, na mesma versão persistida.
+    depois de uma segunda sonda autenticada, de ciclo posterior, na mesma linhagem persistida.
+
+    Cada sonda autenticada traz a versão que testou (``hash_sonda``) e a que gravou depois da
+    rotação dos cookies (``hash_persistido``, do commit CAS). Ela só vale se a versão gravada for a
+    atual: uma publicação (ou outra escrita) depois dela invalida a evidência. A segunda sonda
+    confirma só se testou exatamente a versão gravada pela primeira. Sem ``hash_persistido``
+    (keepalive anterior), a versão gravada é a testada, como antes: sem rotação, a regra é a mesma.
+    30/11/2026: com o TS01 rotacionando a cada 200, a comparação testada == atual nunca valia e
+    nenhum episódio fechava por reconciliação.
 
     Vale também para módulo bloqueado por resultado incerto (reconciliação): sem repetir, só a
     evidência da versão gravada e da sonda autenticada resolve.
@@ -927,17 +938,22 @@ def _confirmar_recuperacoes(estado: dict, obs: dict, agora: datetime) -> None:
             if vista is not None and o.get("inicio_ciclo") and o["inicio_ciclo"] > vista:
                 d.update(recuperacao_vista_em=None, recuperacao_hash=None)
             continue
+        persistido = o.get("hash_persistido") or o.get("hash_sonda")
         autenticada = (
             o.get("classe") == "disponivel" and o.get("em") is not None and o["em"] > desde
-            and o.get("sonda_em") == o.get("em") and o.get("hash_sonda") and o.get("hash_sonda") == o.get("hash_atual")
+            and o.get("sonda_em") == o.get("em") and o.get("hash_sonda") and persistido
+            and persistido == o.get("hash_atual")
             and o.get("inicio_ciclo") is not None and (agora - o["em"]).total_seconds() <= FUTURO_MAX_S + 2 * obs["intervalo"]
         )
         if not autenticada:
             continue
         vista = parse_iso(d.get("recuperacao_vista_em"))
-        if vista is None or d.get("recuperacao_hash") != o["hash_atual"]:
-            d.update(recuperacao_vista_em=iso(o["inicio_ciclo"], ms=True), recuperacao_hash=o["hash_atual"])
-        elif o["inicio_ciclo"] > vista:
+        if vista is not None and o["inicio_ciclo"] <= vista:
+            continue  # mesma sonda (ou anterior) já contada: nada muda
+        if vista is None or o["hash_sonda"] != d.get("recuperacao_hash"):
+            # Primeira evidência, ou a cadeia quebrou (outra versão entrou entre as sondas).
+            d.update(recuperacao_vista_em=iso(o["inicio_ciclo"], ms=True), recuperacao_hash=persistido)
+        else:
             d.update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None,
                      repetir=False, recuperacao_vista_em=None, recuperacao_hash=None, reexpirado_em=None)
     _derivar_episodio(ep)
