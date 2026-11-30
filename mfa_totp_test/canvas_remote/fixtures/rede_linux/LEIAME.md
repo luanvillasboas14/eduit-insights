@@ -30,3 +30,7 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   usuário) é preenchido de cinza-escuro. Rede filtrada por `wsvcon01.jsf` com **"Manter log" marcado** e
   três linhas `wsvcon01.jsf` 200, documento, 10,7 kB, uma de cada execução; a de cima (selecionada)
   é a que `primeira_lista` copiou. Sem URL completa, cabeçalho, cookie ou cURL.
+- `rede_inscricoes_vazia_apos_f5.png`: captura **real** (30/11/2026 20:16 UTC, só leitura) da parada da
+  prova do #56. Depois do Limpar e do F5 do portal, com "Manter log", a lista filtrada por `wsvcon01.jsf`
+  está vazia, mas mostra os cabeçalhos e o rodapé "0 / 38 solicitações" no lugar do indicador de lista
+  vazia. Mesma sanitização: só o DevTools (x ≥ 1447, y ≥ 83).

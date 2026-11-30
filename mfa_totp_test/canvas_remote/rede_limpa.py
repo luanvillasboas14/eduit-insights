@@ -57,6 +57,9 @@ class LeituraLista:
     ok_200: tuple[float, ...] = ()
     exato: tuple[float, ...] = ()
     documento: tuple[float, ...] = ()
+    cabecalho: bool = False          # cabeçalhos da Rede (Nome, Status, ...) identificados
+    filtro_ok: bool = False          # filtro do módulo confirmado no campo, nesta captura
+    rodape: str = "ilegivel"         # "zero" / "nao_zero" / "ilegivel" (``avaliar_rodape``)
 
 
 def _compacto(texto: str) -> str:
@@ -126,6 +129,49 @@ def _nome_exato(nome: str) -> bool:
     return bool(_NOME_EXATO.match(nome) or _NOME_EXATO.match(re.sub(r"^[o0]", "", nome)))
 
 
+# Rodapé da Rede: "<filtradas> / <total> solicitações ...". Depois do F5 do portal com "Manter log"
+# (prova do #56, 30/11/2026 20:15), a lista filtrada vazia mostra os cabeçalhos e "0 / 38
+# solicitações" em vez do indicador. O OCR lê o zero como "O" e "solicitações" como "solicitagdes".
+_RODAPE = re.compile(r"^\s*([^\s/]+)\s*/\s*(\d+)\s*solicit")
+_ZERO = {"0", "o"}
+# (deslocamento do topo da faixa a partir do fim do painel, escala) — tentativas da mesma captura.
+_LEITURAS_RODAPE = ((26, 3.0), (26, 2.0), (28, 3.0))
+
+
+def avaliar_rodape(textos) -> str:
+    """``zero`` se ao menos uma leitura tem o formato do rodapé com zero antes da barra e nenhuma tem
+    outro valor; ``nao_zero`` se alguma tem outro valor antes da barra; ``ilegivel`` sem leitura
+    no formato. O zero precisa ser o primeiro token da faixa (zero em outra posição não conta)."""
+    import unicodedata
+
+    valores = []
+    for texto in textos:
+        t = unicodedata.normalize("NFKD", texto or "")
+        t = "".join(c for c in t if not unicodedata.combining(c)).lower()
+        m = _RODAPE.match(t)
+        if m:
+            valores.append(m.group(1))
+    if not valores:
+        return "ilegivel"
+    if any(v not in _ZERO for v in valores):
+        return "nao_zero"
+    return "zero"
+
+
+def ler_rodape(view, panel, layout) -> str:
+    """Lê só a faixa do rodapé da Rede (da coluna Nome ao fim do painel, últimos ~26 px)."""
+    from remoteapp_ocr import ocr_lines_from_bgr_crop
+
+    x0 = max(0, int(layout.columns["nome"][0]) - 8)
+    x1, y1 = int(panel[2]), int(panel[3])
+    textos = []
+    for altura, escala in _LEITURAS_RODAPE:
+        y0 = max(int(layout.header_bottom) + 2, y1 - altura)
+        linhas = ocr_lines_from_bgr_crop(view.bgr, x0, y0, x1, y1, view.shot_w, view.shot_h, scale=escala, psm=7)
+        textos.append(" ".join(l.text for l in linhas))
+    return avaliar_rodape(textos)
+
+
 def ler_lista(view, spec: dict) -> LeituraLista | None:
     """Lê a lista da Rede nesta captura. None = Rede ausente ou lista ilegível."""
     from canvas_remote import collect_flow as cf
@@ -154,12 +200,17 @@ def ler_lista(view, spec: dict) -> LeituraLista | None:
                        and spec["nome"].search(re.sub(r"[^\w]", "", normalize_text(item.text))))
         return LeituraLista(tuple(normalize_text(i.text) for i in abaixo), modulo)
     linhas = linhas_da_lista(words, layout)
+    cabecalho = "nome" in layout.columns and "status" in layout.columns
+    filtro_ok, _ev = cf._filter_evidence(view, cf._filter_stem(spec["filtro"]))
     return LeituraLista(
         textos,
         tuple(l.y for l in linhas),
         tuple(l.y for l in linhas if l.ok_200),
         tuple(l.y for l in linhas if _nome_exato(l.nome)),
         tuple(l.y for l in linhas if l.documento),
+        cabecalho=cabecalho,
+        filtro_ok=bool(filtro_ok),
+        rodape=ler_rodape(view, panel, layout) if cabecalho and not linhas else "ilegivel",
     )
 
 
@@ -174,6 +225,14 @@ def avaliar_lista_vazia(leitura: LeituraLista | None, marcadores=None) -> str:
         return "nao_vazia"
     if any(m in t for t in leitura.textos for m in marcadores):
         return "vazia"
+    # Alternativa (lista vazia com cabeçalhos, depois do F5 com "Manter log"): tudo na MESMA captura —
+    # filtro confirmado, cabeçalhos identificados, nenhuma linha e rodapé "0 / N solicitações".
+    if leitura.cabecalho:
+        if not leitura.filtro_ok:
+            return "filtro_nao_confirmado"
+        if leitura.rodape == "zero":
+            return "vazia"
+        return "rodape_" + leitura.rodape
     return "sem_indicador"
 
 
@@ -278,13 +337,20 @@ def limpar_rede(page, spec: dict, log, deadline: float | None) -> int | str:
     return linhas_antes
 
 
-def confirmar_vazia(page, spec: dict, log, momento: str) -> None:
-    """Reconferência sem clicar (ex.: imediatamente antes do menu)."""
+def confirmar_vazia(page, spec: dict, log, momento: str, deadline: float | None = None) -> None:
+    """Reconferência sem clicar (ex.: imediatamente antes do menu): vazia em duas capturas seguidas."""
     from canvas_remote import collect_flow as cf
 
-    estado = avaliar_lista_vazia(ler_lista(cf.refresh(page), spec))
-    if estado != "vazia":
-        _parar(log, f"trafego_antes_{momento}" if estado == "nao_vazia" else estado)
+    seguidas, estado = 0, "lista_ilegivel"
+    for _tentativa in range(6):
+        estado = avaliar_lista_vazia(ler_lista(cf.refresh(page), spec))
+        if estado == "nao_vazia":
+            break
+        seguidas = seguidas + 1 if estado == "vazia" else 0
+        if seguidas >= 2:
+            return
+        cf._pause(0.4, deadline)
+    _parar(log, f"trafego_antes_{momento}" if estado == "nao_vazia" else estado)
 
 
 def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> LinhaNova:

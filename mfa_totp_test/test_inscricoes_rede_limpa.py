@@ -30,10 +30,13 @@ _X_TIPO = (1639, 1682)
 _BASE: dict[str, object] = {}
 
 
+_REAIS = {"acumulada": "rede_inscricoes_acumulada.png", "vazia_f5": "rede_inscricoes_vazia_apos_f5.png"}
+
+
 def _bgr(nome: str):
     if nome not in _BASE:
-        caminho = _FIX / ("rede_linux" if nome == "acumulada" else "rede_edge158_isolado") / (
-            "rede_inscricoes_acumulada.png" if nome == "acumulada" else f"{nome}.png")
+        caminho = (_FIX / "rede_linux" / _REAIS[nome]) if nome in _REAIS else (
+            _FIX / "rede_edge158_isolado" / f"{nome}.png")
         _BASE[nome] = cv2.imread(str(caminho))
     return _BASE[nome].copy()
 
@@ -122,6 +125,85 @@ class LeituraRealTest(unittest.TestCase):
         self.assertEqual(rl.avaliar_requisicao_unica(leitura), (None, "nome_nao_exato"))
 
 
+def _vazia_f5(*, sem_rodape=False, rodape_de_acumulada=False, com_linha=False, filtro=None,
+              capture_id: int = 1) -> View:
+    """A captura real da lista vazia depois do F5, com variações."""
+    bgr = _bgr("vazia_f5")
+    if sem_rodape:
+        bgr[808:834, 1449:1917] = 255
+    if rodape_de_acumulada:
+        bgr[808:834, 1449:1917] = _bgr("acumulada")[808:834, 1449:1917]
+    if com_linha:
+        y0, y1 = _LINHAS[1]
+        bgr[y0:y1, _X_LISTA[0]:_X_LISTA[1]] = _bgr("acumulada")[y0:y1, _X_LISTA[0]:_X_LISTA[1]]
+    if filtro is not None:
+        bgr[170:188, 1478:1700] = 255
+        cv2.putText(bgr, filtro, (1482, 184), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (40, 40, 40), 1, cv2.LINE_AA)
+    return _vista(bgr, capture_id)
+
+
+class RodapeTest(unittest.TestCase):
+    def test_parser_zero_so_antes_da_barra_e_no_inicio(self) -> None:
+        self.assertEqual(rl.avaliar_rodape(["O/ 38solicitagdes OOkB/ 37,9kBtransferidos"]), "zero")
+        self.assertEqual(rl.avaliar_rodape(["0 / 38 solicitações 0,0 kB/"]), "zero")
+        self.assertEqual(rl.avaliar_rodape(["1 / 38 solicitações"]), "nao_zero")
+        self.assertEqual(rl.avaliar_rodape(["l/ 38 solicitações"]), "nao_zero")
+        self.assertEqual(rl.avaliar_rodape(["3/ 221solicitagdes 32,1kB/"]), "nao_zero")
+        # zero em outra posição (kB transferidos) não vale como contagem
+        self.assertEqual(rl.avaliar_rodape(["OOkB/ 37,9kB transferidos 0 kB/"]), "ilegivel")
+        self.assertEqual(rl.avaliar_rodape(["2/ 38 solicitações 0 / 0"]), "nao_zero")
+        self.assertEqual(rl.avaliar_rodape(["O/ 38 solicitações", "1/ 38 solicitações"]), "nao_zero")
+        self.assertEqual(rl.avaliar_rodape(["", "   "]), "ilegivel")
+
+    def test_captura_real_vazia_apos_f5_e_vazia(self) -> None:
+        leitura = rl.ler_lista(_vazia_f5(), INSC)
+        self.assertEqual((leitura.modulo, leitura.cabecalho, leitura.filtro_ok, leitura.rodape),
+                         ((), True, True, "zero"))
+        self.assertEqual(rl.avaliar_lista_vazia(leitura), "vazia")
+
+    def test_rodape_ilegivel_recusa(self) -> None:
+        self.assertEqual(rl.avaliar_lista_vazia(rl.ler_lista(_vazia_f5(sem_rodape=True), INSC)), "rodape_ilegivel")
+
+    def test_rodape_nao_zero_recusa(self) -> None:
+        leitura = rl.ler_lista(_vazia_f5(rodape_de_acumulada=True), INSC)  # "3 / 221 solicitações"
+        self.assertEqual(rl.avaliar_lista_vazia(leitura), "rodape_nao_zero")
+
+    def test_linha_presente_apesar_do_rodape_zero_recusa(self) -> None:
+        self.assertEqual(rl.avaliar_lista_vazia(rl.ler_lista(_vazia_f5(com_linha=True), INSC)), "nao_vazia")
+
+    def test_filtro_incorreto_recusa(self) -> None:
+        for texto in ("consultaTesouraria.jsf", ""):
+            with self.subTest(texto=texto):
+                leitura = rl.ler_lista(_vazia_f5(filtro=texto), INSC)
+                self.assertFalse(leitura.filtro_ok)
+                self.assertNotEqual(rl.avaliar_lista_vazia(leitura), "vazia")
+
+    def test_indicador_existente_continua_valendo(self) -> None:
+        self.assertEqual(rl.avaliar_lista_vazia(rl.ler_lista(_vista(_bgr("e4_apos_limpar")), INSC)), "vazia")
+
+
+class ConfirmarVaziaTest(unittest.TestCase):
+    def _confirmar(self, sequencia):
+        telas = iter(sequencia)
+        with patch.object(cf, "refresh", side_effect=lambda _p: next(telas)), patch.object(cf, "_pause"):
+            try:
+                rl.confirmar_vazia(None, INSC, RunLog(), "do_menu")
+                return "ok"
+            except RuntimeError as exc:
+                return str(exc)
+
+    def test_duas_capturas_consecutivas(self) -> None:
+        self.assertEqual(self._confirmar([_vazia_f5(), _vazia_f5()]), "ok")
+
+    def test_uma_so_nao_basta(self) -> None:
+        self.assertEqual(self._confirmar([_vazia_f5(), _vazia_f5(sem_rodape=True)] * 3),
+                         "rede limpa rodape ilegivel")
+
+    def test_linha_antes_do_menu(self) -> None:
+        self.assertEqual(self._confirmar([_vazia_f5(), _vazia_f5(com_linha=True)]),
+                         "rede limpa trafego antes do menu")
+
+
 class LimpezaTest(unittest.TestCase):
     def _limpar(self, sequencia):
         telas = iter(sequencia)
@@ -164,8 +246,12 @@ class LimpezaTest(unittest.TestCase):
             resultado, cliques, _ = self._limpar([_acumulada()])
         self.assertEqual((resultado, cliques), ("rede limpa botao limpar ausente", []))
 
+    def test_limpeza_confirmada_pelo_rodape_depois_do_clique(self) -> None:
+        resultado, cliques, _ = self._limpar([_acumulada(), _vazia_f5(), _vazia_f5()])
+        self.assertEqual((resultado, len(cliques)), (3, 1))
+
     def test_trafego_antes_do_menu(self) -> None:
-        with patch.object(cf, "refresh", return_value=_acumulada(manter=(1,))):
+        with patch.object(cf, "refresh", return_value=_acumulada(manter=(1,))), patch.object(cf, "_pause"):
             with self.assertRaisesRegex(RuntimeError, "rede limpa trafego antes do menu"):
                 rl.confirmar_vazia(None, INSC, RunLog(), "do_menu")
 

@@ -2241,7 +2241,7 @@ def _coletar_inscricoes(page, spec: dict, log: RunLog, deadline: float) -> tuple
         rede_limpa.limpar_rede(page, spec, log, deadline)
     with log.stage(f"{modulo}_recarga"):
         _recarregar_portal(page, log, deadline)
-        rede_limpa.confirmar_vazia(page, spec, log, "do_menu")
+        rede_limpa.confirmar_vazia(page, spec, log, "do_menu", deadline)
     with log.stage(f"{modulo}_menu"):
         open_consulta(page, spec, log, deadline)
     with log.stage(f"{modulo}_confirmacao"):
