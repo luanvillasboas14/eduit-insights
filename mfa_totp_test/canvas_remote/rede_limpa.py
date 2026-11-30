@@ -1,0 +1,355 @@
+"""Rede limpa para Inscrições: só a requisição gerada nesta coleta pode ser copiada.
+
+30/11/2026 (rn-8dea7652 e rn-4ce04875): com a sessão remota aberta, a lista da Rede acumula o GET
+``wsvcon01.jsf`` de coletas anteriores (o F5 do portal não a limpa). Com mais de uma linha, a
+escolha ``primeira_lista`` pegou a de cima — na ordem cronológica do DevTools, a mais antiga — e a
+validação do cookie copiado deu 302, embora o navegador mostrasse o formulário de Inscrições.
+
+Fluxo (só Inscrições; Acadêmico e Financeiro não passam por aqui):
+
+1. Antes da recarga do portal: um clique no botão Limpar da Rede e lista vazia **positiva** em duas
+   capturas seguidas (indicador de lista vazia presente e nenhuma linha do módulo). OCR sem linhas e
+   sem indicador não basta.
+2. Depois da recarga, imediatamente antes do menu: a lista precisa continuar vazia.
+3. Depois do menu: exatamente uma linha do módulo, com nome exato ``wsvcon01.jsf``, tipo documento e
+   HTTP 200, na mesma posição em duas capturas. Duas ou mais → ``trafego_concorrente``.
+4. Na captura da cópia, a mesma regra de novo, na mesma posição. Nunca ``primeira_lista`` nem a
+   "última linha".
+
+Qualquer falha para sem clicar, com diagnóstico só de contagens e motivo. O caminho completo
+continua sendo conferido no cURL copiado (``curl_guard``: URL exata).
+
+Origem: o aprendizado do PR #38 (aba ambígua → Rede limpa), que segue separado: indicador e botão
+Limpar validados num Edge 158 pt-BR isolado (``fixtures/rede_edge158_isolado``). No Edge do
+RemoteApp, indicador diferente dá ``sem_indicador`` e botão não localizado dá
+``botao_limpar_ausente``: a coleta para sem copiar.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+from dataclasses import dataclass
+
+# Texto normalizado que o DevTools mostra no lugar da lista vazia (Edge 158 pt-BR isolado, PR #38).
+MARCADORES_LISTA_VAZIA: tuple[str, ...] = ("no momento registrando a atividade",)
+
+TOL_LINHA = 6            # px: mesma linha da lista entre capturas
+ESPERA_LIMPEZA_S = 6.0
+ESPERA_LINHA_NOVA_S = 20.0
+
+# Nome exato na coluna Nome (o OCR pode perder o ponto): "wsvcon01.jsf" ou "wsvcon01jsf".
+_NOME_EXATO = re.compile(r"^wsvcon01\.?jsf$")
+
+
+@dataclass(frozen=True)
+class LinhaNova:
+    """A única requisição do módulo surgida depois da limpeza confirmada (posição na lista)."""
+    y: float
+
+
+@dataclass(frozen=True)
+class LeituraLista:
+    """Uma leitura da lista: textos normalizados e as posições (y) das linhas do módulo — todas, as de
+    nome exato, as com 200 e as com tipo documento."""
+    textos: tuple[str, ...]
+    modulo: tuple[float, ...]
+    ok_200: tuple[float, ...] = ()
+    exato: tuple[float, ...] = ()
+    documento: tuple[float, ...] = ()
+
+
+def _compacto(texto: str) -> str:
+    from remoteapp_ocr import normalize_text
+
+    return normalize_text(texto).replace(" ", "")
+
+
+@dataclass(frozen=True)
+class LinhaLida:
+    """Uma linha da lista (palavras agrupadas pela altura): nome compacto, 200 e tipo documento."""
+    y: float
+    nome: str
+    ok_200: bool
+    documento: bool
+    x_nome: float | None
+
+
+TOL_AGRUPAR = 8  # px: palavras da mesma linha da lista
+
+
+def linhas_da_lista(words, layout) -> list[LinhaLida]:
+    """Todas as linhas da lista desta captura, de cima para baixo. A lista está filtrada pelo nome do
+    módulo: qualquer linha conta (inclusive a selecionada, cujo nome o OCR pode não ler)."""
+    from canvas_remote.network_panel import _column_end, nome_column
+
+    span = nome_column(layout.columns)
+    if span is None:
+        return []
+    x_ini = span[0] - 8
+    dados = [w for w in words
+             if w.text and w.center_y > layout.header_bottom + 2
+             and layout.data[0] <= w.center_x <= layout.data[2] and w.center_x >= x_ini
+             and w.center_y <= layout.data[3]]
+    dados.sort(key=lambda w: w.center_y)
+    grupos: list[list] = []
+    for w in dados:
+        if grupos and abs(w.center_y - grupos[-1][0].center_y) <= TOL_AGRUPAR:
+            grupos[-1].append(w)
+        else:
+            grupos.append([w])
+
+    def _coluna(token: str):
+        if token not in layout.columns:
+            return None
+        return layout.columns[token][0], _column_end(layout.columns, token)
+
+    status, tipo = _coluna("status"), _coluna("tipo")
+    saida = []
+    for grupo in grupos:
+        if re.search(r"solicita|transferid|recurso", "".join(_compacto(w.text) for w in grupo)):
+            break  # barra de resumo do rodapé ("3 / 221 solicitações ..."): fim da lista
+        nomes = sorted((w for w in grupo if span[0] - 2 <= w.center_x < span[1]), key=lambda w: w.center_x)
+        nome = "".join(_compacto(w.text) for w in nomes)
+        nome = re.sub(r"^[^a-z0-9]+", "", nome)  # ícone do documento lido como "o", "|"...
+        ok = status is not None and any(status[0] <= w.center_x < status[1]
+                                        and re.search(r"\b200\b", _compacto(w.text)) for w in grupo)
+        doc = tipo is not None and any(tipo[0] <= w.center_x < tipo[1]
+                                       and _compacto(w.text).startswith("docu") for w in grupo)
+        y = sum(w.center_y for w in grupo) / len(grupo)
+        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None))
+    return saida
+
+
+def _nome_exato(nome: str) -> bool:
+    # O ícone de documento à esquerda pode vir como "o"/"0" grudado no nome.
+    return bool(_NOME_EXATO.match(nome) or _NOME_EXATO.match(re.sub(r"^[o0]", "", nome)))
+
+
+def ler_lista(view, spec: dict) -> LeituraLista | None:
+    """Lê a lista da Rede nesta captura. None = Rede ausente ou lista ilegível."""
+    from canvas_remote import collect_flow as cf
+    from canvas_remote.network_panel import layout_of
+    from remoteapp_ocr import normalize_text
+
+    rede = cf._rede(view)
+    if rede is None:
+        return None
+    panel = cf._panel_box(view, rede)
+    lines, words = cf.read_ocr(view, panel, psm=6)
+    itens = [*lines, *words]
+    textos = tuple(normalize_text(item.text) for item in itens if item.text)
+    layout = layout_of(panel, itens)
+    if layout is None:
+        # Lista vazia não tem cabeçalho (o indicador ocupa a área). Só vale o que está abaixo da
+        # linha de tipos (Tudo, Fetch/XHR, ... Manifesto): o campo de filtro, acima, contém o próprio
+        # nome do módulo e não é linha da lista. Sem a linha de tipos → ilegível.
+        tipos = [item.center_y for item in lines
+                 if re.search(r"fetch.?xhr|manifesto|wasm", normalize_text(item.text))]
+        if not tipos:
+            return None
+        corte = max(tipos) + 12
+        abaixo = [item for item in itens if item.center_y > corte and item.text]
+        modulo = tuple(item.center_y for item in lines if item.center_y > corte
+                       and spec["nome"].search(re.sub(r"[^\w]", "", normalize_text(item.text))))
+        return LeituraLista(tuple(normalize_text(i.text) for i in abaixo), modulo)
+    linhas = linhas_da_lista(words, layout)
+    return LeituraLista(
+        textos,
+        tuple(l.y for l in linhas),
+        tuple(l.y for l in linhas if l.ok_200),
+        tuple(l.y for l in linhas if _nome_exato(l.nome)),
+        tuple(l.y for l in linhas if l.documento),
+    )
+
+
+def avaliar_lista_vazia(leitura: LeituraLista | None, marcadores=None) -> str:
+    """``vazia`` só com evidência positiva: indicador presente e nenhuma linha do módulo."""
+    marcadores = MARCADORES_LISTA_VAZIA if marcadores is None else marcadores
+    if not marcadores:
+        return "indicador_nao_confirmado"
+    if leitura is None:
+        return "lista_ilegivel"
+    if leitura.modulo:
+        return "nao_vazia"
+    if any(m in t for t in leitura.textos for m in marcadores):
+        return "vazia"
+    return "sem_indicador"
+
+
+def _perto(valores, y: float) -> int:
+    return sum(1 for v in valores if abs(v - y) <= TOL_LINHA)
+
+
+def avaliar_requisicao_unica(leitura: LeituraLista | None) -> tuple[float | None, str]:
+    """Depois da limpeza: exatamente uma linha do módulo, com nome exato, tipo documento e 200."""
+    if leitura is None:
+        return None, "lista_ilegivel"
+    if not leitura.modulo:
+        return None, "sem_requisicao"
+    if len(leitura.modulo) > 1:
+        return None, "trafego_concorrente"
+    y = leitura.modulo[0]
+    if _perto(leitura.exato, y) != 1:
+        return None, "nome_nao_exato"
+    if _perto(leitura.documento, y) != 1:
+        return None, "tipo_nao_documento"
+    if len(leitura.ok_200) != 1 or _perto(leitura.ok_200, y) != 1:
+        return None, "sem_200"
+    return y, "ok"
+
+
+def botao_limpar(view, rede):
+    """Botão "Limpar" da Rede: o círculo logo à direita do botão de gravação (PR #38).
+
+    O botão de gravação é o único círculo da barra com vermelho dentro; a média dos pixels vermelhos
+    da faixa não serve (o ClearType deixa vermelho no texto). None = não localizado sem ambiguidade.
+    """
+    import cv2
+
+    from canvas_remote import collect_flow as cf
+
+    x0, y0, x1, y1 = cf._toolbar_box(view, rede, 46)
+    band = view.bgr[y0:y1, x0:x1]
+    if band.size == 0:
+        return None
+    gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
+    circles = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT, 1, 18, param1=80, param2=16, minRadius=5, maxRadius=14)
+    if circles is None:
+        return None
+    red = (band[:, :, 2] > 150) & (band[:, :, 1] < 120) & (band[:, :, 0] < 120)
+
+    def _vermelho(cx: float, cy: float, r: float) -> bool:
+        sub = red[max(0, int(cy - r)):int(cy + r) + 1, max(0, int(cx - r)):int(cx + r) + 1]
+        return int(sub.sum()) >= 18
+
+    pontos = [(float(c[0]), float(c[1]), float(c[2])) for c in circles[0]]
+    gravacao = [p for p in pontos if _vermelho(*p)]
+    if len(gravacao) != 1:
+        return None
+    gx, gy, _r = gravacao[0]
+    candidatos = [(x0 + x, y0 + y) for x, y, _ in pontos if 12 <= x - gx <= 48 and abs(y - gy) <= 6]
+    if len(candidatos) != 1:
+        return None
+    return candidatos[0]
+
+
+def _parar(log, motivo: str, **contagens) -> None:
+    extra = "".join(f" {k}={v}" for k, v in contagens.items())
+    nota = f"rede_limpa modulo=inscricoes{extra} resultado={motivo}"
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+    raise RuntimeError("rede limpa " + motivo.replace("_", " "))
+
+
+def limpar_rede(page, spec: dict, log, deadline: float | None) -> int | str:
+    """Um clique em Limpar e lista vazia positiva em duas capturas seguidas. Devolve quantas linhas do
+    módulo havia antes (ou "ilegivel"), só para o diagnóstico."""
+    from canvas_remote import collect_flow as cf
+
+    cf.ensure_deadline(deadline)
+    if not MARCADORES_LISTA_VAZIA:
+        _parar(log, "indicador_nao_confirmado")
+    view = cf.refresh(page)
+    rede = cf._rede(view)
+    botao = botao_limpar(view, rede) if rede is not None else None
+    if botao is None:
+        _parar(log, "botao_limpar_ausente")
+    antes = ler_lista(view, spec)
+    linhas_antes = len(antes.modulo) if antes is not None else "ilegivel"
+    cf.click_shot(view, botao[0], botao[1])
+    limite = time.perf_counter() + ESPERA_LIMPEZA_S
+    if deadline is not None:
+        limite = min(limite, deadline)
+    estado, seguidas = "lista_ilegivel", 0
+    while True:
+        cf._pause(0.3, deadline)
+        estado = avaliar_lista_vazia(ler_lista(cf.refresh(page), spec))
+        seguidas = seguidas + 1 if estado == "vazia" else 0
+        if seguidas >= 2 or time.perf_counter() + 0.3 >= limite:
+            break
+    if seguidas < 2:
+        motivo = "limpeza_malsucedida" if estado in ("nao_vazia", "vazia") else estado
+        _parar(log, motivo, linhas_antes=linhas_antes)
+    nota = f"rede_limpa modulo=inscricoes linhas_antes={linhas_antes} limpeza=confirmada"
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+    log.recoveries.append("rede limpa inscricoes")
+    return linhas_antes
+
+
+def confirmar_vazia(page, spec: dict, log, momento: str) -> None:
+    """Reconferência sem clicar (ex.: imediatamente antes do menu)."""
+    from canvas_remote import collect_flow as cf
+
+    estado = avaliar_lista_vazia(ler_lista(cf.refresh(page), spec))
+    if estado != "vazia":
+        _parar(log, f"trafego_antes_{momento}" if estado == "nao_vazia" else estado)
+
+
+def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> LinhaNova:
+    """Exatamente uma requisição nova válida, na mesma posição em duas capturas seguidas."""
+    from canvas_remote import collect_flow as cf
+
+    limite = time.perf_counter() + ESPERA_LINHA_NOVA_S
+    if deadline is not None:
+        limite = min(limite, deadline)
+    anterior: float | None = None
+    motivo, total = "sem_requisicao", 0
+    while True:
+        cf.ensure_deadline(deadline)
+        leitura = ler_lista(cf.refresh(page), spec)
+        if leitura is not None:
+            total = len(leitura.modulo)
+        y, motivo = avaliar_requisicao_unica(leitura)
+        if motivo == "trafego_concorrente":
+            break  # linhas não somem da lista: esperar não resolve
+        if y is not None and anterior is not None and abs(y - anterior) <= TOL_LINHA:
+            nota = f"rede_limpa modulo=inscricoes linhas_depois={total} requisicao_nova=confirmada"
+            log.diagnostics.append(nota)
+            print(nota, flush=True)
+            return LinhaNova(y)
+        anterior = y
+        if time.perf_counter() + 0.5 >= limite:
+            break
+        cf._pause(0.5, deadline)
+    _parar(log, motivo, linhas_depois=total)
+    raise AssertionError("inalcançável")
+
+
+def alvo_da_copia(view, spec: dict, log, linha_nova: LinhaNova):
+    """Na captura da cópia, a mesma regra de novo e na mesma posição. Devolve o alvo do clique."""
+    from canvas_remote import collect_flow as cf
+    from canvas_remote.network_panel import layout_of
+
+    leitura = ler_lista(view, spec)
+    y, motivo = avaliar_requisicao_unica(leitura)
+    if y is not None and abs(y - linha_nova.y) > TOL_LINHA:
+        y, motivo = None, "linha_deslocada"
+    if y is None:
+        _parar(log, f"copia_{motivo}", linhas=len(leitura.modulo) if leitura is not None else "ilegivel")
+    rede = cf._rede(view)
+    panel = cf._panel_box(view, rede)
+    lines, words = cf.read_ocr(view, panel, psm=6)
+    layout = layout_of(panel, [*lines, *words])
+    linha = next(l for l in linhas_da_lista(words, layout) if abs(l.y - y) <= TOL_LINHA)
+    log.diagnostics.append(f"captura {view.capture_id} linha linha_nova y={linha.y:.0f}")
+    return cf.ShotTarget(view.capture_id, panel, linha.x_nome, linha.y, linha.nome)
+
+
+def impressao_digital(header: str) -> str:
+    """Impressão digital do cookie copiado, para comparar com a versão publicada/sondada, sem valores:
+    sha256 do header normalizado (o mesmo de ``session_store.hash_cookie``) e sha256 só do JSESSIONID.
+    Prefixos de 16 e 12 hex."""
+    header = (header or "").strip()
+    if not header:
+        return "cookie=ausente"
+    jsid = ""
+    for parte in header.split(";"):
+        nome, _sep, valor = parte.strip().partition("=")
+        if nome == "JSESSIONID":
+            jsid = valor.strip()
+            break
+    completo = hashlib.sha256(header.encode("utf-8")).hexdigest()[:16]
+    sessao = hashlib.sha256(jsid.encode("utf-8")).hexdigest()[:12] if jsid else "ausente"
+    return f"cookie_sha256={completo} jsessionid_sha256={sessao}"

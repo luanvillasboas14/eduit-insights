@@ -24,3 +24,9 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   x 1430–1600, y 164–192. Contém apenas o ícone do filtro e o texto `wsvcon01.jsf`
   digitado pela prova. A leitura do painel deu `c_wsveon01jsf`; os testes usam o recorte
   na posição original (campo em x 1454–1549, y 170–186).
+- `rede_inscricoes_acumulada.png`: captura **real** (30/11/2026 ~20:05 UTC, só leitura, depois das
+  execuções `rn-3394496d`, `rn-8dea7652` e `rn-4ce04875`) do DevTools do Edge remoto, canvas 1919x838.
+  Só a região do DevTools (x ≥ 1447, y ≥ 83) é mantida; o resto (página do SIAA, com instituição e
+  usuário) é preenchido de cinza-escuro. Rede filtrada por `wsvcon01.jsf` com **"Manter log" marcado** e
+  três linhas `wsvcon01.jsf` 200, documento, 10,7 kB, uma de cada execução; a de cima (selecionada)
+  é a que `primeira_lista` copiou. Sem URL completa, cabeçalho, cookie ou cURL.
