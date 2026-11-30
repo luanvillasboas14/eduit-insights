@@ -2,16 +2,16 @@
 
 ## 30/11 (tarde) — Falha de Inscrições 16:20 UTC, #54 e #55, reconciliação implantada
 
-Ponto retomável. **Atualizado em 30/11/2026 18:50 UTC.**
+Ponto retomável. **Atualizado em 30/11/2026 19:05 UTC.**
 
 ### Em produção agora
 | Componente | Versão |
 |---|---|
 | API `eduit_insights` | `main` `7ed4869` (#55, árvore `78048e1` = head `4a7f4e9`), deploy 18:19 UTC; hashes de `src` iguais a `main` em session-api, keepalive e alertas |
-| Executor `siaa-executor-linux` | **inalterado**: `d7e409e` (#52), imagem `6bca69dc` |
+| Executor `siaa-executor-linux` | `feat/executor-linux` `0ce40ec` (#54, árvore `8a55e62` = head `cb882a8ca2279ee6373f64b0f1a2910be2b9364e`), imagem `6479e4ac`, deploy 18:52 UTC; 22 arquivos `canvas_remote` iguais ao merge |
 | Painel / consumidor / #38 | inalterados |
 | Configurações | `SIAA_RENOVACAO_INSCRICOES=1`, `SIAA_RENOVACAO_REPETICAO=1`, `SIAA_KEEPALIVE_ESPACAMENTO=1` (inalteradas) |
-| Renovação | ativa, não suspensa (suspensa 18:18–18:20 para o deploy), versão 44; sem episódio |
+| Renovação | ativa, não suspensa (suspensa 18:18–18:20 e 18:51–18:53 para os deploys), versão 46; sem episódio |
 | Agenda | versão 4, inalterada |
 
 ### Falha `rn-133e0333` (16:20:52–16:21:19 UTC, só Inscrições) — causa comprovada
@@ -22,7 +22,7 @@ Ponto retomável. **Atualizado em 30/11/2026 18:50 UTC.**
 - O renovador relatava `login_remoto` para uma falha de coleta.
 - Artefatos em `/var/lib/siaa-retencao/incidente-inscricoes-20261130-1620`.
 
-### PR #54 (executor) — **aprovado em teste, ainda não mesclado/implantado**
+### PR #54 (executor) — implantado
 - Mudanças:
   - módulo explícito em `open_rede`; Inscrições pode partir de qualquer um dos três módulos reconhecidos;
   - releitura estrita do campo do filtro (psm 7, 4x/2x, nome exato, outro filtro ou ambiguidade anulam);
@@ -31,8 +31,14 @@ Ponto retomável. **Atualizado em 30/11/2026 18:50 UTC.**
 - Prova 2 (18:00–18:02, `cb882a8ca2279ee6373f64b0f1a2910be2b9364e`, publicação 0): ponta a ponta ok,
   `releitura=wsvcon01jsf`, `ping_ok`, 114,7 s, sem publicar.
 - Suíte: 705 testes, mesmas 9 falhas/erros pré-existentes da base.
-- Implantação parada: o SHA da autorização (`…8cb2279…`) diverge do real (`…8ca2279…`) por erro de
-  transcrição no relatório. Aguarda confirmação.
+- A primeira autorização trazia `…8cb2279…`, erro de transcrição meu no relatório. A implantação foi feita após a
+  confirmação de `cb882a8ca2279ee6373f64b0f1a2910be2b9364e`. Antes do merge, conferi que o código desse SHA
+  é idêntico ao da prova 2 (no contêiner) e ao da suíte final, sem commits posteriores.
+- Deploy único às 18:52 UTC, com renovação suspensa, sem execução e com a trava livre:
+  - volumes de perfil e estado e `/segredos` (somente leitura) preservados;
+  - flags iguais (`SIAA_RENOVACAO=1`, `SIAA_SESSION_PUBLISH=0`);
+  - CDP ok, renovador ativo `7b990515`.
+- Configuração restaurada às 18:53. Keepalive 18:59:39: três módulos 200, `ping_ok`. Alertas abertos: 0.
 
 ### PR #55 (API) — implantado
 - Os commits por compare-and-set devolvem o hash gravado. O keepalive registra, por sonda, a versão testada e a persistida.
@@ -51,10 +57,11 @@ Ponto retomável. **Atualizado em 30/11/2026 18:50 UTC.**
 
 ### Backups e rollback
 - API: `/var/lib/siaa-retencao/pre-api-55-20261130` (estado, config, imagens; tags `:pre-55-20261130`).
-- Executor: o backup `pre-exec-52-20261130-esp` continua sendo o da imagem em produção.
+- Executor: `/var/lib/siaa-retencao/pre-exec-54-20261130` (imagem `6bca69dc`, tag `siaa-executor-linux:pre-54-20261130`, montagens e flags).
 
 ### Pendências
-1. Confirmar o SHA do #54 e implantar o executor (backup, suspensão, trava livre, hashes).
+1. Observar a próxima execução real do executor com o #54. A renovação automática só roda quando um módulo expira e
+   a tela pode partir da aba de Inscrições.
 2. **302 passageiro de Inscrições** (16:20 e 18:24): nos dois casos, a mesma sessão volta ao 200 cerca de
    8 min depois, sem republicação. Acadêmico e Financeiro deram 200 nos mesmos ciclos. **Causa não
    investigada.** Houve uso do navegador remoto antes (15:02 e 18:00–18:02), mas sem relação comprovada.
