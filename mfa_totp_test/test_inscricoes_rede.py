@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from canvas_remote import collect_flow as cf
@@ -65,7 +66,7 @@ class TelaParaRedeTest(unittest.TestCase):
 class OpenRedeTest(unittest.TestCase):
     def _abrir(self, modulo: str, filtro: str, fatos: ScreenFacts) -> tuple[str | None, list]:
         cliques = []
-        with patch.object(cf, "dismiss_edge_banners"), patch.object(cf, "refresh", return_value=object()), \
+        with patch.object(cf, "dismiss_edge_banners"), patch.object(cf, "refresh", return_value=SimpleNamespace(shot_w=1919, shot_h=838)), \
                 patch.object(cf, "_facts", return_value=fatos), \
                 patch.object(cf, "read_region", side_effect=AssertionError("passou da recusa")), \
                 patch.object(cf, "click_shot", side_effect=lambda *a, **k: cliques.append(a)):
