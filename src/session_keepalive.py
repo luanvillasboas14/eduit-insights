@@ -177,6 +177,28 @@ def _resolver_jitter(jitter, jitter_minutos: float | None) -> float:
     return max(0.0, float(jitter_padrao()))
 
 
+# Versões da última sonda de cada módulo, só hashes: a testada (lida pela própria sonda) e a
+# persistida (devolvida pelo commit CAS, calculada sob a trava do módulo). O worker roda um módulo
+# por vez num processo; ``executar_ciclo`` limpa e lê a entrada em volta de cada sonda.
+# 30/11/2026: o TS01 rotaciona a cada 200, então a versão testada nunca é a gravada depois; a
+# renovação precisa das duas para encadear sondas sem aceitar uma publicação concorrente.
+_VERSOES: dict[str, dict[str, str]] = {}
+
+
+def _commit_probe(module: str, new_header: str, original: str):
+    gravada = session_store.commit_probe_result(module, new_header, original)
+    if isinstance(gravada, str) and gravada:
+        _VERSOES.setdefault(module, {})["persistida"] = gravada
+    return gravada
+
+
+def _commit_jsf(module: str, new_header: str, original: str, view):
+    gravada = session_store.commit_jsf_result(module, new_header, original, view)
+    if isinstance(gravada, str) and gravada:
+        _VERSOES.setdefault(module, {})["persistida"] = gravada
+    return gravada
+
+
 def keepalive_once(
     module: str,
     *,
@@ -257,6 +279,10 @@ def keepalive_once(
             )
             return {"module": module, "alive": False, "status": 0, "rotated": [], "classe": "falha"}
         versao_original = session_store.read_module_cookies(module)
+
+    if versao_original.strip():
+        # Mesma leitura usada como base do CAS: é esta versão que a sonda testa.
+        _VERSOES[module] = {"testada": session_store.hash_cookie(versao_original)}
 
     reserva = None
     if em_pausa:
@@ -368,7 +394,7 @@ def keepalive_once(
         }
     # Regrava somente se houver conteúdo (proteção extra)
     if new_header:
-        if not session_store.commit_probe_result(module, new_header, versao_original):
+        if not _commit_probe(module, new_header, versao_original):
             log.warning(
                 "[%s] Sonda descartada: a sessão foi substituída durante a prova",
                 module,
@@ -590,7 +616,7 @@ def _ciclo_jsf(
             # O GET inicial decide, já neste ciclo, se a sessão vale (e conclui
             # a reserva de pausa, se houver). Jar novo, semeado da versão
             # gravada: nenhum cookie da resposta expirada é usado.
-            if not session_store.commit_jsf_result(module, "", versao_original, None):
+            if not _commit_jsf(module, "", versao_original, None):
                 return _resultado_jsf(module, res.classe, res.status, "substituida", "ping", alive=False)
             limpa = requests.Session()
             limpa.headers.update(BROWSER_BASE_HEADERS)
@@ -606,7 +632,7 @@ def _ciclo_jsf(
             module, reserva, agora, jitter_minutos,
             jsf.classe_para_disponibilidade(res.classe), geracao, versao_original,
         )
-        session_store.commit_jsf_result(module, "", versao_original, None)
+        _commit_jsf(module, "", versao_original, None)
         return _resultado_jsf(
             module, res.classe, res.status, res.motivo, "ping",
             alive=False, jsessionid_novo=novo_jsid,
@@ -624,7 +650,7 @@ def _ciclo_jsf(
         "view_state": res.view_state,
         "atualizado_em": agora,
     }
-    if not session_store.commit_jsf_result(module, new_header, versao_original, nova):
+    if not _commit_jsf(module, new_header, versao_original, nova):
         log.warning("[%s] Ping descartado: a sessão foi substituída durante o ping", module)
         return _resultado_jsf(module, "disponivel", res.status, "substituida", "ping", rotated=rotated)
     return _resultado_jsf(module, "disponivel", res.status, res.motivo, "ping", rotated=rotated, persisted=True)
@@ -653,7 +679,7 @@ def _confirmar_login_por_get(
     - GET com rede, 403, 5xx ou inconclusivo: a classe do GET vale (não é
       ``sessao_expirada``), portanto não autoriza renovação.
     """
-    if not session_store.commit_jsf_result(module, "", versao_original, None):
+    if not _commit_jsf(module, "", versao_original, None):
         log.warning("[%s] Confirmação descartada: a sessão foi substituída durante o ping", module)
         return _resultado_jsf(module, _jsf_inconclusivo(), ping.status, "substituida", "ping", alive=False)
     limpa = requests.Session()
@@ -766,7 +792,7 @@ def _jsf_get_inicial(
             "view_state": visao.view_state,
             "atualizado_em": agora,
         }
-    if not session_store.commit_jsf_result(module, new_header, versao_original, nova):
+    if not _commit_jsf(module, new_header, versao_original, nova):
         log.warning("[%s] Sonda descartada: a sessão foi substituída durante a prova", module)
         return _resultado_jsf(module, "disponivel", status, "substituida", "get_inicial", rotated=rotated)
     return _resultado_jsf(
@@ -970,6 +996,7 @@ def executar_ciclo(
             resultados.append(_adiado(module))
             continue
         t0 = time.monotonic()
+        _VERSOES.pop(module, None)
         # Versão sondada (só o hash, só para o status interno): lida ANTES da
         # sonda; se uma publicação acontecer no meio, o hash fica o antigo e a
         # evidência é recusada pela renovação (direção segura).
@@ -997,7 +1024,16 @@ def executar_ciclo(
             }
         # Duração por módulo (só para o status estruturado; o TSV não muda).
         resultado["duracao_ms"] = int((time.monotonic() - t0) * 1000)
-        resultado["versao_hash"] = versao_hash
+        versoes = _VERSOES.pop(module, {})
+        # A versão lida pela própria sonda vale mais que a leitura acima (publicação entre as duas).
+        resultado["versao_hash"] = versoes.get("testada") or versao_hash
+        # Persistida só quando a sonda autenticada gravou (CAS) sobre a versão testada.
+        resultado["versao_persistida_hash"] = (
+            versoes.get("persistida")
+            if resultado.get("persisted") is True and resultado.get("classe", "disponivel") == "disponivel"
+            and resultado.get("alive") and versoes.get("testada")
+            else None
+        )
         resultados.append(resultado)
         if session_store.bloqueia_acao_automatica():
             pausa_ativa = True
@@ -1377,8 +1413,10 @@ class Agendador:
                     dados["ultima_confirmacao"] = cx.iso(fim)
                 continue
             versao_hash = r.get("versao_hash")
+            persistida = r.get("versao_persistida_hash")
             self.sondas[m] = {
                 "hash_versao": versao_hash if isinstance(versao_hash, str) and len(versao_hash) == 64 else None,
+                "hash_persistido": persistida if isinstance(persistida, str) and len(persistida) == 64 else None,
                 "inicio_ciclo": cx.iso(inicio or fim, ms=True),
                 "em": em,
             }

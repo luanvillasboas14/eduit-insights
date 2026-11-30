@@ -267,7 +267,7 @@ def read_jsf_view(module: str, cookie_header: str) -> dict:
     return view
 
 
-def commit_jsf_result(module: str, new_header: str, original: str, view: dict | None) -> bool:
+def commit_jsf_result(module: str, new_header: str, original: str, view: dict | None) -> str:
     """Conclui um ciclo JSF: cookie e visão, juntos, só sobre a versão ``original``.
 
     Se outra escrita (publicação, semeadura, sonda da API) trocou o cookie
@@ -275,6 +275,9 @@ def commit_jsf_result(module: str, new_header: str, original: str, view: dict | 
     inalterado não é regravado (o vínculo da publicação fica como está);
     cookie rotacionado é gravado como sonda, herdando o vínculo pelo CAS.
     ``view`` None descarta a visão guardada.
+
+    Retorna o hash da versão vigente depois do commit (a gravada pela sonda ou a mesma, sem
+    rotação), calculado sob a trava; ``""`` se nada foi gravado. Verdadeiro/falso como antes.
     """
     module = (module or "").strip().lower()
     if not is_valid_module(module):
@@ -296,7 +299,7 @@ def commit_jsf_result(module: str, new_header: str, original: str, view: dict | 
     with _module_lock(module):
         base = _read_unlocked(module)
         if base != original:
-            return False
+            return ""
         if novo and novo != base.strip():
             _gravar_unlocked(module, novo, base, original, None)
             vigente = novo
@@ -317,7 +320,7 @@ def commit_jsf_result(module: str, new_header: str, original: str, view: dict | 
                 caminho.unlink()
             except OSError:
                 pass
-    return True
+    return hash_cookie(vigente)
 
 
 def _meta_da_gravacao(module: str, base: str, expected: str | None, publicacao_id: str | None) -> dict:
@@ -349,13 +352,16 @@ def _read_meta_unlocked(module: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def commit_probe_result(module: str, new_header: str, original: str) -> bool:
-    """Conclui a sonda só se o arquivo ainda for a versão original."""
+def commit_probe_result(module: str, new_header: str, original: str) -> str:
+    """Conclui a sonda só se o arquivo ainda for a versão original.
+
+    Retorna o hash da versão gravada (a mesma calculada sob a trava por ``_gravar_unlocked``)
+    ou ``""`` se outra escrita venceu. Verdadeiro/falso como antes."""
     try:
         save_module_cookies(module, new_header, expected=original)
     except SessionReplaced:
-        return False
-    return True
+        return ""
+    return hash_cookie((new_header or "").strip())
 
 
 def _read_unlocked(module: str) -> str:
