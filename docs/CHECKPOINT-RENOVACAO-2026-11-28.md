@@ -1,4 +1,55 @@
-# Checkpoint — renovação automática (28–29/11/2026)
+# Checkpoint — renovação automática (28–30/11/2026)
+
+## 30/11 — Falha de Inscrições na execução das 07:30, correções e recuperação
+
+Ponto retomável. **Atualizado em 30/11/2026 15:10 UTC.**
+
+### Em produção agora
+| Componente | Versão |
+|---|---|
+| API `eduit_insights` | `main` `ca13e99` (#53, árvore `1a4da8a`), deploy 14:43 UTC |
+| Executor `siaa-executor-linux` | `feat/executor-linux` `d7e409e` (#52, árvore `45d3e3f`), imagem `6bca69dc`, deploy 14:47 UTC |
+| Painel | inalterado (`144e280`) |
+| Configurações | `SIAA_RENOVACAO_INSCRICOES=1`, `SIAA_RENOVACAO_REPETICAO=1`, `SIAA_KEEPALIVE_ESPACAMENTO=1` (inalteradas) |
+| Renovação | ativa, não suspensa, versão 42 (restaurada 14:58); sem episódio |
+| Agenda | versão 4 (seg–sáb 07:30–23:51 BRT), inalterada |
+
+### Execução `rn-b9190142` (30/11 07:30 BRT) — fatos
+- Os três módulos vencidos às 10:30:09 UTC; renovação automática dos três; login 76 s; Acadêmico e
+  Financeiro coletados e publicados. Inscrições parou em `inscricoes_menu` (33,4 s): `fatos captura 73
+  formulario=nao aba=ausente destaque=inscricoes … motivo=formulario ausente`.
+- A captura do instante da recusa (gravada então na pasta do código, preservada em
+  `/var/lib/siaa-retencao/rn-b9190142-20261130`) mostra só a aba "Início": a consulta não tinha aberto
+  8 s depois do clique no item.
+- **Causa: não comprovada.** Não dá para distinguir lentidão de clique sem efeito.
+- Bloqueio sem repetição: conforme a política (`coleta_falhou` só repete com HTTP 302).
+- Inscrições bloqueada sondada a cada 5–8 min (17 pings 302): o espaçamento só valia para os automáticos.
+
+### Correções implantadas
+- **#53 (API):** espaçamento também para Inscrições renovável. Efeito observado: ping 14:48:45 (302)
+  agendou a próxima sonda para +15 min; ciclo 14:53:51 adiou Inscrições sem tocar o SIAA, com
+  Acadêmico e Financeiro sondados normalmente.
+- **#52 (executor):** Inscrições espera até 20 s pelo formulário (relendo, sem novo clique); recusa grava
+  recorte sanitizado em `/estado/diagnostics/paradas`. Prova controlada dos três módulos (publicação 0,
+  12:38 UTC) aprovada em 286 s — confirma o fluxo, não a causa.
+- Política de repetição de `coleta_falhou` **não alterada**.
+
+### Recuperação (pedido único "Renovar agora", 14:58:46 UTC)
+- Estado relido antes: Inscrições expirada e bloqueada, sem execução, `alvos.renovar_agora=['inscricoes']`.
+- `rn-3dea932a` (manual, só Inscrições): 188,9 s; login 7 ações (90,7 s); menu 36,8 s; coleta 84,8 s;
+  `ping_ok`; publicação ok (recibo consistente, origem `publicacao`); validação JSF imediata `ping_ok`.
+- Keepalive 15:06:32: três módulos 200; Inscrições `ping_ok` modo JSF; ritmo normal restaurado; episódio
+  encerrado; alertas zerados. Acadêmico e Financeiro não incluídos.
+
+### Backups
+- API: `/var/lib/siaa-retencao/pre-api-53-20261130-esp` (tags `:pre-53-20261130-esp`).
+- Executor: `/var/lib/siaa-retencao/pre-exec-52-20261130-esp` (`siaa-executor-linux:pre-52-20261130-esp`).
+
+### Pendências
+1. Observar a próxima renovação automática com os três módulos (07:30 BRT): se Inscrições recusar de novo,
+   a captura sanitizada agora fica em `paradas`.
+2. Histórico rotula o adiamento por espaçamento como `pausa_indisponibilidade` (cosmético).
+3. Itens da revisão de estabilidade do painel (lock_timeout, healthcheck) continuam abertos.
 
 ## 29/11 — Inscrições: publicação validada e automação ativada
 
