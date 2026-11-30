@@ -229,8 +229,9 @@ def keepalive_once(
         em_pausa = False
     if em_pausa and agora < int(pausa.get("proxima_sonda") or 0):
         return _adiado(module)
-    if not manual and not em_pausa:
-        # Módulo expirado/bloqueado: espaçamento próprio (PR 3, desligado por padrão).
+    if (not manual or session_store.modulo_renovavel(module)) and not em_pausa:
+        # Módulo expirado/bloqueado: espaçamento próprio (PR 3, desligado por padrão). Inscrições
+        # entra só com a renovação automática dela ligada (30/11/2026: bloqueada e sondada a cada ciclo).
         from src import espacamento_pings
 
         if espacamento_pings.decidir(module, agora) is not None:

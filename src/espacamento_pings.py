@@ -45,7 +45,7 @@ def ler() -> dict:
     saida = {}
     if isinstance(dados, dict):
         for m, d in dados.items():
-            if (m in session_store.MODULOS_AUTOMATICOS and isinstance(d, dict)
+            if (m in session_store.TODOS_MODULOS and isinstance(d, dict)
                     and type(d.get("degrau")) is int and type(d.get("proxima_sonda")) is int):
                 saida[m] = {"degrau": d["degrau"], "proxima_sonda": d["proxima_sonda"],
                             "hash": d.get("hash") if isinstance(d.get("hash"), str) else None,
@@ -103,7 +103,9 @@ def situacao(module: str, agora_ms: int) -> tuple[str, int | None]:
 
 def decidir(module: str, agora_ms: int) -> dict | None:
     """None = sondar agora. Senão, ``{"motivo", "proxima_sonda"}`` (não sondar)."""
-    if not ativo() or session_store.modulo_manual(module):
+    # Inscrições (manual) só é espaçada com a renovação automática dela ligada; desligada, segue o
+    # ritmo do módulo manual, como antes.
+    if not ativo() or not session_store.modulo_renovavel(module):
         return None
     try:
         agora = int(agora_ms)
