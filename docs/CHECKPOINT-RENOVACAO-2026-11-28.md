@@ -1,5 +1,66 @@
 # Checkpoint — renovação automática (28–30/11/2026)
 
+## 30/11 (tarde) — Falha de Inscrições 16:20 UTC, #54 e #55, reconciliação implantada
+
+Ponto retomável. **Atualizado em 30/11/2026 18:50 UTC.**
+
+### Em produção agora
+| Componente | Versão |
+|---|---|
+| API `eduit_insights` | `main` `7ed4869` (#55, árvore `78048e1` = head `4a7f4e9`), deploy 18:19 UTC; hashes de `src` iguais a `main` em session-api, keepalive e alertas |
+| Executor `siaa-executor-linux` | **inalterado**: `d7e409e` (#52), imagem `6bca69dc` |
+| Painel / consumidor / #38 | inalterados |
+| Configurações | `SIAA_RENOVACAO_INSCRICOES=1`, `SIAA_RENOVACAO_REPETICAO=1`, `SIAA_KEEPALIVE_ESPACAMENTO=1` (inalteradas) |
+| Renovação | ativa, não suspensa (suspensa 18:18–18:20 para o deploy), versão 44; sem episódio |
+| Agenda | versão 4, inalterada |
+
+### Falha `rn-133e0333` (16:20:52–16:21:19 UTC, só Inscrições) — causa comprovada
+- O SIAA já estava autenticado (0 ações), e a recuperação das 15:02 tinha deixado a aba e o item de Inscrições abertos.
+- `open_rede` deduzia o módulo pelo filtro: `wsvcon01.jsf` virava "financeiro", e a tela foi recusada como
+  "tela academica" antes de qualquer clique. Observado sem clique: `identified=inscricoes highlight=inscricoes`.
+- A execução das 07:30 só passou por essa etapa porque a tela deixada era a do Financeiro.
+- O renovador relatava `login_remoto` para uma falha de coleta.
+- Artefatos em `/var/lib/siaa-retencao/incidente-inscricoes-20261130-1620`.
+
+### PR #54 (executor) — **aprovado em teste, ainda não mesclado/implantado**
+- Mudanças:
+  - módulo explícito em `open_rede`; Inscrições pode partir de qualquer um dos três módulos reconhecidos;
+  - releitura estrita do campo do filtro (psm 7, 4x/2x, nome exato, outro filtro ou ambiguidade anulam);
+  - etapa real `coleta:<etapa>` no log local (a API recebe `desconhecida`).
+- Prova 1 (17:14): passou da tela, parou na confirmação do filtro. O OCR leu `wsveon01`; o recorte mostra `wsvcon01.jsf` correto.
+- Prova 2 (18:00–18:02, `cb882a8ca2279ee6373f64b0f1a2910be2b9364e`, publicação 0): ponta a ponta ok,
+  `releitura=wsvcon01jsf`, `ping_ok`, 114,7 s, sem publicar.
+- Suíte: 705 testes, mesmas 9 falhas/erros pré-existentes da base.
+- Implantação parada: o SHA da autorização (`…8cb2279…`) diverge do real (`…8ca2279…`) por erro de
+  transcrição no relatório. Aguarda confirmação.
+
+### PR #55 (API) — implantado
+- Os commits por compare-and-set devolvem o hash gravado. O keepalive registra, por sonda, a versão testada e a persistida.
+- A renovação encadeia as sondas: a persistida é a atual, e a segunda sonda testou a persistida pela primeira.
+- Antes, com o `TS01` rotacionando a cada 200, a reconciliação nunca fechava episódio.
+- Suíte da API com as três flags em 1: 618 OK. Os testes de reconciliação exercitam a política ligada
+  (`repeticao_ativa()` verdadeiro em 154 consultas, 26 reconciliações, 4 fechamentos).
+
+### Observado depois do deploy (só leitura, `observacao.log` no backup)
+- 18:24:15: Inscrições 302 (ping com sinal de login, confirmado por GET), o mesmo padrão das 16:20. Os
+  outros dois módulos deram 200.
+- 18:31:53: 200 com rotação; testou `f38882e5` e gravou `fdc857d1` (= atual). A cadeia começa.
+- 18:39:23: 200 com rotação; testou `fdc857d1` (= a gravada pela primeira) e gravou `842ec502` (= atual).
+- **18:39:53: episódio `ep-9d4eb5a4` encerrado automaticamente**, sem execução, sem Liberar e sem alterar o
+  orçamento. Alerta `c74b48c3` recuperado ("normalizado às 15:40 BRT, aberto às 13:21 BRT").
+
+### Backups e rollback
+- API: `/var/lib/siaa-retencao/pre-api-55-20261130` (estado, config, imagens; tags `:pre-55-20261130`).
+- Executor: o backup `pre-exec-52-20261130-esp` continua sendo o da imagem em produção.
+
+### Pendências
+1. Confirmar o SHA do #54 e implantar o executor (backup, suspensão, trava livre, hashes).
+2. **302 passageiro de Inscrições** (16:20 e 18:24): nos dois casos, a mesma sessão volta ao 200 cerca de
+   8 min depois, sem republicação. Acadêmico e Financeiro deram 200 nos mesmos ciclos. **Causa não
+   investigada.** Houve uso do navegador remoto antes (15:02 e 18:00–18:02), mas sem relação comprovada.
+3. O histórico rotula o adiamento por espaçamento como `pausa_indisponibilidade` (cosmético).
+4. Itens do painel (lock_timeout, healthcheck) continuam abertos.
+
 ## 30/11 — Falha de Inscrições na execução das 07:30, correções e recuperação
 
 Ponto retomável. **Atualizado em 30/11/2026 15:10 UTC.**
