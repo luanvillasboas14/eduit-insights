@@ -27,6 +27,7 @@ from canvas_remote.canvas_actions import (
     matching,
     read_clipboard,
     read_ocr,
+    bounded_seconds,
     read_region,
     read_words,
     refresh,
@@ -596,6 +597,57 @@ def prepare_start(page, log: RunLog, deadline: float | None = None) -> None:
         _pause(0.4, deadline)
 
 
+# Espera pelo formulário depois do clique no item do menu, por módulo (padrão 8 s). Inscrições
+# abre por index.jsp/token e, depois da recarga do portal, pode demorar mais (30/11/2026:
+# recusa com só a aba "Início" aberta). Lê a tela durante a espera e sai ao reconhecer.
+_ESPERA_FORMULARIO_S = {"inscricoes": 20.0}
+_ESPERA_FORMULARIO_PADRAO_S = 8.0
+
+
+def _aguardar_formulario(page, modulo: str, deadline: float | None) -> View:
+    """Releituras até o formulário do módulo ser reconhecido ou o tempo acabar. Não clica."""
+    agora = time.perf_counter()
+    limite = agora + bounded_seconds(_ESPERA_FORMULARIO_S.get(modulo, _ESPERA_FORMULARIO_PADRAO_S), deadline, agora)
+    view = refresh(page)
+    while not _form_matches(view, modulo) and time.perf_counter() < limite:
+        _pause(min(0.7, max(0.0, limite - time.perf_counter())), deadline)
+        view = refresh(page)
+    return view
+
+
+# Barra do usuário do SIAA ("<login> (sair)") e números de documento/registro: cobertos na captura.
+_SENSIVEL_TELA = re.compile(r"\(?\s*sair\s*\)?|\d{3}[.\s]?\d{3}[.\s]?\d{3}", re.IGNORECASE)
+
+
+def _preservar_recusa(view: View, tab_box, texto: str, modulo: str) -> str | None:
+    """Recorte da área das abas no instante da recusa, sanitizado, em <estado>/diagnostics/paradas.
+
+    Cobre as linhas sensíveis lidas por OCR (DevTools, barra do usuário, números) e passa pela
+    sanitização das paradas (`login_actions._ocultar_captura`). Sem sanitização garantida, só o texto
+    é gravado. Falha de gravação não muda a recusa."""
+    from canvas_remote import paradas
+
+    png = None
+    try:
+        import cv2
+
+        x0, y0, x1, y1 = tab_box
+        recorte = view.bgr[y0:y1, x0:x1].copy()
+        if recorte.size and int(recorte.max()) >= 8:
+            for line in read_region(view, tab_box, psm=11):
+                if line.has_box() and (_SENSIVEL_DEVTOOLS.search(line.text) or _SENSIVEL_TELA.search(line.text)):
+                    cv2.rectangle(recorte, (int(line.box_left) - x0 - 3, int(line.box_top) - y0 - 3),
+                                  (int(line.box_right) - x0 + 3, int(line.box_bottom) - y0 + 3), (0, 0, 0), -1)
+            ok, codificada = cv2.imencode(".png", recorte)
+            if ok:
+                from canvas_remote.login_actions import _ocultar_captura
+
+                png = _ocultar_captura(codificada.tobytes())
+    except Exception:
+        png = None  # sanitização não garantida: fica só o texto
+    return paradas.preservar(png, texto, origem=f"recusa-{modulo}")
+
+
 def _refuse_screen(view: View, facts: ScreenFacts, modulo: str) -> None:
     reason = confirmation_block(facts, modulo) or "modulo nao identificado"
     tab_box = (
@@ -604,22 +656,17 @@ def _refuse_screen(view: View, facts: ScreenFacts, modulo: str) -> None:
         int(view.shot_w * 0.78),
         int(view.shot_h * 0.36),
     )
-    crop = view.bgr[tab_box[1]:tab_box[3], tab_box[0]:tab_box[2]]
-    path = Path(__file__).resolve().parent / "diagnostics" / f"captura-{view.capture_id}-transicao.png"
-    if crop.size and int(crop.max()) >= 8:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        import cv2
-
-        cv2.imwrite(str(path), crop)
-    print(
+    linha = (
         f"fatos captura {view.capture_id} "
         f"formulario={'sim' if facts.form_present else 'nao'} "
         f"aba={facts.identified or 'ausente'} "
         f"destaque={facts.highlight or 'ausente'} "
         f"corpo={facts.form_module or 'ausente'} "
-        f"motivo={reason.replace('_', ' ')}",
-        flush=True,
+        f"motivo={reason.replace('_', ' ')}"
     )
+    print(linha, flush=True)
+    nome = _preservar_recusa(view, tab_box, linha, modulo)
+    print(f"recusa preservada {nome}" if nome else "recusa nao preservada", flush=True)
     raise RuntimeError(reason.replace("_", " "))
 
 
@@ -717,12 +764,7 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
             _parar_menu(view, log, spec, "item de consulta ambiguo")
         if child.ponto is not None:
             _clicar_alvo(view, child, box)
-            view = wait_refresh(
-                page,
-                lambda current: _form_matches(current, spec["modulo"]),
-                timeout=8,
-                deadline=deadline,
-            )
+            view = _aguardar_formulario(page, spec["modulo"], deadline)
             if _form_matches(view, spec["modulo"]):
                 return
             for _tab_try in range(2):
