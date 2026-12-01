@@ -1,4 +1,53 @@
-# Checkpoint — renovação automática (28–30/11/2026)
+# Checkpoint — renovação automática (28/11–01/12/2026)
+
+## 01/12 — #56 implantado; recuperação manual de Inscrições falhou na limpeza da Rede
+
+Ponto retomável. **Atualizado em 01/12/2026 15:15 UTC.**
+
+### Em produção agora
+| Componente | Versão |
+|---|---|
+| API `eduit_insights` | `main` `7ed4869` (#55), inalterada |
+| Executor `siaa-executor-linux` | `feat/executor-linux` `9a98a77` (#56, árvore `efddf8d` = head `f4d93a60a2a0f18401d45be03576b54b9113e936`), imagem `00b5ad93`, deploy 14:58 UTC; 23 arquivos `canvas_remote` iguais ao merge; montagens e flags iguais; CDP ok |
+| Renovação | ativa, não suspensa (suspensa 14:54–14:59 para o deploy), versão 48 |
+| Agenda, política de tentativas, painel, consumidor, #38 | inalterados |
+
+### Antes (30/11 19:21–19:51 e 01/12)
+- `rn-8dea7652` e `rn-4ce04875`: o Edge remoto está com "Manter log" marcado. Com várias linhas
+  `wsvcon01.jsf` na Rede, `primeira_lista` copiou a mais antiga, e a validação deu 302. Inscrições ficou
+  bloqueada por `orcamento_esgotado`.
+- A queda da sessão publicada às 19:24 (302 às 19:34) é um problema distinto, **sem causa comprovada**.
+- **#56:** Rede limpa (indicador ou rodapé "0 / N"), uma única requisição nova (nome exato, documento,
+  200), reconferida na cópia, e impressão digital do cookie.
+  - Prova 2 (30/11 21:02, publicação 0) ok: `jsessionid_sha256=8ae2897c58d1`, diferente da sessão
+    que caiu.
+- **01/12:** Acadêmico e Financeiro renovaram às 07:30 BRT. O Acadêmico teve um 302 passageiro às 14:06
+  UTC (mesmo arquivo de cookie voltou a 200 às 14:13) e foi reconciliado sozinho às 14:21:56.
+
+### Recuperação manual (pedido único `rn-2b99d321`, 15:00:01–15:02:26 UTC)
+- **Antes do pedido:** alvos `["inscricoes"]`, sem execução ativa, Inscrições bloqueada e expirada.
+  O pedido foi enviado com confirmação só de Inscrições.
+- **Login:** completo, com 7 ações (o deploy reiniciou o Chrome). Rede aberta e filtro confirmado.
+- **Parada:** `inscricoes_limpeza`, `limpeza_malsucedida`, com `linhas_antes=0`. Dentro da janela de 6 s,
+  as leituras não deram duas vezes seguidas "vazia".
+- **Sem publicação:** nenhum `POST /session/*`. Episódio `ep-1985ec87` bloqueado por `falha_execucao`;
+  alerta "Renovação SIAA falhou" aberto. Não houve repetição nem Liberar.
+- **Diagnóstico** (`/var/lib/siaa-retencao/incidente-insc-20261201-1500`), lido depois, sem clique:
+  - lista vazia com o indicador; quatro leituras seguidas deram "vazia";
+  - o tooltip "Limpar log de rede - Ctrl+L" confirma que o clique foi no botão certo;
+  - o código não registra o estado de cada leitura intermediária, então **qual leitura falhou não está
+    comprovado**.
+
+### Backups
+- Executor: `/var/lib/siaa-retencao/pre-exec-56-20261201` (imagem `6479e4ac`, tag
+  `siaa-executor-linux:pre-56-20261201`, montagens, flags, config).
+
+### Pendências
+1. Registrar o estado de cada leitura da limpeza (sanitizado) e decidir a janela de confirmação com
+   evidência, antes de nova tentativa.
+2. Inscrições segue bloqueada. A recuperação depende de nova autorização.
+3. 302 passageiros (Inscrições 30/11 16:20 e 18:24; Acadêmico 01/12 14:06) com o mesmo arquivo de
+   cookie: causa não investigada.
 
 ## 30/11 (tarde) — Falha de Inscrições 16:20 UTC, #54 e #55, reconciliação implantada
 
