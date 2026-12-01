@@ -1,5 +1,38 @@
 # Checkpoint — renovação automática (28/11–01/12/2026)
 
+## 01/12 (tarde) — #57 implantado; pedido de Inscrições não enviado (alvos incluem Acadêmico)
+
+Ponto retomável. **Atualizado em 01/12/2026 17:45 UTC.**
+
+### Em produção agora
+| Componente | Versão |
+|---|---|
+| API `eduit_insights` | `main` `7ed4869` (#55), inalterada |
+| Executor | `feat/executor-linux` `e863fdf` (#57, árvore `42722b0` = head `04316e78d558c9a032518729ae896fbb2de61e05`), imagem `1880f31c`, deploy 17:38 UTC; 23 arquivos iguais ao merge; montagens e flags iguais; CDP ok |
+| Renovação | ativa, não suspensa (suspensa 17:3x–17:39 para o deploy), versão 50 |
+| Agenda, política, painel, consumidor, #38 | inalterados |
+
+### #57
+- **Limpeza:** confirmação por leituras, até 5, com duas "vazia" seguidas. Antes era uma janela de 6 s, onde
+  só cabiam duas leituras de 2,8–6,9 s cada.
+- **Registro:** sanitizado, por leitura.
+- **Botão Limpar:** só na barra da Rede identificada (âncora "Manter log") e com um único par gravação + Limpar.
+  O link vermelho "(sair)" da página do SIAA tinha virado um segundo "botão de gravação" (prova das 15:58).
+- **Prova final** (16:34–16:36, publicação 0) ok: limpeza, uma requisição nova, cópia, validação JSF `ping_ok`.
+- **Interferência nas provas das 15:37 e 15:54:** a sessão remota estava em uso pelo titular (janela do Portal de
+  Polos em primeiro plano). Fechei a janela com a autorização dele.
+
+### Pedido manual — não enviado
+- **Depois do deploy:** alvos de "Renovar agora" = `["academico", "inscricoes"]`, não só Inscrições.
+- **Acadêmico:** reexpirou às 15:41:59 UTC e deu 302 às 16:40:03. Desde então está adiado pelo espaçamento
+  ("pausa"), com `repetir=True`, e o episódio está bloqueado por Inscrições (`falha_execucao`).
+- **Causa da reexpiração do Acadêmico:** não investigada. Houve reconexões e logins remotos das provas entre
+  15:37 e 15:59, mas sem relação comprovada.
+- Inscrições continua expirada e bloqueada. Não usei Liberar.
+
+### Backups
+- Executor: `/var/lib/siaa-retencao/pre-exec-57-20261201` (imagem `00b5ad93`, tag `siaa-executor-linux:pre-57-20261201`).
+
 ## 01/12 — #56 implantado; recuperação manual de Inscrições falhou na limpeza da Rede
 
 Ponto retomável. **Atualizado em 01/12/2026 15:15 UTC.**
