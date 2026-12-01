@@ -1517,8 +1517,15 @@ def _click_bash(view: View, bash) -> None:
     )
 
 
-def _locate_list(view: View, spec: dict, log: RunLog) -> ShotTarget:
-    """Alvo da cópia: a linha do módulo na lista desta captura."""
+def _locate_list(view: View, spec: dict, log: RunLog, linha_nova=None) -> ShotTarget:
+    """Alvo da cópia: a linha do módulo na lista desta captura.
+
+    ``linha_nova`` (Inscrições, Rede limpa): só a requisição nova, reconferida nesta captura
+    (``rede_limpa.alvo_da_copia``); nunca ``primeira_lista``."""
+    if linha_nova is not None:
+        from canvas_remote import rede_limpa
+
+        return rede_limpa.alvo_da_copia(view, spec, log, linha_nova)
     rede = _rede(view)
     if rede is None:
         raise RuntimeError("rede ausente")
@@ -1581,11 +1588,12 @@ def _aguardar_clipboard(before: str, deadline: float | None) -> tuple[str, int]:
     return "", len(_ESPERAS_CLIPBOARD)
 
 
-def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None) -> dict[str, str]:
-    """Clica com o direito na linha da lista e copia só cURL (bash)."""
+def copy_request_bash(page, spec: dict, log: RunLog, deadline: float | None,
+                      linha_nova=None) -> dict[str, str]:
+    """Clica com o direito na linha da lista e copia só cURL (bash). ``linha_nova``: só a linha nova."""
     ensure_deadline(deadline)
     view = refresh(page)
-    target = _locate_list(view, spec, log)
+    target = _locate_list(view, spec, log, linha_nova)
     click_target(view, target, button="right")
     _pause(0.45, deadline)
     view = refresh(page)
@@ -2220,36 +2228,31 @@ def _recarregar_portal(page, log: RunLog, deadline: float | None) -> None:
         raise RuntimeError("portal nao recarregou")
 
 
-def _aguardar_200(page, spec: dict, deadline: float | None, segundos: float = 20.0) -> None:
-    """Espera a linha do GET de abertura com 200. Não clica em nada."""
-    limite = time.perf_counter() + segundos
-    while True:
-        ensure_deadline(deadline)
-        if _finished_word(refresh(page), spec) is not None:
-            return
-        if time.perf_counter() >= limite:
-            raise RuntimeError("requisicao 200 ausente")
-        _pause(0.5, deadline)
-
-
 def _coletar_inscricoes(page, spec: dict, log: RunLog, deadline: float) -> tuple[dict[str, str], str]:
-    """Rede aberta e filtrada antes de abrir o item; portal recarregado; item pelo menu; cópia do
-    GET de abertura (200, documento). Sem CPF e sem POST de consulta."""
+    """Rede aberta e filtrada; Rede LIMPA (vazia confirmada) antes da recarga do portal; item pelo
+    menu; cópia só do GET de abertura gerado agora (nome exato, documento, 200, linha única,
+    reconferida na captura da cópia). Sem CPF e sem POST de consulta. Ver ``rede_limpa``."""
+    from canvas_remote import rede_limpa
+
     modulo = spec["modulo"]
     with log.stage(f"{modulo}_rede"):
         open_rede(page, spec["filtro"], log, deadline, modulo=spec["modulo"])
+    with log.stage(f"{modulo}_limpeza"):
+        rede_limpa.limpar_rede(page, spec, log, deadline)
     with log.stage(f"{modulo}_recarga"):
         _recarregar_portal(page, log, deadline)
+        rede_limpa.confirmar_vazia(page, spec, log, "do_menu", deadline)
     with log.stage(f"{modulo}_menu"):
         open_consulta(page, spec, log, deadline)
     with log.stage(f"{modulo}_confirmacao"):
         _confirmar_modulo(page, modulo)
     with log.stage(f"{modulo}_abertura"):
-        _aguardar_200(page, spec, deadline)
+        linha_nova = rede_limpa.aguardar_requisicao_nova(page, spec, log, deadline)
     with log.stage(f"{modulo}_copia"):
-        item = copy_request_bash(page, spec, log, deadline)
+        item = copy_request_bash(page, spec, log, deadline, linha_nova=linha_nova)
     header = log.held_cookie
     log.held_cookie = ""
+    print(f"{modulo} copia {rede_limpa.impressao_digital(header)}", flush=True)
     return item, header
 
 
