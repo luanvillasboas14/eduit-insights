@@ -34,3 +34,7 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   prova do #56. Depois do Limpar e do F5 do portal, com "Manter log", a lista filtrada por `wsvcon01.jsf`
   está vazia, mas mostra os cabeçalhos e o rodapé "0 / 38 solicitações" no lugar do indicador de lista
   vazia. Mesma sanitização: só o DevTools (x ≥ 1447, y ≥ 83).
+- `rede_inscricoes_vazia_indicador.png`: captura **real** (01/12/2026 ~15:05 UTC, só leitura) depois da
+  parada de `rn-2b99d321`. DevTools aberto na sessão nova (login completo), lista filtrada por
+  `wsvcon01.jsf` vazia com o indicador "No momento registrando a atividade de rede" e o tooltip do
+  botão Limpar visível. Mesma sanitização: só o DevTools (x ≥ 1447, y ≥ 83).

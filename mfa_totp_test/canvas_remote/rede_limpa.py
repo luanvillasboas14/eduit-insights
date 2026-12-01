@@ -35,7 +35,12 @@ from dataclasses import dataclass
 MARCADORES_LISTA_VAZIA: tuple[str, ...] = ("no momento registrando a atividade",)
 
 TOL_LINHA = 6            # px: mesma linha da lista entre capturas
-ESPERA_LIMPEZA_S = 6.0
+# Confirmação da limpeza por NÚMERO de leituras, não por segundos. 01/12/2026 (rn-2b99d321): cada
+# leitura (captura + OCR do painel) leva 2,8–3,6 s no Edge remoto (medido; mais sob carga), e a janela
+# antiga de 6 s só cabia duas: uma única leitura não-vazia logo depois do clique derrubava a coleta
+# mesmo com a lista vazia em seguida. Com até 5 leituras, ainda são exigidas duas "vazia" SEGUIDAS;
+# duas "não vazia" seguidas param na hora (linhas não somem sozinhas). O prazo da coleta continua valendo.
+LEITURAS_LIMPEZA = 5
 ESPERA_LINHA_NOVA_S = 20.0
 
 # Nome exato na coluna Nome (o OCR pode perder o ponto): "wsvcon01.jsf" ou "wsvcon01jsf".
@@ -258,39 +263,70 @@ def avaliar_requisicao_unica(leitura: LeituraLista | None) -> tuple[float | None
     return y, "ok"
 
 
-def botao_limpar(view, rede):
-    """Botão "Limpar" da Rede: o círculo logo à direita do botão de gravação (PR #38).
+def barra_da_rede(view, rede):
+    """Faixa da barra de ferramentas da Rede à esquerda de "Manter log" (ou "Preserve log"), na mesma
+    linha. É onde ficam os botões de gravação e Limpar. None = barra não identificada sem dúvida.
 
-    O botão de gravação é o único círculo da barra com vermelho dentro; a média dos pixels vermelhos
-    da faixa não serve (o ClearType deixa vermelho no texto). None = não localizado sem ambiguidade.
-    """
+    01/12/2026 (prova do #57): a faixa antiga começava em x=729 e incluía a página do SIAA; o link
+    vermelho "(sair)" da barra do usuário virou um segundo "botão de gravação" e a busca recusou."""
+    from canvas_remote import collect_flow as cf
+    from canvas_remote.canvas_actions import read_words
+    from remoteapp_ocr import normalize_text
+
+    if rede is None:
+        return None
+    palavras = read_words(view, cf._toolbar_box(view, rede, 46), psm=11)
+    ancoras = []
+    for w in palavras:
+        if normalize_text(w.text) not in ("manter", "preserve", "preservar"):
+            continue
+        if any(normalize_text(o.text) == "log" and abs(o.center_y - w.center_y) <= 8
+               and 0 < o.box_left - w.box_right <= 40 for o in palavras):
+            ancoras.append(w)
+    if len(ancoras) != 1:
+        return None
+    a = ancoras[0]
+    if a.center_y <= rede.box_bottom:  # a barra fica abaixo da aba Rede
+        return None
+    x1 = int(a.box_left) - 4
+    return max(0, x1 - 170), max(0, int(a.center_y) - 14), x1, min(view.shot_h, int(a.center_y) + 14)
+
+
+def par_gravacao_limpar(circulos) -> tuple[float, float] | None:
+    """Função pura. ``circulos``: [(x, y, r, vermelho)]. Exatamente um círculo vermelho (gravação) e,
+    à direita dele (12–48 px, mesma linha), exatamente um círculo não-vermelho (Limpar). Senão None."""
+    gravacao = [c for c in circulos if c[3]]
+    if len(gravacao) != 1:
+        return None
+    gx, gy = gravacao[0][0], gravacao[0][1]
+    limpar = [c for c in circulos if not c[3] and 12 <= c[0] - gx <= 48 and abs(c[1] - gy) <= 6]
+    if len(limpar) != 1:
+        return None
+    return limpar[0][0], limpar[0][1]
+
+
+def botao_limpar(view, rede):
+    """Botão "Limpar" da Rede: só dentro da barra identificada (``barra_da_rede``) e só com um único
+    par gravação + Limpar (``par_gravacao_limpar``). Na dúvida, None (nada é clicado)."""
     import cv2
 
-    from canvas_remote import collect_flow as cf
-
-    x0, y0, x1, y1 = cf._toolbar_box(view, rede, 46)
+    faixa = barra_da_rede(view, rede)
+    if faixa is None:
+        return None
+    x0, y0, x1, y1 = faixa
     band = view.bgr[y0:y1, x0:x1]
     if band.size == 0:
         return None
     gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
-    circles = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT, 1, 18, param1=80, param2=16, minRadius=5, maxRadius=14)
-    if circles is None:
+    achados = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT, 1, 18, param1=80, param2=16, minRadius=5, maxRadius=14)
+    if achados is None:
         return None
     red = (band[:, :, 2] > 150) & (band[:, :, 1] < 120) & (band[:, :, 0] < 120)
-
-    def _vermelho(cx: float, cy: float, r: float) -> bool:
+    circulos = []
+    for cx, cy, r in achados[0]:
         sub = red[max(0, int(cy - r)):int(cy + r) + 1, max(0, int(cx - r)):int(cx + r) + 1]
-        return int(sub.sum()) >= 18
-
-    pontos = [(float(c[0]), float(c[1]), float(c[2])) for c in circles[0]]
-    gravacao = [p for p in pontos if _vermelho(*p)]
-    if len(gravacao) != 1:
-        return None
-    gx, gy, _r = gravacao[0]
-    candidatos = [(x0 + x, y0 + y) for x, y, _ in pontos if 12 <= x - gx <= 48 and abs(y - gy) <= 6]
-    if len(candidatos) != 1:
-        return None
-    return candidatos[0]
+        circulos.append((x0 + float(cx), y0 + float(cy), float(r), int(sub.sum()) >= 18))
+    return par_gravacao_limpar(circulos)
 
 
 def _parar(log, motivo: str, **contagens) -> None:
@@ -299,6 +335,56 @@ def _parar(log, motivo: str, **contagens) -> None:
     log.diagnostics.append(nota)
     print(nota, flush=True)
     raise RuntimeError("rede limpa " + motivo.replace("_", " "))
+
+
+def _evidencia(leitura: LeituraLista | None) -> str:
+    """Qual evidência de lista vazia a leitura trouxe (só o tipo, nunca o texto)."""
+    if leitura is None:
+        return "ilegivel"
+    if any(m in t for t in leitura.textos for m in MARCADORES_LISTA_VAZIA):
+        return "indicador"
+    if leitura.cabecalho and leitura.rodape == "zero":
+        return "rodape_zero"
+    return "nenhuma"
+
+
+def _ler_e_registrar(page, spec: dict, log, fase: str, n: int, inicio: float) -> tuple[str, LeituraLista | None]:
+    """Uma leitura da lista com o registro sanitizado: fase, número, instante desde o início da fase,
+    duração (captura + OCR), linhas, evidência de lista vazia e estado/motivo. Nada da página."""
+    from canvas_remote import collect_flow as cf
+
+    t0 = time.perf_counter()
+    leitura = ler_lista(cf.refresh(page), spec)
+    dur = time.perf_counter() - t0
+    estado = avaliar_lista_vazia(leitura)
+    linhas = len(leitura.modulo) if leitura is not None else "ilegivel"
+    nota = (f"rede_limpa leitura fase={fase} n={n} t={t0 - inicio:.1f}s dur={dur:.1f}s "
+            f"linhas={linhas} evidencia={_evidencia(leitura)} estado={estado}")
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+    return estado, leitura
+
+
+def confirmar_limpeza(page, spec: dict, log, deadline: float | None) -> str | None:
+    """Depois do clique em Limpar: ``None`` com duas leituras "vazia" seguidas (evidência positiva);
+    senão o motivo. Até ``LEITURAS_LIMPEZA`` leituras; duas "nao_vazia" seguidas param na hora."""
+    from canvas_remote import collect_flow as cf
+
+    estados: list[str] = []
+    inicio = time.perf_counter()
+    for n in range(1, LEITURAS_LIMPEZA + 1):
+        cf.ensure_deadline(deadline)
+        cf._pause(0.3, deadline)
+        estado, _leitura = _ler_e_registrar(page, spec, log, "limpeza", n, inicio)
+        estados.append(estado)
+        if estados[-2:] == ["vazia", "vazia"]:
+            return None
+        if estados[-2:] == ["nao_vazia", "nao_vazia"]:
+            return "limpeza_malsucedida"
+    ultimo = estados[-1]
+    if ultimo in ("vazia", "nao_vazia"):
+        return "limpeza_nao_confirmada"
+    return ultimo
 
 
 def limpar_rede(page, spec: dict, log, deadline: float | None) -> int | str:
@@ -317,18 +403,8 @@ def limpar_rede(page, spec: dict, log, deadline: float | None) -> int | str:
     antes = ler_lista(view, spec)
     linhas_antes = len(antes.modulo) if antes is not None else "ilegivel"
     cf.click_shot(view, botao[0], botao[1])
-    limite = time.perf_counter() + ESPERA_LIMPEZA_S
-    if deadline is not None:
-        limite = min(limite, deadline)
-    estado, seguidas = "lista_ilegivel", 0
-    while True:
-        cf._pause(0.3, deadline)
-        estado = avaliar_lista_vazia(ler_lista(cf.refresh(page), spec))
-        seguidas = seguidas + 1 if estado == "vazia" else 0
-        if seguidas >= 2 or time.perf_counter() + 0.3 >= limite:
-            break
-    if seguidas < 2:
-        motivo = "limpeza_malsucedida" if estado in ("nao_vazia", "vazia") else estado
+    motivo = confirmar_limpeza(page, spec, log, deadline)
+    if motivo is not None:
         _parar(log, motivo, linhas_antes=linhas_antes)
     nota = f"rede_limpa modulo=inscricoes linhas_antes={linhas_antes} limpeza=confirmada"
     log.diagnostics.append(nota)
@@ -341,9 +417,9 @@ def confirmar_vazia(page, spec: dict, log, momento: str, deadline: float | None 
     """Reconferência sem clicar (ex.: imediatamente antes do menu): vazia em duas capturas seguidas."""
     from canvas_remote import collect_flow as cf
 
-    seguidas, estado = 0, "lista_ilegivel"
-    for _tentativa in range(6):
-        estado = avaliar_lista_vazia(ler_lista(cf.refresh(page), spec))
+    seguidas, estado, inicio = 0, "lista_ilegivel", time.perf_counter()
+    for tentativa in range(1, 7):
+        estado, _leitura = _ler_e_registrar(page, spec, log, momento, tentativa, inicio)
         if estado == "nao_vazia":
             break
         seguidas = seguidas + 1 if estado == "vazia" else 0
@@ -361,13 +437,19 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
     if deadline is not None:
         limite = min(limite, deadline)
     anterior: float | None = None
-    motivo, total = "sem_requisicao", 0
+    motivo, total, n, inicio = "sem_requisicao", 0, 0, time.perf_counter()
     while True:
         cf.ensure_deadline(deadline)
+        n += 1
+        t0 = time.perf_counter()
         leitura = ler_lista(cf.refresh(page), spec)
         if leitura is not None:
             total = len(leitura.modulo)
         y, motivo = avaliar_requisicao_unica(leitura)
+        nota = (f"rede_limpa leitura fase=abertura n={n} t={t0 - inicio:.1f}s dur={time.perf_counter() - t0:.1f}s "
+                f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}")
+        log.diagnostics.append(nota)
+        print(nota, flush=True)
         if motivo == "trafego_concorrente":
             break  # linhas não somem da lista: esperar não resolve
         if y is not None and anterior is not None and abs(y - anterior) <= TOL_LINHA:
