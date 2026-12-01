@@ -30,6 +30,24 @@ Ponto retomável. **Atualizado em 01/12/2026 17:45 UTC.**
   15:37 e 15:59, mas sem relação comprovada.
 - Inscrições continua expirada e bloqueada. Não usei Liberar.
 
+### Pedido manual Acadêmico + Inscrições (`rn-e037399b`, 17:48:50–17:53:06 UTC)
+- **Antes do envio:** alvos exatamente `["academico", "inscricoes"]`, sem execução, trava livre. Pedido único
+  enviado; Financeiro ficou fora.
+- **Login:** completo, 7 ações.
+- **Acadêmico:**
+  - coleta 75 s, HTTP 200, consulta ok, publicado às 17:51:36 (`1cdca975`);
+  - keepalive 17:52:49 e 17:59:57 com 200 (o segundo com rotação);
+  - **resolvido 17:53:07**.
+- **Inscrições:** limpeza confirmada (duas leituras pelo indicador), vazia antes do menu (rodapé), menu e
+  formulário ok. Depois, exatamente **uma** linha nova, com 200 e tipo documento, mas `nome_nao_exato` nas seis
+  leituras; parou em `inscricoes_abertura`. Nada copiado ou publicado.
+  - **Causa:** lida na tela depois, sem clique. O ícone de documento foi lido como `QO`, e o nome ficou
+    `qowsvcon01jsf`; a regra só descarta um "o"/"0" inicial.
+- **Agora:** episódio bloqueado por Inscrições (`falha_execucao`); alerta "Renovação SIAA falhou" aberto.
+- **Diagnósticos:** `/var/lib/siaa-retencao/incidente-renov-20261201-1748`. Sem repetição, sem Liberar.
+- **Correção proposta (não feita, exige mudar código):** descartar o token do ícone (curto, à esquerda e separado
+  do nome), mantendo a comparação exata `wsvcon01.jsf`.
+
 ### Backups
 - Executor: `/var/lib/siaa-retencao/pre-exec-57-20261201` (imagem `00b5ad93`, tag `siaa-executor-linux:pre-57-20261201`).
 
