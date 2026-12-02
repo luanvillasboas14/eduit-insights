@@ -79,12 +79,14 @@ class LeituraRealTest(unittest.TestCase):
         self.assertEqual(rl.avaliar_lista_vazia(leitura), "nao_vazia")
         self.assertEqual(rl.avaliar_requisicao_unica(leitura), (None, "trafego_concorrente"))
 
-    def test_linha_selecionada_sem_nome_legivel_conta_como_linha(self) -> None:
-        # Na captura real, o nome da linha selecionada (fundo cinza) não é lido; ela conta mesmo assim
-        # e, sozinha, não é aceita (nome não exato).
+    def test_linha_selecionada_sozinha_tem_icone_separado(self) -> None:
+        # Linha selecionada (fundo cinza) isolada: o OCR lê o ícone como "QO" (x 1453–1467) e o texto
+        # "wsvcon01" "jsf" a partir de x 1472. Até 01/12/2026 isso dava "qowsvcon01jsf" e a linha era
+        # recusada como nome não exato (o mesmo defeito de rn-e037399b). Com o ícone separado pela
+        # posição, a única linha (200, documento) é aceita; linhas antigas são excluídas pela limpeza.
         leitura = rl.ler_lista(_acumulada(manter=(0,)), INSC)
         self.assertEqual(len(leitura.modulo), 1)
-        self.assertEqual(rl.avaliar_requisicao_unica(leitura), (None, "nome_nao_exato"))
+        self.assertEqual(rl.avaliar_requisicao_unica(leitura)[1], "ok")
 
     def test_rodape_nao_e_linha(self) -> None:
         leitura = rl.ler_lista(_acumulada(), INSC)
