@@ -1,5 +1,60 @@
 # Checkpoint — renovação automática (28/11–02/12/2026)
 
+## 02/12 (16:20) — #58 implantado; "Renovar agora" dos três parou em "Desconectado" do Windows App
+
+Ponto retomável. **Atualizado em 02/12/2026 16:20 UTC.**
+
+### Em produção agora
+| Componente | Versão |
+|---|---|
+| API `eduit_insights` | `main` `7ed4869` (#55), inalterada |
+| Executor | `feat/executor-linux` `acd46fc` (merge do #58; árvore `1b74131` = head `0e82e2695da93324bdfc58beea0f552ebc78c2fe`), imagem `ba688be1`, no ar desde 16:14:19 UTC |
+| Renovação | ativa, não suspensa, v52 (suspensa na v51 só durante o deploy) |
+| Agenda, flags, política, painel, consumidor, #38 | inalterados |
+
+### Implantação do #58
+- **Antes do merge:**
+  - head conferido;
+  - backup em `/var/lib/siaa-retencao/pre-exec-58-20261202`: imagem `1880f31c` salva, montagens, flags, config v50,
+    `renovacao_estado.json` e `alertas_estado.json`, com SHA256SUMS;
+  - renovação suspensa (v51), sem execução, executor livre, `prova.lock` livre e sem `atual.json`.
+- **Merge e deploy:**
+  - merge com `--match-head-commit`;
+  - um único Deploy no Easypanel.
+- **Conferido depois:**
+  - 5 arquivos do executor com o mesmo sha256 do merge (`rede_limpa`, `collect_flow`, `renovador`, `prova_sessao`,
+    `network_panel`);
+  - montagens e flags iguais ao backup (`SIAA_RENOVACAO=1`, `SIAA_SESSION_PUBLISH=0`);
+  - CDP ok (Chrome 158), renovador ativo;
+  - configuração restaurada.
+
+### Pedido manual `rn-280df26f` (Acadêmico, Financeiro e Inscrições)
+- **Antes do envio:**
+  - os três expirados (302 às 15:48:52);
+  - alvos de "Renovar agora" exatamente os três;
+  - sem execução.
+- **Envio:** a primeira tentativa foi recusada pela API com 400 (`pedido_id` exige 32 hex sem hífens) e **não criou
+  pedido**. O único pedido criado saiu em seguida.
+- **Execução** (16:15:23–16:15:48, `falhou`/`login_falhou`):
+  - Conectar e "Entrar no recurso" (senha do recurso) foram feitos;
+  - em seguida o canvas mostrou **"Desconectado — Sua sessão foi desconectada"** e a execução parou
+    (`parado desconectado`), antes do Office 365 e de qualquer credencial remota;
+  - nenhuma coleta e nenhuma publicação;
+  - `publicacao_id` sem mudança.
+- **Estado agora:**
+  - episódio `ep-1985ec87216c2dbc` com os três módulos bloqueados (`falha_login`);
+  - estado `bloqueada/revisar_e_liberar`;
+  - alerta "Renovação SIAA falhou" aberto.
+  - Nada foi repetido e Liberar não foi usado.
+- **Diagnósticos** em `/var/lib/siaa-retencao/incidente-renov-20261202-1615`: log da execução, `renovador.log` e a
+  captura da parada (`20261202T161547Z-703-login-decisao.png`, que mostra só o aviso do Windows App).
+- **Hipótese não comprovada:** o pedido saiu cerca de 1 min depois do deploy. O contêiner antigo encerrou o navegador
+  que mantinha a conexão remota aberta pelas provas (16:00–16:06), e o host remoto pode ter desconectado a conexão
+  nova enquanto encerrava a anterior. Depois do #57, o pedido saiu 10 min após o deploy e o login completo passou.
+  Também é possível que a sessão remota estivesse em uso por outra pessoa. Falta confirmar.
+- **Não verificado:** o #58 em produção (a execução não chegou à Rede).
+
+
 ## 02/12 — #58 (nome da linha pela posição) pronto em PR; Acadêmico e Financeiro parados por orçamento
 
 Ponto retomável. **Atualizado em 02/12/2026 16:10 UTC.** Produção inalterada desde 01/12 17:38 (API `7ed4869`,
