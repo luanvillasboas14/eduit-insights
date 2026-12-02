@@ -62,6 +62,7 @@ class LeituraLista:
     ok_200: tuple[float, ...] = ()
     exato: tuple[float, ...] = ()
     documento: tuple[float, ...] = ()
+    ambiguo: tuple[float, ...] = ()  # linhas com leitura ambígua do nome (ícone x texto)
     cabecalho: bool = False          # cabeçalhos da Rede (Nome, Status, ...) identificados
     filtro_ok: bool = False          # filtro do módulo confirmado no campo, nesta captura
     rodape: str = "ilegivel"         # "zero" / "nao_zero" / "ilegivel" (``avaliar_rodape``)
@@ -81,9 +82,38 @@ class LinhaLida:
     ok_200: bool
     documento: bool
     x_nome: float | None
+    nome_ambiguo: bool = False   # texto cruzando a fronteira ícone/nome, ou mais de um item no ícone
 
 
 TOL_AGRUPAR = 8  # px: palavras da mesma linha da lista
+
+# Coluna Nome (01/12/2026, rn-e037399b): o ícone de documento ocupa o começo da coluna (x 1455–1467 na
+# captura real, coluna em 1455) e o texto começa em 1473. O OCR lê o ícone como "O", "o", "QO"...; ele é
+# separado pela POSIÇÃO, nunca pelo texto: tudo que termina até a fronteira é ícone, tudo que começa
+# depois é nome. Um item que cruza a fronteira (ícone e nome grudados) ou mais de um item na faixa do
+# ícone torna a leitura ambígua — ela não é corrigida, é recusada.
+FRONTEIRA_ICONE = 16      # px a partir do início da coluna Nome
+FOLGA_NOME = 2            # px: o nome pode começar até aqui antes da fronteira
+ICONE_MAX_CHARS = 3
+
+
+def separar_nome(nomes, x_coluna: float) -> tuple[str, bool]:
+    """``nomes``: palavras da célula Nome de uma linha (ordenadas por x). Devolve (nome compacto,
+    ambíguo). Função pura: só posição, nenhum prefixo removido pelo texto."""
+    fronteira = x_coluna + FRONTEIRA_ICONE
+    icone, texto, ambiguo = [], [], False
+    for w in nomes:
+        if w.box_right <= fronteira:
+            icone.append(w)
+        elif w.box_left >= fronteira - FOLGA_NOME:
+            texto.append(w)
+        else:
+            ambiguo = True
+    if len(icone) > 1 or any(len(_compacto(w.text)) > ICONE_MAX_CHARS for w in icone):
+        ambiguo = True
+    if icone and texto and texto[0].box_left <= icone[-1].box_right:
+        ambiguo = True
+    return "".join(_compacto(w.text) for w in texto), ambiguo
 
 
 def linhas_da_lista(words, layout) -> list[LinhaLida]:
@@ -118,20 +148,19 @@ def linhas_da_lista(words, layout) -> list[LinhaLida]:
         if re.search(r"solicita|transferid|recurso", "".join(_compacto(w.text) for w in grupo)):
             break  # barra de resumo do rodapé ("3 / 221 solicitações ..."): fim da lista
         nomes = sorted((w for w in grupo if span[0] - 2 <= w.center_x < span[1]), key=lambda w: w.center_x)
-        nome = "".join(_compacto(w.text) for w in nomes)
-        nome = re.sub(r"^[^a-z0-9]+", "", nome)  # ícone do documento lido como "o", "|"...
+        nome, ambiguo = separar_nome(nomes, span[0])
         ok = status is not None and any(status[0] <= w.center_x < status[1]
                                         and re.search(r"\b200\b", _compacto(w.text)) for w in grupo)
         doc = tipo is not None and any(tipo[0] <= w.center_x < tipo[1]
                                        and _compacto(w.text).startswith("docu") for w in grupo)
         y = sum(w.center_y for w in grupo) / len(grupo)
-        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None))
+        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None, ambiguo))
     return saida
 
 
-def _nome_exato(nome: str) -> bool:
-    # O ícone de documento à esquerda pode vir como "o"/"0" grudado no nome.
-    return bool(_NOME_EXATO.match(nome) or _NOME_EXATO.match(re.sub(r"^[o0]", "", nome)))
+def _nome_exato(linha: LinhaLida) -> bool:
+    """Nome inteiro igual a ``wsvcon01.jsf`` (ponto opcional), com o ícone já separado pela posição."""
+    return not linha.nome_ambiguo and bool(_NOME_EXATO.match(linha.nome))
 
 
 # Rodapé da Rede: "<filtradas> / <total> solicitações ...". Depois do F5 do portal com "Manter log"
@@ -211,8 +240,9 @@ def ler_lista(view, spec: dict) -> LeituraLista | None:
         textos,
         tuple(l.y for l in linhas),
         tuple(l.y for l in linhas if l.ok_200),
-        tuple(l.y for l in linhas if _nome_exato(l.nome)),
+        tuple(l.y for l in linhas if _nome_exato(l)),
         tuple(l.y for l in linhas if l.documento),
+        tuple(l.y for l in linhas if l.nome_ambiguo),
         cabecalho=cabecalho,
         filtro_ok=bool(filtro_ok),
         rodape=ler_rodape(view, panel, layout) if cabecalho and not linhas else "ilegivel",
@@ -254,6 +284,8 @@ def avaliar_requisicao_unica(leitura: LeituraLista | None) -> tuple[float | None
     if len(leitura.modulo) > 1:
         return None, "trafego_concorrente"
     y = leitura.modulo[0]
+    if _perto(leitura.ambiguo, y):
+        return None, "nome_ambiguo"
     if _perto(leitura.exato, y) != 1:
         return None, "nome_nao_exato"
     if _perto(leitura.documento, y) != 1:

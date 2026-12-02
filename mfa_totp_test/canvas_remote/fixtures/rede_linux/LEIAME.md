@@ -38,3 +38,8 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   parada de `rn-2b99d321`. DevTools aberto na sessão nova (login completo), lista filtrada por
   `wsvcon01.jsf` vazia com o indicador "No momento registrando a atividade de rede" e o tooltip do
   botão Limpar visível. Mesma sanitização: só o DevTools (x ≥ 1447, y ≥ 83).
+- `rede_inscricoes_icone_qo.png`: captura **real** (01/12/2026 17:53 UTC) gravada pela própria parada de
+  `rn-e037399b` em `inscricoes_abertura` (`nome_nao_exato`). Exatamente uma linha `wsvcon01.jsf` 200,
+  documento, depois da limpeza. Na execução o OCR leu o ícone de documento (x 1453–1467) como `QO` e o
+  nome ficou `qowsvcon01jsf`; o texto começa em x 1473 (coluna Nome em 1455). Mesma sanitização: só o
+  DevTools (x ≥ 1447, y ≥ 83). Base de `test_inscricoes_nome_icone.py`.
