@@ -1,5 +1,35 @@
 # Checkpoint — renovação automática (28/11–02/12/2026)
 
+## 02/12 (16:45) — Renovação manual dos três concluída; episódio e alerta fechados
+
+Ponto retomável. **Atualizado em 02/12/2026 16:45 UTC.** Produção sem mudança desde a seção abaixo: executor
+`acd46fc` (#58), API `7ed4869` e renovação v52 ativa. Sem deploy novo, sem Liberar e sem mudar agenda, flags ou política.
+
+- **Antes do envio:**
+  - o titular confirmou que a sessão remota estava livre;
+  - `prova.lock` livre, sem `atual.json` e sem execução;
+  - os três módulos expirados (15:48:52);
+  - alvos de "Renovar agora" exatamente os três.
+- **Pedido único `rn-3bb13282`** (16:27:49–16:33:49 UTC): `concluida`, resultado `completo`.
+
+  | Módulo | Coleta e consulta | Publicação |
+  |---|---|---|
+  | Acadêmico | coleta 200; aluno encontrado e carregado, 4 iframes | 200 |
+  | Financeiro | coleta 200; consulta 200 (0 vencidos, 0 a vencer, 30 pagos) | 200, vínculo `sonda_da_publicacao` |
+  | Inscrições | limpeza confirmada; 1 requisição nova confirmada (**#58 validado em produção**); coleta 200; consulta `ping_ok` 200 | 200, vínculo `sonda_da_publicacao` |
+
+  - Login local e remoto completos (7 ações remotas).
+  - Os três com sessão validada.
+- **Fechamento:**
+  - episódio `ep-1985ec87216c2dbc` encerrado; status `concluida/renovacao_ok`;
+  - alerta "Renovação SIAA falhou" recuperado às 16:34:07.
+- **Pings depois da renovação:** 16:37:28 e 16:43:02, os três com 200 e `disponivel`, com rotação (Inscrições rotacionou
+  no segundo ciclo).
+- **Falha anterior (`rn-280df26f`, "Desconectado"):** a hipótese do deploy recente continua sem prova. Não houve
+  desconexão com o pedido enviado 13 min depois do deploy e com a sessão confirmada livre.
+- **Proposta de episódios** (módulo bloqueado não trava os demais): apresentada, **não implementada**.
+
+
 ## 02/12 (16:20) — #58 implantado; "Renovar agora" dos três parou em "Desconectado" do Windows App
 
 Ponto retomável. **Atualizado em 02/12/2026 16:20 UTC.**
