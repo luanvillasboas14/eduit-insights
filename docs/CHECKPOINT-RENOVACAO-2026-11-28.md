@@ -1,4 +1,54 @@
-# Checkpoint — renovação automática (28/11–01/12/2026)
+# Checkpoint — renovação automática (28/11–02/12/2026)
+
+## 02/12 — #58 (nome da linha pela posição) pronto em PR; Acadêmico e Financeiro parados por orçamento
+
+Ponto retomável. **Atualizado em 02/12/2026 16:10 UTC.** Produção inalterada desde 01/12 17:38 (API `7ed4869`,
+executor `e863fdf`, renovação v50 ativa). Sem merge, deploy, Liberar ou pedido manual nesta rodada.
+
+### #58 — luanvillasboas14/eduit-insights#58 (`fix/inscricoes-nome-icone`, head `0e82e2695da93324bdfc58beea0f552ebc78c2fe`)
+- **Causa da parada de `rn-e037399b`:**
+  - o OCR leu o ícone de documento como `QO`, e o nome ficou `qowsvcon01jsf`;
+  - a única linha nova tinha 200 e documento, mas foi recusada como `nome_nao_exato`.
+- **Correção:**
+  - o ícone é separado pela **posição** na coluna Nome: fronteira em 16 px; ícone em x 1453–1467 e texto em 1473;
+  - nada é removido pelo texto, e a comparação continua exata com `wsvcon01.jsf`;
+  - uma leitura ambígua é recusada com `nome_ambiguo`;
+  - requisição nova única, documento e 200 continuam exigidos.
+- **Captura real da falha** guardada como fixture: `rede_inscricoes_icone_qo.png`, só o DevTools.
+- **Segunda reprodução:** a linha selecionada da captura acumulada também lia `QO`. O teste antigo registrava a recusa
+  como esperada e foi ajustado.
+- **Testes:**
+  - suíte completa com as mesmas 3 falhas e 9 erros da base `e863fdf` (759 testes), nenhuma nova;
+  - os dois arquivos da Rede: 54 testes OK.
+- **Provas com publicação 0, código 0:**
+  - Inscrições isolada (15:59–16:03, login completo): uma linha nova `ok`, coleta 200 e consulta 200;
+  - Acadêmico seguido de Inscrições (16:03–16:06, sessão já válida, sem novo login): Acadêmico 200 e aluno
+    carregado; Inscrições com limpeza de 1 linha, linha nova `ok` e coleta e consulta 200.
+
+### Por que Acadêmico e Financeiro não renovaram hoje (fato, código implantado)
+- **Bloqueio:** `_elegivel_automatica` → `(False, "orcamento_esgotado")`.
+  - Nenhum dos dois tem bloqueio próprio. Os dois estão `repetir=True`, com evidência fresca de `sessao_expirada`.
+  - Numa simulação em memória com saldo 1, o resultado seria `aguardando_executor` com alvos `[academico, financeiro]`.
+- **Orçamento:** é **por episódio**, e não por dia nem por módulo. O episódio `ep-1985ec87216c2dbc` (desde 30/11
+  19:34) gastou 3 de 3:
+  - `rn-8dea7652` (30/11 19:34, Acadêmico + Inscrições);
+  - `rn-4ce04875` (30/11 19:50, Inscrições);
+  - `rn-29bf270d` (01/12 10:30, Acadêmico + Financeiro, **bem-sucedida**).
+  - As manuais (`rn-2b99d321` e `rn-e037399b`) não contam.
+- **Por que o episódio não fecha:** Inscrições está bloqueado (`falha_execucao`). Com isso, as reexpirações usam o
+  saldo do mesmo episódio:
+  - Acadêmico em 01/12 18:56: 302 às 18:17, 200 às 18:44 e 18:49 (resolvido às 18:49:55) e 302 de novo às 18:56;
+  - Financeiro em 02/12 10:30, cerca de 24 h depois do login de 01/12 10:34.
+- **Status exibido:** `bloqueada/episodio_bloqueado/revisar_e_liberar`, com `aguardando_repeticao` = Acadêmico e
+  Financeiro, mas saldo 0 e próxima tentativa nula. O keepalive mostra os três em "pausa" (espaçamento).
+- **Saída:**
+  - "Liberar", que dá orçamento novo; os alvos incluem os três;
+  - ou um pedido manual, que não consome orçamento;
+  - ou o episódio fechar quando Inscrições se recuperar (depende do #58 implantado).
+  - Nada disso foi feito.
+- **Observação de desenho, ainda não decidida:** um módulo travado mantém o episódio aberto e consome o orçamento
+  dos outros, inclusive com execuções bem-sucedidas.
+
 
 ## 01/12 (tarde) — #57 implantado; pedido de Inscrições não enviado (alvos incluem Acadêmico)
 
