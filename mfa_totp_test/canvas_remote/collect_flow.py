@@ -598,17 +598,18 @@ def prepare_start(page, log: RunLog, deadline: float | None = None) -> None:
         _pause(0.4, deadline)
 
 
-# Espera pelo formulário depois do clique no item do menu, por módulo (padrão 8 s). Inscrições
-# abre por index.jsp/token e, depois da recarga do portal, pode demorar mais (30/11/2026:
-# recusa com só a aba "Início" aberta). Lê a tela durante a espera e sai ao reconhecer.
-_ESPERA_FORMULARIO_S = {"inscricoes": 20.0}
-_ESPERA_FORMULARIO_PADRAO_S = 8.0
+# Espera pelo formulário depois do clique no item do menu: 20 s para todos os módulos. Lê a
+# tela durante a espera, sai ao reconhecer e não clica de novo. Inscrições foi recusado com 8 s
+# em 30/11/2026 (rn-b9190142) e passou a 20 s. Acadêmico foi recusado com 8 s em 02/12/2026
+# (rn-643e1b9e) e a captura posterior mostrou a aba e o formulário abertos: o clique tinha
+# funcionado, só demorou mais que a espera.
+_ESPERA_FORMULARIO_S = 20.0
 
 
 def _aguardar_formulario(page, modulo: str, deadline: float | None) -> View:
     """Releituras até o formulário do módulo ser reconhecido ou o tempo acabar. Não clica."""
     agora = time.perf_counter()
-    limite = agora + bounded_seconds(_ESPERA_FORMULARIO_S.get(modulo, _ESPERA_FORMULARIO_PADRAO_S), deadline, agora)
+    limite = agora + bounded_seconds(_ESPERA_FORMULARIO_S, deadline, agora)
     view = refresh(page)
     while not _form_matches(view, modulo) and time.perf_counter() < limite:
         _pause(min(0.7, max(0.0, limite - time.perf_counter())), deadline)

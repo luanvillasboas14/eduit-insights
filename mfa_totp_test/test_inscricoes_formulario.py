@@ -76,10 +76,14 @@ class EsperaFormularioTest(unittest.TestCase):
         self.assertLess(decorrido, 21.5)
         clique.assert_not_called()
 
-    def test_outros_modulos_seguem_com_8_s(self) -> None:
-        casou, decorrido, _leituras, _clique = self._rodar("academico", aparece_em=15.0)
-        self.assertFalse(casou)
-        self.assertLess(decorrido, 9.0)
+    def test_academico_e_financeiro_tambem_esperam_20_s(self) -> None:
+        # 02/12/2026 (rn-643e1b9e): o Acadêmico abriu depois dos 8 s antigos.
+        for modulo in ("academico", "financeiro"):
+            with self.subTest(modulo=modulo):
+                casou, decorrido, _leituras, clique = self._rodar(modulo, aparece_em=15.0)
+                self.assertTrue(casou)
+                self.assertLess(decorrido, 16.0)
+                clique.assert_not_called()
 
     def test_formulario_imediato_sai_na_primeira_leitura(self) -> None:
         casou, decorrido, leituras, _clique = self._rodar("inscricoes", aparece_em=0.0)
