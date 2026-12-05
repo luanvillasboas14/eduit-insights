@@ -144,7 +144,9 @@ class SequenciaAcademicoFinanceiroTest(unittest.TestCase):
         self.assertEqual(len(cliques), 2, cliques)
         for x, y in cliques:  # campo do filtro, não a aba "Rede" (y ~96)
             self.assertTrue(1340 < x < 1700 and 165 < y < 192, (x, y))
-        self.assertEqual(gravados, [])
+        # 03/12: a recusa do filtro grava só o recorte da linha do campo, nada de "sem rede".
+        self.assertEqual(len(gravados), 1, gravados)
+        self.assertTrue(gravados[0].endswith("-filtro-recusado.png"), gravados)
 
     def test_sem_rede_em_nenhuma_leitura_para_com_nota_e_recorte(self) -> None:
         motivo, cliques, teclas, digitado, log, gravados, recortes = self._abrir(_leitura(tela_sem_rede=True))

@@ -5,7 +5,14 @@
 escolha ``primeira_lista`` pegou a de cima — na ordem cronológica do DevTools, a mais antiga — e a
 validação do cookie copiado deu 302, embora o navegador mostrasse o formulário de Inscrições.
 
-Fluxo (só Inscrições; Acadêmico e Financeiro não passam por aqui):
+02/12/2026 (rn-0afbe92d e rn-abe8fc2b): o mesmo no Acadêmico. Com o DevTools da coleta anterior
+ainda aberto, a coleta achou uma linha ``consultaAcademico.jsf`` 200 já na lista, não clicou em
+Buscar ("requisicao 200 ja visivel"), copiou essa linha e a sonda deu 302. Desde então Acadêmico e
+Financeiro também passam por aqui (Limpar → vazia → um Buscar → só a linha nova), com o nome e o
+tipo da requisição do próprio módulo (``REGRAS``): ``xhr`` do Buscar, não o ``documento`` de
+Inscrições.
+
+Fluxo de Inscrições (Acadêmico e Financeiro: Limpar, vazia, Buscar e os passos 3 e 4):
 
 1. Antes da recarga do portal: um clique no botão Limpar da Rede e lista vazia **positiva** em duas
    capturas seguidas (indicador de lista vazia presente e nenhuma linha do módulo). OCR sem linhas e
@@ -46,6 +53,19 @@ ESPERA_LINHA_NOVA_S = 20.0
 # Nome exato na coluna Nome (o OCR pode perder o ponto): "wsvcon01.jsf" ou "wsvcon01jsf".
 _NOME_EXATO = re.compile(r"^wsvcon01\.?jsf$")
 
+# Por módulo: nome exato da requisição copiada e prefixo do Tipo na Rede. Inscrições copia o GET de
+# abertura (documento); Acadêmico e Financeiro, o POST do Buscar (xhr: capturas reais
+# ``rede_linux/rede_lista_normal.png`` e ``rede_tesouraria_200.png``).
+REGRAS: dict[str, tuple[re.Pattern, str]] = {
+    "inscricoes": (_NOME_EXATO, "documento"),
+    "academico": (re.compile(r"^consultaacademico\.?jsf$"), "xhr"),
+    "financeiro": (re.compile(r"^consultatesouraria\.?jsf$"), "xhr"),
+}
+
+
+def _regra(spec: dict | None) -> tuple[re.Pattern, str]:
+    return REGRAS[(spec or {}).get("modulo", "inscricoes")]
+
 
 @dataclass(frozen=True)
 class LinhaNova:
@@ -83,6 +103,7 @@ class LinhaLida:
     documento: bool
     x_nome: float | None
     nome_ambiguo: bool = False   # texto cruzando a fronteira ícone/nome, ou mais de um item no ícone
+    tipo: str = ""               # texto compacto da célula Tipo ("documento", "xhr", ...)
 
 
 TOL_AGRUPAR = 8  # px: palavras da mesma linha da lista
@@ -151,16 +172,26 @@ def linhas_da_lista(words, layout) -> list[LinhaLida]:
         nome, ambiguo = separar_nome(nomes, span[0])
         ok = status is not None and any(status[0] <= w.center_x < status[1]
                                         and re.search(r"\b200\b", _compacto(w.text)) for w in grupo)
-        doc = tipo is not None and any(tipo[0] <= w.center_x < tipo[1]
-                                       and _compacto(w.text).startswith("docu") for w in grupo)
+        tipo_txt = "".join(_compacto(w.text) for w in grupo
+                           if tipo is not None and tipo[0] <= w.center_x < tipo[1])
+        doc = tipo_txt.startswith("docu")
         y = sum(w.center_y for w in grupo) / len(grupo)
-        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None, ambiguo))
+        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None, ambiguo, tipo_txt))
     return saida
 
 
-def _nome_exato(linha: LinhaLida) -> bool:
-    """Nome inteiro igual a ``wsvcon01.jsf`` (ponto opcional), com o ícone já separado pela posição."""
-    return not linha.nome_ambiguo and bool(_NOME_EXATO.match(linha.nome))
+def _nome_exato(linha: LinhaLida, spec: dict | None = None) -> bool:
+    """Nome inteiro igual ao do módulo (``wsvcon01.jsf`` sem ``spec``; ponto opcional), com o ícone
+    já separado pela posição."""
+    return not linha.nome_ambiguo and bool(_regra(spec)[0].match(linha.nome))
+
+
+def _tipo_ok(linha: LinhaLida, spec: dict | None = None) -> bool:
+    """Tipo da linha igual ao do módulo: ``documento`` (Inscrições) ou ``xhr`` (Buscar)."""
+    tipo = _regra(spec)[1]
+    if tipo == "documento":
+        return linha.documento
+    return linha.tipo == tipo
 
 
 # Rodapé da Rede: "<filtradas> / <total> solicitações ...". Depois do F5 do portal com "Manter log"
@@ -240,8 +271,8 @@ def ler_lista(view, spec: dict) -> LeituraLista | None:
         textos,
         tuple(l.y for l in linhas),
         tuple(l.y for l in linhas if l.ok_200),
-        tuple(l.y for l in linhas if _nome_exato(l)),
-        tuple(l.y for l in linhas if l.documento),
+        tuple(l.y for l in linhas if _nome_exato(l, spec)),
+        tuple(l.y for l in linhas if _tipo_ok(l, spec)),
         tuple(l.y for l in linhas if l.nome_ambiguo),
         cabecalho=cabecalho,
         filtro_ok=bool(filtro_ok),
@@ -275,7 +306,7 @@ def _perto(valores, y: float) -> int:
     return sum(1 for v in valores if abs(v - y) <= TOL_LINHA)
 
 
-def avaliar_requisicao_unica(leitura: LeituraLista | None) -> tuple[float | None, str]:
+def avaliar_requisicao_unica(leitura: LeituraLista | None, tipo: str = "documento") -> tuple[float | None, str]:
     """Depois da limpeza: exatamente uma linha do módulo, com nome exato, tipo documento e 200."""
     if leitura is None:
         return None, "lista_ilegivel"
@@ -289,7 +320,7 @@ def avaliar_requisicao_unica(leitura: LeituraLista | None) -> tuple[float | None
     if _perto(leitura.exato, y) != 1:
         return None, "nome_nao_exato"
     if _perto(leitura.documento, y) != 1:
-        return None, "tipo_nao_documento"
+        return None, f"tipo_nao_{tipo}"
     if len(leitura.ok_200) != 1 or _perto(leitura.ok_200, y) != 1:
         return None, "sem_200"
     return y, "ok"
@@ -361,9 +392,9 @@ def botao_limpar(view, rede):
     return par_gravacao_limpar(circulos)
 
 
-def _parar(log, motivo: str, **contagens) -> None:
+def _parar(log, motivo: str, modulo: str = "inscricoes", **contagens) -> None:
     extra = "".join(f" {k}={v}" for k, v in contagens.items())
-    nota = f"rede_limpa modulo=inscricoes{extra} resultado={motivo}"
+    nota = f"rede_limpa modulo={modulo}{extra} resultado={motivo}"
     log.diagnostics.append(nota)
     print(nota, flush=True)
     raise RuntimeError("rede limpa " + motivo.replace("_", " "))
@@ -426,22 +457,22 @@ def limpar_rede(page, spec: dict, log, deadline: float | None) -> int | str:
 
     cf.ensure_deadline(deadline)
     if not MARCADORES_LISTA_VAZIA:
-        _parar(log, "indicador_nao_confirmado")
+        _parar(log, "indicador_nao_confirmado", spec["modulo"])
     view = cf.refresh(page)
     rede = cf._rede(view)
     botao = botao_limpar(view, rede) if rede is not None else None
     if botao is None:
-        _parar(log, "botao_limpar_ausente")
+        _parar(log, "botao_limpar_ausente", spec["modulo"])
     antes = ler_lista(view, spec)
     linhas_antes = len(antes.modulo) if antes is not None else "ilegivel"
     cf.click_shot(view, botao[0], botao[1])
     motivo = confirmar_limpeza(page, spec, log, deadline)
     if motivo is not None:
-        _parar(log, motivo, linhas_antes=linhas_antes)
-    nota = f"rede_limpa modulo=inscricoes linhas_antes={linhas_antes} limpeza=confirmada"
+        _parar(log, motivo, spec["modulo"], linhas_antes=linhas_antes)
+    nota = f"rede_limpa modulo={spec['modulo']} linhas_antes={linhas_antes} limpeza=confirmada"
     log.diagnostics.append(nota)
     print(nota, flush=True)
-    log.recoveries.append("rede limpa inscricoes")
+    log.recoveries.append(f"rede limpa {spec['modulo']}")
     return linhas_antes
 
 
@@ -458,7 +489,7 @@ def confirmar_vazia(page, spec: dict, log, momento: str, deadline: float | None 
         if seguidas >= 2:
             return
         cf._pause(0.4, deadline)
-    _parar(log, f"trafego_antes_{momento}" if estado == "nao_vazia" else estado)
+    _parar(log, f"trafego_antes_{momento}" if estado == "nao_vazia" else estado, spec["modulo"])
 
 
 def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> LinhaNova:
@@ -477,7 +508,7 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
         leitura = ler_lista(cf.refresh(page), spec)
         if leitura is not None:
             total = len(leitura.modulo)
-        y, motivo = avaliar_requisicao_unica(leitura)
+        y, motivo = avaliar_requisicao_unica(leitura, _regra(spec)[1])
         nota = (f"rede_limpa leitura fase=abertura n={n} t={t0 - inicio:.1f}s dur={time.perf_counter() - t0:.1f}s "
                 f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}")
         log.diagnostics.append(nota)
@@ -485,7 +516,7 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
         if motivo == "trafego_concorrente":
             break  # linhas não somem da lista: esperar não resolve
         if y is not None and anterior is not None and abs(y - anterior) <= TOL_LINHA:
-            nota = f"rede_limpa modulo=inscricoes linhas_depois={total} requisicao_nova=confirmada"
+            nota = f"rede_limpa modulo={spec['modulo']} linhas_depois={total} requisicao_nova=confirmada"
             log.diagnostics.append(nota)
             print(nota, flush=True)
             return LinhaNova(y)
@@ -493,7 +524,7 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
         if time.perf_counter() + 0.5 >= limite:
             break
         cf._pause(0.5, deadline)
-    _parar(log, motivo, linhas_depois=total)
+    _parar(log, motivo, spec["modulo"], linhas_depois=total)
     raise AssertionError("inalcançável")
 
 
@@ -503,11 +534,11 @@ def alvo_da_copia(view, spec: dict, log, linha_nova: LinhaNova):
     from canvas_remote.network_panel import layout_of
 
     leitura = ler_lista(view, spec)
-    y, motivo = avaliar_requisicao_unica(leitura)
+    y, motivo = avaliar_requisicao_unica(leitura, _regra(spec)[1])
     if y is not None and abs(y - linha_nova.y) > TOL_LINHA:
         y, motivo = None, "linha_deslocada"
     if y is None:
-        _parar(log, f"copia_{motivo}", linhas=len(leitura.modulo) if leitura is not None else "ilegivel")
+        _parar(log, f"copia_{motivo}", spec["modulo"], linhas=len(leitura.modulo) if leitura is not None else "ilegivel")
     rede = cf._rede(view)
     panel = cf._panel_box(view, rede)
     lines, words = cf.read_ocr(view, panel, psm=6)

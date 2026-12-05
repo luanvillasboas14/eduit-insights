@@ -1019,6 +1019,30 @@ def releitura_do_filtro(bgr, caixa, shot_w: int, shot_h: int, stem: str) -> str 
     return confirmou
 
 
+def _recorte_do_filtro(view: View, ancora, log: RunLog) -> None:
+    """Recorte só da linha do campo de filtro da Rede, na recusa do filtro.
+
+    03/12/2026 (rn-2214d359, Financeiro): o painel leu ``onsultatesourariajsf`` (sem o "c") duas vezes,
+    com a caixa do campo começando 34 px à direita das leituras aceitas; sem imagem, não dá para
+    separar perda de letra no OCR de perda na digitação. O recorte vai da borda esquerda do painel até
+    20 px depois do campo e cobre só a altura do campo: ícone, o texto que a própria coleta digitou e
+    os botões da barra, sem lista, cabeçalhos, cookie nem cURL."""
+    try:
+        rede, _reaproveitada = _rede_ou_ancora(view, ancora)
+        if rede is None:
+            return
+        panel, _lines, _top, field = _read_filter(view, rede)
+        if field is None:
+            return
+        x0 = max(0, int(panel[0]))
+        x1 = min(view.shot_w, int(field.box_right) + 20)
+        y0 = max(0, int(field.box_top) - 6)
+        y1 = min(view.shot_h, int(field.box_bottom) + 6)
+        _gravar_diagnostico(log, view.bgr[y0:y1, x0:x1], f"rede-captura-{view.capture_id}-filtro-recusado.png")
+    except Exception as exc:
+        log.diagnostics.append(f"recorte do filtro incompleto={type(exc).__name__}")
+
+
 def _replace_filter_text(page, view: View, field, filtro: str, deadline: float | None) -> None:
     click_shot(view, field.center_x, field.center_y)
     _pause(0.15, deadline)
@@ -1079,6 +1103,7 @@ def _apply_network_filter(page, view: View, rede, filtro: str, log: RunLog, dead
     print(f"filtro {evidence}", flush=True)
     log.diagnostics.append(evidence)
     if not ok:
+        _recorte_do_filtro(view, ancora, log)
         raise RuntimeError("filtro da rede nao recebeu o texto")
     form = "".join(
         normalize_text(line.text).replace(" ", "")
@@ -2199,13 +2224,42 @@ def _coletar_modulo(
         if not painel:
             raise RuntimeError("rede ausente")
         return {}, ""
+    with log.stage(f"{modulo}_limpeza"):
+        _limpar_antes_do_buscar(page, spec, log, deadline)
     with log.stage(f"{modulo}_busca"):
-        _gerar_consulta_200(page, spec, log, deadline)
+        linha_nova = _buscar_requisicao_nova(page, spec, log, deadline)
     with log.stage(f"{modulo}_copia"):
-        item = copy_request_bash(page, spec, log, deadline)
+        item = copy_request_bash(page, spec, log, deadline, linha_nova=linha_nova)
     header = log.held_cookie
     log.held_cookie = ""
     return item, header
+
+
+def _limpar_antes_do_buscar(page, spec: dict, log: RunLog, deadline: float | None) -> None:
+    """Rede limpa antes do Buscar (Acadêmico e Financeiro).
+
+    02/12/2026 (rn-0afbe92d, rn-abe8fc2b): com o DevTools de uma coleta anterior aberto, a lista
+    já tinha uma linha 200 do módulo; o atalho "requisicao 200 ja visivel" copiou essa linha sem
+    Buscar e a sonda deu 302. Agora: um clique em Limpar, lista vazia positiva em duas capturas e a
+    mesma reconferência imediatamente antes do Buscar (``rede_limpa``)."""
+    from canvas_remote import rede_limpa
+
+    rede_limpa.limpar_rede(page, spec, log, deadline)
+    rede_limpa.confirmar_vazia(page, spec, log, "antes_do_buscar", deadline)
+
+
+def _buscar_requisicao_nova(page, spec: dict, log: RunLog, deadline: float | None):
+    """Um Buscar (sem reaproveitar linha nenhuma) e exatamente uma requisição nova do módulo, xhr
+    200, na mesma posição em duas capturas. Devolve a ``LinhaNova`` que a cópia reconfere."""
+    from canvas_remote import rede_limpa
+
+    ensure_deadline(deadline)
+    view = refresh(page)
+    buscar = _button(view, _BUSCAR)
+    if buscar is None:
+        raise RuntimeError("buscar ausente")
+    _click_button(view, buscar)
+    return rede_limpa.aguardar_requisicao_nova(page, spec, log, deadline)
 
 
 def _recarregar_portal(page, log: RunLog, deadline: float | None) -> None:
