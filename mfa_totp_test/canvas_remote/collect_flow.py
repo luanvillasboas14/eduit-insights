@@ -1034,7 +1034,9 @@ def _recorte_do_filtro(view: View, ancora, log: RunLog) -> None:
         panel, _lines, _top, field = _read_filter(view, rede)
         if field is None:
             return
-        x0 = max(0, int(panel[0]))
+        # O painel lido pode começar dentro da página do SIAA (p60b: painel em x=690, DevTools em 1448):
+        # o recorte começa 40 px antes do campo (ícone do filtro), nunca na borda do painel.
+        x0 = max(0, int(panel[0]), int(field.box_left) - 40)
         x1 = min(view.shot_w, int(field.box_right) + 20)
         y0 = max(0, int(field.box_top) - 6)
         y1 = min(view.shot_h, int(field.box_bottom) + 6)
