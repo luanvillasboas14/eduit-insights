@@ -328,7 +328,11 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
     bloqueados = []
     if ep is not None:
         me = ep.get("modulos_estado") if isinstance(ep.get("modulos_estado"), dict) else {}
-        bloqueados = [(m, d.get("bloqueio_motivo")) for m, d in me.items() if isinstance(d, dict) and d.get("bloqueado")]
+        # Só módulos ativos: um desligado (Inscrições com a renovação automática desligada) não é
+        # renovado nem liberado por aqui e não mantém o alerta aberto.
+        ativos = renovacao.modulos_ativos()
+        bloqueados = [(m, d.get("bloqueio_motivo")) for m, d in me.items()
+                      if m in ativos and isinstance(d, dict) and d.get("bloqueado")]
         if ep.get("bloqueado") and not bloqueados:
             bloqueados = [("episodio", ep.get("bloqueio_motivo"))]
     # A falha só pede atenção enquanto o episódio continua aberto: se as sessões voltaram e o

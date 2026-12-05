@@ -247,6 +247,7 @@ def estado_padrao() -> dict:
         "executor": {"visto_em": None, "trava_livre": None},
         "corte_evidencia": None,   # evidência com em <= corte não abre episódio
         "pedidos": {},             # pedido_id -> execucao_id (idempotência do manual)
+        "episodio_encerrado": None,  # resumo do último episódio fechado (contadores preservados)
     }
 
 
@@ -332,6 +333,7 @@ def _validar_estado(dados) -> dict:
         _validar_execucao(ultima)
         _checar(ultima["estado"] in ESTADOS_FINAIS)
     _checar(_iso_ou_none(dados.get("ultima_renovacao_ok")) and _iso_ou_none(dados.get("corte_evidencia")))
+    _checar(dados.get("episodio_encerrado") is None or isinstance(dados.get("episodio_encerrado"), dict))
     exe = dados.get("executor")
     _checar(isinstance(exe, dict) and _iso_ou_none(exe.get("visto_em")))
     _checar(exe.get("trava_livre") is None or type(exe.get("trava_livre")) is bool)
@@ -777,7 +779,30 @@ def _motivo_bloqueio(ex: dict) -> str:
     return "falha_login" if ex.get("login") == "falhou" else "falha_execucao"
 
 
+def _ativos_resolvidos(me: dict) -> bool:
+    """Todos os módulos ATIVOS do episódio resolvidos (e pelo menos um ativo no episódio).
+
+    Módulo desligado (Inscrições com ``SIAA_RENOVACAO_INSCRICOES=0``) não é observado nem renovado:
+    não segura o episódio aberto, e também não é marcado como resolvido (05/12/2026: episódio de
+    02/12 aberto com Inscrições bloqueada ficou "orçamento esgotado" depois de Acadêmico e
+    Financeiro recuperados).
+    """
+    ativos = [m for m in modulos_ativos() if m in me]
+    return bool(ativos) and all(me[m]["resolvido"] for m in ativos)
+
+
 def _encerrar_episodio(estado: dict, instante: datetime) -> None:
+    ep = estado.get("episodio")
+    if ep is not None:
+        # Histórico e contadores do episódio fechado, como estavam (nada é zerado nem marcado).
+        estado["episodio_encerrado"] = {
+            "id": ep.get("id"), "desde": ep.get("desde"), "encerrado_em": iso(instante, ms=True),
+            "modulos_estado": json.loads(json.dumps(ep.get("modulos_estado") or {})),
+            "orcamento": json.loads(json.dumps(ep.get("orcamento") or {})),
+            "canceladas_automaticas": ep.get("canceladas_automaticas", 0),
+            "fora_do_escopo": sorted(m for m, d in (ep.get("modulos_estado") or {}).items()
+                                     if m not in modulos_ativos() and not d.get("resolvido")),
+        }
     estado["episodio"] = None
     corte = parse_iso(estado.get("corte_evidencia"))
     if corte is None or instante > corte:
@@ -858,7 +883,7 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
     if ex["resultado"] == "completo":
         estado["ultima_renovacao_ok"] = ex["fim"]
     ep = estado.get("episodio")
-    if ep is not None and ep["modulos_estado"] and all(d["resolvido"] for d in ep["modulos_estado"].values()):
+    if ep is not None and _ativos_resolvidos(ep["modulos_estado"]):
         _encerrar_episodio(estado, agora)
     elif ep is None and novo == "concluida":
         _encerrar_episodio(estado, agora)
@@ -957,7 +982,7 @@ def _confirmar_recuperacoes(estado: dict, obs: dict, agora: datetime) -> None:
             d.update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None,
                      repetir=False, recuperacao_vista_em=None, recuperacao_hash=None, reexpirado_em=None)
     _derivar_episodio(ep)
-    if me and all(d["resolvido"] for d in me.values()):
+    if _ativos_resolvidos(me):
         _encerrar_episodio(estado, agora)
 
 
