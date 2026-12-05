@@ -1,4 +1,57 @@
-# Checkpoint — renovação automática (28/11–02/12/2026)
+# Checkpoint — renovação automática (28/11–05/12/2026)
+
+## 05/12 (20:30) — #60 implantado; "Renovar agora" do Acadêmico concluído e publicado
+
+Ponto retomável. **Atualizado em 05/12/2026 20:30 UTC.** Sem Liberar e sem mudar agenda, flags ou política.
+
+### Em produção agora
+| Componente | Versão |
+|---|---|
+| Executor | `feat/executor-linux` `0a92dfc` (merge do #60; árvore `c42db75` = head `8c725258da570818651ef44e74e739c361522bcd`), imagem `9a54382a`, no ar desde 20:17:07 UTC |
+| Executor anterior | `a590402` (#59), imagem `8d454f6e` (backup em `/var/lib/siaa-retencao/pre-exec-60-20261205`) |
+| Renovação | ativa, não suspensa, v58 (suspensa na v57 só durante o deploy); `renovacao_inscricoes=False` |
+| Inscrições | manual (renovação automática desligada pela API do Easypanel em 05/12) |
+| #61 (diagnóstico da inicialização remota) | aberto, sem merge e sem deploy |
+
+### O que o #60 muda
+- Antes do Buscar: um Limpar na Rede e lista vazia confirmada em duas capturas.
+- Um único Buscar; as requisições novas precisam de caminho esperado, tipo XHR, status 200 e posição estável em duas
+  capturas. Quantidade validada por módulo: **Acadêmico 2, Financeiro 1** (as duas comprovadas em prova real).
+- Escolha determinística (primeira de cima), reconferida antes da cópia. Tamanho da resposta não é critério; o atalho
+  "200 já visível" saiu. Fora do comportamento validado, para com recorte sanitizado da lista da Rede.
+
+### Provas com publicação 0 (contêiner, candidato em `/tmp/candidato-60`)
+- **p60** (`8d37c80`): tela preta depois de Entrar; parada no limite de 20 s de estado desconhecido. A sessão abriu
+  depois (fato); a duração não foi medida. Diagnóstico separado no #61. Prazo não alterado.
+- **p60b** (`8d37c80`): Acadêmico parou com `trafego_concorrente` — um Buscar gera 2 XHRs (já previsto no HANDOFF §18).
+- **p60c** (`8c72525`, 13:45:35–13:48:19 UTC, rc 0, 164 s, login não necessário): os dois módulos com limpeza
+  confirmada, um Buscar, requisição nova (Acadêmico 1 de 2, Financeiro 1 de 1), cópia, cookie 200 autenticado e
+  consulta 200 sem login. Evidências em `/var/lib/siaa-retencao/prova-60c-20261205`.
+- Suíte completa na imagem do executor: 810 testes, as mesmas 10 falhas preexistentes; nenhuma nova.
+
+### Implantação (20:12–20:17 UTC)
+- Backup: imagem `8d454f6e` salva, montagens, flags, config v56, `renovacao_estado.json` e `alertas_estado.json`,
+  com SHA256SUMS.
+- Renovação suspensa (v57); sem execução, `prova.lock` livre, sem `atual.json`.
+- Merge com `--match-head-commit`; um único deploy pela API do Easypanel (a resposta do cliente expirou em 60 s, mas o
+  build já estava em andamento; não houve segundo disparo).
+- Conferido: 6 arquivos do executor com o sha256 do merge; montagens e flags iguais ao backup; CDP ok (Chrome 158);
+  renovador ativo; configuração restaurada (v58).
+
+### "Renovar agora" do Acadêmico
+- Antes: alvos exatamente `["academico"]`; Acadêmico `sessao_expirada` desde 19:44:28; sem execução.
+- `rn-a9c51d2a` (20:18:03 pedido, 20:18:11–20:20:51): `concluida`, resultado `completo`. Login completo (7 ações),
+  limpeza confirmada, 2 XHRs com a 1ª escolhida, coleta 200, aluno encontrado e carregado (4 iframes),
+  **publicação 200**, validação autenticada. Primeira execução do #60 em produção.
+- Ping depois da publicação: 20:26:59 Acadêmico 200 `disponivel` (o de 20:20:26 foi `pausa`, durante a execução).
+  Financeiro 200 nos dois. O segundo ciclo não foi aguardado (encerrado pelo titular depois do primeiro).
+- Inscrições `sessao_expirada` (manual, esperado).
+
+### Pendências observadas
+- O episódio `ep-c1738514542bc86c` continua `bloqueada / orcamento_esgotado` mesmo com Acadêmico e Financeiro
+  `resolvido`; os alvos de "Renovar agora" passaram a `["academico","financeiro"]`. Nada enviado; sem Liberar.
+- O alerta "Renovação SIAA falhou" de 02/12 20:39 continua aberto em `alertas_estado.json`.
+- Às 13:36 rodou uma renovação automática (`rn-04907965`, código anterior) com sucesso, antes das provas.
 
 ## 02/12 (16:45) — Renovação manual dos três concluída; episódio e alerta fechados
 
