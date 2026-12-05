@@ -43,3 +43,9 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   documento, depois da limpeza. Na execução o OCR leu o ícone de documento (x 1453–1467) como `QO` e o
   nome ficou `qowsvcon01jsf`; o texto começa em x 1473 (coluna Nome em 1455). Mesma sanitização: só o
   DevTools (x ≥ 1447, y ≥ 83). Base de `test_inscricoes_nome_icone.py`.
+- `rede_academico_duas_xhr_buscar.png`: captura **real** (05/12/2026 ~13:07 UTC, só leitura, com a
+  `prova.lock` segura) depois da parada de `p60b-20261205` em `academico_busca` (`trafego_concorrente`).
+  Lista filtrada por `consultaAcademico.jsf`, confirmada vazia antes de **um único** clique em Buscar:
+  duas linhas `consultaAcademico....` (nome truncado pela coluna), 200, xhr, iniciador `jquery.js.jsf`.
+  O OCR não lê o cabeçalho "Tipo" (o "xhr" cai no intervalo de Status). A página do SIAA foi apagada:
+  só o DevTools (x ≥ 1448). Base de `test_rede_limpa_academico_financeiro.py`.

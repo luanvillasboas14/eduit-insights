@@ -5,7 +5,21 @@
 escolha ``primeira_lista`` pegou a de cima — na ordem cronológica do DevTools, a mais antiga — e a
 validação do cookie copiado deu 302, embora o navegador mostrasse o formulário de Inscrições.
 
-Fluxo (só Inscrições; Acadêmico e Financeiro não passam por aqui):
+02/12/2026 (rn-0afbe92d e rn-abe8fc2b): o mesmo no Acadêmico. Com o DevTools da coleta anterior
+ainda aberto, a coleta achou uma linha ``consultaAcademico.jsf`` 200 já na lista, não clicou em
+Buscar ("requisicao 200 ja visivel"), copiou essa linha e a sonda deu 302. Desde então Acadêmico e
+Financeiro também passam por aqui (Limpar → vazia → um Buscar → só a linha nova), com o nome e o
+tipo da requisição do próprio módulo (``REGRAS``): ``xhr`` do Buscar, não o ``documento`` de
+Inscrições.
+
+05/12/2026 (p60b-20261205): um único Buscar do Acadêmico gera DUAS XHRs ``consultaAcademico.jsf``
+200 (lista vazia confirmada antes). Acadêmico e Financeiro aceitam então a quantidade validada por
+módulo (``QUANTIDADES_BUSCAR``), com todas as linhas válidas e nas mesmas posições em duas capturas;
+a escolha é a primeira de cima, reconfirmada na captura da cópia. Quantidade ou conteúdo fora disso
+para com recorte sanitizado da lista. Tamanho da resposta não é critério.
+
+Fluxo de Inscrições (inalterado; Acadêmico e Financeiro seguem os passos 1, 3 e 4 com a quantidade
+validada no lugar de "exatamente uma"):
 
 1. Antes da recarga do portal: um clique no botão Limpar da Rede e lista vazia **positiva** em duas
    capturas seguidas (indicador de lista vazia presente e nenhuma linha do módulo). OCR sem linhas e
@@ -46,11 +60,39 @@ ESPERA_LINHA_NOVA_S = 20.0
 # Nome exato na coluna Nome (o OCR pode perder o ponto): "wsvcon01.jsf" ou "wsvcon01jsf".
 _NOME_EXATO = re.compile(r"^wsvcon01\.?jsf$")
 
+# Por módulo: nome exato da requisição copiada e prefixo do Tipo na Rede. Inscrições copia o GET de
+# abertura (documento); Acadêmico e Financeiro, o POST do Buscar (xhr: capturas reais
+# ``rede_linux/rede_lista_normal.png`` e ``rede_tesouraria_200.png``).
+#
+# 05/12/2026 (p60b-20261205, Edge do RemoteApp): a coluna Nome é estreita e o DevTools trunca o nome
+# ("consultaAcademico...."). Na lista só se confirma o nome inteiro ou o prefixo com reticências (a
+# lista já está filtrada pelo nome do módulo); o caminho completo é exigido depois, no cURL copiado
+# (``curl_guard``: caminho exato do módulo), antes da sonda e de qualquer publicação.
+_TRUNCADO = r"(?:\.?jsf|\.{2,}|…)"
+REGRAS: dict[str, tuple[re.Pattern, str]] = {
+    "inscricoes": (_NOME_EXATO, "documento"),
+    "academico": (re.compile(rf"^consultaacademico{_TRUNCADO}$"), "xhr"),
+    "financeiro": (re.compile(rf"^consultatesouraria{_TRUNCADO}$"), "xhr"),
+}
+
+# Quantas linhas novas um único Buscar gera, depois da limpeza confirmada (comportamento validado).
+# Acadêmico: 2 XHRs ``consultaAcademico.jsf`` 200 de um único clique (p60b-20261205, captura real
+# ``fixtures/rede_linux/rede_academico_duas_xhr_buscar.png``; já descrito no HANDOFF §18). Financeiro:
+# 1, ainda não contado no SIAA real (só na página local de ``rede_edge158_isolado``): qualquer outra
+# quantidade para com captura sanitizada, para ser verificada antes de ser aceita.
+QUANTIDADES_BUSCAR: dict[str, tuple[int, ...]] = {"academico": (2,), "financeiro": (1,)}
+
+
+def _regra(spec: dict | None) -> tuple[re.Pattern, str]:
+    return REGRAS[(spec or {}).get("modulo", "inscricoes")]
+
 
 @dataclass(frozen=True)
 class LinhaNova:
-    """A única requisição do módulo surgida depois da limpeza confirmada (posição na lista)."""
+    """A requisição do módulo escolhida depois da limpeza confirmada (posição na lista). ``posicoes``
+    (Acadêmico/Financeiro): todas as linhas novas válidas, de cima para baixo; ``y`` é a primeira."""
     y: float
+    posicoes: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -83,6 +125,7 @@ class LinhaLida:
     documento: bool
     x_nome: float | None
     nome_ambiguo: bool = False   # texto cruzando a fronteira ícone/nome, ou mais de um item no ícone
+    tipo: str = ""               # texto compacto da célula Tipo ("documento", "xhr", ...)
 
 
 TOL_AGRUPAR = 8  # px: palavras da mesma linha da lista
@@ -116,9 +159,25 @@ def separar_nome(nomes, x_coluna: float) -> tuple[str, bool]:
     return "".join(_compacto(w.text) for w in texto), ambiguo
 
 
-def linhas_da_lista(words, layout) -> list[LinhaLida]:
+def _tipo_sem_coluna(grupo, status) -> str:
+    """Célula Tipo quando o cabeçalho "Tipo" não foi lido (05/12/2026, p60b: o OCR leu Nome, Status,
+    Iniciador... e não "Tipo"; o "xhr" ficou dentro do intervalo de Status). Só a palavra única entre
+    o "200" da linha e o início da coluna seguinte a Status; mais de uma palavra ali é recusada."""
+    if status is None:
+        return ""
+    oks = [w for w in grupo if status[0] <= w.center_x < status[1] and re.search(r"\b200\b", _compacto(w.text))]
+    if len(oks) != 1:
+        return ""
+    entre = [w for w in grupo if oks[0].box_right < w.center_x < status[1] and w is not oks[0]]
+    return _compacto(entre[0].text) if len(entre) == 1 else ""
+
+
+def linhas_da_lista(words, layout, tipo_sem_coluna: bool = False) -> list[LinhaLida]:
     """Todas as linhas da lista desta captura, de cima para baixo. A lista está filtrada pelo nome do
-    módulo: qualquer linha conta (inclusive a selecionada, cujo nome o OCR pode não ler)."""
+    módulo: qualquer linha conta (inclusive a selecionada, cujo nome o OCR pode não ler).
+
+    ``tipo_sem_coluna`` (só Acadêmico e Financeiro): sem a coluna Tipo no cabeçalho, lê o tipo pela
+    posição logo depois do "200" (``_tipo_sem_coluna``). Inscrições continua exigindo a coluna."""
     from canvas_remote.network_panel import _column_end, nome_column
 
     span = nome_column(layout.columns)
@@ -151,16 +210,28 @@ def linhas_da_lista(words, layout) -> list[LinhaLida]:
         nome, ambiguo = separar_nome(nomes, span[0])
         ok = status is not None and any(status[0] <= w.center_x < status[1]
                                         and re.search(r"\b200\b", _compacto(w.text)) for w in grupo)
-        doc = tipo is not None and any(tipo[0] <= w.center_x < tipo[1]
-                                       and _compacto(w.text).startswith("docu") for w in grupo)
+        tipo_txt = "".join(_compacto(w.text) for w in grupo
+                           if tipo is not None and tipo[0] <= w.center_x < tipo[1])
+        if tipo is None and tipo_sem_coluna:
+            tipo_txt = _tipo_sem_coluna(grupo, status)
+        doc = tipo_txt.startswith("docu")
         y = sum(w.center_y for w in grupo) / len(grupo)
-        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None, ambiguo))
+        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None, ambiguo, tipo_txt))
     return saida
 
 
-def _nome_exato(linha: LinhaLida) -> bool:
-    """Nome inteiro igual a ``wsvcon01.jsf`` (ponto opcional), com o ícone já separado pela posição."""
-    return not linha.nome_ambiguo and bool(_NOME_EXATO.match(linha.nome))
+def _nome_exato(linha: LinhaLida, spec: dict | None = None) -> bool:
+    """Nome inteiro igual ao do módulo (``wsvcon01.jsf`` sem ``spec``; ponto opcional), com o ícone
+    já separado pela posição."""
+    return not linha.nome_ambiguo and bool(_regra(spec)[0].match(linha.nome))
+
+
+def _tipo_ok(linha: LinhaLida, spec: dict | None = None) -> bool:
+    """Tipo da linha igual ao do módulo: ``documento`` (Inscrições) ou ``xhr`` (Buscar)."""
+    tipo = _regra(spec)[1]
+    if tipo == "documento":
+        return linha.documento
+    return linha.tipo == tipo
 
 
 # Rodapé da Rede: "<filtradas> / <total> solicitações ...". Depois do F5 do portal com "Manter log"
@@ -233,15 +304,15 @@ def ler_lista(view, spec: dict) -> LeituraLista | None:
         modulo = tuple(item.center_y for item in lines if item.center_y > corte
                        and spec["nome"].search(re.sub(r"[^\w]", "", normalize_text(item.text))))
         return LeituraLista(tuple(normalize_text(i.text) for i in abaixo), modulo)
-    linhas = linhas_da_lista(words, layout)
+    linhas = linhas_da_lista(words, layout, tipo_sem_coluna=_regra(spec)[1] == "xhr")
     cabecalho = "nome" in layout.columns and "status" in layout.columns
     filtro_ok, _ev = cf._filter_evidence(view, cf._filter_stem(spec["filtro"]))
     return LeituraLista(
         textos,
         tuple(l.y for l in linhas),
         tuple(l.y for l in linhas if l.ok_200),
-        tuple(l.y for l in linhas if _nome_exato(l)),
-        tuple(l.y for l in linhas if l.documento),
+        tuple(l.y for l in linhas if _nome_exato(l, spec)),
+        tuple(l.y for l in linhas if _tipo_ok(l, spec)),
         tuple(l.y for l in linhas if l.nome_ambiguo),
         cabecalho=cabecalho,
         filtro_ok=bool(filtro_ok),
@@ -275,7 +346,7 @@ def _perto(valores, y: float) -> int:
     return sum(1 for v in valores if abs(v - y) <= TOL_LINHA)
 
 
-def avaliar_requisicao_unica(leitura: LeituraLista | None) -> tuple[float | None, str]:
+def avaliar_requisicao_unica(leitura: LeituraLista | None, tipo: str = "documento") -> tuple[float | None, str]:
     """Depois da limpeza: exatamente uma linha do módulo, com nome exato, tipo documento e 200."""
     if leitura is None:
         return None, "lista_ilegivel"
@@ -289,10 +360,128 @@ def avaliar_requisicao_unica(leitura: LeituraLista | None) -> tuple[float | None
     if _perto(leitura.exato, y) != 1:
         return None, "nome_nao_exato"
     if _perto(leitura.documento, y) != 1:
-        return None, "tipo_nao_documento"
+        return None, f"tipo_nao_{tipo}"
     if len(leitura.ok_200) != 1 or _perto(leitura.ok_200, y) != 1:
         return None, "sem_200"
     return y, "ok"
+
+
+def avaliar_requisicoes_buscar(leitura: LeituraLista | None, spec: dict) -> tuple[tuple[float, ...], str]:
+    """Acadêmico/Financeiro, depois da limpeza confirmada e de um único Buscar: todas as linhas da
+    lista são do Buscar e cada uma precisa ter nome do módulo, tipo xhr e 200; a quantidade precisa
+    ser a validada (``QUANTIDADES_BUSCAR``). Devolve as posições (de cima para baixo) e o motivo.
+    O tamanho da resposta nunca entra: duas linhas válidas são iguais para a regra."""
+    modulo = spec["modulo"]
+    permitidas = QUANTIDADES_BUSCAR[modulo]
+    tipo = _regra(spec)[1]
+    if leitura is None:
+        return (), "lista_ilegivel"
+    ys = tuple(sorted(leitura.modulo))
+    if not ys:
+        return (), "sem_requisicao"
+    if len(ys) > max(permitidas):
+        return (), "trafego_concorrente"
+    for y in ys:
+        if _perto(leitura.ambiguo, y):
+            return (), "nome_ambiguo"
+        if _perto(leitura.exato, y) != 1:
+            return (), "nome_nao_exato"
+        if _perto(leitura.documento, y) != 1:
+            return (), f"tipo_nao_{tipo}"
+        if _perto(leitura.ok_200, y) != 1:
+            return (), "sem_200"
+    if len(leitura.ok_200) != len(ys):
+        return (), "sem_200"
+    if len(ys) not in permitidas:
+        return (), f"quantidade_{len(ys)}"
+    return ys, "ok"
+
+
+def _mesmas_posicoes(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
+    return len(a) == len(b) and all(abs(x - y) <= TOL_LINHA for x, y in zip(a, b))
+
+
+_DETALHES = re.compile(r"cookie|cabecalho|headers|payload|curl|set-?cookie")
+
+
+def detalhes_visiveis(textos) -> bool:
+    """Texto do painel de detalhes da requisição (cabeçalhos, cookie, payload): o recorte não é gravado."""
+    return any(_DETALHES.search(t) for t in textos)
+
+
+def recorte_da_lista(view, spec: dict, log, motivo: str) -> None:
+    """Captura sanitizada da lista da Rede numa parada: da coluna Nome até o fim do painel (a página do
+    SIAA, à esquerda, fica de fora). Não grava se a leitura sugerir o painel de detalhes aberto
+    (cabeçalhos da requisição, cookie) ou se o layout da lista não for identificado."""
+    from canvas_remote import collect_flow as cf
+    from canvas_remote.network_panel import layout_of
+    from remoteapp_ocr import normalize_text
+
+    try:
+        rede = cf._rede(view)
+        if rede is None:
+            log.diagnostics.append("recorte da lista indisponivel rede_ausente")
+            return
+        panel = cf._panel_box(view, rede)
+        lines, words = cf.read_ocr(view, panel, psm=6)
+        layout = layout_of(panel, [*lines, *words])
+        if layout is None or "nome" not in layout.columns or "status" not in layout.columns:
+            log.diagnostics.append("recorte da lista indisponivel layout")
+            return
+        if detalhes_visiveis(normalize_text(i.text) for i in [*lines, *words] if i.text):
+            log.diagnostics.append("recorte da lista omitido detalhes_visiveis")
+            return
+        x0 = max(int(panel[0]), int(layout.columns["nome"][0]) - 8)
+        y0, x1, y1 = int(panel[1]), min(view.shot_w, int(panel[2])), min(view.shot_h, int(panel[3]))
+        cf._gravar_diagnostico(log, view.bgr[y0:y1, x0:x1],
+                               f"rede-captura-{view.capture_id}-{spec['modulo']}-{motivo}.png")
+    except Exception as exc:
+        log.diagnostics.append(f"recorte da lista incompleto={type(exc).__name__}")
+
+
+def _parar_com_recorte(view, spec: dict, log, motivo: str, **contagens) -> None:
+    if view is not None:
+        recorte_da_lista(view, spec, log, motivo)
+    _parar(log, motivo, spec["modulo"], **contagens)
+
+
+def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova:
+    """Linhas novas do Buscar (quantidade validada, todas válidas) nas mesmas posições em duas capturas
+    seguidas. Escolha determinística: a primeira de cima (a mais antiga na ordem do DevTools)."""
+    from canvas_remote import collect_flow as cf
+
+    limite = time.perf_counter() + ESPERA_LINHA_NOVA_S
+    if deadline is not None:
+        limite = min(limite, deadline)
+    anteriores: tuple[float, ...] = ()
+    motivo, total, n, inicio, view = "sem_requisicao", 0, 0, time.perf_counter(), None
+    while True:
+        cf.ensure_deadline(deadline)
+        n += 1
+        t0 = time.perf_counter()
+        view = cf.refresh(page)
+        leitura = ler_lista(view, spec)
+        if leitura is not None:
+            total = len(leitura.modulo)
+        ys, motivo = avaliar_requisicoes_buscar(leitura, spec)
+        nota = (f"rede_limpa leitura fase=buscar n={n} t={t0 - inicio:.1f}s dur={time.perf_counter() - t0:.1f}s "
+                f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}")
+        log.diagnostics.append(nota)
+        print(nota, flush=True)
+        if motivo == "trafego_concorrente":
+            break  # linhas não somem da lista: esperar não resolve
+        if ys and _mesmas_posicoes(ys, anteriores):
+            nota = (f"rede_limpa modulo={spec['modulo']} linhas_depois={total} "
+                    f"requisicao_nova=confirmada escolhida=1_de_{len(ys)}")
+            log.diagnostics.append(nota)
+            print(nota, flush=True)
+            return LinhaNova(ys[0], ys)
+        anteriores = ys
+        if time.perf_counter() + 0.5 >= limite:
+            break
+        cf._pause(0.5, deadline)
+    _parar_com_recorte(view, spec, log, motivo, linhas_depois=total)
+    raise AssertionError("inalcançável")
 
 
 def barra_da_rede(view, rede):
@@ -361,9 +550,9 @@ def botao_limpar(view, rede):
     return par_gravacao_limpar(circulos)
 
 
-def _parar(log, motivo: str, **contagens) -> None:
+def _parar(log, motivo: str, modulo: str = "inscricoes", **contagens) -> None:
     extra = "".join(f" {k}={v}" for k, v in contagens.items())
-    nota = f"rede_limpa modulo=inscricoes{extra} resultado={motivo}"
+    nota = f"rede_limpa modulo={modulo}{extra} resultado={motivo}"
     log.diagnostics.append(nota)
     print(nota, flush=True)
     raise RuntimeError("rede limpa " + motivo.replace("_", " "))
@@ -426,22 +615,22 @@ def limpar_rede(page, spec: dict, log, deadline: float | None) -> int | str:
 
     cf.ensure_deadline(deadline)
     if not MARCADORES_LISTA_VAZIA:
-        _parar(log, "indicador_nao_confirmado")
+        _parar(log, "indicador_nao_confirmado", spec["modulo"])
     view = cf.refresh(page)
     rede = cf._rede(view)
     botao = botao_limpar(view, rede) if rede is not None else None
     if botao is None:
-        _parar(log, "botao_limpar_ausente")
+        _parar(log, "botao_limpar_ausente", spec["modulo"])
     antes = ler_lista(view, spec)
     linhas_antes = len(antes.modulo) if antes is not None else "ilegivel"
     cf.click_shot(view, botao[0], botao[1])
     motivo = confirmar_limpeza(page, spec, log, deadline)
     if motivo is not None:
-        _parar(log, motivo, linhas_antes=linhas_antes)
-    nota = f"rede_limpa modulo=inscricoes linhas_antes={linhas_antes} limpeza=confirmada"
+        _parar(log, motivo, spec["modulo"], linhas_antes=linhas_antes)
+    nota = f"rede_limpa modulo={spec['modulo']} linhas_antes={linhas_antes} limpeza=confirmada"
     log.diagnostics.append(nota)
     print(nota, flush=True)
-    log.recoveries.append("rede limpa inscricoes")
+    log.recoveries.append(f"rede limpa {spec['modulo']}")
     return linhas_antes
 
 
@@ -458,13 +647,16 @@ def confirmar_vazia(page, spec: dict, log, momento: str, deadline: float | None 
         if seguidas >= 2:
             return
         cf._pause(0.4, deadline)
-    _parar(log, f"trafego_antes_{momento}" if estado == "nao_vazia" else estado)
+    _parar(log, f"trafego_antes_{momento}" if estado == "nao_vazia" else estado, spec["modulo"])
 
 
 def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> LinhaNova:
-    """Exatamente uma requisição nova válida, na mesma posição em duas capturas seguidas."""
+    """Exatamente uma requisição nova válida, na mesma posição em duas capturas seguidas.
+    Acadêmico/Financeiro: as linhas do Buscar pela quantidade validada (``_aguardar_buscar``)."""
     from canvas_remote import collect_flow as cf
 
+    if spec.get("modulo") in QUANTIDADES_BUSCAR:
+        return _aguardar_buscar(page, spec, log, deadline)
     limite = time.perf_counter() + ESPERA_LINHA_NOVA_S
     if deadline is not None:
         limite = min(limite, deadline)
@@ -477,7 +669,7 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
         leitura = ler_lista(cf.refresh(page), spec)
         if leitura is not None:
             total = len(leitura.modulo)
-        y, motivo = avaliar_requisicao_unica(leitura)
+        y, motivo = avaliar_requisicao_unica(leitura, _regra(spec)[1])
         nota = (f"rede_limpa leitura fase=abertura n={n} t={t0 - inicio:.1f}s dur={time.perf_counter() - t0:.1f}s "
                 f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}")
         log.diagnostics.append(nota)
@@ -485,7 +677,7 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
         if motivo == "trafego_concorrente":
             break  # linhas não somem da lista: esperar não resolve
         if y is not None and anterior is not None and abs(y - anterior) <= TOL_LINHA:
-            nota = f"rede_limpa modulo=inscricoes linhas_depois={total} requisicao_nova=confirmada"
+            nota = f"rede_limpa modulo={spec['modulo']} linhas_depois={total} requisicao_nova=confirmada"
             log.diagnostics.append(nota)
             print(nota, flush=True)
             return LinhaNova(y)
@@ -493,7 +685,7 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
         if time.perf_counter() + 0.5 >= limite:
             break
         cf._pause(0.5, deadline)
-    _parar(log, motivo, linhas_depois=total)
+    _parar(log, motivo, spec["modulo"], linhas_depois=total)
     raise AssertionError("inalcançável")
 
 
@@ -503,16 +695,28 @@ def alvo_da_copia(view, spec: dict, log, linha_nova: LinhaNova):
     from canvas_remote.network_panel import layout_of
 
     leitura = ler_lista(view, spec)
-    y, motivo = avaliar_requisicao_unica(leitura)
+    buscar = spec.get("modulo") in QUANTIDADES_BUSCAR
+    if buscar:
+        # Reconfirma tudo na captura da cópia: mesma quantidade, mesmas posições, todas válidas, e a
+        # escolhida continua sendo a primeira de cima.
+        ys, motivo = avaliar_requisicoes_buscar(leitura, spec)
+        y = ys[0] if ys else None
+        if ys and not _mesmas_posicoes(ys, linha_nova.posicoes or (linha_nova.y,)):
+            y, motivo = None, "linha_deslocada"
+    else:
+        y, motivo = avaliar_requisicao_unica(leitura, _regra(spec)[1])
     if y is not None and abs(y - linha_nova.y) > TOL_LINHA:
         y, motivo = None, "linha_deslocada"
     if y is None:
-        _parar(log, f"copia_{motivo}", linhas=len(leitura.modulo) if leitura is not None else "ilegivel")
+        contagem = len(leitura.modulo) if leitura is not None else "ilegivel"
+        if buscar:
+            _parar_com_recorte(view, spec, log, f"copia_{motivo}", linhas=contagem)
+        _parar(log, f"copia_{motivo}", spec["modulo"], linhas=contagem)
     rede = cf._rede(view)
     panel = cf._panel_box(view, rede)
     lines, words = cf.read_ocr(view, panel, psm=6)
     layout = layout_of(panel, [*lines, *words])
-    linha = next(l for l in linhas_da_lista(words, layout) if abs(l.y - y) <= TOL_LINHA)
+    linha = next(l for l in linhas_da_lista(words, layout, tipo_sem_coluna=buscar) if abs(l.y - y) <= TOL_LINHA)
     log.diagnostics.append(f"captura {view.capture_id} linha linha_nova y={linha.y:.0f}")
     return cf.ShotTarget(view.capture_id, panel, linha.x_nome, linha.y, linha.nome)
 

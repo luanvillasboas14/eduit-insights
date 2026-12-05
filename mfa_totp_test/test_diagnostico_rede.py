@@ -59,11 +59,18 @@ class DiagnosticoRedeTest(unittest.TestCase):
             patch("canvas_remote.collect_flow.open_consulta", marcar("menu")),
             patch("canvas_remote.collect_flow._confirmar_modulo", marcar("confirmacao")),
             patch("canvas_remote.collect_flow.open_rede", marcar("rede")),
-            patch("canvas_remote.collect_flow._gerar_consulta_200", marcar("busca")),
+            patch("canvas_remote.rede_limpa.limpar_rede", marcar("limpar")),
+            patch("canvas_remote.rede_limpa.confirmar_vazia", marcar("vazia")),
+            patch("canvas_remote.collect_flow.refresh", return_value=object()),
+            patch("canvas_remote.collect_flow._button", return_value=object()),
+            patch("canvas_remote.collect_flow._click_button", marcar("busca")),
+            patch("canvas_remote.rede_limpa.aguardar_requisicao_nova", marcar("nova")),
+            patch("canvas_remote.collect_flow._gerar_consulta_200", side_effect=AssertionError("atalho")),
             patch("canvas_remote.collect_flow.copy_request_bash", marcar("copia")),
         ):
-            _coletar_modulo(object(), spec, RunLog(), 0)
-        self.assertEqual(etapas, ["menu", "confirmacao", "rede", "busca", "copia"])
+            _coletar_modulo(object(), spec, RunLog(), None)
+        # 02/12: a Rede é limpa e confirmada vazia antes de um único Buscar (sem "ja visivel").
+        self.assertEqual(etapas, ["menu", "confirmacao", "rede", "limpar", "vazia", "busca", "nova", "copia"])
 
     def test_run_diagnostico_nao_publica(self) -> None:
         publicados: list[str] = []
