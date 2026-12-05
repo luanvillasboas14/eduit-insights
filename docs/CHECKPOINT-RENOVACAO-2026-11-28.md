@@ -1,5 +1,55 @@
 # Checkpoint — renovação automática (28/11–05/12/2026)
 
+## 05/12 (20:52) — #62 implantado na API; episódio de 02/12 encerrado e alerta recuperado
+
+Ponto retomável. **Atualizado em 05/12/2026 20:52 UTC.** Sem Liberar, sem renovação forçada e sem mudar agenda, flags
+ou política.
+
+### Em produção agora
+| Componente | Versão |
+|---|---|
+| API `eduit_insights` | `main` `786a601` (merge do #62; árvore `44dff94` = head `e0ca63839c75784cb7da45855d27442ec9e8b9eb`), no ar desde 20:46:41 UTC |
+| API anterior | `7ed4869` (#55); imagens marcadas `:pre-api-62-20261205` |
+| Executor | `0a92dfc` (#60), inalterado |
+| Renovação | ativa, não suspensa, v60 (suspensa na v59 só durante o deploy); `renovacao_inscricoes=False` |
+
+### Causa (comprovada e reproduzida com cópia do estado real)
+- O episódio `ep-c1738514542bc86c` (02/12) gravava Acadêmico, Financeiro e Inscrições. Inscrições estava bloqueada
+  (`nao_executado`) e teve a renovação automática desligada.
+- O fechamento exigia todos os módulos gravados resolvidos, inclusive o desligado; o episódio nunca fechava.
+- Sem módulo ativo pendente, o status chegava ao teste de orçamento (3/3): `bloqueada / orcamento_esgotado`.
+  Não havia bloqueio global (`bloqueado=False`).
+- "Renovar agora" voltava para todos os ativos quando nenhum ativo estava pendente.
+- O alerta contava o bloqueio do módulo desligado.
+
+### Correção (#62)
+- Fechamento pelos módulos **ativos** presentes no episódio (episódio só com módulo desligado continua aberto).
+- `episodio_encerrado` guarda `modulos_estado` e `orcamento` como estavam; o módulo desligado não resolvido fica em
+  `fora_do_escopo`. Versão anterior ignora a chave.
+- Alerta ignora bloqueio de módulo desligado.
+- 7 testes novos (5 falham no código anterior); suíte da API 625 OK.
+
+### Implantação (20:45–20:47 UTC)
+- Head conferido; conteúdo reproduzido no servidor igual ao do commit (só CRLF da cópia Windows).
+- Backup em `/var/lib/siaa-retencao/pre-api-62-20261205`: IDs das 4 imagens (tags `:pre-api-62-20261205`),
+  montagens, flags, config v58, `renovacao_estado.json`, `alertas_estado.json`, `renovacao_execucoes.jsonl` (169 linhas),
+  agenda e disponibilidade, com SHA256SUMS.
+- Renovação suspensa (v59); `prova.lock` livre, sem `atual.json`, sem execução.
+- Merge com `--match-head-commit`; sem build automático; um único deploy pela API do Easypanel (HTTP 200).
+- Conferido: `renovacao.py` e `alertas.py` com o sha256 do merge nos 4 contêineres; montagens e flags iguais ao
+  backup; `/health` ok; configuração restaurada (v60).
+
+### Resultado
+- Episódio encerrado às 20:46:54 (primeiro status depois do deploy). Resumo: orçamento 3/3 (`coleta_302=1`,
+  `ultima_falha=coleta_falhou`); Acadêmico resolvido (2 tentativas), Financeiro resolvido (1), **Inscrições
+  `resolvido=False`, bloqueada `nao_executado`**, em `fora_do_escopo`.
+- Alerta "Renovação SIAA falhou" (aberto 02/12 20:39) recuperado às 20:46:42, no primeiro ciclo depois do deploy;
+  nenhum aberto às 20:50:42.
+- Pings 20:51:04: Acadêmico e Financeiro 200 `disponivel`; Inscrições 302 (manual).
+- Status 20:51: `monitorando / sem_evidencia`, sem episódio, `automatica=[]`, `liberar=[]`.
+- Execuções registradas: 169 antes e depois; nenhuma criada pela implantação.
+- Sem episódio, "Renovar agora" oferece os módulos ativos (comportamento sem episódio, inalterado).
+
 ## 05/12 (20:30) — #60 implantado; "Renovar agora" do Acadêmico concluído e publicado
 
 Ponto retomável. **Atualizado em 05/12/2026 20:30 UTC.** Sem Liberar e sem mudar agenda, flags ou política.
