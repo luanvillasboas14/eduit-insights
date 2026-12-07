@@ -95,6 +95,14 @@ class CapturaRealTest(unittest.TestCase):
         x, y = cliques[0]
         self.assertTrue(570 <= x <= 585 and 184 <= y <= 195, cliques)
 
+    def test_fecha_a_aba_do_financeiro_no_x(self) -> None:
+        sem_aba = View(None, 1919.0, 838.0, 1919, 838, np.full((838, 1919, 3), 255, np.uint8), 0, 0)
+        cliques, exc = self._fechar(FIN, sem_aba)
+        self.assertIsNone(exc)
+        self.assertEqual(len(cliques), 1)
+        x, y = cliques[0]
+        self.assertTrue(755 <= x <= 770 and 184 <= y <= 195, cliques)
+
     def test_aba_que_continua_aberta_para(self) -> None:
         cliques, exc = self._fechar(ACAD, _tela_com_abas())
         self.assertEqual(len(cliques), 1)
@@ -103,19 +111,26 @@ class CapturaRealTest(unittest.TestCase):
 
 
 class _Fluxo(unittest.TestCase):
+    SPEC = ACAD
+
     def rodar(self, buscas: list, *, fechar=None, restante: float = 400.0):
         """``buscas``: resultado de cada abertura+Buscar (exceção ou LinhaNova simulada)."""
         self.eventos: list[str] = []
+        self.prazos: list[float] = []
         fila = list(buscas)
 
-        def abrir_e_buscar(_page, spec, _log, _deadline):
+        def abrir_e_buscar(_page, spec, _log, deadline):
+            assert spec is self.SPEC
+            self.prazos.append(deadline)
             self.eventos.append("abrir_e_buscar")
             r = fila.pop(0)
             if isinstance(r, BaseException):
                 raise r
             return r
 
-        def fechar_aba(_page, spec, _deadline):
+        def fechar_aba(_page, spec, deadline):
+            assert spec is self.SPEC
+            self.prazos.append(deadline)
             self.eventos.append("fechar_aba")
             if fechar is not None:
                 raise fechar
@@ -127,11 +142,19 @@ class _Fluxo(unittest.TestCase):
 
         log = RunLog()
         saida = io.StringIO()
+        from canvas_remote import login_actions, trava_executor
+
+        def proibido(*_a, **_k):
+            raise AssertionError("login, credencial ou trava durante a coleta")
+
+        self.deadline = time.perf_counter() + restante
         with redirect_stdout(saida), patch.object(cf, "_abrir_e_buscar", abrir_e_buscar), \
                 patch.object(cf, "_fechar_aba_modulo", fechar_aba), \
-                patch.object(cf, "copy_request_bash", copiar):
+                patch.object(cf, "copy_request_bash", copiar), \
+                patch.object(login_actions, "execute", proibido), \
+                patch.object(trava_executor, "adquirir", proibido):
             try:
-                cf._coletar_modulo(None, ACAD, log, time.perf_counter() + restante)
+                cf._coletar_modulo(None, self.SPEC, log, self.deadline)
                 self.erro = None
             except Exception as exc:  # noqa: BLE001
                 self.erro = exc
@@ -156,13 +179,21 @@ class FluxoTest(_Fluxo):
         self.assertIsNone(self.erro)
         self.assertEqual(self.eventos, ["abrir_e_buscar", "fechar_aba", "abrir_e_buscar", "copia"])
         self.assertEqual(self.resultados(), ["inicio", "requisicao_nova"])
-        self.assertIn("aba academico reaberta apos modulo indisponivel", self.log.recoveries)
+        self.assertIn(f"aba {self.SPEC['modulo']} reaberta apos modulo indisponivel", self.log.recoveries)
+        # Mesmo prazo total em todas as etapas: nada é reiniciado.
+        self.assertEqual(set(self.prazos), {self.deadline})
 
     def test_aviso_persiste_para_sem_terceira_tentativa(self) -> None:
         self.rodar([self.INDISP, cf.ModuloIndisponivel("modulo indisponivel")])
         self.assertIsInstance(self.erro, cf.ModuloIndisponivel)
         self.assertEqual(self.eventos, ["abrir_e_buscar", "fechar_aba", "abrir_e_buscar"])
         self.assertEqual(self.resultados(), ["inicio", "aviso_persistiu"])
+
+    def test_aba_ambigua_para_como_modulo_indisponivel(self) -> None:
+        self.rodar([self.INDISP], fechar=cf.FlowStopped("aba do modulo ambigua"))
+        self.assertIsInstance(self.erro, cf.ModuloIndisponivel)
+        self.assertEqual(self.eventos, ["abrir_e_buscar", "fechar_aba"])
+        self.assertEqual(self.resultados(), ["inicio", "aba_nao_fechada"])
 
     def test_aba_nao_fechada_para_como_modulo_indisponivel(self) -> None:
         self.rodar([self.INDISP], fechar=cf.FlowStopped("aba do modulo nao fechou"))
@@ -194,6 +225,48 @@ class FluxoTest(_Fluxo):
         self.rodar([self.INDISP, cf.ModuloIndisponivel("modulo indisponivel")])
         for proibido in ("funcionalidade", "logoff", "siaa"):
             self.assertNotIn(proibido, self.saida.lower())
+
+
+class FluxoFinanceiroTest(FluxoTest):
+    """Os mesmos casos com o Financeiro (Consulta Alunos - Caf)."""
+
+    SPEC = FIN
+
+
+class FecharAbaTest(unittest.TestCase):
+    """``_fechar_aba_modulo`` com leituras simuladas: nada é clicado na dúvida."""
+
+    def _fechar(self, abas, palavras):
+        cliques = []
+        v = _tela_com_abas()
+        with patch.object(cf, "refresh", return_value=v), patch.object(cf, "_raise_if_expired"), \
+                patch.object(cf, "_module_tabs", return_value=abas), \
+                patch.object(cf, "read_words", return_value=palavras), \
+                patch.object(cf, "click_shot", side_effect=lambda _v, x, y: cliques.append((x, y))), \
+                patch.object(cf, "_pause"):
+            with self.assertRaises(cf.FlowStopped) as ctx:
+                cf._fechar_aba_modulo(None, ACAD, None)
+        return cliques, str(ctx.exception)
+
+    def test_duas_abas_do_modulo_nao_clica(self) -> None:
+        rotulo = BotaoFecharTest.ROTULO
+        cliques, motivo = self._fechar([rotulo, _w("Consulta Académica *", 800, 936)], [])
+        self.assertEqual((cliques, motivo), ([], "aba do modulo ambigua"))
+
+    def test_sem_aba_nao_clica(self) -> None:
+        self.assertEqual(self._fechar([], []), ([], "aba do modulo ausente"))
+
+    def test_dois_simbolos_nao_clica(self) -> None:
+        palavras = [_w("Consulta", 445, 495), _w("Académica", 499, 561), _w("*", 566, 571), _w("x", 576, 581)]
+        self.assertEqual(self._fechar([BotaoFecharTest.ROTULO], palavras), ([], "fechar aba nao identificado"))
+
+    def test_login_na_tela_ao_fechar(self) -> None:
+        with patch.object(cf, "refresh", return_value=_tela_com_abas()), \
+                patch.object(cf, "_raise_if_expired", side_effect=cf.SessionExpired("sessao expirada")), \
+                patch.object(cf, "click_shot") as clique:
+            with self.assertRaises(cf.SessionExpired):
+                cf._fechar_aba_modulo(None, ACAD, None)
+        clique.assert_not_called()
 
 
 if __name__ == "__main__":  # pragma: no cover

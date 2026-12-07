@@ -499,7 +499,7 @@ def _pause(seconds: float, deadline: float | None) -> None:
     ensure_deadline(deadline)
 
 
-def _module_tab(view: View, spec: dict):
+def _module_tabs(view: View, spec: dict) -> list:
     box = (
         int(view.shot_w * 0.14),
         int(view.shot_h * 0.16),
@@ -511,10 +511,13 @@ def _module_tab(view: View, spec: dict):
         for line in matching(read_region(view, box, psm=11), spec["child"])
         if len(normalize_text(line.text)) <= 34
     ]
-    if not hits:
-        return None
     hits.sort(key=lambda line: (len(normalize_text(line.text)), line.center_y))
-    return hits[0]
+    return hits
+
+
+def _module_tab(view: View, spec: dict):
+    hits = _module_tabs(view, spec)
+    return hits[0] if hits else None
 
 
 def _click_button(view: View, line) -> None:
@@ -2331,9 +2334,13 @@ def _fechar_aba_modulo(page, spec: dict, deadline: float | None) -> None:
     identificados sem dúvida, ou se a aba continuar aberta. Login na tela → SessionExpired."""
     view = refresh(page)
     _raise_if_expired(view)
-    tab = _module_tab(view, spec)
-    if tab is None:
+    abas = _module_tabs(view, spec)
+    if not abas:
         raise FlowStopped("aba do modulo ausente")
+    if len(abas) > 1:
+        # Duas abas do mesmo módulo: não há como saber qual tem o aviso. Nada é clicado.
+        raise FlowStopped("aba do modulo ambigua")
+    tab = abas[0]
     caixa = (int(tab.box_left) - 4, int(tab.box_top) - 8, int(tab.box_right) + 40, int(tab.box_bottom) + 8)
     ponto = botao_fechar_da_aba(read_words(view, caixa, psm=11), tab)
     if ponto is None or not _traco_escuro(view, *ponto):
