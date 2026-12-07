@@ -1,5 +1,31 @@
 # Checkpoint — renovação automática (28/11–05/12/2026)
 
+## 07/12 (17:20) — Validação #63 + #64; prova integrada parou em `buscar ausente`
+
+Ponto retomável. **Atualizado em 07/12/2026 17:20 UTC.** Produção igual (API `786a601`, executor `0a92dfc`).
+Sem merge e sem deploy.
+
+### Heads
+- #63 `71686576b7ce561aa29a01bd00e937ccd68029de`
+- #64 `3eeeab207fad825e7ccff574308ad6322d991018` (inclui o #63; acrescenta a parada diante de aba ambígua)
+
+### Revisão e testes
+- A reabertura usa a mesma `prova.lock` e o mesmo `deadline` da coleta.
+- Não envolve login nem credencial e não cria execução.
+- 83 testes focados OK (Acadêmico e Financeiro).
+
+### Prova p64 (publicação 0, sessão livre confirmada pelo usuário)
+- Parou em `academico_busca` com `buscar ausente`. O formulário estava com aluno carregado ("Limpar" sem "Buscar").
+- Login não exercitado; o Financeiro não foi exercitado. O aviso não apareceu.
+- A reabertura ficou validada só pelos testes e pelo experimento anterior.
+- Não repetida. Retida em `/var/lib/siaa-retencao/prova-64-20261207`.
+- Hipótese: a consulta funcional por HTTP com o mesmo JSESSIONID carregou o aluno no formulário.
+
+### Risco em produção
+- O mesmo caminho existe no `0a92dfc`: a próxima coleta do Acadêmico pode parar em `buscar ausente`.
+- Recomendado tratar isso em PR separado antes do deploy do #63/#64.
+- Roteiro do deploy único: comentário no #64.
+
 ## 07/12 (16:40) — Acadêmico renovado (`rn-06c7b5cf`); recuperação limitada em PR (#64)
 
 Ponto retomável. **Atualizado em 07/12/2026 16:40 UTC.** Sem Liberar. Agenda, flags e política inalteradas.
