@@ -588,3 +588,20 @@ Arquivos-chave:
   relógio nem código novo (sem repetição). Com a API anterior, o renovador reenvia uma vez no
   contrato antigo só após o 400 `evidencia: campo nao permitido` (nunca em outro 400, rede ou 5xx).
 - Detalhes: `docs/CLASSIFICACAO-LOGIN.md`.
+
+### 2026-12-07 — Reconhecimento de "Funcionalidade indisponível" (diagnóstico)
+
+- Modelo: Claude Opus 5.5
+- Decisão: na parada da espera do Buscar (`rede_limpa._aguardar_buscar`), a mesma captura é
+  lida na região da página (a de `_raise_if_expired`) e classificada por `collect_flow.aviso_da_pagina`:
+  `modulo_indisponivel` ("Funcionalidade indisponível") → `ModuloIndisponivel`;
+  `sessao_expirada` → `SessionExpired`; `sem_aviso` → a parada da Rede de sempre. A nota registra só
+  `pagina=<classe> requisicoes=<n> estado=<motivo>`, sem texto da tela. A quantidade de requisições
+  é observação, não causa. A coleta imprime `diagnostico modulo_indisponivel` e, para as duas
+  classes, `etapa_interrompida <etapa> <classe>` (antes a sessão expirada chegava ao renovador como
+  `coleta:desconhecida`, rn-dd1c339b).
+- Contexto: rn-385482d9 (07/12) parou como `quantidade_1`; a observação somente leitura mostrou o
+  aviso na aba Consulta Acadêmica, com o portal autenticado e o Financeiro vivo.
+- Não feito: nenhuma recuperação (fechar/reabrir a consulta, logoff, novo login). Proposta à parte.
+- Impacto: `collect_flow.py`, `rede_limpa.py`, `test_modulo_indisponivel.py` e a fixture sanitizada
+  `rede_linux/modulo_indisponivel_academico.png`. Sem deploy e com publicação 0.

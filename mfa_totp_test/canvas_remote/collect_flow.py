@@ -141,10 +141,44 @@ def _blank(modulo: str, classe: str) -> dict[str, str]:
     }
 
 
-def _raise_if_expired(view: View) -> None:
+class ModuloIndisponivel(RuntimeError):
+    """A página do módulo mostra "Funcionalidade indisponível no momento" (07/12/2026, rn-385482d9).
+
+    Distinto de sessão expirada (login/access_denied na página) e de falha de leitura da Rede."""
+
+
+# 07/12/2026 (rn-385482d9): depois do Buscar, a aba Consulta Acadêmica mostrou "Funcionalidade
+# indisponível no momento. Ao persistir, realizar o logoff e logon no SIAA." O "i" pode vir lido
+# como "l" ou "1".
+_INDISPONIVEL = re.compile(r"funcionalidade indispon[il1]vel")
+AVISO_SESSAO_EXPIRADA = "sessao_expirada"
+AVISO_MODULO_INDISPONIVEL = "modulo_indisponivel"
+AVISO_NENHUM = "sem_aviso"
+
+
+def _texto_da_pagina(view: View) -> str:
     lines = read_region(view, (int(view.shot_w * 0.15), int(view.shot_h * 0.08), view.shot_w - 2, int(view.shot_h * 0.7)))
-    text = normalize_text(" ".join(line.text for line in lines))
-    if _EXPIRADA.search(text):
+    return normalize_text(" ".join(line.text for line in lines))
+
+
+def classificar_aviso(texto: str) -> str:
+    """Função pura sobre o texto normalizado da página. Sessão expirada tem precedência: se as
+    duas coisas aparecerem, a sessão caída é a explicação mais forte e já tem tratamento."""
+    if _EXPIRADA.search(texto):
+        return AVISO_SESSAO_EXPIRADA
+    if _INDISPONIVEL.search(texto):
+        return AVISO_MODULO_INDISPONIVEL
+    return AVISO_NENHUM
+
+
+def aviso_da_pagina(view: View) -> str:
+    """Classe do aviso na página (uma leitura OCR da mesma região de ``_raise_if_expired``). Só a
+    classe sai daqui: nenhum texto da tela é registrado."""
+    return classificar_aviso(_texto_da_pagina(view))
+
+
+def _raise_if_expired(view: View) -> None:
+    if _EXPIRADA.search(_texto_da_pagina(view)):
         raise SessionExpired("sessao expirada")
 
 
@@ -2428,6 +2462,8 @@ def run(
                     # Classe fixa: nunca texto de exceção (pode repetir valores ou quebrar o parser).
                     if isinstance(exc, SessionExpired):
                         classe = "sessao_expirada"
+                    elif isinstance(exc, ModuloIndisponivel):
+                        classe = "modulo_indisponivel"
                     elif isinstance(exc, requests.RequestException) or _eh_indisponibilidade_siaa(exc):
                         classe = "indisponivel_siaa"
                     else:
@@ -2436,6 +2472,8 @@ def run(
                 stop_stage = log.stages[-1][0] if log.stages else modulo
                 if isinstance(exc, SessionExpired):
                     failed = "sessao expirada"
+                elif isinstance(exc, ModuloIndisponivel):
+                    failed = "modulo_indisponivel"
                 elif isinstance(exc, requests.RequestException) or _eh_indisponibilidade_siaa(exc):
                     failed = "indisponivel_siaa"
                 else:
@@ -2464,6 +2502,11 @@ def run(
     print("intervencao_externa nenhuma", flush=True)
     if failed == "sessao expirada":
         print("diagnostico sessao expirada", flush=True)
+        # 05/12/2026 (rn-dd1c339b): sem esta linha o renovador relatava `coleta:desconhecida`.
+        print(f"etapa_interrompida {stop_stage} sessao_expirada", flush=True)
+    elif failed == "modulo_indisponivel":
+        print("diagnostico modulo_indisponivel", flush=True)
+        print(f"etapa_interrompida {stop_stage} modulo_indisponivel", flush=True)
     elif failed == "indisponivel_siaa":
         print("diagnostico indisponivel_siaa", flush=True)
     elif failed is not None:
