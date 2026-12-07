@@ -526,9 +526,8 @@ def par_gravacao_limpar(circulos) -> tuple[float, float] | None:
     return limpar[0][0], limpar[0][1]
 
 
-def botao_limpar(view, rede):
-    """Botão "Limpar" da Rede: só dentro da barra identificada (``barra_da_rede``) e só com um único
-    par gravação + Limpar (``par_gravacao_limpar``). Na dúvida, None (nada é clicado)."""
+def _circulos_da_barra(view, rede) -> list[tuple[float, float, float, bool]] | None:
+    """Círculos da barra da Rede (``barra_da_rede``): (x, y, r, vermelho). None = barra não identificada."""
     import cv2
 
     faixa = barra_da_rede(view, rede)
@@ -541,13 +540,37 @@ def botao_limpar(view, rede):
     gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
     achados = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT, 1, 18, param1=80, param2=16, minRadius=5, maxRadius=14)
     if achados is None:
-        return None
+        return []
     red = (band[:, :, 2] > 150) & (band[:, :, 1] < 120) & (band[:, :, 0] < 120)
     circulos = []
     for cx, cy, r in achados[0]:
         sub = red[max(0, int(cy - r)):int(cy + r) + 1, max(0, int(cx - r)):int(cx + r) + 1]
         circulos.append((x0 + float(cx), y0 + float(cy), float(r), int(sub.sum()) >= 18))
+    return circulos
+
+
+def botao_limpar(view, rede):
+    """Botão "Limpar" da Rede: só dentro da barra identificada (``barra_da_rede``) e só com um único
+    par gravação + Limpar (``par_gravacao_limpar``). Na dúvida, None (nada é clicado)."""
+    circulos = _circulos_da_barra(view, rede)
+    if not circulos:
+        return None
     return par_gravacao_limpar(circulos)
+
+
+# O botão de gravação é o primeiro controle da barra da Rede; a borda esquerda do DevTools fica ~17 px
+# antes dele (captura de 07/12: gravação em x 1465, borda em x 1448).
+MARGEM_BORDA_DEVTOOLS = 24
+
+
+def borda_esquerda_devtools(view, rede) -> int | None:
+    """x da borda esquerda do DevTools: à esquerda do único par gravação + Limpar da barra da Rede.
+    None = não identificada sem dúvida (quem chama não clica)."""
+    circulos = _circulos_da_barra(view, rede)
+    if not circulos or par_gravacao_limpar(circulos) is None:
+        return None
+    gravacao = [c for c in circulos if c[3]]
+    return int(gravacao[0][0]) - MARGEM_BORDA_DEVTOOLS
 
 
 def _parar(log, motivo: str, modulo: str = "inscricoes", **contagens) -> None:

@@ -2226,6 +2226,8 @@ def _coletar_modulo(
         if not painel:
             raise RuntimeError("rede ausente")
         return {}, ""
+    with log.stage(f"{modulo}_formulario"):
+        _garantir_buscar(page, spec, log, deadline)
     with log.stage(f"{modulo}_limpeza"):
         _limpar_antes_do_buscar(page, spec, log, deadline)
     with log.stage(f"{modulo}_busca"):
@@ -2235,6 +2237,78 @@ def _coletar_modulo(
     header = log.held_cookie
     log.held_cookie = ""
     return item, header
+
+
+# 07/12/2026 (prova p64 e rn-b6a08018): a aba do módulo mostrava um aluno carregado (a consulta
+# funcional faz busca e carga com o mesmo cookie); nesse estado o formulário tem "Limpar" e não tem
+# "Buscar", e a coleta parava em "buscar ausente". Um clique no "Limpar" DA PÁGINA, antes da limpeza
+# da Rede, para a requisição dele não entrar na contagem do Buscar.
+ESPERA_BUSCAR_APOS_LIMPAR_S = 10.0
+
+
+def _caixa_da_pagina(view: View):
+    """Área dos botões da página do SIAA: a de ``_content_box`` cortada na borda esquerda do DevTools.
+
+    ``_content_box`` corta à esquerda do rótulo "Rede" (~x 1651), que ainda inclui a barra do DevTools
+    (desde ~x 1448), onde há outro "Limpar". Sem Rede ou sem borda identificada: None (nada é clicado)."""
+    from canvas_remote import rede_limpa
+
+    x0, y0, x1, y1 = _content_box(view)
+    rede = _rede(view)
+    if rede is None:
+        return None
+    borda = rede_limpa.borda_esquerda_devtools(view, rede)
+    if borda is None or borda <= x0 + 40:
+        return None
+    return x0, y0, min(x1, borda), y1
+
+
+def _botao_na_caixa(view: View, caixa, pattern: re.Pattern[str]):
+    hits = [
+        line
+        for line in matching(read_region(view, caixa, psm=11), pattern)
+        if len(normalize_text(line.text)) <= 36 and line.box_right <= caixa[2]
+    ]
+    if not hits:
+        return None
+    hits.sort(key=lambda line: (len(normalize_text(line.text)), line.center_y))
+    return hits[0]
+
+
+def _nota_formulario(log: RunLog, modulo: str, **campos) -> None:
+    nota = f"formulario modulo={modulo} " + " ".join(f"{k}={v}" for k, v in campos.items())
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+
+
+def _garantir_buscar(page, spec: dict, log: RunLog, deadline: float | None) -> None:
+    """Formulário pronto para um Buscar. Com "Buscar" visível, nada muda. Sem "Buscar" e com o
+    "Limpar" da página (fora do DevTools): um clique e espera curta (dentro do prazo global) pelo
+    "Buscar". Se ele não reaparecer: para (``formulario carregado``), sem segundo clique. Sem
+    "Limpar" na página ou sem borda do DevTools: nada é clicado (o Buscar para como antes)."""
+    modulo = spec["modulo"]
+    ensure_deadline(deadline)
+    view = refresh(page)
+    if _button(view, _BUSCAR) is not None:
+        _nota_formulario(log, modulo, estado="buscar_disponivel")
+        return
+    caixa = _caixa_da_pagina(view)
+    if caixa is None:
+        _nota_formulario(log, modulo, estado="sem_buscar", limpar="borda_devtools_indefinida")
+        return
+    limpar = _botao_na_caixa(view, caixa, _LIMPAR)
+    if limpar is None:
+        _nota_formulario(log, modulo, estado="sem_buscar", limpar="ausente_na_pagina")
+        return
+    _nota_formulario(log, modulo, estado="carregado", limpar="pagina")
+    _click_button(view, limpar)
+    view = wait_refresh(page, lambda v: _button(v, _BUSCAR) is not None,
+                        timeout=ESPERA_BUSCAR_APOS_LIMPAR_S, deadline=deadline)
+    if _button(view, _BUSCAR) is None:
+        _nota_formulario(log, modulo, resultado="buscar_nao_reapareceu")
+        raise RuntimeError("formulario carregado")
+    _nota_formulario(log, modulo, resultado="buscar_disponivel")
+    log.recoveries.append(f"formulario {modulo} limpo")
 
 
 def _limpar_antes_do_buscar(page, spec: dict, log: RunLog, deadline: float | None) -> None:

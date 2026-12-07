@@ -588,3 +588,21 @@ Arquivos-chave:
   relógio nem código novo (sem repetição). Com a API anterior, o renovador reenvia uma vez no
   contrato antigo só após o 400 `evidencia: campo nao permitido` (nunca em outro 400, rede ou 5xx).
 - Detalhes: `docs/CLASSIFICACAO-LOGIN.md`.
+
+### 2026-12-07 — Formulário com aluno carregado: um "Limpar" da página antes do Buscar
+
+- Modelo: Claude Opus 5.5
+- Contexto: a prova p64 e a renovação automática `rn-b6a08018` (07/12) pararam em `buscar ausente`.
+  A aba Consulta Acadêmica mostrava um aluno carregado ("Limpar" sem "Buscar"); a consulta funcional
+  faz busca e carga do aluno com o mesmo cookie. Desde o #60 a coleta exige o clique em Buscar.
+- Decisão: nova etapa `<modulo>_formulario` (`_garantir_buscar`), depois de abrir a Rede e antes de
+  limpá-la. "Buscar" visível → nada muda. Sem "Buscar" e com o "Limpar" **da página** → um clique e
+  espera de até 10 s (limitada pelo prazo global) pelo "Buscar"; se não reaparecer → para
+  (`formulario carregado`), sem segundo clique. A área da página é a de `_content_box` cortada na
+  borda esquerda do DevTools (`rede_limpa.borda_esquerda_devtools`, a partir do círculo de gravação da
+  Rede); sem Rede ou sem borda, nada é clicado. Notas só com classes (`formulario modulo=… estado=…`).
+- Por que antes da limpeza da Rede: a requisição gerada pelo "Limpar" não entra na contagem do Buscar.
+- Pendente: ciclo controlado no SIAA para confirmar que o "Limpar" do formulário só zera o formulário.
+- Impacto: `collect_flow.py`, `rede_limpa.py` (extração de `_circulos_da_barra`, sem mudar
+  `botao_limpar`), `test_formulario_carregado.py`, fixture `botao_limpar_formulario.png`. Keepalive,
+  cookies e renovação automática inalterados.
