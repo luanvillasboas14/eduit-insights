@@ -1,5 +1,38 @@
 # Checkpoint — renovação automática (28/11–05/12/2026)
 
+## 07/12 (15:55) — Acadêmico com "Funcionalidade indisponível"; diagnóstico #63 e ciclo único controlado
+
+Ponto retomável. **Atualizado em 07/12/2026 15:55 UTC.** Sem Liberar, pedido manual, merge ou deploy. Agenda, flags
+e política inalteradas. Produção igual à de 05/12 (API `786a601`, executor `0a92dfc`).
+
+### Incidente `rn-385482d9` (14:28:56–14:30:24), retido em `/var/lib/siaa-retencao/incidente-20261207-1428`
+- A coleta parou em `academico_busca` com `quantidade_1`: uma única XHR de 1,1 kB.
+- A página mostrava "Funcionalidade indisponível no momento. Ao persistir, realizar o logoff e logon no SIAA."
+- O keepalive do Acadêmico dava 302 desde 14:28:44; o Financeiro e o portal estavam vivos.
+- O episódio `ep-b8c4b6cf834af6f0` está bloqueado no Acadêmico (`falha_execucao`).
+
+### PR #63 (`diag/modulo-indisponivel`, head `7168657`, base `feat/executor-linux`): só diagnóstico
+- Na parada do Buscar, a página é classificada como `modulo_indisponivel`, `sessao_expirada` ou `sem_aviso`.
+- A quantidade de requisições fica registrada só como observação.
+- `etapa_interrompida` passa a sair também na sessão expirada (`rn-dd1c339b`).
+- 120 testes direcionados OK. Não mesclado, não implantado.
+
+### Ciclo único controlado (15:49–15:51), retido em `/var/lib/siaa-retencao/ciclo-acad-20261207`
+- Fechou só a aba Consulta Acadêmica, reabriu pelo menu, limpou a Rede e fez um Buscar.
+- O aviso sumiu; vieram 2 XHRs 200; sonda 200 `provavel_vivo_200_jsf`; consulta `found=sim loaded=sim login=nao`.
+- **Nada publicado**: a session-api continua com o cookie antigo do Acadêmico, em pausa.
+- O Financeiro seguiu com 200 no keepalive às 15:53:28.
+- Sem logoff, login nem MFA.
+- Hipóteses em aberto:
+  - se reabrir resolve sempre;
+  - qual é a causa do aviso;
+  - qual seria o efeito do logoff sobre o Financeiro.
+
+### Pendências
+- O episódio do Acadêmico continua bloqueado. A renovação ou o Liberar dependem de decisão do usuário.
+- A recuperação automática limitada (uma reabertura por execução, sem logoff) não está implementada.
+- #61 e #63 abertos, sem merge.
+
 ## 05/12 (20:52) — #62 implantado na API; episódio de 02/12 encerrado e alerta recuperado
 
 Ponto retomável. **Atualizado em 05/12/2026 20:52 UTC.** Sem Liberar, sem renovação forçada e sem mudar agenda, flags
