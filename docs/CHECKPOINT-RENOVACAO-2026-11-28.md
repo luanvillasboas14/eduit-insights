@@ -1,5 +1,28 @@
 # Checkpoint — renovação automática (28/11–05/12/2026)
 
+## 07/12 (16:40) — Acadêmico renovado (`rn-06c7b5cf`); recuperação limitada em PR (#64)
+
+Ponto retomável. **Atualizado em 07/12/2026 16:40 UTC.** Sem Liberar. Agenda, flags e política inalteradas.
+Produção igual (API `786a601`, executor `0a92dfc`).
+
+### Renovar agora (autorizado, único, só Acadêmico)
+- Antes do pedido: sem execução, `prova.lock` livre, alvos de "Renovar agora" exatamente `["academico"]`.
+- `rn-06c7b5cf` (16:24:06–16:25:55): login não exercitado (SIAA já autenticado).
+- Buscar com 2 XHRs; sonda 200; consulta `found=sim loaded=sim login=nao`; publicação ok; estado `concluida`.
+- Pings: Acadêmico 200 às 16:26:43 e às 16:31:59; Financeiro 200 nos dois.
+- Episódio `ep-b8c4b6cf834af6f0` encerrado às 16:25:46. Orçamento preservado (1 execução); o Acadêmico ficou
+  resolvido e desbloqueado.
+- Alerta "Renovação SIAA bloqueada — Acadêmico" recuperado às 16:26:12. Só essa execução foi criada.
+
+### PR #64 (`fix/reabertura-modulo-indisponivel`, head `1ed7cb5`, base #63)
+- Fecha e reabre a aba do módulo uma vez, só diante do aviso reconhecido e com 120 s de prazo restante.
+- Aviso de novo → para.
+- Sem logoff, sem login e sem execução extra.
+- 76 testes direcionados OK. Não mesclado, não implantado; depende do #63.
+
+### Abertos sem merge
+- #61, #63 e #64. Inscrições continua manual.
+
 ## 07/12 (15:55) — Acadêmico com "Funcionalidade indisponível"; diagnóstico #63 e ciclo único controlado
 
 Ponto retomável. **Atualizado em 07/12/2026 15:55 UTC.** Sem Liberar, pedido manual, merge ou deploy. Agenda, flags
