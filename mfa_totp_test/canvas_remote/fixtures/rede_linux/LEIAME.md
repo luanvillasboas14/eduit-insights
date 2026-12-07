@@ -57,3 +57,8 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   barra do Windows App, abas e endereço (y < 120), cabeçalho do SIAA com instituição e usuário
   (x < 1448, y 120–212) e rodapé (últimos 30 px). Conferida por OCR: nenhum texto com usuário ou e-mail;
   os dígitos restantes são da interface (contadores, tempos, status). Base de `test_modulo_indisponivel.py`.
+- `abas_consulta_academica_e_caf.png`: recorte **real** (07/12/2026 15:48 UTC, leitura sem clique, com a
+  `prova.lock` segura) só da linha das abas do SIAA, canvas 1919x838, origem x 325, y 173 (516x34). Abas
+  "Início", "Consulta Acadêmica ×" e "Consulta Alunos - Caf ×". O OCR lê o "×" da Acadêmica como `*`
+  (x 574–581) e o da Caf como `x` (x 759–766). Sem usuário, URL ou dado de aluno. Base de
+  `test_reabertura_modulo.py`.

@@ -2242,17 +2242,16 @@ def _coletar_modulo(
     modulo = spec["modulo"]
     if modulo == _inscricoes.MODULO and ate is None:
         return _coletar_inscricoes(page, spec, log, deadline)
-    with log.stage(f"{modulo}_menu"):
-        open_consulta(page, spec, log, deadline)
-    with log.stage(f"{modulo}_confirmacao"):
-        _confirmar_modulo(page, modulo)
     if ate == "rede":
+        with log.stage(f"{modulo}_menu"):
+            open_consulta(page, spec, log, deadline)
+        with log.stage(f"{modulo}_confirmacao"):
+            _confirmar_modulo(page, modulo)
         with log.stage(f"{modulo}_bem_vindo"):
             resultado = _selecionar_bem_vindo(page, deadline)
             print(f"bem_vindo {resultado}", flush=True)
-    with log.stage(f"{modulo}_rede"):
-        open_rede(page, spec["filtro"], log, deadline, modulo=spec["modulo"])
-    if ate == "rede":
+        with log.stage(f"{modulo}_rede"):
+            open_rede(page, spec["filtro"], log, deadline, modulo=spec["modulo"])
         view = refresh(page)
         lines = read_region(view, _full_box(view), psm=11)
         painel = network_panel_open(lines)
@@ -2260,15 +2259,122 @@ def _coletar_modulo(
         if not painel:
             raise RuntimeError("rede ausente")
         return {}, ""
-    with log.stage(f"{modulo}_limpeza"):
-        _limpar_antes_do_buscar(page, spec, log, deadline)
-    with log.stage(f"{modulo}_busca"):
-        linha_nova = _buscar_requisicao_nova(page, spec, log, deadline)
+    try:
+        linha_nova = _abrir_e_buscar(page, spec, log, deadline)
+    except ModuloIndisponivel:
+        linha_nova = _reabrir_uma_vez(page, spec, log, deadline)
     with log.stage(f"{modulo}_copia"):
         item = copy_request_bash(page, spec, log, deadline, linha_nova=linha_nova)
     header = log.held_cookie
     log.held_cookie = ""
     return item, header
+
+
+def _abrir_e_buscar(page, spec: dict, log: RunLog, deadline: float):
+    """Menu, confirmação, Rede, limpeza e um Buscar. Devolve a ``LinhaNova`` da cópia."""
+    modulo = spec["modulo"]
+    with log.stage(f"{modulo}_menu"):
+        open_consulta(page, spec, log, deadline)
+    with log.stage(f"{modulo}_confirmacao"):
+        _confirmar_modulo(page, modulo)
+    with log.stage(f"{modulo}_rede"):
+        open_rede(page, spec["filtro"], log, deadline, modulo=spec["modulo"])
+    with log.stage(f"{modulo}_limpeza"):
+        _limpar_antes_do_buscar(page, spec, log, deadline)
+    with log.stage(f"{modulo}_busca"):
+        return _buscar_requisicao_nova(page, spec, log, deadline)
+
+
+# Recuperação limitada do aviso "Funcionalidade indisponível" (07/12/2026, ciclo controlado e
+# rn-06c7b5cf): fechar só a aba do módulo e reabrir pelo menu recuperou o Acadêmico sem logoff,
+# sem login e sem afetar o Financeiro. Uma vez por módulo e por execução, dentro do prazo da prova.
+RESERVA_REABERTURA_S = 120.0
+_SIMBOLOS_FECHAR = frozenset({"*", "x", "X", "×", "✕", "%"})
+
+
+def botao_fechar_da_aba(palavras, rotulo) -> tuple[float, float] | None:
+    """Função pura. ``palavras``: OCR por palavra da linha da aba; ``rotulo``: a linha da aba do
+    módulo (``_module_tab``). O "×" é a única palavra-símbolo 4–30 px à direita da última palavra
+    do nome, na mesma linha. 07/12: o rótulo lido já incluía o "×" (lido "*"). Na dúvida, None."""
+    nome = [
+        w for w in palavras
+        if any(c.isalnum() for c in w.text) and w.text.strip() not in _SIMBOLOS_FECHAR
+        and w.box_left >= rotulo.box_left - 4 and abs(w.center_y - rotulo.center_y) <= 6
+    ]
+    if not nome:
+        return None
+    fim = max(w.box_right for w in nome)
+    candidatos = [
+        w for w in palavras
+        if w.text.strip() in _SIMBOLOS_FECHAR and 4 <= w.box_left - fim <= 30
+        and abs(w.center_y - rotulo.center_y) <= 6
+    ]
+    if len(candidatos) != 1:
+        return None
+    c = candidatos[0]
+    return (c.box_left + c.box_right) / 2, c.center_y
+
+
+def _traco_escuro(view: View, x: float, y: float) -> bool:
+    """Há traço escuro (o "×") em volta do ponto: nunca clicar num ponto vazio."""
+    import cv2
+
+    xi, yi = int(x), int(y)
+    caixa = view.bgr[max(0, yi - 6):yi + 7, max(0, xi - 6):xi + 7]
+    if caixa.size == 0:
+        return False
+    return int((cv2.cvtColor(caixa, cv2.COLOR_BGR2GRAY) < 110).sum()) >= 6
+
+
+def _fechar_aba_modulo(page, spec: dict, deadline: float | None) -> None:
+    """Um clique no "×" da aba do módulo. Para (FlowStopped) se a aba ou o botão não forem
+    identificados sem dúvida, ou se a aba continuar aberta. Login na tela → SessionExpired."""
+    view = refresh(page)
+    _raise_if_expired(view)
+    tab = _module_tab(view, spec)
+    if tab is None:
+        raise FlowStopped("aba do modulo ausente")
+    caixa = (int(tab.box_left) - 4, int(tab.box_top) - 8, int(tab.box_right) + 40, int(tab.box_bottom) + 8)
+    ponto = botao_fechar_da_aba(read_words(view, caixa, psm=11), tab)
+    if ponto is None or not _traco_escuro(view, *ponto):
+        raise FlowStopped("fechar aba nao identificado")
+    click_shot(view, *ponto)
+    _pause(2.0, deadline)
+    view = refresh(page)
+    _raise_if_expired(view)
+    if _module_tab(view, spec) is not None:
+        raise FlowStopped("aba do modulo nao fechou")
+
+
+def _nota_reabertura(log: RunLog, modulo: str, resultado: str) -> None:
+    nota = f"recuperacao modulo_indisponivel modulo={modulo} resultado={resultado}"
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+
+
+def _reabrir_uma_vez(page, spec: dict, log: RunLog, deadline: float):
+    """Só depois de ``ModuloIndisponivel`` (aviso reconhecido na página): fecha a aba do módulo,
+    reabre pelo menu, limpa a Rede e faz um Buscar. Uma única vez; aviso de novo → para. Sem
+    logoff, sem login e sem execução nova (o orçamento da API não muda)."""
+    modulo = spec["modulo"]
+    if deadline is not None and deadline - time.perf_counter() < RESERVA_REABERTURA_S:
+        _nota_reabertura(log, modulo, "sem_tempo")
+        raise ModuloIndisponivel("modulo indisponivel")
+    _nota_reabertura(log, modulo, "inicio")
+    try:
+        with log.stage(f"{modulo}_reabertura"):
+            _fechar_aba_modulo(page, spec, deadline)
+    except FlowStopped as exc:
+        _nota_reabertura(log, modulo, "aba_nao_fechada")
+        raise ModuloIndisponivel("modulo indisponivel") from exc
+    try:
+        linha_nova = _abrir_e_buscar(page, spec, log, deadline)
+    except ModuloIndisponivel:
+        _nota_reabertura(log, modulo, "aviso_persistiu")
+        raise
+    _nota_reabertura(log, modulo, "requisicao_nova")
+    log.recoveries.append(f"aba {modulo} reaberta apos modulo indisponivel")
+    return linha_nova
 
 
 def _limpar_antes_do_buscar(page, spec: dict, log: RunLog, deadline: float | None) -> None:
