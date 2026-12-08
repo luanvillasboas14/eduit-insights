@@ -528,6 +528,23 @@ Arquivos-chave:
 - `resultado_da_prova(..., modulos=)`: só os pedidos contam para `concluida`; os outros vão `nao_executada`;
   publicação de módulo não pedido → `incerta`.
 
+### 2026-12-08 — Portal SIAA reconhecido pela moldura quando a URL não é lida
+
+- Modelo: Claude Opus 5.5
+- Fato: o "Renovar agora" `rn-51a21e23` (07/12, só Acadêmico) parou em 33 s com
+  `tela_desconhecida`, antes de qualquer credencial. A tela era o SIAA autenticado deixado pela
+  prova p65 (aba "Consulta Alunos - Caf" ativa, DevTools aberto). Na captura preservada o
+  reconhecedor implantado acha sessão e módulos, mas não "siaa"/"cruzeirodosul". Recolocando a
+  barra de endereço de uma captura real, a mesma tela vira `siaa_autenticado`.
+- Limite do fato: a captura tem a URL coberta pela sanitização; que a URL ao vivo não foi lida é
+  inferência (o resto do critério passa nos mesmos pixels).
+- Decisão: `_moldura_do_portal` aceita como endereço a moldura do portal, só com tudo junto:
+  marca "Cruzeiro do Sul", "sair", "Início" e uma aba de consulta, e nenhum marcador do login
+  Microsoft (`_blob_has_entra`). As exclusões de login continuam antes.
+- Alternativa descartada: aceitar sessão + módulo sem endereço (ampliaria para telas ambíguas).
+- Impacto: `siaa_login_states.py`, `test_portal_sem_endereco.py`, fixture
+  `login_linux/siaa_caf_devtools_url_coberta.png` (real, URL e login cobertos). Sem deploy.
+
 ## Convenções
 
 - Responder/registrar em português.

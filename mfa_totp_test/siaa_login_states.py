@@ -392,6 +392,24 @@ def _match(blob: str, *patterns: str) -> bool:
     return False
 
 
+def _moldura_do_portal(blob: str) -> bool:
+    """Endereço lido na própria moldura do portal, quando a URL não foi lida.
+
+    07/12/2026 (rn-51a21e23): SIAA autenticado, aba "Consulta Alunos - Caf" ativa e DevTools
+    aberto, recusado como ``desconhecida`` porque nem "siaa" nem "cruzeirodosul" foram lidos.
+    Vale só com tudo isto junto: a marca "Cruzeiro do Sul", o controle "sair" do usuário, a aba
+    "Início" e o nome de uma aba de consulta. Qualquer marcador do login Microsoft anula.
+    """
+    if _blob_has_entra(blob):
+        return False
+    return (
+        _match(blob, r"cruzeiro do sul")
+        and _match(blob, r"\bsair\b")
+        and _match(blob, r"\binicio\b")
+        and _match(blob, r"consulta academica", r"consulta alunos\W{0,3}caf", r"consulta de candidatos")
+    )
+
+
 def _is_siaa_authenticated(blob: str) -> bool:
     """Endereço do SIAA, controle da sessão e um módulo. Um termo isolado não basta."""
     if _match(
@@ -405,7 +423,7 @@ def _is_siaa_authenticated(blob: str) -> bool:
         r"solicitacao negada",
     ):
         return False
-    has_address = _match(blob, r"siaa", r"cruzeirodosul")
+    has_address = _match(blob, r"siaa", r"cruzeirodosul") or _moldura_do_portal(blob)
     has_session = _match(blob, r"\bportal\b", r"\binicio\b", r"\bsair\b", r"\bmenu\b", r"\bhome\b")
     has_modules = _match(
         blob,
