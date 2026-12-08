@@ -545,6 +545,22 @@ Arquivos-chave:
 - Impacto: `siaa_login_states.py`, `test_portal_sem_endereco.py`, fixture
   `login_linux/siaa_caf_devtools_url_coberta.png` (real, URL e login cobertos). Sem deploy.
 
+### 2026-12-08 — Espera pelo plano da Rede depois do F12 ("menu da rede ausente")
+
+- Modelo: Claude Opus 5.5
+- Fatos (`rn-86c582e9`, 08/12, Acadêmico, depois da reconexão e login com TOTP): DevTools fechado
+  antes do F12 (`filtro localizado nenhum`); `_aguardar_sinal` saiu ao ver a aba **ou** o painel;
+  como não houve "rede ausente" e o painel não estava pronto, só a aba foi vista. Uma única decisão
+  depois disso deu `sem_menu` → "menu da rede ausente" (8,9 s na etapa), sem captura. Leitura
+  posterior, sem clique: Rede selecionada e painel pronto.
+- Hipótese (não comprovada, faltou a captura da decisão): o painel ainda renderizava.
+- Decisão: `open_rede` relê sem tecla nenhuma (`aguardar_plano_rede`) até um plano acionável
+  (`ja_selecionada`, `clicar_rotulo`, `abrir_menu`) ou `ESPERA_PLANO_REDE_S` (12 s), limitado pelo
+  prazo global. Vale também com o DevTools já aberto. Sem plano: para como antes ("menu da rede
+  ausente"), agora com nota `rede_espera`/`menu_da_rede_ausente` e recorte sanitizado. Nenhum
+  segundo F12 (fecharia o painel). Tela recusada por `tela_para_rede` continua recusada.
+- Impacto: `collect_flow.py`, `test_espera_plano_rede.py`. Sem deploy.
+
 ## Convenções
 
 - Responder/registrar em português.
