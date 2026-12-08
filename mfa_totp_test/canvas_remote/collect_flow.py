@@ -1200,6 +1200,26 @@ def acionar_f12(*, painel_aberto: bool, aba: bool, press, aguardar) -> str:
     return "aberto"
 
 
+# Espera por um plano acionável da Rede depois do F12 (ou com o DevTools já aberto).
+# 08/12/2026 (rn-86c582e9): o F12 abriu o DevTools, a espera anterior saiu ao ver só a aba Rede e
+# a única decisão seguinte foi ``sem_menu`` ("menu da rede ausente"); minutos depois o painel da
+# Rede estava pronto. Nenhuma tecla durante a espera: um segundo F12 fecharia o painel.
+ESPERA_PLANO_REDE_S = 12.0
+_PLANOS_ACIONAVEIS = ("ja_selecionada", "clicar_rotulo", "abrir_menu")
+
+
+def aguardar_plano_rede(ler, *, dormir, prazo: float, agora=time.perf_counter) -> tuple[str, int]:
+    """Relê até um plano acionável ou o prazo. Devolve o último plano e o número de leituras."""
+    inicio = agora()
+    leituras = 0
+    while True:
+        plano = ler()
+        leituras += 1
+        if plano in _PLANOS_ACIONAVEIS or agora() - inicio >= prazo:
+            return plano, leituras
+        dormir(0.8)
+
+
 _SENSIVEL_DEVTOOLS = re.compile(
     r"cookie|jsession|ts01|f5_|bigip|authoriz|bearer|curl|token|@|\d{4,}", re.IGNORECASE
 )
@@ -1316,17 +1336,19 @@ def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None, *, 
     rede = _rede(view)
     panel_open = network_panel_open(page_lines)
     plano = plano_rede(page_lines, aba=rede is not None, painel=panel_open)
+
+    def _ler_devtools():
+        nonlocal view, page_lines, rede, panel_open
+        view = refresh(page)
+        page_lines = read_region(view, _full_box(view), psm=11)
+        rede = _rede(view)
+        panel_open = network_panel_open(page_lines)
+        return rede is not None, panel_open
+
     if plano == "fechado":
         note = devtools_note(page_lines)
         log.diagnostics.append(note)
         print(f"filtro {note}", flush=True)
-        def _ler_devtools():
-            nonlocal view, page_lines, rede, panel_open
-            view = refresh(page)
-            page_lines = read_region(view, _full_box(view), psm=11)
-            rede = _rede(view)
-            panel_open = network_panel_open(page_lines)
-            return rede is not None, panel_open
 
         def _apertar():
             _focus(view)
@@ -1348,7 +1370,35 @@ def open_rede(page, filtro: str, log: RunLog, deadline: float | None = None, *, 
             print(f"filtro {note}", flush=True)
             raise
         plano = plano_rede(page_lines, aba=rede is not None, painel=panel_open)
-    if plano == "sem_menu":
+    if plano not in _PLANOS_ACIONAVEIS:
+        # DevTools aberto (pelo F12 acima ou antes) sem controle da Rede ainda: relê, sem tecla.
+        plano_inicial = plano
+        comeco = time.perf_counter()
+
+        def _ler_plano() -> str:
+            _ler_devtools()
+            return plano_rede(page_lines, aba=rede is not None, painel=panel_open)
+
+        plano, leituras = aguardar_plano_rede(
+            _ler_plano,
+            dormir=lambda segundos: _pause(segundos, deadline),
+            prazo=bounded_seconds(ESPERA_PLANO_REDE_S, deadline, comeco),
+        )
+        nota = (
+            f"rede_espera modulo={modulo} inicial={plano_inicial} final={plano} "
+            f"leituras={leituras} duracao={time.perf_counter() - comeco:.1f}s"
+        )
+        log.diagnostics.append(nota)
+        print(f"filtro {nota}", flush=True)
+    if plano not in _PLANOS_ACIONAVEIS:
+        note = f"menu_da_rede_ausente {devtools_note(page_lines)}"
+        log.diagnostics.append(note)
+        print(f"filtro {note}", flush=True)
+        _gravar_diagnostico(
+            log,
+            _recorte_devtools(view, page_lines),
+            f"rede-captura-{view.capture_id}-menu-da-rede-ausente.png",
+        )
         raise RuntimeError("menu da rede ausente")
     if plano == "clicar_rotulo":
         alvo = _linha_exata(page_lines, "rede")
