@@ -528,6 +528,51 @@ Arquivos-chave:
 - `resultado_da_prova(..., modulos=)`: só os pedidos contam para `concluida`; os outros vão `nao_executada`;
   publicação de módulo não pedido → `incerta`.
 
+### 2026-12-08 — Portal SIAA reconhecido pela moldura quando a URL não é lida
+
+- Modelo: Claude Opus 5.5
+- Fato: o "Renovar agora" `rn-51a21e23` (07/12, só Acadêmico) parou em 33 s com
+  `tela_desconhecida`, antes de qualquer credencial. A tela era o SIAA autenticado deixado pela
+  prova p65 (aba "Consulta Alunos - Caf" ativa, DevTools aberto). Na captura preservada o
+  reconhecedor implantado acha sessão e módulos, mas não "siaa"/"cruzeirodosul". Recolocando a
+  barra de endereço de uma captura real, a mesma tela vira `siaa_autenticado`.
+- Limite do fato: a captura tem a URL coberta pela sanitização; que a URL ao vivo não foi lida é
+  inferência (o resto do critério passa nos mesmos pixels).
+- Decisão: `_moldura_do_portal` aceita como endereço a moldura do portal, só com tudo junto:
+  marca "Cruzeiro do Sul", "sair", "Início" e uma aba de consulta, e nenhum marcador do login
+  Microsoft (`_blob_has_entra`). As exclusões de login continuam antes.
+- Alternativa descartada: aceitar sessão + módulo sem endereço (ampliaria para telas ambíguas).
+- Impacto: `siaa_login_states.py`, `test_portal_sem_endereco.py`, fixture
+  `login_linux/siaa_caf_devtools_url_coberta.png` (real, URL e login cobertos). Sem deploy.
+
+### 2026-12-08 — Espera pelo plano da Rede depois do F12 ("menu da rede ausente")
+
+- Modelo: Claude Opus 5.5
+- Fatos (`rn-86c582e9`, 08/12, Acadêmico, depois da reconexão e login com TOTP): DevTools fechado
+  antes do F12 (`filtro localizado nenhum`); `_aguardar_sinal` saiu ao ver a aba **ou** o painel;
+  como não houve "rede ausente" e o painel não estava pronto, só a aba foi vista. Uma única decisão
+  depois disso deu `sem_menu` → "menu da rede ausente" (8,9 s na etapa), sem captura. Leitura
+  posterior, sem clique: Rede selecionada e painel pronto.
+- Hipótese (não comprovada, faltou a captura da decisão): o painel ainda renderizava.
+- Decisão: `open_rede` relê sem tecla nenhuma (`aguardar_plano_rede`) até um plano acionável
+  (`ja_selecionada`, `clicar_rotulo`, `abrir_menu`) ou `ESPERA_PLANO_REDE_S` (12 s), limitado pelo
+  prazo global. Vale também com o DevTools já aberto. Sem plano: para como antes ("menu da rede
+  ausente"), agora com nota `rede_espera`/`menu_da_rede_ausente` e recorte sanitizado. Nenhum
+  segundo F12 (fecharia o painel). Tela recusada por `tela_para_rede` continua recusada.
+- Impacto: `collect_flow.py`, `test_espera_plano_rede.py`. Sem deploy.
+
+### 2026-12-08 — Candidato integrado de estabilização (#63 + #64 + #65 + #66 + #67)
+
+- Modelo: Claude Opus 5.5
+- Ordem em `_abrir_e_buscar`: menu → confirmação → Rede (com a espera do #67) → formulário (#65)
+  → limpeza → Buscar. `ModuloIndisponivel` em qualquer etapa → uma reabertura da aba (#64), mesmo
+  prazo e mesma trava.
+- Ligação nova: se, depois do único "Limpar" da página, o "Buscar" não volta e a página mostra
+  "Funcionalidade indisponível" (ciclo de 07/12, 18:22), `_garantir_buscar` levanta
+  `ModuloIndisponivel`; login na página → `SessionExpired`; leitura falha ou sem aviso → a parada de
+  antes (`formulario carregado`). Nota `formulario ... resultado=buscar_nao_reapareceu pagina=<classe>`.
+- #61 fica fora. Sem deploy.
+
 ## Convenções
 
 - Responder/registrar em português.
@@ -588,3 +633,52 @@ Arquivos-chave:
   relógio nem código novo (sem repetição). Com a API anterior, o renovador reenvia uma vez no
   contrato antigo só após o 400 `evidencia: campo nao permitido` (nunca em outro 400, rede ou 5xx).
 - Detalhes: `docs/CLASSIFICACAO-LOGIN.md`.
+
+### 2026-12-07 — Reconhecimento de "Funcionalidade indisponível" (diagnóstico)
+
+- Modelo: Claude Opus 5.5
+- Decisão: na parada da espera do Buscar (`rede_limpa._aguardar_buscar`), a mesma captura é
+  lida na região da página (a de `_raise_if_expired`) e classificada por `collect_flow.aviso_da_pagina`:
+  `modulo_indisponivel` ("Funcionalidade indisponível") → `ModuloIndisponivel`;
+  `sessao_expirada` → `SessionExpired`; `sem_aviso` → a parada da Rede de sempre. A nota registra só
+  `pagina=<classe> requisicoes=<n> estado=<motivo>`, sem texto da tela. A quantidade de requisições
+  é observação, não causa. A coleta imprime `diagnostico modulo_indisponivel` e, para as duas
+  classes, `etapa_interrompida <etapa> <classe>` (antes a sessão expirada chegava ao renovador como
+  `coleta:desconhecida`, rn-dd1c339b).
+- Contexto: rn-385482d9 (07/12) parou como `quantidade_1`; a observação somente leitura mostrou o
+  aviso na aba Consulta Acadêmica, com o portal autenticado e o Financeiro vivo.
+- Não feito: nenhuma recuperação (fechar/reabrir a consulta, logoff, novo login). Proposta à parte.
+- Impacto: `collect_flow.py`, `rede_limpa.py`, `test_modulo_indisponivel.py` e a fixture sanitizada
+  `rede_linux/modulo_indisponivel_academico.png`. Sem deploy e com publicação 0.
+
+### 2026-12-07 — Recuperação limitada do módulo indisponível (uma reabertura da aba)
+
+- Modelo: Claude Opus 5.5
+- Decisão: em `_coletar_modulo`, só quando a parada do Buscar é `ModuloIndisponivel` (aviso
+  reconhecido, #63), `_reabrir_uma_vez` fecha a aba do módulo pelo "×" (`botao_fechar_da_aba`: uma
+  única palavra-símbolo 4–30 px à direita do nome, com traço escuro conferido), confere que a aba
+  sumiu e repete menu, confirmação, Rede, limpeza e **um** Buscar. Uma vez por módulo e por execução,
+  só com `RESERVA_REABERTURA_S` (120 s) de prazo restante. Aviso de novo, aba que não fecha ou sem
+  tempo → `ModuloIndisponivel` (para). Login na tela → `SessionExpired`. Nenhuma outra parada reabre.
+- Validação que motivou: ciclo controlado de 07/12 (15:49) e `rn-06c7b5cf` (16:24): aviso some, duas
+  XHRs, sonda 200, consulta autenticada, Financeiro intacto, sem logoff e sem login.
+- Fora: logoff, novo login, execução extra (o orçamento da API não muda) e Inscrições (fluxo próprio).
+- Impacto: `collect_flow.py`, `test_reabertura_modulo.py`, fixture `abas_consulta_academica_e_caf.png`.
+
+### 2026-12-07 — Formulário com aluno carregado: um "Limpar" da página antes do Buscar
+
+- Modelo: Claude Opus 5.5
+- Contexto: a prova p64 e a renovação automática `rn-b6a08018` (07/12) pararam em `buscar ausente`.
+  A aba Consulta Acadêmica mostrava um aluno carregado ("Limpar" sem "Buscar"); a consulta funcional
+  faz busca e carga do aluno com o mesmo cookie. Desde o #60 a coleta exige o clique em Buscar.
+- Decisão: nova etapa `<modulo>_formulario` (`_garantir_buscar`), depois de abrir a Rede e antes de
+  limpá-la. "Buscar" visível → nada muda. Sem "Buscar" e com o "Limpar" **da página** → um clique e
+  espera de até 10 s (limitada pelo prazo global) pelo "Buscar"; se não reaparecer → para
+  (`formulario carregado`), sem segundo clique. A área da página é a de `_content_box` cortada na
+  borda esquerda do DevTools (`rede_limpa.borda_esquerda_devtools`, a partir do círculo de gravação da
+  Rede); sem Rede ou sem borda, nada é clicado. Notas só com classes (`formulario modulo=… estado=…`).
+- Por que antes da limpeza da Rede: a requisição gerada pelo "Limpar" não entra na contagem do Buscar.
+- Pendente: ciclo controlado no SIAA para confirmar que o "Limpar" do formulário só zera o formulário.
+- Impacto: `collect_flow.py`, `rede_limpa.py` (extração de `_circulos_da_barra`, sem mudar
+  `botao_limpar`), `test_formulario_carregado.py`, fixture `botao_limpar_formulario.png`. Keepalive,
+  cookies e renovação automática inalterados.

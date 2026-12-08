@@ -480,8 +480,39 @@ def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova
         if time.perf_counter() + 0.5 >= limite:
             break
         cf._pause(0.5, deadline)
+    _aviso_antes_da_parada(view, spec, log, motivo, total)
     _parar_com_recorte(view, spec, log, motivo, linhas_depois=total)
     raise AssertionError("inalcançável")
+
+
+def _aviso_antes_da_parada(view, spec: dict, log, motivo: str, total: int) -> None:
+    """Na parada do Buscar, lê a página do módulo (a mesma captura, sem nova ação) antes de decidir.
+
+    07/12/2026 (rn-385482d9): uma única XHR depois do Buscar parou como ``quantidade_1``; a página
+    mostrava "Funcionalidade indisponível no momento". A quantidade de requisições não prova a
+    causa: ela só é registrada como observação (``requisicoes=`` e ``estado=``). A causa vem do
+    aviso lido na página: ``modulo_indisponivel`` → ``ModuloIndisponivel``; ``sessao_expirada`` →
+    ``SessionExpired``; ``sem_aviso`` → a parada da Rede de sempre. Falha na leitura da página não
+    muda a decisão (``pagina=ilegivel``)."""
+    from canvas_remote import collect_flow as cf
+
+    if view is None:
+        aviso = "sem_captura"
+    else:
+        try:
+            aviso = cf.aviso_da_pagina(view)
+        except Exception as exc:  # noqa: BLE001 — diagnóstico não muda a decisão
+            aviso = f"ilegivel_{type(exc).__name__}"
+    nota = (f"rede_limpa modulo={spec['modulo']} pagina={aviso} "
+            f"requisicoes={total} estado={motivo}")
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+    if aviso == cf.AVISO_MODULO_INDISPONIVEL:
+        recorte_da_lista(view, spec, log, f"{motivo}_modulo_indisponivel")
+        raise cf.ModuloIndisponivel("modulo indisponivel")
+    if aviso == cf.AVISO_SESSAO_EXPIRADA:
+        recorte_da_lista(view, spec, log, f"{motivo}_sessao_expirada")
+        raise cf.SessionExpired("sessao expirada")
 
 
 def barra_da_rede(view, rede):
@@ -526,9 +557,8 @@ def par_gravacao_limpar(circulos) -> tuple[float, float] | None:
     return limpar[0][0], limpar[0][1]
 
 
-def botao_limpar(view, rede):
-    """Botão "Limpar" da Rede: só dentro da barra identificada (``barra_da_rede``) e só com um único
-    par gravação + Limpar (``par_gravacao_limpar``). Na dúvida, None (nada é clicado)."""
+def _circulos_da_barra(view, rede) -> list[tuple[float, float, float, bool]] | None:
+    """Círculos da barra da Rede (``barra_da_rede``): (x, y, r, vermelho). None = barra não identificada."""
     import cv2
 
     faixa = barra_da_rede(view, rede)
@@ -541,13 +571,37 @@ def botao_limpar(view, rede):
     gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
     achados = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT, 1, 18, param1=80, param2=16, minRadius=5, maxRadius=14)
     if achados is None:
-        return None
+        return []
     red = (band[:, :, 2] > 150) & (band[:, :, 1] < 120) & (band[:, :, 0] < 120)
     circulos = []
     for cx, cy, r in achados[0]:
         sub = red[max(0, int(cy - r)):int(cy + r) + 1, max(0, int(cx - r)):int(cx + r) + 1]
         circulos.append((x0 + float(cx), y0 + float(cy), float(r), int(sub.sum()) >= 18))
+    return circulos
+
+
+def botao_limpar(view, rede):
+    """Botão "Limpar" da Rede: só dentro da barra identificada (``barra_da_rede``) e só com um único
+    par gravação + Limpar (``par_gravacao_limpar``). Na dúvida, None (nada é clicado)."""
+    circulos = _circulos_da_barra(view, rede)
+    if not circulos:
+        return None
     return par_gravacao_limpar(circulos)
+
+
+# O botão de gravação é o primeiro controle da barra da Rede; a borda esquerda do DevTools fica ~17 px
+# antes dele (captura de 07/12: gravação em x 1465, borda em x 1448).
+MARGEM_BORDA_DEVTOOLS = 24
+
+
+def borda_esquerda_devtools(view, rede) -> int | None:
+    """x da borda esquerda do DevTools: à esquerda do único par gravação + Limpar da barra da Rede.
+    None = não identificada sem dúvida (quem chama não clica)."""
+    circulos = _circulos_da_barra(view, rede)
+    if not circulos or par_gravacao_limpar(circulos) is None:
+        return None
+    gravacao = [c for c in circulos if c[3]]
+    return int(gravacao[0][0]) - MARGEM_BORDA_DEVTOOLS
 
 
 def _parar(log, motivo: str, modulo: str = "inscricoes", **contagens) -> None:

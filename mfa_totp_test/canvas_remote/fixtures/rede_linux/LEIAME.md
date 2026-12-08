@@ -49,3 +49,16 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   duas linhas `consultaAcademico....` (nome truncado pela coluna), 200, xhr, iniciador `jquery.js.jsf`.
   O OCR não lê o cabeçalho "Tipo" (o "xhr" cai no intervalo de Status). A página do SIAA foi apagada:
   só o DevTools (x ≥ 1448). Base de `test_rede_limpa_academico_financeiro.py`.
+- `modulo_indisponivel_academico.png`: captura **real** (07/12/2026 15:31 UTC, só leitura, com a
+  `prova.lock` segura e sem clique) depois da parada de `rn-385482d9` em `academico_busca`
+  (`quantidade_1`). Canvas 1919x879. A aba Consulta Acadêmica mostra "Funcionalidade indisponível no
+  momento. Ao persistir, realizar o logoff e logon no SIAA."; a Rede, filtrada por
+  `consultaAcademico.jsf`, tem uma única linha 200, xhr, 1,1 kB. Sanitizada por região (cinza-escuro):
+  barra do Windows App, abas e endereço (y < 120), cabeçalho do SIAA com instituição e usuário
+  (x < 1448, y 120–212) e rodapé (últimos 30 px). Conferida por OCR: nenhum texto com usuário ou e-mail;
+  os dígitos restantes são da interface (contadores, tempos, status). Base de `test_modulo_indisponivel.py`.
+- `abas_consulta_academica_e_caf.png`: recorte **real** (07/12/2026 15:48 UTC, leitura sem clique, com a
+  `prova.lock` segura) só da linha das abas do SIAA, canvas 1919x838, origem x 325, y 173 (516x34). Abas
+  "Início", "Consulta Acadêmica ×" e "Consulta Alunos - Caf ×". O OCR lê o "×" da Acadêmica como `*`
+  (x 574–581) e o da Caf como `x` (x 759–766). Sem usuário, URL ou dado de aluno. Base de
+  `test_reabertura_modulo.py`.

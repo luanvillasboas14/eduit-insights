@@ -12,3 +12,8 @@ Capturas reais da renovação automática `rn-643e1b9e` (02/12/2026, só Acadêm
   cerca de 35 min depois, sem nenhum clique. A aba "Consulta Acadêmica" está aberta e ativa, e o
   formulário está pronto e vazio, sem dado de aluno. O login do usuário foi coberto, e o OCR
   confirmou que não restou "sair" nem o login.
+- `botao_limpar_formulario.png`: recorte **real** (07/12/2026 17:12 UTC, leitura sem clique, com a
+  `prova.lock` segura) só do botão "Limpar" do formulário da Consulta Acadêmica com aluno carregado
+  (87×30, origem x 855, y 250 da captura de 1919×838). O seletor à esquerda, com dados do aluno,
+  ficou fora. Base de `test_formulario_carregado.py`, colado no lugar do "Buscar" de
+  `academico_aberta_depois_da_recusa.png`.
