@@ -148,7 +148,7 @@ class BuscarNaoReapareceTest(_Base):
         self.assertIsInstance(self.erro, RuntimeError)
         self.assertEqual(str(self.erro), "formulario carregado")
         self.assertEqual(len(self.cliques), 1)
-        self.assertEqual(self.notas()[-1], "formulario modulo=academico resultado=buscar_nao_reapareceu")
+        self.assertEqual(self.notas()[-1], "formulario modulo=academico resultado=buscar_nao_reapareceu pagina=sem_aviso")
 
 
 class PrazoGlobalTest(_Base):

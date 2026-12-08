@@ -2477,7 +2477,18 @@ def _garantir_buscar(page, spec: dict, log: RunLog, deadline: float | None) -> N
     view = wait_refresh(page, lambda v: _button(v, _BUSCAR) is not None,
                         timeout=ESPERA_BUSCAR_APOS_LIMPAR_S, deadline=deadline)
     if _button(view, _BUSCAR) is None:
-        _nota_formulario(log, modulo, resultado="buscar_nao_reapareceu")
+        # 07/12/2026 (ciclo controlado, 18:22): com a sessão do módulo morta, o Limpar falou com o
+        # servidor e a página passou a mostrar "Funcionalidade indisponível". Esse aviso, lido na
+        # página, entrega o caso à reabertura única da aba (``_reabrir_uma_vez``).
+        try:
+            aviso = aviso_da_pagina(view)
+        except Exception as exc:  # noqa: BLE001 — leitura falhou: a parada continua a de antes
+            aviso = f"ilegivel_{type(exc).__name__}"
+        _nota_formulario(log, modulo, resultado="buscar_nao_reapareceu", pagina=aviso)
+        if aviso == AVISO_MODULO_INDISPONIVEL:
+            raise ModuloIndisponivel("modulo indisponivel")
+        if aviso == AVISO_SESSAO_EXPIRADA:
+            raise SessionExpired("sessao expirada")
         raise RuntimeError("formulario carregado")
     _nota_formulario(log, modulo, resultado="buscar_disponivel")
     log.recoveries.append(f"formulario {modulo} limpo")

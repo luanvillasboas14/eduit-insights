@@ -561,6 +561,18 @@ Arquivos-chave:
   segundo F12 (fecharia o painel). Tela recusada por `tela_para_rede` continua recusada.
 - Impacto: `collect_flow.py`, `test_espera_plano_rede.py`. Sem deploy.
 
+### 2026-12-08 — Candidato integrado de estabilização (#63 + #64 + #65 + #66 + #67)
+
+- Modelo: Claude Opus 5.5
+- Ordem em `_abrir_e_buscar`: menu → confirmação → Rede (com a espera do #67) → formulário (#65)
+  → limpeza → Buscar. `ModuloIndisponivel` em qualquer etapa → uma reabertura da aba (#64), mesmo
+  prazo e mesma trava.
+- Ligação nova: se, depois do único "Limpar" da página, o "Buscar" não volta e a página mostra
+  "Funcionalidade indisponível" (ciclo de 07/12, 18:22), `_garantir_buscar` levanta
+  `ModuloIndisponivel`; login na página → `SessionExpired`; leitura falha ou sem aviso → a parada de
+  antes (`formulario carregado`). Nota `formulario ... resultado=buscar_nao_reapareceu pagina=<classe>`.
+- #61 fica fora. Sem deploy.
+
 ## Convenções
 
 - Responder/registrar em português.
