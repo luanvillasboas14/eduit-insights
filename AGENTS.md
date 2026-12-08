@@ -589,6 +589,37 @@ Arquivos-chave:
   contrato antigo só após o 400 `evidencia: campo nao permitido` (nunca em outro 400, rede ou 5xx).
 - Detalhes: `docs/CLASSIFICACAO-LOGIN.md`.
 
+### 2026-12-07 — Reconhecimento de "Funcionalidade indisponível" (diagnóstico)
+
+- Modelo: Claude Opus 5.5
+- Decisão: na parada da espera do Buscar (`rede_limpa._aguardar_buscar`), a mesma captura é
+  lida na região da página (a de `_raise_if_expired`) e classificada por `collect_flow.aviso_da_pagina`:
+  `modulo_indisponivel` ("Funcionalidade indisponível") → `ModuloIndisponivel`;
+  `sessao_expirada` → `SessionExpired`; `sem_aviso` → a parada da Rede de sempre. A nota registra só
+  `pagina=<classe> requisicoes=<n> estado=<motivo>`, sem texto da tela. A quantidade de requisições
+  é observação, não causa. A coleta imprime `diagnostico modulo_indisponivel` e, para as duas
+  classes, `etapa_interrompida <etapa> <classe>` (antes a sessão expirada chegava ao renovador como
+  `coleta:desconhecida`, rn-dd1c339b).
+- Contexto: rn-385482d9 (07/12) parou como `quantidade_1`; a observação somente leitura mostrou o
+  aviso na aba Consulta Acadêmica, com o portal autenticado e o Financeiro vivo.
+- Não feito: nenhuma recuperação (fechar/reabrir a consulta, logoff, novo login). Proposta à parte.
+- Impacto: `collect_flow.py`, `rede_limpa.py`, `test_modulo_indisponivel.py` e a fixture sanitizada
+  `rede_linux/modulo_indisponivel_academico.png`. Sem deploy e com publicação 0.
+
+### 2026-12-07 — Recuperação limitada do módulo indisponível (uma reabertura da aba)
+
+- Modelo: Claude Opus 5.5
+- Decisão: em `_coletar_modulo`, só quando a parada do Buscar é `ModuloIndisponivel` (aviso
+  reconhecido, #63), `_reabrir_uma_vez` fecha a aba do módulo pelo "×" (`botao_fechar_da_aba`: uma
+  única palavra-símbolo 4–30 px à direita do nome, com traço escuro conferido), confere que a aba
+  sumiu e repete menu, confirmação, Rede, limpeza e **um** Buscar. Uma vez por módulo e por execução,
+  só com `RESERVA_REABERTURA_S` (120 s) de prazo restante. Aviso de novo, aba que não fecha ou sem
+  tempo → `ModuloIndisponivel` (para). Login na tela → `SessionExpired`. Nenhuma outra parada reabre.
+- Validação que motivou: ciclo controlado de 07/12 (15:49) e `rn-06c7b5cf` (16:24): aviso some, duas
+  XHRs, sonda 200, consulta autenticada, Financeiro intacto, sem logoff e sem login.
+- Fora: logoff, novo login, execução extra (o orçamento da API não muda) e Inscrições (fluxo próprio).
+- Impacto: `collect_flow.py`, `test_reabertura_modulo.py`, fixture `abas_consulta_academica_e_caf.png`.
+
 ### 2026-12-07 — Formulário com aluno carregado: um "Limpar" da página antes do Buscar
 
 - Modelo: Claude Opus 5.5

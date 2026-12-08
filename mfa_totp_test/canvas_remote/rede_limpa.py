@@ -480,8 +480,39 @@ def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova
         if time.perf_counter() + 0.5 >= limite:
             break
         cf._pause(0.5, deadline)
+    _aviso_antes_da_parada(view, spec, log, motivo, total)
     _parar_com_recorte(view, spec, log, motivo, linhas_depois=total)
     raise AssertionError("inalcançável")
+
+
+def _aviso_antes_da_parada(view, spec: dict, log, motivo: str, total: int) -> None:
+    """Na parada do Buscar, lê a página do módulo (a mesma captura, sem nova ação) antes de decidir.
+
+    07/12/2026 (rn-385482d9): uma única XHR depois do Buscar parou como ``quantidade_1``; a página
+    mostrava "Funcionalidade indisponível no momento". A quantidade de requisições não prova a
+    causa: ela só é registrada como observação (``requisicoes=`` e ``estado=``). A causa vem do
+    aviso lido na página: ``modulo_indisponivel`` → ``ModuloIndisponivel``; ``sessao_expirada`` →
+    ``SessionExpired``; ``sem_aviso`` → a parada da Rede de sempre. Falha na leitura da página não
+    muda a decisão (``pagina=ilegivel``)."""
+    from canvas_remote import collect_flow as cf
+
+    if view is None:
+        aviso = "sem_captura"
+    else:
+        try:
+            aviso = cf.aviso_da_pagina(view)
+        except Exception as exc:  # noqa: BLE001 — diagnóstico não muda a decisão
+            aviso = f"ilegivel_{type(exc).__name__}"
+    nota = (f"rede_limpa modulo={spec['modulo']} pagina={aviso} "
+            f"requisicoes={total} estado={motivo}")
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+    if aviso == cf.AVISO_MODULO_INDISPONIVEL:
+        recorte_da_lista(view, spec, log, f"{motivo}_modulo_indisponivel")
+        raise cf.ModuloIndisponivel("modulo indisponivel")
+    if aviso == cf.AVISO_SESSAO_EXPIRADA:
+        recorte_da_lista(view, spec, log, f"{motivo}_sessao_expirada")
+        raise cf.SessionExpired("sessao expirada")
 
 
 def barra_da_rede(view, rede):
