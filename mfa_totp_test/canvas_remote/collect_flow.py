@@ -87,7 +87,7 @@ from canvas_remote.session_publish import (
     linha_publicacao,
     publish_validated,
 )
-from remoteapp_ocr import OcrLine, normalize_text
+from remoteapp_ocr import OcrLine, normalize_text, ocr_region_from_bgr_crop
 
 _CONSULTAS = re.compile(r"\bconsultas\b")
 _BUSCAR = re.compile(r"\bbuscar\b")
@@ -208,7 +208,55 @@ def _rede(view: View):
     todas = read_region(view, _full_box(view), psm=11)
     if not network_panel_open(todas):
         return None
-    return _rede_no_topo(view, todas)
+    no_topo = _rede_no_topo(view, todas)
+    if no_topo is not None:
+        return no_topo
+    return _rede_na_barra(view, todas)
+
+
+# Faixa da barra de abas do DevTools, logo acima da linha "Manter log": altura em px da captura e
+# escalas da releitura ampliada. 10/12/2026 (rn-b9a8346a): o Financeiro parou em "lista ilegivel"
+# porque nenhuma das duas leituras normais (escala 2) leu o rótulo "Rede" (a aba saiu "x +"); a
+# mesma faixa ampliada 3x/4x leu "rede" (fixture rede_financeiro_aba_rede_nao_lida.png).
+_BARRA_ABAS_ALTURA = 36
+_BARRA_ABAS_ESCALAS = (3.0, 4.0)
+_CONTROLES_REDE = re.compile(r"manter log|desabilitar cache")
+
+
+def _rede_na_barra(view: View, todas) -> OcrLine | None:
+    """Rótulo "Rede" relido na barra de abas, só com o painel da Rede já confirmado.
+
+    Âncora: uma única linha de controles da Rede ("Manter log"/"Desabilitar cache") na metade
+    direita. A faixa fica imediatamente acima dela; vale só a PALAVRA "rede" (caixa da própria
+    palavra, coordenadas da captura inteira), uma única vez, na mesma escala. Nada disso muda a
+    leitura da lista: as verificações da requisição continuam as mesmas.
+    """
+    controles = [
+        line for line in todas
+        if _CONTROLES_REDE.search(normalize_text(line.text)) and line.center_x > view.shot_w * 0.40
+    ]
+    if len(controles) != 1 or not controles[0].has_box():
+        return None
+    y1 = int(controles[0].box_top) - 2
+    y0 = max(0, y1 - _BARRA_ABAS_ALTURA)
+    if y1 <= y0 or y1 > view.shot_h * 0.30:
+        return None
+    x0, x1 = int(view.shot_w * 0.40), view.shot_w - 2
+    for escala in _BARRA_ABAS_ESCALAS:
+        chave = ((x0, y0, x1, y1), ("barra_abas", escala))
+        lidas = view.ocr_cache.get(chave)
+        if lidas is None:
+            lidas = ocr_region_from_bgr_crop(
+                view.bgr, x0, y0, x1, y1, view.shot_w, view.shot_h, scale=escala, psm=11
+            )
+            view.ocr_cache[chave] = lidas
+        _linhas, palavras = lidas
+        redes = [w for w in palavras if normalize_text(w.text).strip(" .,:;|") == "rede"]
+        if len(redes) == 1:
+            return redes[0]
+        if len(redes) > 1:
+            return None
+    return None
 
 
 def _rede_no_recorte(view: View):
