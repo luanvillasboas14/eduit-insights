@@ -662,4 +662,11 @@ Arquivos-chave:
   `orcamento_esgotado`; ligada → Acadêmico elegível, Financeiro fora, Acadêmico para no próprio
   limite e o limite global vale entre episódios). Suítes de renovação inalteradas com a flag
   desligada.
+- Revisão (10/12, depois de `rn-f85bf395`): o saldo do módulo contava também renovações
+  bem-sucedidas, então o Acadêmico ainda parava depois de 3 sucessos com o Financeiro bloqueado
+  (a paralisação só era adiada). Agora o saldo conta tentativas **desde o último sucesso** do
+  módulo (renovado e validado → 0); o teto contra tentativas ilimitadas é o limite global de 6
+  logins em 24 h. Como o login é compartilhado, `orcamento.falhas_login` (execução automática
+  terminada sem login confirmado) esgota todos os módulos ao chegar a 3, inclusive um que entre
+  depois no episódio. Liberar zera esse teto do episódio, nunca o registro global.
 - Não implantado; ativação exige decisão do usuário.

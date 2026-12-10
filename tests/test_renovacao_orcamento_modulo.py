@@ -18,6 +18,8 @@ from unittest.mock import patch
 from src import renovacao
 from tests.test_renovacao_seletiva import FALHOU, OK, _Sel
 
+_302 = dict(FALHOU, http=302)  # coleta 302 depois de login ok: classe repetível
+
 
 class _Proposta(_Sel):
     POLITICA = True
@@ -86,7 +88,7 @@ class IncidenteComPropostaTest(_Proposta):
     def test_falha_do_financeiro_nao_impede_o_academico(self) -> None:
         self.incidente()
         me = self.ep()["modulos_estado"]
-        self.assertEqual((me["academico"]["execucoes"], me["financeiro"]["execucoes"]), (2, 1))
+        self.assertEqual((me["academico"]["execucoes"], me["financeiro"]["execucoes"]), (0, 1))  # sucessos zeram
         self.assertEqual(self.decisao(), (True, "aguardando_executor"))
         self.assertEqual(self.status(self.t)["alvos"]["automatica"], ["academico"])
         r = self.sondar(self.t)
@@ -100,24 +102,64 @@ class IncidenteComPropostaTest(_Proposta):
         self.assertTrue(me["financeiro"]["bloqueado"])
         self.assertEqual(me["financeiro"]["execucoes"], 1)
 
-    def test_academico_para_no_limite_do_proprio_modulo(self) -> None:
-        self.incidente()
-        r = self.sondar(self.t)  # 3ª do Acadêmico
-        renovacao.progresso(r["execucao_id"], {"etapa": "credenciais_enviadas"}, self.t)
-        self.concluir_mods(r["execucao_id"], "concluida", {"academico": OK})
-        self.avancar(minutes=20)
-        self.expira("academico", "financeiro", em=self.t)  # 4ª expiração
-        self.assertEqual(self.ep()["modulos_estado"]["academico"]["execucoes"], renovacao.LIMITE_EXECUCOES_POR_MODULO)
-        self.assertEqual(self.decisao(), (False, "orcamento_esgotado"))
+    def test_sucessos_do_academico_nao_esgotam_o_proprio_saldo(self) -> None:
+        """Financeiro bloqueado o tempo todo: o Acadêmico segue renovando depois de 3 sucessos,
+        até o limite global de logins (o teto que impede tentativas ilimitadas)."""
+        self.incidente()  # 1 (Financeiro) + 2 sucessos do Acadêmico
+        me = self.ep()["modulos_estado"]
+        self.assertEqual(me["academico"]["execucoes"], 0)
+        for _ in range(renovacao.LIMITE_LOGINS_AUTOMATICOS - 3):
+            r = self.sondar(self.t)
+            self.assertEqual((r["acao"], r["modulos"]), ("renovar", ["academico"]))
+            renovacao.progresso(r["execucao_id"], {"etapa": "credenciais_enviadas"}, self.t)
+            self.concluir_mods(r["execucao_id"], "concluida", {"academico": OK})
+            self.avancar(minutes=20)
+            self.expira("academico", "financeiro", em=self.t)
+        me = self.ep()["modulos_estado"]
+        self.assertTrue(me["financeiro"]["bloqueado"])
+        self.assertEqual(me["academico"]["execucoes"], 0)
+        self.assertEqual(self.decisao(), (False, "limite_global_logins"))
         self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
-        self.avancar(hours=3)
+
+    def test_academico_para_no_limite_de_falhas_sem_sucesso(self) -> None:
+        """Sem sucesso entre as tentativas, o saldo do módulo continua valendo (3)."""
+        with patch.object(renovacao, "LIMITE_COLETA_302", 10):
+            self.incidente()
+            for _ in range(renovacao.LIMITE_EXECUCOES_POR_MODULO):
+                self.expira("academico", "financeiro", em=self.t)
+                r = self.sondar(self.t)
+                self.assertEqual((r["acao"], r["modulos"]), ("renovar", ["academico"]))
+                self.concluir_mods(r["execucao_id"], "falhou", {"academico": _302}, erro="coleta_falhou", login="ok")
+                self.avancar(minutes=20)
+            self.expira("academico", "financeiro", em=self.t)
+            me = self.ep()["modulos_estado"]
+            self.assertEqual(me["academico"]["execucoes"], renovacao.LIMITE_EXECUCOES_POR_MODULO)
+            self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+            self.assertFalse(self.decisao()[0])
+
+    def test_falhas_de_login_esgotam_todos_os_modulos(self) -> None:
+        """Login compartilhado: 3 falhas de login no episódio esgotam também o módulo que entra
+        depois, sem saldo próprio usado (senão ganharia logins novos para a mesma falha)."""
+        ev = {"credencial_na_etapa": "nao", "etapa": "login_remoto"}  # falha repetível
+        for _ in range(renovacao.LIMITE_EXECUCOES_AUTOMATICAS):
+            self.expira("financeiro", em=self.t)
+            r = self.sondar(self.t)
+            self.assertEqual((r["acao"], r["modulos"]), ("renovar", ["financeiro"]))
+            renovacao.concluir(r["execucao_id"], {"estado": "falhou", "login": "falhou", "erro": "tela_desconhecida",
+                                                  "modulos": {"financeiro": FALHOU}, "credenciais_enviadas": False,
+                                                  "evidencia": ev, "duracao_ms": 1000}, self.t)
+            self.avancar(minutes=20)
+        ep = self.ep()
+        self.assertEqual(ep["orcamento"]["falhas_login"], renovacao.LIMITE_EXECUCOES_AUTOMATICAS)
         self.expira("academico", "financeiro", em=self.t)
-        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")  # sem tentativas ilimitadas
+        self.assertEqual(self.ep()["modulos_estado"]["academico"]["execucoes"], 0)
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+        self.assertEqual(self.decisao(), (False, "orcamento_esgotado"))
 
     def test_limite_global_barra_mesmo_com_saldo_do_modulo(self) -> None:
         with patch.object(renovacao, "LIMITE_LOGINS_AUTOMATICOS", 3):
             self.incidente()  # 3 logins automáticos na janela
-            self.assertEqual(self.ep()["modulos_estado"]["academico"]["execucoes"], 2)  # saldo próprio: 1
+            self.assertEqual(self.ep()["modulos_estado"]["academico"]["execucoes"], 0)  # saldo próprio: 3
             self.assertEqual(self.decisao(), (False, "limite_global_logins"))
             self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
             # A janela é móvel: 24 h depois do primeiro login a tentativa volta a caber.
