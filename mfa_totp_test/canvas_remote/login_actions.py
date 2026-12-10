@@ -1234,8 +1234,22 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 return False
             return preparo.ajustar(vista, obs.state_id not in _OCR_NOISE)
 
+        from canvas_remote.inicializacao_remota import ler_sinais
+
+        def sinais(obs: Observation):
+            return ler_sinais(page, holder.get("view"), obs.blob)
+
         try:
-            opening = _wait_known_remote(read, deadline, mark, ajustar=ajustar)
+            # Sinais e observação só registram; a captura do limite fica numa parada própria e a
+            # do fim da observação na parada de sempre (registrada abaixo, no `except`).
+            opening = _wait_known_remote(
+                read,
+                deadline,
+                mark,
+                ajustar=ajustar,
+                sinais=sinais,
+                ao_limite=lambda: _registrar_parada(page, mark, "inicializacao no limite"),
+            )
             if opening is None:
                 mark("parado tempo esgotado")
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
@@ -1321,12 +1335,31 @@ def unknown_diagnosis(blob: str) -> str:
     )
 
 
-def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation | None:
+def _wait_known_remote(
+    read, deadline: float, mark, ajustar=None, sinais=None, ao_limite=None
+) -> Observation | None:
     """Espera o Edge remoto classificar. Devolve a leitura já feita.
 
     Só clica por `ajustar` (janela do Edge remoto restaurada e aviso "Restaurar páginas"),
     antes de qualquer credencial remota. Depois de um ajuste a tela é lida de novo.
+
+    `sinais(obs)` (opcional) devolve sinais sanitizados da inicialização remota; só são
+    registrados. No limite de estado desconhecido a decisão continua a mesma (parar), mas antes
+    `ao_limite()` (opcional) guarda a captura do limite e a tela é observada por tempo limitado,
+    sem clique, sem ajuste e sem ação (`inicializacao_remota.observar_apos_limite`).
     """
+    from canvas_remote import inicializacao_remota as ini
+
+    cronologia = ini.Cronologia(mark, relogio=time.monotonic) if sinais is not None else None
+
+    def registrar(obs: Observation) -> None:
+        if cronologia is None:
+            return
+        try:
+            cronologia.registrar(sinais(obs))
+        except Exception:
+            pass
+
     last = None
     unknown_since = None
     while time.monotonic() < deadline:
@@ -1338,12 +1371,16 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation
                 f"canvas={'sim' if obs.canvas_present else 'nao'}"
             )
             last = obs.state_id
+        if obs.state_id in _OCR_NOISE:
+            registrar(obs)
         if ajustar is not None and obs.canvas_present and ajustar(obs):
             # Reclassifica a tela depois do ajuste; a espera limitada recomeça.
             last = None
             unknown_since = None
             continue
         if obs.canvas_present and obs.state_id not in _OCR_NOISE:
+            if cronologia is not None:
+                cronologia.reconhecida(obs.state_id)
             return obs
         if obs.state_id in _OCR_NOISE:
             if unknown_since is None:
@@ -1351,6 +1388,23 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation
             elif unknown_should_stop(time.monotonic() - unknown_since):
                 detail = unknown_diagnosis(obs.blob)
                 mark(f"parado diagnostico {detail}")
+                if cronologia is not None:
+                    mark(f"inicializacao no limite {cronologia.resumo()}")
+                    if ao_limite is not None:
+                        try:
+                            ao_limite()
+                        except Exception:
+                            mark("inicializacao captura do limite indisponivel")
+                    ini.observar_apos_limite(
+                        read,
+                        sinais,
+                        cronologia,
+                        mark,
+                        deadline=deadline,
+                        ruido=_OCR_NOISE,
+                        relogio=time.monotonic,
+                        dormir=time.sleep,
+                    )
                 raise RuntimeError(f"diagnostico {detail}")
         else:
             unknown_since = None
