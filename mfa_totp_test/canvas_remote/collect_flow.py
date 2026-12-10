@@ -1042,6 +1042,12 @@ def _read_filter(view: View, rede):
         # Nenhuma leitura dentro do campo: a caixa estrutural é o campo (texto vazio; a confirmação
         # sai só da releitura exata da caixa inteira).
         field = OcrLine("", (x0 + x1) / 2, (y0 + y1) / 2, view.shot_w, view.shot_h, x0, y0, x1, y1)
+        origem = "estrutural"
+    else:
+        origem = "lida"
+    # Só caixas (nunca o texto lido): registra que o localizador estrutural foi exercitado.
+    print(f"filtro estrutura captura={view.capture_id} caixa=({x0},{y0})-({x1},{y1}) campo={origem} "
+          f"({field.box_left:.0f},{field.box_top:.0f})-({field.box_right:.0f},{field.box_bottom:.0f})", flush=True)
     return panel, lines, list_top, field
 
 
