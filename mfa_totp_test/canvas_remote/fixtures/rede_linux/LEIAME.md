@@ -67,3 +67,8 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   y 168 (167x25). Contém apenas o ícone do filtro e o texto `consultaTesouraria.jsf` digitado pela
   coleta. A caixa da linha do campo (x 1488–1595, y 174–186) começa depois do "c"; o painel leu
   `onsultatesourariajsf`. Usado em `test_filtro_releitura_borda.py`.
+- `rede_financeiro_aba_rede_nao_lida.png`: captura **real** do canvas (1919x838), somente leitura, de
+  10/12/2026 14:01:29 UTC, 36 s depois da parada do Financeiro em `lista ilegivel` (rn-b9a8346a),
+  sem ação entre elas. O texto da URL e o login estão cobertos com a cor do fundo; não há dado de
+  aluno, cookie nem cabeçalho. Rede aberta com uma única `consultaTesouraria.jsf` 200 xhr. As
+  leituras normais não leem o rótulo da aba "Rede". Usado em `test_rede_rotulo_barra_abas.py`.
