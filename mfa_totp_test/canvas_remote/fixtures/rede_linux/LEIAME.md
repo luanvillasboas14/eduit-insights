@@ -72,3 +72,11 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   sem ação entre elas. O texto da URL e o login estão cobertos com a cor do fundo; não há dado de
   aluno, cookie nem cabeçalho. Rede aberta com uma única `consultaTesouraria.jsf` 200 xhr. As
   leituras normais não leem o rótulo da aba "Rede". Usado em `test_rede_rotulo_barra_abas.py`.
+- `filtro_financeiro_seta_da_pagina.png`: captura **real** do canvas (1919x838), somente leitura, de
+  10/12/2026 15:29:58 UTC, 36 s depois da recusa do filtro do Financeiro (rn-85f99088), sem ação
+  entre elas. Texto da URL e login cobertos com a cor do fundo; sem dado de aluno, cookie nem
+  cabeçalho. O campo tem `consultaTesouraria.jsf`; a seta da barra de rolagem da página (x 1436–1444)
+  fica na mesma fileira. Usado em `test_filtro_campo_estrutura.py`.
+- `filtro_financeiro_seta_da_pagina_recorte_falha.png`: recorte **real** gravado pela coleta na própria
+  recusa (rn-85f99088, captura 47), origem x 1396, y 170 (114x24): seta, contorno do campo em foco e
+  "consu". Usado em `test_filtro_campo_estrutura.py`.
