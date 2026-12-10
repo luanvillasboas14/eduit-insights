@@ -1027,7 +1027,10 @@ def _read_filter(view: View, rede):
     list_top = None if layout is None else layout.header_top
     campo = _campo_por_estrutura(view, lines)
     if campo is None:
-        return panel, lines, list_top, filter_field_line(lines, list_top=list_top)
+        field = filter_field_line(lines, list_top=list_top)
+        if field is not None:
+            _exigir_dentro_do_devtools(view, lines, field)
+        return panel, lines, list_top, field
     # Na fileira do campo, só vale o que está dentro da caixa estrutural: um glifo à esquerda (a seta
     # da barra de rolagem da página, fora do DevTools) nunca é o campo.
     x0, y0, x1, y1 = campo
@@ -1058,6 +1061,55 @@ def _read_filter(view: View, rede):
 _CAMPO_FOLGA_X = 4
 _CAMPO_FOLGA_Y = 8
 _CAMPO_TIPOS_ABAIXO = 60
+# Sem a caixa estrutural, a linha escolhida pelo caminho antigo só vale com evidência independente de
+# que está dentro do DevTools: a borda esquerda da fileira de tipos (x 1459 nas capturas Linux) ou,
+# sem ela, a de "Nenhuma limitação" (x 1461). O contorno do campo começa ~4 px antes dessa borda e o
+# ícone/texto depois dela; 8 px de tolerância aceitam o contorno e recusam a seta da página (x 1436).
+_BORDA_TOLERANCIA = 8
+
+
+class CampoForaDoDevtools(RuntimeError):
+    """A linha tomada como campo do filtro não tem evidência de estar dentro do DevTools."""
+
+
+def _borda_devtools(view: View, lines) -> tuple[float | None, str]:
+    """Borda esquerda do DevTools por âncoras independentes do texto do campo."""
+    from canvas_remote.rede_limpa import _fileira_de_tipos
+
+    fileira = _fileira_de_tipos(view)
+    if fileira is not None:
+        return float(fileira[0]), "tipos"
+    limitacao = [l for l in lines if "limita" in normalize_text(l.text) and l.has_box()]
+    if len(limitacao) == 1:
+        return float(limitacao[0].box_left), "limitacao"
+    return None, "sem_evidencia"
+
+
+def _exigir_dentro_do_devtools(view: View, lines, field) -> None:
+    borda, fonte = _borda_devtools(view, lines)
+    if borda is None or field.box_left < borda - _BORDA_TOLERANCIA:
+        # Só caixas e a fonte da borda (nunca o texto lido): vai para o diagnóstico.
+        raise CampoForaDoDevtools(
+            f"captura={view.capture_id} campo=({field.box_left:.0f},{field.box_top:.0f})-({field.box_right:.0f},{field.box_bottom:.0f}) "
+            f"borda={'-' if borda is None else f'{borda:.0f}'} fonte={fonte}"
+        )
+
+
+def _diagnostico_filtro_fora(view: View, log: RunLog, exc: CampoForaDoDevtools, *, preservar=None) -> None:
+    """Parada sem tocar no campo: grava só dados técnicos (motivo, captura, tamanho e caixas)."""
+    try:
+        from canvas_remote import paradas
+
+        texto = "\n".join([
+            "motivo=filtro_campo_fora_do_devtools",
+            f"tela={view.shot_w}x{view.shot_h}", str(exc),
+        ])
+        nome = (preservar or paradas.preservar)(None, texto, origem="filtro-fora-devtools")
+        nota = f"diagnostico filtro_fora_do_devtools {str(exc)} " + (f"gravado {nome}" if nome else "nao gravado")
+    except Exception as erro:
+        nota = f"diagnostico filtro_fora_do_devtools nao gravado {type(erro).__name__}"
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
 
 
 def _mais_filtros(line) -> bool:
@@ -1117,7 +1169,10 @@ def _filter_evidence(view: View, stem: str, ancora=None) -> tuple[bool, str]:
     if rede is None:
         lines = read_region(view, _full_box(view), psm=11)
         return False, devtools_note(lines)
-    panel, _lines, list_top, field = _read_filter(view, rede)
+    try:
+        panel, _lines, list_top, field = _read_filter(view, rede)
+    except CampoForaDoDevtools as exc:
+        return False, f"campo_fora_do_devtools {exc}"
     panel_text = f"painel=({panel[0]},{panel[1]})-({panel[2]},{panel[3]})"
     if field is None:
         return False, f"{panel_text} campo=ausente {devtools_note(_lines)}"
@@ -1221,7 +1276,18 @@ def _replace_filter_text(page, view: View, field, filtro: str, deadline: float |
 
 
 def _apply_network_filter(page, view: View, rede, filtro: str, log: RunLog, deadline: float | None) -> View:
-    """Preenche o campo e só segue com o texto confirmado nessa linha."""
+    """Preenche o campo e só segue com o texto confirmado nessa linha.
+
+    Um campo sem evidência de estar dentro do DevTools (``CampoForaDoDevtools``) para a etapa antes de
+    qualquer clique ou digitação nele, com diagnóstico só de dados técnicos."""
+    try:
+        return _aplicar_filtro(page, view, rede, filtro, log, deadline)
+    except CampoForaDoDevtools as exc:
+        _diagnostico_filtro_fora(view, log, exc)
+        raise RuntimeError("filtro da rede fora do devtools") from None
+
+
+def _aplicar_filtro(page, view: View, rede, filtro: str, log: RunLog, deadline: float | None) -> View:
     stem = _filter_stem(filtro)
     panel, _lines, list_top, field = _read_filter(view, rede)
     if field is None:
