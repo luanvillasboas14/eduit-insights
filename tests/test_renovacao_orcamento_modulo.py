@@ -10,6 +10,7 @@ Sem rede e sem SIAA: keepalive fictício e relógio injetado.
 """
 from __future__ import annotations
 
+import json
 import os
 from datetime import timedelta
 from unittest.mock import patch
@@ -148,6 +149,106 @@ class IncidenteComPropostaTest(_Proposta):
         self.concluir_mods(r["execucao_id"], "concluida", {"academico": OK, "financeiro": OK})
         self.assertEqual(renovacao.ler_estado()[0]["logins_automaticos"], [])
 
+
+
+NAO_EXEC = {"coleta": "nao_executada", "http": None, "publicacao": "nao_executada", "vinculo": None,
+            "sessao_validada": None}
+
+
+class OQueContaComoLoginTest(_Proposta):
+    """Unidade do limite global: execução automática atribuída (uma vez por execução)."""
+
+    def test_conta_na_atribuicao_antes_de_qualquer_credencial(self) -> None:
+        self.expira("academico", em=self.t)
+        r = self.sondar(self.t)
+        self.assertEqual(r["acao"], "renovar")
+        self.assertEqual(len(renovacao.ler_estado()[0]["logins_automaticos"]), 1)  # sem progresso ainda
+
+    def test_reentrega_da_mesma_atribuicao_nao_conta_de_novo(self) -> None:
+        self.expira("academico", em=self.t)
+        r1 = self.sondar(self.t)
+        r2 = self.sondar(self.t)
+        self.assertEqual(r1["execucao_id"], r2["execucao_id"])
+        self.assertEqual(len(renovacao.ler_estado()[0]["logins_automaticos"]), 1)
+
+    def test_falha_sem_credencial_continua_contando(self) -> None:
+        self.expira("academico", em=self.t)
+        r = self.sondar(self.t)
+        renovacao.concluir(r["execucao_id"], {"estado": "falhou", "login": "falhou", "modulos": {"academico": NAO_EXEC},
+                                              "erro": "tela_desconhecida", "credenciais_enviadas": False,
+                                              "duracao_ms": 1000}, self.t)
+        self.assertEqual(len(renovacao.ler_estado()[0]["logins_automaticos"]), 1)
+
+    def test_cancelada_nao_devolve_o_registro_global(self) -> None:
+        self.expira("academico", em=self.t)
+        r = self.sondar(self.t)
+        renovacao.concluir(r["execucao_id"], {"estado": "cancelada", "login": "nao_executado",
+                                              "modulos": {"academico": NAO_EXEC}, "erro": "prova_ja_ativa",
+                                              "credenciais_enviadas": False, "duracao_ms": 10}, self.t)
+        estado = renovacao.ler_estado()[0]
+        self.assertEqual(estado["episodio"]["modulos_estado"]["academico"]["tentativas_automaticas"], 0)  # devolvida
+        self.assertEqual(len(estado["logins_automaticos"]), 1)  # o limite global não devolve
+
+    def test_liberar_nao_zera_o_registro_global(self) -> None:
+        self.incidente()
+        ep = self.ep()
+        versao = self.status(self.t)["config"]["versao"]
+        renovacao.liberar({"episodio_id": ep["id"], "versao": versao}, self.t)
+        estado = renovacao.ler_estado()[0]
+        self.assertEqual(len(estado["logins_automaticos"]), 3)
+        self.assertEqual(estado["episodio"]["modulos_estado"]["financeiro"]["execucoes"], 0)
+
+
+class PersistenciaDoLimiteTest(_Proposta):
+    def test_registro_sobrevive_ao_reinicio(self) -> None:
+        with patch.object(renovacao, "LIMITE_LOGINS_AUTOMATICOS", 3):
+            self.incidente()
+            bruto = json.loads(renovacao.estado_path().read_text(encoding="utf-8"))  # o que está no disco
+            self.assertEqual(len(bruto["logins_automaticos"]), 3)
+            # "Processo novo": nada em memória; a decisão vem só do arquivo.
+            estado, ilegivel = renovacao.ler_estado()
+            self.assertFalse(ilegivel)
+            self.assertEqual(estado["logins_automaticos"], bruto["logins_automaticos"])
+            self.assertEqual(self.decisao(), (False, "limite_global_logins"))
+            self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+
+    def test_registro_ilegivel_falha_fechado(self) -> None:
+        self.incidente()
+        path = renovacao.estado_path()
+        bruto = json.loads(path.read_text(encoding="utf-8"))
+        bruto["logins_automaticos"] = ["nao-e-data"]
+        path.write_text(json.dumps(bruto), encoding="utf-8")
+        self.assertTrue(renovacao.ler_estado()[1])  # ilegível: não atribui nada
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+
+
+class EsperasContinuamTest(_Proposta):
+    """A espera entre execuções automáticas do episódio (5 min e 15 min) continua valendo."""
+
+    def test_espera_de_5_min_depois_da_primeira(self) -> None:
+        r = self.atribuir("financeiro")
+        self.concluir_mods(r["execucao_id"], "falhou", {"financeiro": FALHOU}, erro="coleta_falhou")
+        self.avancar(minutes=1)
+        self.expira("academico", "financeiro", em=self.t)
+        self.assertEqual(self.decisao(), (False, "aguardando_repeticao"))
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+        self.avancar(minutes=5)
+        self.expira("academico", "financeiro", em=self.t)
+        r2 = self.sondar(self.t)
+        self.assertEqual((r2["acao"], r2["modulos"]), ("renovar", ["academico"]))
+
+    def test_espera_de_15_min_depois_da_segunda(self) -> None:
+        r = self.atribuir("financeiro")
+        self.concluir_mods(r["execucao_id"], "falhou", {"financeiro": FALHOU}, erro="coleta_falhou")
+        self.avancar(minutes=10)
+        self.renovar_academico_ok()  # 2ª execução do episódio
+        self.avancar(minutes=10)
+        self.expira("academico", "financeiro", em=self.t)
+        self.assertEqual(self.decisao(), (False, "aguardando_repeticao"))
+        self.avancar(minutes=6)
+        self.expira("academico", "financeiro", em=self.t)
+        r3 = self.sondar(self.t)
+        self.assertEqual((r3["acao"], r3["modulos"]), ("renovar", ["academico"]))
 
 if __name__ == "__main__":  # pragma: no cover
     import unittest

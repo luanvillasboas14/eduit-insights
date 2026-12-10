@@ -140,8 +140,16 @@ LIBERACOES_MAX = 20
 # Acadêmico consumiram o mesmo saldo de 3 até ``orcamento_esgotado``, sem bloqueio próprio.
 ORCAMENTO_MODULO_ENV = "SIAA_RENOVACAO_ORCAMENTO_MODULO"
 LIMITE_EXECUCOES_POR_MODULO = 3       # execuções automáticas que pediram o módulo, por episódio
-LIMITE_LOGINS_AUTOMATICOS = 6         # logins automáticos (execuções atribuídas) na janela, global
+LIMITE_LOGINS_AUTOMATICOS = 6         # "logins automáticos" na janela móvel, global (ver abaixo)
 JANELA_LOGINS_S = 24 * 3600
+# O que conta como "login automático" no limite global: cada EXECUÇÃO AUTOMÁTICA ATRIBUÍDA ao
+# executor (``sondar`` devolve ``renovar``), uma vez por execução, no instante da atribuição.
+# Conta mesmo que a execução pare antes de autenticar, não envie credencial ou seja cancelada
+# depois (escolha conservadora: o limite não depende do relato do executor, que pode se perder).
+# Não contam: execução manual ("Renovar agora"), reentrega da mesma atribuição e Liberar (que
+# zera só o saldo dos módulos liberados, nunca este registro). Tentativa de autenticação e envio
+# de credencial continuam registrados por execução (``credenciais_enviadas``/``evidencia``),
+# mas não alteram esta contagem.
 
 
 def repeticao_ativa() -> bool:
