@@ -682,3 +682,26 @@ Arquivos-chave:
 - Impacto: `collect_flow.py`, `rede_limpa.py` (extração de `_circulos_da_barra`, sem mudar
   `botao_limpar`), `test_formulario_carregado.py`, fixture `botao_limpar_formulario.png`. Keepalive,
   cookies e renovação automática inalterados.
+
+### 2026-12-10 — Releitura do filtro da Rede com a borda esquerda (rn-6969fd81)
+
+- Modelo: Claude Opus 5.5
+- Fato: no episódio `ep-dacc87e2` a renovação automática do Financeiro (rn-6969fd81, 09/12
+  00:34 UTC) logou (7 ações) e parou em `financeiro_rede` com `filtro da rede nao recebeu o
+  texto`. O recorte gravado mostra `consultaTesouraria.jsf` no campo; o painel leu
+  `onsultatesourariajsf` (sem o "c"), como em rn-2214d359 (03/12). Foi falso negativo da
+  verificação por OCR na coleta, não indisponibilidade do SIAA. O Financeiro ficou bloqueado
+  (`falha_execucao`) e o episódio ficou aberto.
+- Causa no código: a releitura do campo recorta exatamente a caixa da linha lida, e essa caixa
+  começava depois do "c" encostado no ícone. No recorte real, 12 px a mais só à esquerda, em 2x,
+  leram `consultatesouraria.jsf`.
+- Decisão: terceira variante em `_RELEITURA_FILTRO` com extensão só da borda esquerda. Comparação
+  exata e regra de ambiguidade (outro filtro, "mais filtros") continuam valendo para todas as
+  leituras.
+- Alternativas descartadas: tolerância de letra na comparação; margem em todas as bordas (o caso
+  do #54 perdeu o texto com margens maiores).
+- Fora deste PR (política, session-api): o orçamento de 3 execuções é do episódio inteiro; com o
+  Financeiro bloqueado o episódio não fecha e as reexpirações do Acadêmico consomem o mesmo saldo
+  até `orcamento_esgotado` (19:10 de 09/12).
+- Impacto: `collect_flow.py`, `test_filtro_releitura.py` (leituras extras vazias no mock),
+  `test_filtro_releitura_borda.py` e a fixture. Sem deploy, sem login, publicação 0.
