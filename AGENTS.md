@@ -739,3 +739,23 @@ Arquivos-chave:
   substituição de letras e sem margem nova.
 - Validação: captura posterior e recorte da falha (reproduzem "a"/"acc" no código antigo),
   recorte do #69 e capturas dos outros módulos (mesmo resultado do código antigo).
+
+### 2026-12-10 — Espera própria para carregamento reconhecido do aplicativo remoto (proposta)
+
+- Modelo: Claude Opus 5.5
+- Contexto: `rn-f85bf395` (17:43Z, ~46 s após o reinício do deploy do #72) fez Conectar e
+  Entrar e parou com `tela_desconhecida`: a tela do Windows App "Carregar seu aplicativo está
+  demorando um pouco mais do que o esperado" era classificada `desconhecida` e consumia o
+  limite de 20 s de `_wait_known_remote`. Nas 24 aberturas bem-sucedidas o desconhecido durou
+  4,1–18,9 s; as paradas no limite foram `rn-f1dc7cff` (Edge remoto aberto e em branco, 21,8 s)
+  e esta (21,6 s). 40 s depois desta parada a sessão estava "Desconectado" (não se sabe se por
+  desistência do Windows App ou outra causa).
+- Decisão: só com a frase explícita de carregamento, `_wait_known_remote` espera até 90 s
+  (contados desde a primeira vez, nunca reiniciados), sem clique, ajuste ou reenvio de senha,
+  TOTP, Conectar ou Entrar; o prazo global da prova continua. Acima de 90 s para com
+  `diagnostico carregamento_lento` (o renovador relata `tela_desconhecida`). Tela em branco e
+  demais desconhecidas continuam em 20 s; `desconectado` e erros explícitos são classificados
+  antes e param na hora.
+- Alternativas descartadas: aumentar o limite geral de tela desconhecida; reconectar para medir.
+- Impacto: `canvas_remote/login_actions.py`, `test_carregamento_remoto.py` e três capturas
+  sanitizadas em `canvas_remote/fixtures/inicializacao_remota/`. Sem deploy.

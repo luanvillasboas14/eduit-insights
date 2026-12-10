@@ -1296,6 +1296,24 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
 
 
 _UNKNOWN_LIMIT = 20.0
+# Carregamento reconhecido do Windows App (10/12/2026, rn-f85bf395): a tela "Carregar seu
+# aplicativo está demorando um pouco mais do que o esperado" era lida como desconhecida e parava
+# no limite de 20 s. Nas 24 aberturas bem-sucedidas o desconhecido durou 4,1–18,9 s. O limite
+# próprio só vale com a frase explícita; tela em branco e outras desconhecidas continuam em 20 s.
+_LOADING_LIMIT = 90.0
+_CARREGAMENTO = (
+    r"carregar seu aplicativo esta demorando",
+    r"demorando um pouco mais do que o esperado",
+    r"loading your app is taking longer than expected",
+    r"taking a little longer than expected",
+)
+
+
+def carregamento_reconhecido(blob: str) -> bool:
+    """Frase explícita de carregamento do Windows App; nunca a palavra "carregar" sozinha."""
+    from siaa_login_states import _match
+
+    return _match(blob or "", *_CARREGAMENTO)
 
 
 def unknown_should_stop(elapsed: float) -> bool:
@@ -1329,6 +1347,7 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation
     """
     last = None
     unknown_since = None
+    loading_since = None
     while time.monotonic() < deadline:
         obs = read()
         if obs.state_id != last:
@@ -1338,6 +1357,20 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation
                 f"canvas={'sim' if obs.canvas_present else 'nao'}"
             )
             last = obs.state_id
+        if obs.state_id == "desconhecida" and carregamento_reconhecido(obs.blob):
+            # Mensagem explícita do Windows App: o aplicativo remoto ainda está abrindo. Espera
+            # própria e limitada (contada desde a 1ª vez, nunca reiniciada), sem ação nenhuma;
+            # não consome o limite de tela desconhecida. Prazo global continua no laço.
+            agora = time.monotonic()
+            if loading_since is None:
+                loading_since = agora
+                mark(f"observado remoto carregamento_reconhecido limite={_LOADING_LIMIT:.0f}s")
+            elif agora - loading_since >= _LOADING_LIMIT:
+                mark(f"parado diagnostico carregamento_lento decorrido={agora - loading_since:.0f}s")
+                raise RuntimeError(f"diagnostico carregamento_lento decorrido={agora - loading_since:.0f}s")
+            unknown_since = None
+            time.sleep(1.0)
+            continue
         if ajustar is not None and obs.canvas_present and ajustar(obs):
             # Reclassifica a tela depois do ajuste; a espera limitada recomeça.
             last = None
