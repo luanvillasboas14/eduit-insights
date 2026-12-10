@@ -245,7 +245,8 @@ def _rede_na_barra(view: View, todas) -> OcrLine | None:
     for escala in _BARRA_ABAS_ESCALAS:
         chave = ((x0, y0, x1, y1), ("barra_abas", escala))
         lidas = view.ocr_cache.get(chave)
-        if lidas is None:
+        nova = lidas is None
+        if nova:
             lidas = ocr_region_from_bgr_crop(
                 view.bgr, x0, y0, x1, y1, view.shot_w, view.shot_h, scale=escala, psm=11
             )
@@ -253,6 +254,9 @@ def _rede_na_barra(view: View, todas) -> OcrLine | None:
         _linhas, palavras = lidas
         redes = [w for w in palavras if normalize_text(w.text).strip(" .,:;|") == "rede"]
         if len(redes) == 1:
+            if nova:  # uma linha por captura: registra que a releitura da barra foi exercitada
+                print(f"rede rotulo releitura_barra captura={view.capture_id} escala={escala:g} "
+                      f"y={redes[0].center_y:.0f}", flush=True)
             return redes[0]
         if len(redes) > 1:
             return None
