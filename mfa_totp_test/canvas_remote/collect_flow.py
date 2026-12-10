@@ -1025,8 +1025,74 @@ def _read_filter(view: View, rede):
     lines = read_region(view, panel, psm=11)
     layout = layout_of(panel, lines)
     list_top = None if layout is None else layout.header_top
-    field = filter_field_line(lines, list_top=list_top)
+    campo = _campo_por_estrutura(view, lines)
+    if campo is None:
+        return panel, lines, list_top, filter_field_line(lines, list_top=list_top)
+    # Na fileira do campo, só vale o que está dentro da caixa estrutural: um glifo à esquerda (a seta
+    # da barra de rolagem da página, fora do DevTools) nunca é o campo.
+    x0, y0, x1, y1 = campo
+    meio = (y0 + y1) / 2
+    candidatas = [l for l in lines if abs(l.center_y - meio) > 18 or x0 <= l.center_x <= x1
+                  or _mais_filtros(l) or _inverter(l)]
+    field = filter_field_line(candidatas, list_top=list_top)
+    if field is None or not (x0 <= field.center_x <= x1):
+        # Nenhuma leitura dentro do campo: a caixa estrutural é o campo (texto vazio; a confirmação
+        # sai só da releitura exata da caixa inteira).
+        field = OcrLine("", (x0 + x1) / 2, (y0 + y1) / 2, view.shot_w, view.shot_h, x0, y0, x1, y1)
     return panel, lines, list_top, field
+
+
+# Campo do filtro pela estrutura da barra da Rede (10/12/2026, rn-85f99088, Financeiro). O painel
+# lido começa em 36% da tela (dentro da página do SIAA); na fileira de "Mais filtros", o OCR juntou a
+# seta da barra de rolagem da página (x 1436–1444, fora do DevTools) ao começo do campo e leu "acc"
+# (caixa 1436–1490). Essa linha virou o "campo", embora o campo tivesse "consultaTesouraria.jsf"
+# (recorte da falha e captura 36 s depois). Geometria, medida nessa captura (1919x838):
+# - esquerda: borda esquerda da fileira de tipos (Tudo, Fetch/XHR, ...; x 1459), que é a borda
+#   interna do DevTools; o contorno do campo começa em ~1455, por isso 4 px antes;
+# - direita: 2 px antes da linha de "Inverter": ela começa na caixinha do Inverter (x 1739) ou,
+#   quando o OCR junta os dois, no botão de limpar do campo (x 1702); nos dois casos o texto do
+#   campo (até x 1595) fica dentro e "Mais filtros" fica fora;
+# - altura: a linha de "Mais filtros" (y 174–183) ± 8 px cobre o contorno do campo (y 168–190).
+# A fileira de tipos precisa estar logo abaixo (até 60 px) e haver um único "Mais filtros" e um único
+# "Inverter" na fileira; senão nada muda.
+_CAMPO_FOLGA_X = 4
+_CAMPO_FOLGA_Y = 8
+_CAMPO_TIPOS_ABAIXO = 60
+
+
+def _mais_filtros(line) -> bool:
+    texto = normalize_text(line.text)
+    return "mais filtro" in texto or "more filter" in texto
+
+
+def _inverter(line) -> bool:
+    texto = normalize_text(line.text)
+    return "inverter" in texto or texto == "invert"
+
+
+def _campo_por_estrutura(view: View, lines):
+    """Caixa (x0, y0, x1, y1) do campo de filtro pela estrutura do DevTools, sem usar o texto do campo."""
+    from canvas_remote.rede_limpa import _fileira_de_tipos
+
+    ancoras = [l for l in lines if _mais_filtros(l) and l.has_box()]
+    if len(ancoras) != 1:
+        return None
+    a = ancoras[0]
+    inverter = [l for l in lines if _inverter(l) and l.has_box() and abs(l.center_y - a.center_y) <= 18
+                and l.box_right <= a.box_left]
+    if len(inverter) != 1:
+        return None
+    fileira = _fileira_de_tipos(view)
+    if fileira is None:
+        return None
+    fx0, fy0 = fileira[0], fileira[1]
+    if not (a.box_bottom < fy0 <= a.box_bottom + _CAMPO_TIPOS_ABAIXO):
+        return None
+    x0, x1 = int(fx0) - _CAMPO_FOLGA_X, int(inverter[0].box_left) - 2
+    y0, y1 = int(a.box_top) - _CAMPO_FOLGA_Y, int(a.box_bottom) + _CAMPO_FOLGA_Y
+    if x1 - x0 < 80 or x0 < 0:
+        return None
+    return x0, y0, x1, y1
 
 
 def _rede_ou_ancora(view: View, ancora):
@@ -1068,6 +1134,14 @@ def _filter_evidence(view: View, stem: str, ancora=None) -> tuple[bool, str]:
         if relido is not None:
             ok = True
             evidence += f" releitura={sanitize_filter_text(relido)}"
+    if not ok:
+        campo = _campo_por_estrutura(view, _lines)
+        if campo is not None:
+            evidence += " estrutura=({},{})-({},{})".format(*campo)
+            relido = releitura_do_filtro(view.bgr, campo, view.shot_w, view.shot_h, stem)
+            if relido is not None:
+                ok = True
+                evidence += f" releitura_estrutura={sanitize_filter_text(relido)}"
     return ok, evidence
 
 

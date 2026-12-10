@@ -723,3 +723,19 @@ Arquivos-chave:
   erro da parada.
 - Validação: captura real `rede_financeiro_aba_rede_nao_lida.png`; prova só Financeiro,
   publicação 0 (releitura usada em 5 capturas, não nas leituras do Buscar).
+
+### 2026-12-10 — Campo do filtro da Rede pela estrutura do DevTools (rn-85f99088)
+
+- Modelo: Claude Opus 5.5
+- Contexto: o Financeiro parou em "filtro da rede nao recebeu o texto" com
+  `consultaTesouraria.jsf` no campo. O painel lido começa dentro da página do SIAA; na
+  fileira de "Mais filtros", o OCR juntou a seta da barra de rolagem da página (fora do
+  DevTools) ao começo do campo e leu "acc" (caixa 1436–1490), e essa linha virou o campo.
+- Decisão: `_campo_por_estrutura` localiza o campo sem usar o texto lido: esquerda na
+  fileira de tipos (borda interna do DevTools), direita antes de "Inverter", altura da
+  linha de "Mais filtros". Exige um único "Mais filtros", um único "Inverter" e a fileira de
+  tipos logo abaixo. Candidatas da fileira fora da caixa são descartadas, e a caixa inteira
+  é relida por `releitura_do_filtro` (comparação exata e recusa de ambiguidade). Sem
+  substituição de letras e sem margem nova.
+- Validação: captura posterior e recorte da falha (reproduzem "a"/"acc" no código antigo),
+  recorte do #69 e capturas dos outros módulos (mesmo resultado do código antigo).
