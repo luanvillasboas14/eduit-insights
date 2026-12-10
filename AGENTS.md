@@ -641,3 +641,25 @@ Arquivos-chave:
   `proxima_em` (conferência); bloqueado ou sem tentativa prevista pinga a 15, 30 e 60 min. Uma
   publicação nova devolve o ritmo normal até a sessão publicada aparecer expirada. Falha de
   leitura = ping normal. Detalhes: `docs/ESPACAMENTO-PINGS.md`.
+
+### 2026-12-10 — Proposta: orçamento por módulo e limite global de logins (desligada)
+
+- Modelo: Claude Opus 5.5
+- Contexto: no episódio `ep-dacc87e2` o Financeiro falhou na coleta (falso negativo do OCR do
+  filtro) e ficou bloqueado; o episódio não fechou e as reexpirações do Acadêmico consumiram o
+  mesmo orçamento de 3 execuções do episódio. Às 19:10 de 09/12 o Acadêmico, sem bloqueio próprio,
+  foi barrado por `orcamento_esgotado`.
+- Proposta (flag `SIAA_RENOVACAO_ORCAMENTO_MODULO=1`, só com a repetição ligada; padrão desligado,
+  comportamento atual intacto):
+  - saldo por módulo no episódio (`modulos_estado[m].execucoes`, limite 3); a execução conta para
+    cada módulo que pediu;
+  - limite global de 6 logins automáticos em janela móvel de 24 h (`logins_automaticos`), que
+    sobrevive ao fechamento do episódio e não é zerado por Liberar; manual não conta;
+  - bloqueios continuam por módulo e não são contornados; espera entre execuções continua do
+    episódio (login compartilhado);
+  - migração conservadora: episódio aberto parte de `tentativas_automaticas` de cada módulo.
+- Validação: `tests/test_renovacao_orcamento_modulo.py` reproduz o incidente (flag desligada →
+  `orcamento_esgotado`; ligada → Acadêmico elegível, Financeiro fora, Acadêmico para no próprio
+  limite e o limite global vale entre episódios). Suítes de renovação inalteradas com a flag
+  desligada.
+- Não implantado; ativação exige decisão do usuário.

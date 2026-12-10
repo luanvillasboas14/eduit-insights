@@ -90,6 +90,7 @@ _MOTIVO = {
     "codigo_rejeitado": "o código de verificação foi recusado",
     "solicitacao_negada": "a solicitação de login foi negada",
     "orcamento_esgotado": "as tentativas automáticas do episódio se esgotaram",
+    "limite_global_logins": "o limite global de logins automáticos foi atingido",
     "aguardando_repeticao": "aguardando a próxima tentativa automática",
     "confirmando_recuperacao": "confirmando a recuperação da sessão",
 }

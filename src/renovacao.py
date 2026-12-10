@@ -134,9 +134,43 @@ REPETIVEIS_SEM_CREDENCIAL = ("tela_desconhecida", "desafio_expirado", "transacao
                              "canvas_indisponivel", "navegador_falhou")
 LIBERACOES_MAX = 20
 
+# Proposta (desligada por padrão; liga com SIAA_RENOVACAO_ORCAMENTO_MODULO=1): orçamento por módulo
+# dentro do episódio e limite global de logins automáticos numa janela móvel, entre episódios.
+# 10/12/2026 (ep-dacc87e2): o Financeiro bloqueado manteve o episódio aberto e as reexpirações do
+# Acadêmico consumiram o mesmo saldo de 3 até ``orcamento_esgotado``, sem bloqueio próprio.
+ORCAMENTO_MODULO_ENV = "SIAA_RENOVACAO_ORCAMENTO_MODULO"
+LIMITE_EXECUCOES_POR_MODULO = 3       # execuções automáticas que pediram o módulo, por episódio
+LIMITE_LOGINS_AUTOMATICOS = 6         # logins automáticos (execuções atribuídas) na janela, global
+JANELA_LOGINS_S = 24 * 3600
+
 
 def repeticao_ativa() -> bool:
     return os.environ.get(REPETICAO_ENV, "").strip() == "1"
+
+
+def orcamento_por_modulo() -> bool:
+    return repeticao_ativa() and os.environ.get(ORCAMENTO_MODULO_ENV, "").strip() == "1"
+
+
+def _logins_recentes(estado: dict, agora: datetime) -> list[str]:
+    saida = []
+    for t in estado.get("logins_automaticos") or []:
+        p = parse_iso(t)
+        if p is not None and 0 <= (agora - p).total_seconds() < JANELA_LOGINS_S:
+            saida.append(t)
+    return saida
+
+
+def _limite_global_atingido(estado: dict, agora: datetime) -> bool:
+    return orcamento_por_modulo() and len(_logins_recentes(estado, agora)) >= LIMITE_LOGINS_AUTOMATICOS
+
+
+def _modulo_sem_orcamento(ep: dict, m: str) -> bool:
+    """Com a proposta: saldo do próprio módulo. Sem ela: saldo do episódio (comportamento atual)."""
+    if orcamento_por_modulo():
+        return ep["modulos_estado"][m].get("execucoes", 0) >= LIMITE_EXECUCOES_POR_MODULO
+    orc = ep["orcamento"]
+    return orc["execucoes"] >= orc["limite"]
 
 
 def _orcamento_vazio() -> dict:
@@ -248,6 +282,7 @@ def estado_padrao() -> dict:
         "corte_evidencia": None,   # evidência com em <= corte não abre episódio
         "pedidos": {},             # pedido_id -> execucao_id (idempotência do manual)
         "episodio_encerrado": None,  # resumo do último episódio fechado (contadores preservados)
+        "logins_automaticos": [],  # instantes das execuções automáticas atribuídas (janela móvel)
     }
 
 
@@ -339,6 +374,8 @@ def _validar_estado(dados) -> dict:
     _checar(exe.get("trava_livre") is None or type(exe.get("trava_livre")) is bool)
     ped = dados.get("pedidos")
     _checar(isinstance(ped, dict))
+    logins = dados.get("logins_automaticos", [])
+    _checar(isinstance(logins, list) and all(isinstance(t, str) and parse_iso(t) is not None for t in logins))
     _checar(all(_PEDIDO_RE.match(k) and isinstance(v, str) and _EXEC_ID_RE.match(v) for k, v in ped.items()))
     estado = estado_padrao()
     estado.update({k: dados[k] for k in estado if k in dados})
@@ -506,7 +543,7 @@ def observar(agora: datetime) -> dict:
 def _modulo_estado_vazio() -> dict:
     return {"tentativas_automaticas": 0, "bloqueado": False, "bloqueio_motivo": None,
             "resolvido": False, "resolvido_em": None, "liberado_em": None,
-            "repetir": False, "recuperacao_vista_em": None, "recuperacao_hash": None}
+            "repetir": False, "recuperacao_vista_em": None, "recuperacao_hash": None, "execucoes": 0}
 
 
 def _garantir_modulos_estado(ep: dict) -> None:
@@ -528,6 +565,8 @@ def _garantir_modulos_estado(ep: dict) -> None:
         d.setdefault("repetir", False)
         d.setdefault("recuperacao_vista_em", None)
         d.setdefault("recuperacao_hash", None)
+        # Episódio gravado antes da proposta: parte das tentativas já feitas (conservador).
+        d.setdefault("execucoes", int(d.get("tentativas_automaticas") or 0))
     _derivar_episodio(ep)
 
 
@@ -668,7 +707,10 @@ def _alvos_politica(estado: dict, obs: dict, agora: datetime, ep: dict) -> list[
     """
     me = ep["modulos_estado"]
     orc = ep["orcamento"]
-    if orc["execucoes"] >= orc["limite"]:
+    if orcamento_por_modulo():
+        if _limite_global_atingido(estado, agora):
+            return []
+    elif orc["execucoes"] >= orc["limite"]:
         return []
     proxima = parse_iso(orc["proxima_em"])
     if proxima is not None and agora < proxima:
@@ -679,6 +721,8 @@ def _alvos_politica(estado: dict, obs: dict, agora: datetime, ep: dict) -> list[
         if d is None or d["resolvido"] or d["bloqueado"] or d.get("recuperacao_vista_em"):
             continue
         if d["tentativas_automaticas"] > 0 and not d.get("repetir"):
+            continue
+        if orcamento_por_modulo() and _modulo_sem_orcamento(ep, m):
             continue
         if not _modulo_fresco(m, obs, agora, ep, estado):
             continue
@@ -920,7 +964,7 @@ def _repetir_modulo(ep: dict, ex: dict, m: str, dados: dict, agora: datetime, re
         return False
     orc = ep["orcamento"]
     limites = {"coleta_302": LIMITE_COLETA_302, "totp": LIMITE_TOTP}
-    if orc["execucoes"] >= orc["limite"]:
+    if _modulo_sem_orcamento(ep, m):
         reservas["sem_orcamento"] = True
         return False
     if classe in limites and classe not in reservas:
@@ -1191,7 +1235,12 @@ def _elegivel_automatica(estado: dict, obs: dict, agora: datetime) -> tuple[bool
         orc = ep["orcamento"]
         if livres and all(me[m]["tentativas_automaticas"] > 0 and not me[m].get("repetir") for m in livres):
             return False, "tentativa_consumida"
-        if orc["execucoes"] >= orc["limite"]:
+        if orcamento_por_modulo():
+            if _limite_global_atingido(estado, agora):
+                return False, "limite_global_logins"
+            if livres and all(_modulo_sem_orcamento(ep, m) for m in livres):
+                return False, "orcamento_esgotado"
+        elif orc["execucoes"] >= orc["limite"]:
             return False, "orcamento_esgotado"
         proxima = parse_iso(orc["proxima_em"])
         if proxima is not None and agora < proxima:
@@ -1628,6 +1677,7 @@ def liberar(corpo, agora: datetime | None = None) -> dict:
         orc.update(execucoes=0, coleta_302=0, totp=0, proxima_em=None)
         for m in liberados:
             ep["modulos_estado"][m]["repetir"] = False
+            ep["modulos_estado"][m]["execucoes"] = 0  # o limite global de logins não é zerado
         _derivar_episodio(ep)
         cfg["versao"] += 1
         cfg["atualizada_em"] = iso(agora)
@@ -1724,7 +1774,9 @@ def sondar(corpo, agora: datetime | None = None) -> dict:
         _atribuir(ex, executor_id, agora)
         # Uma execução = um login compartilhado: conta uma vez para o episódio.
         ep["orcamento"]["execucoes"] += 1
+        estado["logins_automaticos"] = (_logins_recentes(estado, agora) + [iso(agora, ms=True)])[-50:]
         for m in alvo:
+            ep["modulos_estado"][m]["execucoes"] = ep["modulos_estado"][m].get("execucoes", 0) + 1
             ep["modulos_estado"][m]["tentativas_automaticas"] += 1
             ep["modulos_estado"][m]["repetir"] = False
         _derivar_episodio(ep)
