@@ -705,3 +705,21 @@ Arquivos-chave:
   até `orcamento_esgotado` (19:10 de 09/12).
 - Impacto: `collect_flow.py`, `test_filtro_releitura.py` (leituras extras vazias no mock),
   `test_filtro_releitura_borda.py` e a fixture. Sem deploy, sem login, publicação 0.
+
+### 2026-12-10 — Rótulo "Rede" relido na barra de abas e diagnóstico da Rede ausente (rn-b9a8346a)
+
+- Modelo: Claude Opus 5.5
+- Contexto: o Financeiro parou em `lista ilegivel` com a Rede aberta e uma única
+  `consultaTesouraria.jsf` 200 xhr. `_rede` devolvia None porque as leituras normais
+  leram a aba como "x +"; sem o rótulo, `ler_lista` devolve None.
+- Decisão: só com o painel da Rede confirmado (`network_panel_open`), `_rede_na_barra`
+  relê a faixa logo acima de uma única linha "Manter log", em escala 3 e 4, e aceita a
+  palavra "rede" exata uma única vez. O uso é registrado no log
+  (`rede rotulo releitura_barra`). As verificações da requisição não mudam.
+- Diagnóstico: com a Rede não encontrada, `diagnostico_rede_ausente` ancora na fileira
+  de tipos (não no rótulo), recorta só o DevTools abaixo da barra de endereço, aplica
+  `_ocultar_captura` e a checagem de detalhes e grava por `paradas.preservar`. Sem
+  garantia de sanitização, grava só os dados técnicos. Falha de gravação não troca o
+  erro da parada.
+- Validação: captura real `rede_financeiro_aba_rede_nao_lida.png`; prova só Financeiro,
+  publicação 0 (releitura usada em 5 capturas, não nas leituras do Buscar).

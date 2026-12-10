@@ -409,6 +409,95 @@ def detalhes_visiveis(textos) -> bool:
     return any(_DETALHES.search(t) for t in textos)
 
 
+_TIPOS_REDE = ("tudo", "fetch", "xhr", "doc", "css", "js", "fonte", "img", "midia", "manifesto", "socket")
+_MIN_TIPOS = 3          # tipos de recurso na MESMA fileira para ancorar o painel do DevTools
+_TOPO_SEM_URL = 0.095   # fração da altura: acima fica a barra de endereço do Edge (nunca entra)
+
+
+def _fileira_de_tipos(view):
+    """Fileira de filtros por tipo da Rede (Tudo, Fetch/XHR, Doc, ...), lida na captura inteira.
+
+    Independe do rótulo "Rede" (o localizador que falhou): devolve (x0, y0, x1, y1, quantidade)
+    da maior fileira com pelo menos ``_MIN_TIPOS`` tipos, ou None."""
+    from canvas_remote import collect_flow as cf
+    from remoteapp_ocr import normalize_text
+
+    linhas = cf.read_region(view, cf._full_box(view), psm=11)
+    marcadas = []
+    for linha in linhas:
+        texto = normalize_text(linha.text)
+        n = sum(1 for t in _TIPOS_REDE if re.search(rf"\b{t}\b", texto))
+        if n and linha.has_box():
+            marcadas.append((linha, n))
+    melhor = None
+    for base, _n in marcadas:
+        fileira = [(l, n) for l, n in marcadas if abs(l.center_y - base.center_y) <= 8]
+        total = sum(n for _l, n in fileira)
+        if total >= _MIN_TIPOS and (melhor is None or total > melhor[4]):
+            melhor = (min(l.box_left for l, _ in fileira), min(l.box_top for l, _ in fileira),
+                      max(l.box_right for l, _ in fileira), max(l.box_bottom for l, _ in fileira), total)
+    return melhor
+
+
+def diagnostico_rede_ausente(view, spec: dict, log, motivo: str, *, preservar=None, ocultar=None) -> None:
+    """Parada com a Rede não encontrada: preserva o painel do DevTools, sanitizado, ou só dados técnicos.
+
+    Não usa ``_rede``. A âncora é a fileira de tipos da Rede; o recorte vai da borda esquerda dessa
+    fileira até a borda direita da tela e começa abaixo da barra de endereço, então a página do SIAA
+    (à esquerda) e a URL ficam de fora. Em seguida passa por ``_ocultar_captura`` (a mesma do login)
+    e pela checagem de painel de detalhes (cabeçalhos/cookie). Sem âncora, DevTools fora da metade
+    direita, painel de detalhes visível ou sanitização não garantida: grava só o texto técnico
+    (motivo, módulo, captura, tamanho, caixas e contagens; nunca o texto lido). Usa a retenção de
+    ``paradas.preservar``. Nada aqui levanta: a parada original continua sendo o erro relatado."""
+    try:
+        import cv2
+
+        from canvas_remote import collect_flow as cf
+        from canvas_remote import paradas
+        from canvas_remote.login_actions import CapturaInsegura, _ocultar_captura
+        from remoteapp_ocr import normalize_text
+
+        preservar = preservar or paradas.preservar
+        ocultar = ocultar or _ocultar_captura
+        w, h = view.shot_w, view.shot_h
+        fileira = _fileira_de_tipos(view)
+        dados = [f"motivo={motivo}", f"modulo={spec['modulo']}", "localizador=rede_ausente",
+                 f"captura={view.capture_id}", f"tela={w}x{h}"]
+        png, sem_imagem = None, None
+        if fileira is None:
+            sem_imagem = "fileira_de_tipos_ausente"
+        else:
+            fx0, fy0, fx1, fy1, n = fileira
+            dados.append(f"fileira_tipos={int(fx0)},{int(fy0)},{int(fx1)},{int(fy1)} tipos={n}")
+            x0, y0 = max(0, int(fx0) - 12), int(h * _TOPO_SEM_URL)
+            if x0 < w * 0.5:
+                sem_imagem = "devtools_fora_da_metade_direita"
+            else:
+                dados.append(f"recorte={x0},{y0},{w},{h}")
+                textos = [normalize_text(l.text) for l in cf.read_region(view, (x0, y0, w - 2, h - 2), psm=11)
+                          if l.text]
+                if detalhes_visiveis(textos):
+                    sem_imagem = "detalhes_visiveis"
+                else:
+                    ok, bruto = cv2.imencode(".png", view.bgr[y0:h, x0:w])
+                    if not ok:
+                        sem_imagem = "codificacao_recusada"
+                    else:
+                        try:
+                            png = ocultar(bruto.tobytes())
+                        except CapturaInsegura as exc:
+                            sem_imagem = f"sanitizacao_nao_garantida {exc}"
+        if sem_imagem:
+            dados.append(f"sem_imagem={sem_imagem}")
+        nome = preservar(png, "\n".join(dados), origem=f"rede-ausente-{spec['modulo']}")
+        nota = (f"diagnostico rede_ausente gravado {nome} imagem={'sim' if png else 'nao'}" if nome
+                else "diagnostico rede_ausente nao gravado")
+    except Exception as exc:
+        nota = f"diagnostico rede_ausente nao gravado {type(exc).__name__}"
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+
+
 def recorte_da_lista(view, spec: dict, log, motivo: str) -> None:
     """Captura sanitizada da lista da Rede numa parada: da coluna Nome até o fim do painel (a página do
     SIAA, à esquerda, fica de fora). Não grava se a leitura sugerir o painel de detalhes aberto
@@ -421,6 +510,7 @@ def recorte_da_lista(view, spec: dict, log, motivo: str) -> None:
         rede = cf._rede(view)
         if rede is None:
             log.diagnostics.append("recorte da lista indisponivel rede_ausente")
+            diagnostico_rede_ausente(view, spec, log, motivo)
             return
         panel = cf._panel_box(view, rede)
         lines, words = cf.read_ocr(view, panel, psm=6)
