@@ -62,3 +62,8 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   "Início", "Consulta Acadêmica ×" e "Consulta Alunos - Caf ×". O OCR lê o "×" da Acadêmica como `*`
   (x 574–581) e o da Caf como `x` (x 759–766). Sem usuário, URL ou dado de aluno. Base de
   `test_reabertura_modulo.py`.
+- `filtro_consultatesouraria_lido_sem_c.png`: recorte **real** gravado pela própria coleta na recusa
+  do filtro do Financeiro (rn-6969fd81, 09/12/2026 00:37 UTC), canvas 1919x838, origem x 1448,
+  y 168 (167x25). Contém apenas o ícone do filtro e o texto `consultaTesouraria.jsf` digitado pela
+  coleta. A caixa da linha do campo (x 1488–1595, y 174–186) começa depois do "c"; o painel leu
+  `onsultatesourariajsf`. Usado em `test_filtro_releitura_borda.py`.

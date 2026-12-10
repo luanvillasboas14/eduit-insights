@@ -56,7 +56,7 @@ class ReleituraRecorteRealTest(unittest.TestCase):
 
 class ReleituraAmbiguaTest(unittest.TestCase):
     def _com_leituras(self, textos: list[str], stem: str = "wsvcon01"):
-        leituras = iter(textos)
+        leituras = iter(textos + [""] * (len(cf._RELEITURA_FILTRO) - len(textos)))  # demais: vazias
 
         def ocr(*_a, **_k):
             return [_campo(next(leituras))]

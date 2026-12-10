@@ -1023,7 +1023,12 @@ def _filter_evidence(view: View, stem: str, ancora=None) -> tuple[bool, str]:
 # 30/11/2026 (prova do #54): o campo tinha "wsvcon01.jsf" (recorte conferido) e a leitura do
 # painel deu "c_wsveon01jsf" duas vezes. No mesmo recorte, psm 7 sobre a caixa do campo, sem
 # margem, leu "wsvcon01" em 4x e em 2x; 3x leu "wsveondl" e margens maiores perderam o texto.
-_RELEITURA_FILTRO = ((0, 4.0), (0, 2.0))
+# 10/12/2026 (rn-6969fd81, Financeiro; mesmo padrão de rn-2214d359 em 03/12): o campo tinha
+# "consultaTesouraria.jsf" (recorte conferido), mas a caixa da linha do campo começava depois do "c"
+# encostado no ícone, e o painel e a releitura sem margem leram "onsultatesouraria". No mesmo recorte,
+# a caixa estendida 12 px só para a esquerda, em 2x, leu "consultatesouraria.jsf". A terceira variante
+# estende só a borda esquerda; a comparação continua exata e a regra de ambiguidade vale para todas.
+_RELEITURA_FILTRO = ((0, 4.0, 0), (0, 2.0, 0), (0, 2.0, 12))  # (margem, escala, extra à esquerda)
 
 
 def _reler_campo(view: View, field, stem: str) -> str | None:
@@ -1041,11 +1046,11 @@ def releitura_do_filtro(bgr, caixa, shot_w: int, shot_h: int, stem: str) -> str 
     x0, y0, x1, y1 = caixa
     outros = {_filter_stem(f) for f in _FILTRO_REDE.values()} - {stem}
     confirmou = None
-    for margem, escala in _RELEITURA_FILTRO:
+    for margem, escala, esquerda in _RELEITURA_FILTRO:
         texto = "".join(
             normalize_text(linha.text).replace(" ", "")
             for linha in ocr_lines_from_bgr_crop(
-                bgr, max(0, x0 - margem), max(0, y0 - margem), min(shot_w, x1 + margem),
+                bgr, max(0, x0 - margem - esquerda), max(0, y0 - margem), min(shot_w, x1 + margem),
                 min(shot_h, y1 + margem), shot_w, shot_h, scale=escala, psm=7,
             )
         )
