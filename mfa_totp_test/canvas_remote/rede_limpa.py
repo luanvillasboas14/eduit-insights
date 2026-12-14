@@ -108,6 +108,7 @@ class LeituraLista:
     cabecalho: bool = False          # cabeçalhos da Rede (Nome, Status, ...) identificados
     filtro_ok: bool = False          # filtro do módulo confirmado no campo, nesta captura
     rodape: str = "ilegivel"         # "zero" / "nao_zero" / "ilegivel" (``avaliar_rodape``)
+    releitura: str = ""              # "<confirmadas>/<relidas>" das células Nome relidas (vazio: nenhuma)
 
 
 def _compacto(texto: str) -> str:
@@ -126,6 +127,7 @@ class LinhaLida:
     x_nome: float | None
     nome_ambiguo: bool = False   # texto cruzando a fronteira ícone/nome, ou mais de um item no ícone
     tipo: str = ""               # texto compacto da célula Tipo ("documento", "xhr", ...)
+    caixa_nome: tuple[float, float, float, float] | None = None  # palavras do nome (sem o ícone)
 
 
 TOL_AGRUPAR = 8  # px: palavras da mesma linha da lista
@@ -157,6 +159,39 @@ def separar_nome(nomes, x_coluna: float) -> tuple[str, bool]:
     if icone and texto and texto[0].box_left <= icone[-1].box_right:
         ambiguo = True
     return "".join(_compacto(w.text) for w in texto), ambiguo
+
+
+# Releitura da célula Nome (14/12/2026, rn-200c5277, captura 78): o Financeiro parou em
+# ``nome_nao_exato`` com uma única linha ``consultaTesouraria.jsf`` 200 xhr bem visível. O ícone foi
+# separado pela posição (``QO`` em x 1453–1467, fronteira 1471) e o nome inteiro estava dentro da
+# coluna (x 1473–1585, coluna Nome 1455–1597), mas a leitura do PAINEL INTEIRO (x 690–1917, com a página
+# do SIAA à esquerda do DevTools) deu ``consultaTesouraria,jjsf``. Com os mesmos pixels do DevTools e
+# outra página à esquerda a leitura muda (CLAHE e segmentação do Tesseract dependem do recorte todo).
+# Quando a leitura do painel não dá o nome exato, a MESMA captura é relida só na célula Nome daquela
+# linha: da fronteira do ícone ao início da coluna seguinte, na altura das palavras da linha, em escala
+# 3 e uma linha (psm 7). A regra é a mesma (nome inteiro, ponto opcional, âncoras ^$): não há sufixo,
+# troca de letras nem correção; leitura de outro nome, vazia ou com palavra fora da célula continua
+# recusada. Linha ambígua (ícone x texto) não é relida.
+ESCALA_CELULA = 3.0
+MARGEM_CELULA = 3  # px acima e abaixo das palavras da linha
+
+
+def reler_celula_nome(view, linha: LinhaLida, span: tuple[float, float]) -> str | None:
+    """Nome compacto lido só na célula Nome de ``linha`` (mesma captura), ou None (nada lido, linha
+    ambígua ou palavra cruzando os limites da célula)."""
+    from remoteapp_ocr import ocr_region_from_bgr_crop
+
+    if linha.nome_ambiguo or linha.caixa_nome is None:
+        return None
+    x0, x1 = int(span[0] + FRONTEIRA_ICONE - FOLGA_NOME), int(span[1])
+    y0 = int(linha.caixa_nome[1]) - MARGEM_CELULA
+    y1 = int(round(linha.caixa_nome[3])) + MARGEM_CELULA + 1
+    _linhas, palavras = ocr_region_from_bgr_crop(view.bgr, x0, y0, x1, y1, view.shot_w, view.shot_h,
+                                                 scale=ESCALA_CELULA, psm=7)
+    palavras = sorted((w for w in palavras if w.text and _compacto(w.text)), key=lambda w: w.box_left)
+    if not palavras or any(w.box_left < x0 - 1 or w.box_right > x1 + 1 for w in palavras):
+        return None
+    return "".join(_compacto(w.text) for w in palavras)
 
 
 def _tipo_sem_coluna(grupo, status) -> str:
@@ -208,6 +243,9 @@ def linhas_da_lista(words, layout, tipo_sem_coluna: bool = False) -> list[LinhaL
             break  # barra de resumo do rodapé ("3 / 221 solicitações ..."): fim da lista
         nomes = sorted((w for w in grupo if span[0] - 2 <= w.center_x < span[1]), key=lambda w: w.center_x)
         nome, ambiguo = separar_nome(nomes, span[0])
+        texto = [w for w in nomes if w.box_left >= span[0] + FRONTEIRA_ICONE - FOLGA_NOME]
+        caixa = ((min(w.box_left for w in texto), min(w.box_top for w in texto),
+                  max(w.box_right for w in texto), max(w.box_bottom for w in texto)) if texto else None)
         ok = status is not None and any(status[0] <= w.center_x < status[1]
                                         and re.search(r"\b200\b", _compacto(w.text)) for w in grupo)
         tipo_txt = "".join(_compacto(w.text) for w in grupo
@@ -216,7 +254,8 @@ def linhas_da_lista(words, layout, tipo_sem_coluna: bool = False) -> list[LinhaL
             tipo_txt = _tipo_sem_coluna(grupo, status)
         doc = tipo_txt.startswith("docu")
         y = sum(w.center_y for w in grupo) / len(grupo)
-        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None, ambiguo, tipo_txt))
+        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None, ambiguo, tipo_txt,
+                               caixa))
     return saida
 
 
@@ -280,7 +319,7 @@ def ler_rodape(view, panel, layout) -> str:
 def ler_lista(view, spec: dict) -> LeituraLista | None:
     """Lê a lista da Rede nesta captura. None = Rede ausente ou lista ilegível."""
     from canvas_remote import collect_flow as cf
-    from canvas_remote.network_panel import layout_of
+    from canvas_remote.network_panel import layout_of, nome_column
     from remoteapp_ocr import normalize_text
 
     rede = cf._rede(view)
@@ -306,17 +345,28 @@ def ler_lista(view, spec: dict) -> LeituraLista | None:
         return LeituraLista(tuple(normalize_text(i.text) for i in abaixo), modulo)
     linhas = linhas_da_lista(words, layout, tipo_sem_coluna=_regra(spec)[1] == "xhr")
     cabecalho = "nome" in layout.columns and "status" in layout.columns
+    exatas, relidas, confirmadas = [], 0, 0
+    for l in linhas:
+        if _nome_exato(l, spec):
+            exatas.append(l.y)
+        elif not l.nome_ambiguo and l.caixa_nome is not None:
+            relidas += 1
+            nome = reler_celula_nome(view, l, nome_column(layout.columns))
+            if nome is not None and _regra(spec)[0].match(nome):
+                exatas.append(l.y)
+                confirmadas += 1
     filtro_ok, _ev = cf._filter_evidence(view, cf._filter_stem(spec["filtro"]))
     return LeituraLista(
         textos,
         tuple(l.y for l in linhas),
         tuple(l.y for l in linhas if l.ok_200),
-        tuple(l.y for l in linhas if _nome_exato(l, spec)),
+        tuple(exatas),
         tuple(l.y for l in linhas if _tipo_ok(l, spec)),
         tuple(l.y for l in linhas if l.nome_ambiguo),
         cabecalho=cabecalho,
         filtro_ok=bool(filtro_ok),
         rodape=ler_rodape(view, panel, layout) if cabecalho and not linhas else "ilegivel",
+        releitura=f"{confirmadas}/{relidas}" if relidas else "",
     )
 
 
@@ -555,7 +605,8 @@ def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova
             total = len(leitura.modulo)
         ys, motivo = avaliar_requisicoes_buscar(leitura, spec)
         nota = (f"rede_limpa leitura fase=buscar n={n} t={t0 - inicio:.1f}s dur={time.perf_counter() - t0:.1f}s "
-                f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}")
+                f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}"
+                + _nota_releitura(leitura))
         log.diagnostics.append(nota)
         print(nota, flush=True)
         if motivo == "trafego_concorrente":
@@ -702,6 +753,11 @@ def _parar(log, motivo: str, modulo: str = "inscricoes", **contagens) -> None:
     raise RuntimeError("rede limpa " + motivo.replace("_", " "))
 
 
+def _nota_releitura(leitura: LeituraLista | None) -> str:
+    """`` releitura_nome=<confirmadas>/<relidas>`` quando alguma célula Nome foi relida (sem texto)."""
+    return f" releitura_nome={leitura.releitura}" if leitura is not None and leitura.releitura else ""
+
+
 def _evidencia(leitura: LeituraLista | None) -> str:
     """Qual evidência de lista vazia a leitura trouxe (só o tipo, nunca o texto)."""
     if leitura is None:
@@ -815,7 +871,8 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
             total = len(leitura.modulo)
         y, motivo = avaliar_requisicao_unica(leitura, _regra(spec)[1])
         nota = (f"rede_limpa leitura fase=abertura n={n} t={t0 - inicio:.1f}s dur={time.perf_counter() - t0:.1f}s "
-                f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}")
+                f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}"
+                + _nota_releitura(leitura))
         log.diagnostics.append(nota)
         print(nota, flush=True)
         if motivo == "trafego_concorrente":
