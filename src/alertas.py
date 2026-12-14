@@ -105,12 +105,26 @@ def _politica_ativa() -> bool:
         return False
 
 
-def _repeticao_prevista(ep: dict | None) -> bool:
+def _orcamento_por_modulo() -> bool:
+    try:
+        return renovacao.orcamento_por_modulo()
+    except Exception:
+        return False
+
+
+def _repeticao_prevista(ep: dict | None, estado: dict | None = None, agora: datetime | None = None) -> bool:
     """Política ativa, saldo no orçamento e algum módulo pendente marcado para repetir."""
     if not ep or not _politica_ativa():
         return False
     orc = ep.get("orcamento") if isinstance(ep.get("orcamento"), dict) else {}
     me = ep.get("modulos_estado") if isinstance(ep.get("modulos_estado"), dict) else {}
+    if _orcamento_por_modulo() and estado is not None and agora is not None:
+        # Mesma regra da decisão: saldo do próprio módulo, teto de falhas de login e limite global.
+        try:
+            return any(isinstance(d, dict) and d.get("repetir") and not d.get("resolvido") and not d.get("bloqueado")
+                       and renovacao.modulo_com_saldo(estado, ep, m, agora) for m, d in me.items())
+        except Exception:
+            return False
     saldo = (orc.get("limite") or 0) - (orc.get("execucoes") or 0)
     return saldo > 0 and any(isinstance(d, dict) and d.get("repetir") and not d.get("resolvido") for d in me.values())
 
@@ -339,11 +353,22 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
     # A falha só pede atenção enquanto o episódio continua aberto: se as sessões voltaram e o
     # episódio fechou (21/11 22:27), o incidente se encerra ("normalizado").
     falhou = ep is not None and ultima is not None and ultima.get("estado") in FALHAS and _do_episodio(ultima, ep)
-    if falhou and not bloqueados and _repeticao_prevista(ep):
+    if falhou and not bloqueados and _repeticao_prevista(ep, estado, agora):
         # Política ativa e nova tentativa automática prevista: ninguém precisa agir ainda. O
         # incidente só abre quando houver bloqueio/orçamento esgotado (uma vez por episódio).
         falhou = False
-    if falhou or bloqueados:
+    # Proposta (orçamento por módulo): o limite global de logins segura um módulo pendente sem
+    # bloqueio próprio; sem isto a sessão ficaria expirada até a janela liberar, sem aviso.
+    limite_global = False
+    if ep is not None and _politica_ativa() and _orcamento_por_modulo():
+        try:
+            me_ = ep.get("modulos_estado") or {}
+            livres_ = [m for m in renovacao.modulos_ativos() if m in me_ and not me_[m].get("resolvido")
+                       and not me_[m].get("bloqueado")]
+            limite_global = bool(livres_) and renovacao._limite_global_atingido(estado, agora)
+        except Exception:
+            limite_global = False
+    if falhou or bloqueados or limite_global:
         partes = ["SIAA: renovação precisa de atenção."]
         motivos, modulos = [], []
         if falhou:
@@ -354,8 +379,21 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
             motivos.append(f"Última execução {estado_txt} em {_hora(fim)}: {motivo_txt(ultima.get('erro'))}.")
             modulos += [m for m in (ultima.get("modulos_solicitados") or (ultima.get("modulos") or {}).keys())]
         orc = (ep or {}).get("orcamento") if isinstance((ep or {}).get("orcamento"), dict) else None
-        if bloqueados and orc and _politica_ativa():
+        if (bloqueados or limite_global) and orc and _politica_ativa() and _orcamento_por_modulo():
+            me_ = ep.get("modulos_estado") or {}
+            usadas = ", ".join(f"{_ROTULO_MODULO.get(m, m)} {(me_.get(m) or {}).get('execucoes', 0)} de "
+                               f"{renovacao.LIMITE_EXECUCOES_POR_MODULO}"
+                               for m in renovacao.modulos_ativos() if m in me_)
+            motivos.append(f"Tentativas automáticas desde o último sucesso: {usadas}. Logins automáticos em 24 h: "
+                           f"{len(renovacao._logins_recentes(estado, agora))} de {renovacao.LIMITE_LOGINS_AUTOMATICOS}.")
+        elif bloqueados and orc and _politica_ativa():
             motivos.append(f"Tentativas automáticas usadas: {orc.get('execucoes')} de {orc.get('limite')}.")
+        if limite_global:
+            partes.append("Limite global de logins automáticos atingido; nova tentativa automática só quando "
+                          "a janela de 24 h liberar, ou pelo painel (\"Renovar agora\").")
+            motivos.append(f"{motivo_txt('limite_global_logins').capitalize()}; nova tentativa automática só "
+                           "quando a janela de 24 h liberar, ou pelo painel (Renovar agora).")
+            modulos += [m for m in livres_]
         if bloqueados:
             itens = ", ".join(f"{_ROTULO_MODULO.get(m, m)} ({mot or 'sem motivo'})" for m, mot in bloqueados)
             partes.append(f"Bloqueado: {itens}; nova tentativa só pelo painel (\"Liberar\").")
@@ -367,6 +405,8 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
         motivos.append(f"{_agenda_txt(agenda, agora).capitalize()}.")
         if bloqueados:
             titulo = "Renovação SIAA bloqueada"
+        elif limite_global and not falhou:
+            titulo = "Renovação SIAA no limite de logins automáticos"
         else:
             titulo = f"Renovação SIAA {_ROTULO_ESTADO.get(ultima['estado'], ultima['estado'])}"
         vistos = list(dict.fromkeys(str(m) for m in modulos))

@@ -669,4 +669,16 @@ Arquivos-chave:
   logins em 24 h. Como o login é compartilhado, `orcamento.falhas_login` (execução automática
   terminada sem login confirmado) esgota todos os módulos ao chegar a 3, inclusive um que entre
   depois no episódio. Liberar zera esse teto do episódio, nunca o registro global.
+- Revisão (14/12, reproduzida sobre uma cópia do estado de produção: Financeiro bloqueado por
+  `nome_nao_exato` em `rn-200c5277`, Acadêmico reexpirando com o episódio aberto):
+  - a falha de login que atinge o teto comum passa a contar **antes** da decisão de repetir; antes o
+    módulo ficava marcado para repetir sem saldo (painel com próxima tentativa, alerta suprimido);
+  - regra única de saldo (`modulo_com_saldo`/`saldo_modulo`) usada também pelo painel
+    (`episodio.repeticao`, com `saldo_por_modulo` e logins em 24 h), pelos alertas e pelo
+    espaçamento de pings, que ainda usavam o contador do episódio;
+  - alerta quando o limite global segura um módulo pendente sem bloqueio próprio;
+  - estado sem `logins_automaticos` (a versão anterior descarta o campo ao gravar) reconstrói o
+    registro das execuções automáticas do histórico, em vez de recomeçar do zero.
+  Migração continua conservadora (`execucoes` = `tentativas_automaticas`); desligar a flag volta ao
+  saldo do episódio e preserva os campos novos.
 - Não implantado; ativação exige decisão do usuário.

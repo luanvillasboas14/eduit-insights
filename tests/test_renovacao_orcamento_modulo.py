@@ -292,6 +292,109 @@ class EsperasContinuamTest(_Proposta):
         r3 = self.sondar(self.t)
         self.assertEqual((r3["acao"], r3["modulos"]), ("renovar", ["academico"]))
 
+
+_EV_SEM_CREDENCIAL = {"credencial_na_etapa": "nao", "etapa": "login_remoto"}
+
+
+class RevisaoTest(_Proposta):
+    """Revisão de 14/12/2026, reproduzida sobre uma cópia do estado de produção (Financeiro
+    bloqueado, Acadêmico renovando e reexpirando com o episódio aberto)."""
+
+    def falha_login(self, *mods: str) -> dict:
+        self.expira(*mods, em=self.t)
+        r = self.sondar(self.t)
+        self.assertEqual(r["acao"], "renovar", self.decisao())
+        renovacao.concluir(r["execucao_id"], {"estado": "falhou", "login": "falhou", "erro": "tela_desconhecida",
+                                              "modulos": {m: FALHOU for m in r["modulos"]}, "credenciais_enviadas": False,
+                                              "evidencia": _EV_SEM_CREDENCIAL, "duracao_ms": 1000}, self.t)
+        self.avancar(minutes=20)
+        return r
+
+    def alerta(self) -> dict:
+        from src import alertas
+
+        return alertas.condicoes(alertas.coletar(), self.t, alertas.Config())[0]
+
+    def test_terceira_falha_de_login_bloqueia_mesmo_com_saldo_no_modulo(self) -> None:
+        """A falha que atinge o teto comum bloqueia já (antes ficava 'aguardando repetição' sem
+        saldo: painel com próxima tentativa e alerta suprimido)."""
+        self.falha_login("financeiro")
+        self.falha_login("financeiro")
+        # Financeiro tem 2 de saldo usados; o Acadêmico entra com 0 e a 3ª falha é dos dois.
+        r = self.falha_login("academico", "financeiro")
+        self.assertEqual(r["modulos"], ["academico", "financeiro"])
+        self.expira("academico", "financeiro", em=self.t)
+        ep = self.ep()
+        me = ep["modulos_estado"]
+        self.assertEqual(ep["orcamento"]["falhas_login"], 3)
+        self.assertEqual(me["academico"]["execucoes"], 1)
+        for m in ("academico", "financeiro"):
+            self.assertEqual((me[m]["bloqueado"], me[m]["bloqueio_motivo"], me[m]["repetir"]),
+                             (True, "orcamento_esgotado", False), m)
+        rep = ep["repeticao"]
+        self.assertEqual((rep["saldo"], rep["proxima_tentativa_em"], rep["intervencao_necessaria"]), (0, None, True))
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+        self.assertIn("renovacao", {c.tipo for c in self.alerta().values()})
+
+    def test_academico_repetindo_com_episodio_acima_de_3(self) -> None:
+        """Painel, alerta e espaçamento seguem o saldo do módulo, não o contador do episódio."""
+        from src import alertas, espacamento_pings
+
+        self.incidente()  # episódio com 3 execuções; Acadêmico com saldo próprio 3
+        r = self.sondar(self.t)
+        self.concluir_mods(r["execucao_id"], "falhou", {"academico": _302}, erro="coleta_falhou")
+        estado = renovacao.ler_estado()[0]
+        ep = estado["episodio"]
+        self.assertEqual(ep["orcamento"]["execucoes"], 4)
+        self.assertTrue(ep["modulos_estado"]["academico"]["repetir"])
+        rep = self.ep()["repeticao"]
+        self.assertEqual(rep["saldo_por_modulo"]["academico"], 2)
+        self.assertEqual(rep["saldo_por_modulo"]["financeiro"], 2)  # orçamento; o bloqueio é à parte
+        self.assertEqual(rep["saldo"], 2)
+        self.assertIsNotNone(rep["proxima_tentativa_em"])
+        self.assertEqual(rep["aguardando_repeticao"], ["academico"])
+        self.assertTrue(alertas._repeticao_prevista(ep, estado, self.t))
+        agora_ms = int(self.t.timestamp() * 1000)
+        self.assertEqual(espacamento_pings.situacao("academico", agora_ms)[0], "aguardando_repeticao")
+        self.assertEqual(espacamento_pings.situacao("financeiro", agora_ms)[0], "bloqueado")
+
+    def test_limite_global_abre_alerta(self) -> None:
+        with patch.object(renovacao, "LIMITE_LOGINS_AUTOMATICOS", 3):
+            self.incidente()
+            self.assertEqual(self.decisao(), (False, "limite_global_logins"))
+            self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")  # grava a reexpiração do Acadêmico
+            conds = [c for c in self.alerta().values() if c.tipo == "renovacao"]
+            self.assertEqual(len(conds), 1)
+            self.assertIn("limite global", conds[0].motivo)
+            self.assertIn("Acadêmico 0 de 3", conds[0].motivo)
+
+    def test_registro_global_reconstruido_do_historico(self) -> None:
+        """Volta à versão anterior (que descarta ``logins_automaticos`` ao gravar) e de novo à
+        proposta: o limite global recomeça do histórico de execuções, não de zero."""
+        with patch.object(renovacao, "LIMITE_LOGINS_AUTOMATICOS", 3):
+            self.incidente()
+            path = renovacao.estado_path()
+            bruto = json.loads(path.read_text(encoding="utf-8"))
+            esperado = bruto.pop("logins_automaticos")
+            path.write_text(json.dumps(bruto), encoding="utf-8")
+            self.assertEqual(renovacao.ler_estado()[0]["logins_automaticos"], esperado)
+            self.assertEqual(self.decisao(), (False, "limite_global_logins"))
+            self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+
+    def test_desligar_a_flag_preserva_e_volta_ao_saldo_do_episodio(self) -> None:
+        self.incidente()
+        antes = renovacao.ler_estado()[0]
+        os.environ.pop(renovacao.ORCAMENTO_MODULO_ENV, None)
+        self.assertEqual(self.decisao(), (False, "orcamento_esgotado"))  # comportamento atual
+        depois = renovacao.ler_estado()[0]
+        self.assertEqual(depois["logins_automaticos"], antes["logins_automaticos"])
+        self.assertEqual({m: d["execucoes"] for m, d in depois["episodio"]["modulos_estado"].items()},
+                         {m: d["execucoes"] for m, d in antes["episodio"]["modulos_estado"].items()})
+        self.assertNotIn("saldo_por_modulo", self.ep()["repeticao"])
+        os.environ[renovacao.ORCAMENTO_MODULO_ENV] = "1"
+        self.assertEqual(self.decisao(), (True, "aguardando_executor"))
+
+
 if __name__ == "__main__":  # pragma: no cover
     import unittest
     unittest.main()

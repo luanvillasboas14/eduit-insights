@@ -89,7 +89,13 @@ def situacao(module: str, agora_ms: int) -> tuple[str, int | None]:
         return "bloqueado", None
     orc = ep.get("orcamento") or {}
     if renovacao.repeticao_ativa() and d.get("repetir"):
-        if orc.get("execucoes", 0) >= orc.get("limite", renovacao.LIMITE_EXECUCOES_AUTOMATICAS):
+        if renovacao.orcamento_por_modulo():
+            from datetime import datetime, timezone
+
+            agora = datetime.fromtimestamp(agora_ms / 1000, tz=timezone.utc)
+            if not renovacao.modulo_com_saldo(estado, ep, module, agora):
+                return "bloqueado", None
+        elif orc.get("execucoes", 0) >= orc.get("limite", renovacao.LIMITE_EXECUCOES_AUTOMATICAS):
             return "bloqueado", None
         proxima = parse_iso(orc.get("proxima_em"))
         if proxima is not None and agora_ms < int(proxima.timestamp() * 1000):
