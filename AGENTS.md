@@ -757,5 +757,8 @@ Arquivos-chave:
   demais desconhecidas continuam em 20 s; `desconectado` e erros explícitos são classificados
   antes e param na hora.
 - Alternativas descartadas: aumentar o limite geral de tela desconhecida; reconectar para medir.
+- Revisão (14/12): a espera corre dentro do orçamento de login de 180 s, que ainda precisa do
+  login remoto (38–101 s medidos). Só espera pelo carregamento enquanto restarem 105 s; depois o
+  quadro volta à regra de 20 s. Teste reproduz o conflito do #73 original (sobravam < 101 s).
 - Impacto: `canvas_remote/login_actions.py`, `test_carregamento_remoto.py` e três capturas
   sanitizadas em `canvas_remote/fixtures/inicializacao_remota/`. Sem deploy.

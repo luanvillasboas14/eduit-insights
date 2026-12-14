@@ -138,12 +138,49 @@ class EsperaDeCarregamentoTest(unittest.TestCase):
         linhas = ["parado diagnostico carregamento_lento decorrido=90s", "parado login nao concluido"]
         self.assertEqual(renovador._erro_de_login(linhas, renovador._paradas(linhas)), "tela_desconhecida")
 
-    def test_prazo_global_continua_valendo(self) -> None:
+    def test_sem_reserva_do_login_remoto_volta_a_regra_de_20s(self) -> None:
         obs, erro, marcas, dt = _esperar([(1e9, _obs("desconhecida", _FRASE))], prazo=40)
         self.assertIsNone(obs)
-        self.assertIsNone(erro)
-        self.assertLessEqual(dt, 41)
-        self.assertIn("observado remoto estado indefinido ate o limite", marcas)
+        self.assertTrue(erro.startswith("diagnostico tempo_limite="), erro)
+        self.assertTrue(20 <= dt < 23, dt)
+        self.assertIn("observado remoto carregamento sem espera propria reserva_login=105s", marcas)
+
+
+_LOGIN = 180.0      # prova_sessao._LOGIN_BUDGET: o prazo de quem chama _wait_known_remote
+_REMOTO_MAX = 101.0  # maior duração medida da tela do Office até "login concluido" (09/12)
+_INICIO = 49.0       # maior início de desconhecida medido depois de Entrar (rn-7a5c34c6)
+
+
+class OrcamentoDeLoginTest(unittest.TestCase):
+    """A espera de 90 s corre dentro dos 180 s de login, que ainda precisam do login remoto."""
+
+    def test_conflito_sem_a_reserva(self) -> None:
+        # #73 original (sem reserva): 89 s de carregamento depois do início mais tardio medido
+        # deixam menos que o login remoto mais longo medido dentro dos 180 s.
+        office = _obs("entrar_office365")
+        roteiro = [(_INICIO, _obs("desconhecida")), (_INICIO + 89, _obs("desconhecida", _FRASE)), (1e9, office)]
+        with patch.object(la, "_RESERVA_LOGIN_REMOTO", 0.0), patch.object(la, "_UNKNOWN_LIMIT", 1e9):
+            obs, erro, _m, dt = _esperar(roteiro, prazo=_LOGIN)
+        self.assertIs(obs, office)
+        self.assertLess(_LOGIN - dt, _REMOTO_MAX)
+
+    def test_carregamento_no_orcamento_de_login_nunca_invade_a_reserva(self) -> None:
+        roteiro = [(15, _obs("desconhecida")), (1e9, _obs("desconhecida", _FRASE))]
+        obs, erro, marcas, dt = _esperar(roteiro, prazo=_LOGIN)
+        self.assertIsNone(obs)
+        self.assertTrue(erro.startswith("diagnostico tempo_limite="), erro)
+        # A espera própria acaba ao chegar na reserva; depois, no máximo os 20 s da desconhecida.
+        fim_espera = _LOGIN - la._RESERVA_LOGIN_REMOTO
+        self.assertTrue(fim_espera <= dt <= fim_espera + la._UNKNOWN_LIMIT + 2, dt)
+        self.assertGreaterEqual(_LOGIN - dt, _REMOTO_MAX - la._UNKNOWN_LIMIT)
+        self.assertIn("observado remoto carregamento sem espera propria reserva_login=105s", marcas)
+
+    def test_carregamento_curto_ainda_segue(self) -> None:
+        office = _obs("entrar_office365")
+        roteiro = [(10, _obs("desconhecida")), (45, _obs("desconhecida", _FRASE)), (1e9, office)]
+        obs, erro, _m, dt = _esperar(roteiro, prazo=_LOGIN)
+        self.assertIs(obs, office)  # 35 s de carregamento: o código anterior ao #73 parava aos 20 s
+        self.assertGreaterEqual(_LOGIN - dt, _REMOTO_MAX)
 
     def test_carregamento_nao_aciona_ajuste_nem_acao(self) -> None:
         chamadas = []

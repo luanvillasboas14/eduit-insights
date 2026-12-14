@@ -1301,6 +1301,11 @@ _UNKNOWN_LIMIT = 20.0
 # no limite de 20 s. Nas 24 aberturas bem-sucedidas o desconhecido durou 4,1–18,9 s. O limite
 # próprio só vale com a frase explícita; tela em branco e outras desconhecidas continuam em 20 s.
 _LOADING_LIMIT = 90.0
+# A espera acima corre dentro do orçamento de login (180 s, prova_sessao._LOGIN_BUDGET), que ainda
+# precisa do login remoto depois dela: da tela do Office até "login concluido" foram 38–101 s
+# (execuções de 03/12 a 12/12). Só espera pelo carregamento enquanto sobrar essa reserva; depois
+# o quadro volta a ser tratado como tela desconhecida (20 s), como antes do #73.
+_RESERVA_LOGIN_REMOTO = 105.0
 _CARREGAMENTO = (
     r"carregar seu aplicativo esta demorando",
     r"demorando um pouco mais do que o esperado",
@@ -1348,6 +1353,7 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation
     last = None
     unknown_since = None
     loading_since = None
+    reserva_avisada = False
     while time.monotonic() < deadline:
         obs = read()
         if obs.state_id != last:
@@ -1357,7 +1363,15 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation
                 f"canvas={'sim' if obs.canvas_present else 'nao'}"
             )
             last = obs.state_id
-        if obs.state_id == "desconhecida" and carregamento_reconhecido(obs.blob):
+        carregando = obs.state_id == "desconhecida" and carregamento_reconhecido(obs.blob)
+        if carregando and deadline - time.monotonic() <= _RESERVA_LOGIN_REMOTO:
+            # Sem a reserva do login remoto, a espera própria não cabe no orçamento: o quadro
+            # segue a regra da tela desconhecida (20 s).
+            if not reserva_avisada:
+                mark(f"observado remoto carregamento sem espera propria reserva_login={_RESERVA_LOGIN_REMOTO:.0f}s")
+                reserva_avisada = True
+            carregando = False
+        if carregando:
             # Mensagem explícita do Windows App: o aplicativo remoto ainda está abrindo. Espera
             # própria e limitada (contada desde a 1ª vez, nunca reiniciada), sem ação nenhuma;
             # não consome o limite de tela desconhecida. Prazo global continua no laço.
