@@ -759,6 +759,11 @@ Arquivos-chave:
 - Alternativas descartadas: aumentar o limite geral de tela desconhecida; reconectar para medir.
 - Revisão (14/12): a espera corre dentro do orçamento de login de 180 s, que ainda precisa do
   login remoto (38–101 s medidos). Só espera pelo carregamento enquanto restarem 105 s; depois o
-  quadro volta à regra de 20 s. Teste reproduz o conflito do #73 original (sobravam < 101 s).
+  quadro volta à regra de 20 s. Teste reproduz o conflito do #73 original (sobravam ~42 s).
+- Revisão 2 (14/12): os 20 s depois da espera consumiam a própria reserva. Agora, depois de uma
+  espera de carregamento, nenhum quadro de espera (carregamento ou desconhecida) entra nos 105 s:
+  para com `carregamento_lento reserva_login restante=…`, antes de credencial remota. A reserva
+  é amostra (38–101 s), não máximo garantido; os testes registram o restante efetivo. Carregamento
+  visto pela 1ª vez já dentro da reserva segue a regra de 20 s anterior ao #73 (sem piora).
 - Impacto: `canvas_remote/login_actions.py`, `test_carregamento_remoto.py` e três capturas
   sanitizadas em `canvas_remote/fixtures/inicializacao_remota/`. Sem deploy.

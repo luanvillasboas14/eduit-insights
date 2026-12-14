@@ -1303,8 +1303,10 @@ _UNKNOWN_LIMIT = 20.0
 _LOADING_LIMIT = 90.0
 # A espera acima corre dentro do orçamento de login (180 s, prova_sessao._LOGIN_BUDGET), que ainda
 # precisa do login remoto depois dela: da tela do Office até "login concluido" foram 38–101 s
-# (execuções de 03/12 a 12/12). Só espera pelo carregamento enquanto sobrar essa reserva; depois
-# o quadro volta a ser tratado como tela desconhecida (20 s), como antes do #73.
+# (execuções de 03/12 a 12/12; amostra, não máximo garantido). Depois de uma espera de
+# carregamento, nenhum quadro de espera entra nessa reserva: a execução para com
+# ``carregamento_lento reserva_login``. Carregamento visto pela 1ª vez já dentro da reserva não
+# ganha espera própria e segue a regra de 20 s da tela desconhecida (comportamento anterior).
 _RESERVA_LOGIN_REMOTO = 105.0
 _CARREGAMENTO = (
     r"carregar seu aplicativo esta demorando",
@@ -1364,9 +1366,15 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation
             )
             last = obs.state_id
         carregando = obs.state_id == "desconhecida" and carregamento_reconhecido(obs.blob)
-        if carregando and deadline - time.monotonic() <= _RESERVA_LOGIN_REMOTO:
-            # Sem a reserva do login remoto, a espera própria não cabe no orçamento: o quadro
-            # segue a regra da tela desconhecida (20 s).
+        restante = deadline - time.monotonic()
+        if loading_since is not None and obs.state_id in _OCR_NOISE and restante <= _RESERVA_LOGIN_REMOTO:
+            # Depois de uma espera de carregamento, nenhum quadro de espera (carregamento ou
+            # desconhecida) entra na reserva do login remoto: para aqui, antes de credencial remota.
+            mark(f"parado diagnostico carregamento_lento reserva_login restante={restante:.0f}s")
+            raise RuntimeError(f"diagnostico carregamento_lento reserva_login restante={restante:.0f}s")
+        if carregando and restante <= _RESERVA_LOGIN_REMOTO:
+            # Carregamento visto pela primeira vez já sem a reserva: nada de espera própria; o
+            # quadro segue a regra da tela desconhecida (20 s), exatamente como antes do #73.
             if not reserva_avisada:
                 mark(f"observado remoto carregamento sem espera propria reserva_login={_RESERVA_LOGIN_REMOTO:.0f}s")
                 reserva_avisada = True
