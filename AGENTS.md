@@ -758,4 +758,14 @@ Arquivos-chave:
   uma vez). Resposta OIDC no fragmento (`#code=`, `#state=`) continua transição.
 - Alternativas descartadas: aumentar o orçamento de login; clicar no aviso de boas-vindas
   automaticamente (ação nova na interface, depende de decisão do usuário).
-- Impacto: `canvas_remote/resource_connect.py`, `test_resource_connect.py`. Sem deploy.
+- Revisão (14/12): três estados distintos. Callback em transição = `/spa-signin-oidc` sem rota
+  (ou com resposta OIDC no fragmento); catálogo = rota do SPA (`#/devices`, `#/apps`, registrada
+  como `rota=`); aviso de boas-vindas = diálogo do carrossel por cima do catálogo, só lido
+  (`aviso_boas_vindas=sim|nao|indefinido`), nunca clicado pelo fluxo. Depois do login local
+  (credencial local enviada), o catálogo retoma o link direto **uma vez por execução**
+  (`SinalLogin.link_retomado`, `acao retomar link direto unica`); na segunda vez para em
+  `catalogo` com `retomada=sim`. Um novo pedido de login local depois da retomada cai na guarda
+  existente e para sem reenviar credencial.
+- Impacto: `canvas_remote/resource_connect.py`, `canvas_remote/login_actions.py`,
+  `test_resource_connect.py`. Sem deploy. Aviso dispensado manualmente em 14/12 15:18Z
+  ("Próximo" e "Agora não", autorizado pelo usuário).

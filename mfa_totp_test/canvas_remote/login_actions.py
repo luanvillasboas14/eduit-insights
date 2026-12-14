@@ -494,6 +494,9 @@ class SinalLogin:
 
     credenciais: set[str] = field(default_factory=set)
     reinicios: int = 0
+    # Link direto reaberto depois do login local, quando o Windows App assentou no catálogo
+    # (no máximo uma vez por execução; nunca em laço).
+    link_retomado: bool = False
 
     def pode_reiniciar(self) -> bool:
         return self.reinicios < _MAX_REINICIOS_LOCAIS
@@ -816,11 +819,13 @@ def settle_after_local(
     from canvas_remote.local_microsoft import _during_navigation
     from canvas_remote.login_gate import direct_entry
     from canvas_remote.resource_connect import (
+        aviso_boas_vindas,
         classify_resource,
         em_transicao_de_retorno,
         follow_client,
         handoff_after_link,
         read_resource_snapshot,
+        rota_do_spa,
     )
 
     seen = ""
@@ -885,6 +890,22 @@ def settle_after_local(
             continue
         if choice == "catalogo":
             catalog = pages[layers.index("conexao_recurso")]
+            # Catálogo estável (lista de aplicativos/dispositivos, inclusive o callback assentado
+            # numa rota do SPA) e, à parte, o aviso de boas-vindas por cima dele: só leitura.
+            rota = rota_do_spa(catalog.url or "") or "-"
+            aviso = aviso_boas_vindas(catalog)
+            if sinal.credenciais and not sinal.link_retomado and direct_entry(configured):
+                # 14/12/2026 (rn-c42bcd7f): depois do login local o Windows App assentou no
+                # catálogo em vez de voltar ao recurso. Retoma o link direto UMA vez por execução
+                # (sem credencial; um novo pedido de login local cai na guarda acima e para).
+                sinal.link_retomado = True
+                mark(f"observado catalogo {_location(catalog.url)} rota={rota} aviso_boas_vindas={aviso}")
+                catalog.bring_to_front()
+                catalog.goto(configured, wait_until="domcontentloaded", timeout=45000)
+                mark("acao retomar link direto unica")
+                page = catalog
+                time.sleep(0.8)
+                continue
             mark(
                 "diag "
                 f"camada=Windows App url={_location(catalog.url)} "
@@ -893,7 +914,9 @@ def settle_after_local(
                 "acao=parar esperado=nao ha botao conectar nesta decisao"
             )
             mark(
-                f"parado catalogo {_location(catalog.url)} canvas={_safe_size(catalog)} conectar=0"
+                f"parado catalogo {_location(catalog.url)} canvas={_safe_size(catalog)} conectar=0 "
+                f"rota={rota} aviso_boas_vindas={aviso} "
+                f"retomada={'sim' if sinal.link_retomado else 'nao'}"
             )
             try:
                 _guardar_parada(catalog, "diag-parada.png")
