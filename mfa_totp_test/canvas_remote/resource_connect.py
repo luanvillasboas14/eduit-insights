@@ -40,8 +40,14 @@ def retorno_em_transicao(url: str) -> bool:
     """Callback do Windows App. Ainda não é o catálogo estável nem o recurso."""
     from urllib.parse import urlsplit
 
-    path = (urlsplit((url or "").strip()).path or "").lower()
-    return "/spa-signin-oidc" in path
+    partes = urlsplit((url or "").strip())
+    if "/spa-signin-oidc" not in (partes.path or "").lower():
+        return False
+    # 14/12/2026 (rn-c42bcd7f): o Windows App assentou em ``/spa-signin-oidc#/devices`` (lista de
+    # dispositivos, com o aviso de boas-vindas aberto) sem trocar o caminho. Rota do SPA no
+    # fragmento (``#/...``) é página estável, não callback em curso: segue a decisão do catálogo.
+    # A resposta OIDC no fragmento (``#code=...``, ``#state=...``) continua sendo transição.
+    return not (partes.fragment or "").startswith("/")
 
 
 def em_transicao_de_retorno(urls: list[str], layers: list[str]) -> bool:

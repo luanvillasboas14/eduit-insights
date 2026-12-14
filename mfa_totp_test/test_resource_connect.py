@@ -288,6 +288,48 @@ class RetornoLocalTest(unittest.TestCase):
         self.assertTrue(any(linha.startswith("parado tempo esgotado") for linha in marcas))
         self.assertFalse(any(linha.startswith("parado catalogo") for linha in marcas))
 
+    def test_rota_devices_depois_do_callback_para_sem_gastar_o_prazo(self) -> None:
+        # rn-c42bcd7f (14/12): depois do TOTP local a aba ficou em /spa-signin-oidc#/devices e a
+        # espera da transição consumiu o orçamento de login inteiro (157 s) até "tempo esgotado".
+        pagina = _Pagina(_CALLBACK)
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=180, roteiro=[_CALLBACK + "#/devices"])
+        self.assertIsNone(final)
+        self.assertEqual(pagina.gotos, [])
+        self.assertTrue(any(linha.startswith("parado catalogo") for linha in marcas), marcas)
+        self.assertFalse(any(linha.startswith("parado tempo esgotado") for linha in marcas))
+        self.assertNotIn("totp", " ".join(marcas))
+
+    def test_rota_devices_reproduz_o_prazo_com_o_criterio_antigo(self) -> None:
+        from canvas_remote import resource_connect as rc
+
+        def antigo(url: str) -> bool:
+            from urllib.parse import urlsplit
+
+            return "/spa-signin-oidc" in (urlsplit(url).path or "").lower()
+
+        pagina = _Pagina(_CALLBACK)
+        with patch.object(rc, "retorno_em_transicao", antigo):
+            final, marcas = self._rodar(pagina, link_aberto=True, prazo=180, roteiro=[_CALLBACK + "#/devices"])
+        self.assertIsNone(final)
+        self.assertIn("parado tempo esgotado transicao", marcas)
+
+    def test_rota_devices_sem_link_aberto_abre_o_recurso_uma_vez(self) -> None:
+        pagina = _Pagina(_CALLBACK)
+        final, marcas = self._rodar(pagina, link_aberto=False, prazo=5, roteiro=[_CALLBACK + "#/devices"])
+        self.assertIs(final, pagina)
+        self.assertEqual(pagina.gotos, [_RECURSO])
+        self.assertNotIn("totp", " ".join(marcas))
+
+    def test_resposta_oidc_no_fragmento_continua_transicao(self) -> None:
+        from canvas_remote.resource_connect import retorno_em_transicao
+
+        self.assertTrue(retorno_em_transicao(_CALLBACK))
+        self.assertTrue(retorno_em_transicao(_CALLBACK + "#code=abc&state=xyz"))
+        self.assertTrue(retorno_em_transicao(_CALLBACK + "?x=1#state=xyz"))
+        self.assertFalse(retorno_em_transicao(_CALLBACK + "#/devices"))
+        self.assertFalse(retorno_em_transicao(_CALLBACK + "#/apps"))
+        self.assertFalse(retorno_em_transicao(_CATALOGO))
+
     def test_contexto_destruido_na_navegacao_nao_encerra(self) -> None:
         pagina = _Pagina(_RECURSO)
         pagina.falhas = 1
