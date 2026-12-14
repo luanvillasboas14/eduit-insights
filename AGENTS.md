@@ -767,3 +767,33 @@ Arquivos-chave:
   visto pela 1ª vez já dentro da reserva segue a regra de 20 s anterior ao #73 (sem piora).
 - Impacto: `canvas_remote/login_actions.py`, `test_carregamento_remoto.py` e três capturas
   sanitizadas em `canvas_remote/fixtures/inicializacao_remota/`. Sem deploy.
+
+### 2026-12-14 — Callback do Windows App assentado em rota do SPA (`#/devices`)
+
+- Modelo: Claude Opus 5.5
+- Contexto: a automática `rn-c42bcd7f` (14/12, 13:19:38–13:22:41Z) fez o login local (senha e
+  TOTP locais enviados; última ação `acao totp` em t=20,5 s) e voltou ao Windows App em t=24,1 s
+  (`/spa-signin-oidc`). A aba não saiu desse caminho; em t=181,0 s o orçamento de login (180 s,
+  `prova_sessao._LOGIN_BUDGET`) encerrou com `parado tempo esgotado transicao`, mapeado para
+  `prazo_excedido`. Conectar, Entrar e o login remoto não foram alcançados (o RDS não foi
+  envolvido). Nas execuções anteriores essa transição durou 1,2–2,6 s. Observação somente
+  leitura às 15:06Z: aba em `/spa-signin-oidc#/devices`, lista de dispositivos com o aviso de
+  boas-vindas do Windows App ("Sua experiência com o Windows... / Próximo"). O log não guarda o
+  fragmento, então não está comprovado que às 13:20Z já era essa tela (hipótese forte).
+- Decisão: `retorno_em_transicao` considera transição só o callback sem rota do SPA; com
+  fragmento `#/...` a página é estável e segue a decisão do catálogo (link já aberto → parada
+  `catalogo` imediata com captura sanitizada, sem clique; link não aberto → abre o link direto
+  uma vez). Resposta OIDC no fragmento (`#code=`, `#state=`) continua transição.
+- Alternativas descartadas: aumentar o orçamento de login; clicar no aviso de boas-vindas
+  automaticamente (ação nova na interface, depende de decisão do usuário).
+- Revisão (14/12): três estados distintos. Callback em transição = `/spa-signin-oidc` sem rota
+  (ou com resposta OIDC no fragmento); catálogo = rota do SPA (`#/devices`, `#/apps`, registrada
+  como `rota=`); aviso de boas-vindas = diálogo do carrossel por cima do catálogo, só lido
+  (`aviso_boas_vindas=sim|nao|indefinido`), nunca clicado pelo fluxo. Depois do login local
+  (credencial local enviada), o catálogo retoma o link direto **uma vez por execução**
+  (`SinalLogin.link_retomado`, `acao retomar link direto unica`); na segunda vez para em
+  `catalogo` com `retomada=sim`. Um novo pedido de login local depois da retomada cai na guarda
+  existente e para sem reenviar credencial.
+- Impacto: `canvas_remote/resource_connect.py`, `canvas_remote/login_actions.py`,
+  `test_resource_connect.py`. Sem deploy. Aviso dispensado manualmente em 14/12 15:18Z
+  ("Próximo" e "Agora não", autorizado pelo usuário).

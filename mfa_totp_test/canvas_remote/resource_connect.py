@@ -40,8 +40,49 @@ def retorno_em_transicao(url: str) -> bool:
     """Callback do Windows App. Ainda não é o catálogo estável nem o recurso."""
     from urllib.parse import urlsplit
 
-    path = (urlsplit((url or "").strip()).path or "").lower()
-    return "/spa-signin-oidc" in path
+    partes = urlsplit((url or "").strip())
+    if "/spa-signin-oidc" not in (partes.path or "").lower():
+        return False
+    # 14/12/2026 (rn-c42bcd7f): o Windows App assentou em ``/spa-signin-oidc#/devices`` (lista de
+    # dispositivos, com o aviso de boas-vindas aberto) sem trocar o caminho. Rota do SPA no
+    # fragmento (``#/...``) é página estável, não callback em curso: segue a decisão do catálogo.
+    # A resposta OIDC no fragmento (``#code=...``, ``#state=...``) continua sendo transição.
+    return not (partes.fragment or "").startswith("/")
+
+
+def rota_do_spa(url: str) -> str | None:
+    """Rota do SPA no fragmento do callback (``/devices``, ``/apps``) ou None."""
+    from urllib.parse import urlsplit
+
+    partes = urlsplit((url or "").strip())
+    if "/spa-signin-oidc" not in (partes.path or "").lower():
+        return None
+    frag = partes.fragment or ""
+    return frag.split("?")[0] if frag.startswith("/") else None
+
+
+# Títulos do carrossel de boas-vindas do Windows App (14/12/2026). Só para diagnóstico: o aviso
+# fica por cima do catálogo; a decisão continua sendo a do catálogo e nada é clicado nele.
+_AVISO_BOAS_VINDAS = (
+    "sua experiencia com o windows, onde quer que voce esteja",
+    "melhorar a sua experiencia com um tour guiado",
+)
+
+
+def aviso_boas_vindas(page) -> str:
+    """``sim``/``nao`` pelo texto visível dos diálogos; ``indefinido`` se a leitura falhar."""
+    import unicodedata
+
+    try:
+        texto = page.evaluate(
+            "() => [...document.querySelectorAll('[role=dialog],[aria-modal=true]')]"
+            ".filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })"
+            ".map(e => e.innerText || '').join(' ')"
+        )
+    except Exception:
+        return "indefinido"
+    norm = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().lower()
+    return "sim" if any(t in norm for t in _AVISO_BOAS_VINDAS) else "nao"
 
 
 def em_transicao_de_retorno(urls: list[str], layers: list[str]) -> bool:

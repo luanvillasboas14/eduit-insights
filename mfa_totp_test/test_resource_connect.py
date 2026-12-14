@@ -67,7 +67,11 @@ class ResourceConnectTest(unittest.TestCase):
         from canvas_remote.login_actions import settle_after_local
 
         fonte = inspect.getsource(settle_after_local)
-        self.assertEqual(fonte.count(".goto("), 1)
+        # Dois caminhos, cada um com sua guarda: abrir (link ainda não aberto) e a retomada
+        # única depois do login local (``sinal.link_retomado``); comportamento nos testes abaixo.
+        self.assertEqual(fonte.count(".goto("), 2)
+        self.assertIn("not sinal.link_retomado", fonte)
+        self.assertIn("sinal.link_retomado = True", fonte)
         self.assertIn("canvas_ready", fonte)
         self.assertIn("_finish_local", fonte)
         self.assertNotIn("nao reiniciada", fonte)
@@ -200,7 +204,7 @@ class _Pagina:
 
 
 class RetornoLocalTest(unittest.TestCase):
-    def _rodar(self, pagina: _Pagina, *, link_aberto: bool, prazo: float, roteiro=None):
+    def _rodar(self, pagina: _Pagina, *, link_aberto: bool, prazo: float, roteiro=None, sinal=None):
         from canvas_remote import login_actions
         from canvas_remote.resource_connect import ResourceSnapshot
 
@@ -250,7 +254,7 @@ class RetornoLocalTest(unittest.TestCase):
                 prazo,
                 marcas.append,
                 link_opened=link_aberto,
-                sinal=login_actions.SinalLogin(),
+                sinal=sinal if sinal is not None else login_actions.SinalLogin(),
             )
         return pagina_final, marcas
 
@@ -287,6 +291,114 @@ class RetornoLocalTest(unittest.TestCase):
         self.assertEqual(pagina.gotos, [])
         self.assertTrue(any(linha.startswith("parado tempo esgotado") for linha in marcas))
         self.assertFalse(any(linha.startswith("parado catalogo") for linha in marcas))
+
+    def test_rota_devices_depois_do_callback_para_sem_gastar_o_prazo(self) -> None:
+        # rn-c42bcd7f (14/12): depois do TOTP local a aba ficou em /spa-signin-oidc#/devices e a
+        # espera da transição consumiu o orçamento de login inteiro (157 s) até "tempo esgotado".
+        pagina = _Pagina(_CALLBACK)
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=180, roteiro=[_CALLBACK + "#/devices"])
+        self.assertIsNone(final)
+        self.assertEqual(pagina.gotos, [])
+        self.assertTrue(any(linha.startswith("parado catalogo") for linha in marcas), marcas)
+        self.assertFalse(any(linha.startswith("parado tempo esgotado") for linha in marcas))
+        self.assertNotIn("totp", " ".join(marcas))
+
+    def test_rota_devices_reproduz_o_prazo_com_o_criterio_antigo(self) -> None:
+        from canvas_remote import resource_connect as rc
+
+        def antigo(url: str) -> bool:
+            from urllib.parse import urlsplit
+
+            return "/spa-signin-oidc" in (urlsplit(url).path or "").lower()
+
+        pagina = _Pagina(_CALLBACK)
+        with patch.object(rc, "retorno_em_transicao", antigo):
+            final, marcas = self._rodar(pagina, link_aberto=True, prazo=180, roteiro=[_CALLBACK + "#/devices"])
+        self.assertIsNone(final)
+        self.assertIn("parado tempo esgotado transicao", marcas)
+
+    def test_rota_devices_sem_link_aberto_abre_o_recurso_uma_vez(self) -> None:
+        pagina = _Pagina(_CALLBACK)
+        final, marcas = self._rodar(pagina, link_aberto=False, prazo=5, roteiro=[_CALLBACK + "#/devices"])
+        self.assertIs(final, pagina)
+        self.assertEqual(pagina.gotos, [_RECURSO])
+        self.assertNotIn("totp", " ".join(marcas))
+
+    def test_depois_do_login_local_retoma_o_link_uma_vez(self) -> None:
+        from canvas_remote.login_actions import SinalLogin
+
+        sinal = SinalLogin(credenciais={"senha", "totp"})
+        pagina = _Pagina(_CALLBACK)
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=180, roteiro=[_CALLBACK + "#/devices"], sinal=sinal)
+        self.assertIs(final, pagina)
+        self.assertEqual(pagina.gotos, [_RECURSO])
+        self.assertTrue(sinal.link_retomado)
+        self.assertEqual(marcas.count("acao retomar link direto unica"), 1)
+        self.assertTrue(any(l.startswith("observado catalogo") and "rota=/devices" in l for l in marcas), marcas)
+        self.assertFalse(any(l.startswith("parado") for l in marcas))
+        self.assertNotIn("acao totp", " ".join(marcas))
+
+    def test_retomada_nao_entra_em_laco(self) -> None:
+        from canvas_remote.login_actions import SinalLogin
+
+        class Volta(_Pagina):
+            def goto(self, url: str, **_kw) -> None:
+                self.gotos.append(url)
+                self.url = _CALLBACK + "#/apps"  # o Windows App volta ao catálogo de novo
+
+        sinal = SinalLogin(credenciais={"senha", "totp"})
+        pagina = Volta(_CALLBACK)
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=180, roteiro=[_CALLBACK + "#/devices"], sinal=sinal)
+        self.assertIsNone(final)
+        self.assertEqual(pagina.gotos, [_RECURSO])  # uma única retomada
+        parada = [l for l in marcas if l.startswith("parado catalogo")]
+        self.assertEqual(len(parada), 1)
+        self.assertIn("retomada=sim", parada[0])
+        self.assertIn("rota=/apps", parada[0])
+        self.assertFalse(any(l.startswith("parado tempo esgotado") for l in marcas))
+
+    def test_retomada_vale_uma_vez_por_execucao(self) -> None:
+        from canvas_remote.login_actions import SinalLogin
+
+        sinal = SinalLogin(credenciais={"senha", "totp"}, link_retomado=True)
+        pagina = _Pagina(_CALLBACK)
+        final, marcas = self._rodar(pagina, link_aberto=True, prazo=180, roteiro=[_CALLBACK + "#/devices"], sinal=sinal)
+        self.assertIsNone(final)
+        self.assertEqual(pagina.gotos, [])
+
+    def test_estados_distintos(self) -> None:
+        from canvas_remote.resource_connect import aviso_boas_vindas, retorno_em_transicao, rota_do_spa
+
+        # Callback em transição: sem rota; catálogo: rota do SPA; o aviso é lido à parte.
+        self.assertEqual((retorno_em_transicao(_CALLBACK), rota_do_spa(_CALLBACK)), (True, None))
+        self.assertEqual((retorno_em_transicao(_CALLBACK + "#/devices"), rota_do_spa(_CALLBACK + "#/devices")),
+                         (False, "/devices"))
+        self.assertIsNone(rota_do_spa(_CATALOGO))
+
+        class ComAviso:
+            def __init__(self, texto):
+                self.texto = texto
+
+            def evaluate(self, _js):
+                if isinstance(self.texto, Exception):
+                    raise self.texto
+                return self.texto
+
+        self.assertEqual(aviso_boas_vindas(ComAviso("Sua experiência com o Windows, onde quer que você esteja | Próximo")), "sim")
+        self.assertEqual(aviso_boas_vindas(ComAviso("Melhorar a sua experiência com um tour guiado Agora não")), "sim")
+        self.assertEqual(aviso_boas_vindas(ComAviso("Nas Configurações da Sessão Conectar")), "nao")
+        self.assertEqual(aviso_boas_vindas(ComAviso(RuntimeError("contexto destruido"))), "indefinido")
+        self.assertEqual(aviso_boas_vindas(_Pagina(_CALLBACK)), "indefinido")
+
+    def test_resposta_oidc_no_fragmento_continua_transicao(self) -> None:
+        from canvas_remote.resource_connect import retorno_em_transicao
+
+        self.assertTrue(retorno_em_transicao(_CALLBACK))
+        self.assertTrue(retorno_em_transicao(_CALLBACK + "#code=abc&state=xyz"))
+        self.assertTrue(retorno_em_transicao(_CALLBACK + "?x=1#state=xyz"))
+        self.assertFalse(retorno_em_transicao(_CALLBACK + "#/devices"))
+        self.assertFalse(retorno_em_transicao(_CALLBACK + "#/apps"))
+        self.assertFalse(retorno_em_transicao(_CATALOGO))
 
     def test_contexto_destruido_na_navegacao_nao_encerra(self) -> None:
         pagina = _Pagina(_RECURSO)
