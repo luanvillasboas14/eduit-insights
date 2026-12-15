@@ -1,8 +1,8 @@
 # Checkpoint — renovação automática (28/11–05/12/2026)
 
-## 15/12 (19:05) — #82 implantado no executor; recuperação aguardando sessão livre
+## 15/12 (19:40) — #82 implantado no executor; Acadêmico e Financeiro recuperados
 
-Ponto retomável. **Atualizado em 15/12/2026 19:05 UTC.** API sem alteração (`main`). Executor no merge `e3955801b8d7f199d3be9b8fc9b9c4473184f2ed`.
+Ponto retomável. **Atualizado em 15/12/2026 19:40 UTC.** API sem alteração (`main`). Executor no merge `e3955801b8d7f199d3be9b8fc9b9c4473184f2ed`.
 
 ### Implantação
 - Autorizado só o SHA `d4ef9ce80450c9d7cee5a994c979293b2b02f7cd`. A prova com publicação 0 foi feita de uma cópia isolada (18:30–18:37Z, rc 0, Acadêmico e Financeiro 200) e não foi repetida.
@@ -24,10 +24,14 @@ Ponto retomável. **Atualizado em 15/12/2026 19:05 UTC.** API sem alteração (`
 - O GitHub marcou #75, #78 e #80 como mesclados. #76 e #81 foram fechados como incorporados.
 - Continuam separados (API, não implantados): #70 → #77 → #79.
 
-### Recuperação
-- A API oferece "Renovar agora" para `["academico","financeiro"]`.
-- O episódio `ep-3a95e32a6eb41c28` continua bloqueado (`falha_execucao`). Liberar não é usado.
-- Aguardando a confirmação de sessão livre do usuário.
+### Recuperação (concluída)
+- A sessão livre foi confirmada pelo usuário. Antes do pedido: sem execução, sem `atual.json`, trava livre. O pedido foi feito uma única vez, sem Liberar.
+- Execução `rn-79415fbf4decff7e2e40cc0fff731533`: "Renovar agora" com os alvos `["academico","financeiro"]`, criada às 19:24:30Z. Rodou de 19:24:59 a 19:30:33Z e terminou **concluida/completo**.
+- **Windows App:** o estado inicial passou de `carregando` para `sessao_ativa` (estável). Login concluído aos 73 s, sem retomada e sem parada.
+- **Acadêmico e Financeiro:** coleta ok, HTTP 200, sessão validada e publicação ok.
+- **Pings seguintes:** 19:33:22Z e 19:38:30Z deram 200 e `disponivel` nos dois módulos (dois consecutivos).
+- **Episódio** `ep-3a95e32a6eb41c28` encerrado às 19:30:33Z. Sem episódio aberto e estado `concluida`.
+- **Alertas:** o incidente `renovacao:3a95e32a6eb4` foi recuperado às 19:30:56Z, e não há incidentes abertos.
 
 ### Observação de 72 h
 - Unidade `siaa-observacao-72h` (systemd, sem rede, escrita só no diretório de saída), de 2026-12-15T18:58:47Z a 2026-12-18T18:58:47Z.
