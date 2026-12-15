@@ -1504,12 +1504,23 @@ def _diagnosticar_windows_app(page, mark) -> None:
     fase só registra; não muda o caminho."""
     from canvas_remote import windows_app_estado as wae
 
+    ultima: dict = {}
+
+    def ler_uma():
+        ultima["l"] = wae.ler(page)
+        return ultima["l"]
+
     try:
-        estado, seq = wae.estado_estavel(lambda: wae.ler(page), leituras=3, intervalo=0.5)
+        estado, seq = wae.estado_estavel(ler_uma, leituras=3, intervalo=0.5)
     except Exception as exc:  # noqa: BLE001
         mark(f"windows_app estado=indisponivel {type(exc).__name__}")
         return
-    mark(f"windows_app estado={estado} leituras={seq}")
+    l = ultima.get("l") or {}
+    # Idade da aba (carga do cliente web) e canvas do cliente: para medir se o reaproveitamento
+    # prolongado da mesma aba acompanha os estados inválidos.
+    canvas = l.get("canvases") or []
+    mark(f"windows_app estado={estado} leituras={seq} aba_carregada_ha_s={l.get('carregada_ha_s', '?')} "
+         f"canvas_total={len(canvas)} canvas_unused={sum(1 for c in canvas if c.get('unused'))}")
 
 
 def unknown_should_stop(elapsed: float) -> bool:

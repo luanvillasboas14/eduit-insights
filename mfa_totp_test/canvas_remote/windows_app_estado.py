@@ -43,6 +43,7 @@ _JS = r"""() => {
     desconectado: texto.includes('desconectado') || texto.includes('disconnected'),
     carregando: /carregar seu aplicativo|loading your app|conectando|connecting|iniciando sess|starting/.test(texto),
     canvases: canvases,
+    carregada_ha_s: Math.round((Date.now() - performance.timeOrigin) / 1000),
   };
 }"""
 
