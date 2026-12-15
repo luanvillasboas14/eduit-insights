@@ -1,5 +1,46 @@
 # Checkpoint — renovação automática (28/11–05/12/2026)
 
+## 15/12 (19:05) — #82 implantado no executor; recuperação aguardando sessão livre
+
+Ponto retomável. **Atualizado em 15/12/2026 19:05 UTC.** API sem alteração (`main`). Executor no merge `e3955801b8d7f199d3be9b8fc9b9c4473184f2ed`.
+
+### Implantação
+- Autorizado só o SHA `d4ef9ce80450c9d7cee5a994c979293b2b02f7cd`. A prova com publicação 0 foi feita de uma cópia isolada (18:30–18:37Z, rc 0, Acadêmico e Financeiro 200) e não foi repetida.
+- Merge `e395580`, com pais `6bb4a03` e `d4ef9ce`. A árvore `dccb3c15` é idêntica à do candidato.
+- **Backup:** `/var/lib/siaa-retencao/pre-exec-82-20261215` contém:
+  - a imagem `sha256:88e0c2dd…`, com a tag `siaa-executor-linux:pre-82-20261215`, em `executor.tar.gz`;
+  - montagens, flags, configuração do host, `compose.yml`, hashes de `/app` e o estado da renovação;
+  - `SHA256SUMS`.
+- **Renovação:** suspensa em v72 antes do merge, com execução, `atual.json` e trava livres. Retomada em v73 depois da conferência, com as funções iguais.
+- **Deploy único** pela API do Easypanel às 18:56:19Z. A chamada estourou o tempo e não foi repetida. Imagem nova `sha256:a8f2e521…`, contêiner iniciado às 18:58:47Z.
+- **Conferências:**
+  - 40/40 arquivos de `/app` iguais ao merge. Mudaram `canvas_actions`, `login_actions`, `rede_limpa`, `renovador`, `windows_app_estado` (novo) e `siaa_login_states`.
+  - Montagens e flags iguais. `SIAA_EVIDENCIA_TELA` ausente (desligada).
+  - CDP Chrome/158; Xvfb, Chrome e renovador iniciados.
+- **Windows App após a troca:** catálogo estável, aba carregada havia 54 s, numa leitura somente do DOM local e com a trava segura.
+
+### PRs incorporados pelo #82 (não mesclar de novo)
+- #75 (`3794106`), #76 (`ad89c07`), #78 (`3c848f3`), #80 (`dc09330`) e #81 (`7526f58`) estão todos contidos em `feat/executor-linux`.
+- O GitHub marcou #75, #78 e #80 como mesclados. #76 e #81 foram fechados como incorporados.
+- Continuam separados (API, não implantados): #70 → #77 → #79.
+
+### Recuperação
+- A API oferece "Renovar agora" para `["academico","financeiro"]`.
+- O episódio `ep-3a95e32a6eb41c28` continua bloqueado (`falha_execucao`). Liberar não é usado.
+- Aguardando a confirmação de sessão livre do usuário.
+
+### Observação de 72 h
+- Unidade `siaa-observacao-72h` (systemd, sem rede, escrita só no diretório de saída), de 2026-12-15T18:58:47Z a 2026-12-18T18:58:47Z.
+- Saída em `/var/lib/siaa-retencao/observacao-72h-20261215`.
+- Registra:
+  - disponibilidade por tempo dentro da agenda;
+  - sessões e recuperações;
+  - renovações automáticas e manuais por módulo, deduplicadas por id;
+  - estados iniciais do Windows App, canvas, retomadas e indefinidos;
+  - releituras;
+  - falhas por classe;
+  - orçamento, bloqueios e alertas.
+
 ## 07/12 (17:20) — Validação #63 + #64; prova integrada parou em `buscar ausente`
 
 Ponto retomável. **Atualizado em 07/12/2026 17:20 UTC.** Produção igual (API `786a601`, executor `0a92dfc`).
