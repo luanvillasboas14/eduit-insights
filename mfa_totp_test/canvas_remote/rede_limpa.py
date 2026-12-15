@@ -108,6 +108,10 @@ class LeituraLista:
     cabecalho: bool = False          # cabeçalhos da Rede (Nome, Status, ...) identificados
     filtro_ok: bool = False          # filtro do módulo confirmado no campo, nesta captura
     rodape: str = "ilegivel"         # "zero" / "nao_zero" / "ilegivel" (``avaliar_rodape``)
+    releitura: str = ""              # "<confirmadas>/<relidas>" das células Nome relidas (vazio: nenhuma)
+    redirecionado: tuple[float, ...] = ()  # linhas com Status 3xx (redirecionamento observado na Rede)
+    releitura_celulas: str = ""      # "<confirmadas>/<relidas>" das células Status/Tipo relidas
+    contraditorio: tuple[float, ...] = ()  # linhas em que painel e célula leram valores concretos diferentes
 
 
 def _compacto(texto: str) -> str:
@@ -126,6 +130,10 @@ class LinhaLida:
     x_nome: float | None
     nome_ambiguo: bool = False   # texto cruzando a fronteira ícone/nome, ou mais de um item no ícone
     tipo: str = ""               # texto compacto da célula Tipo ("documento", "xhr", ...)
+    caixa_nome: tuple[float, float, float, float] | None = None  # palavras do nome (sem o ícone)
+    status: str = ""             # texto compacto da célula Status ("200", "302", ...)
+    faixa: tuple[float, float] | None = None  # topo e base das palavras da linha
+    contraditoria: bool = False  # painel e célula leram Status ou Tipo concretos e diferentes
 
 
 TOL_AGRUPAR = 8  # px: palavras da mesma linha da lista
@@ -157,6 +165,72 @@ def separar_nome(nomes, x_coluna: float) -> tuple[str, bool]:
     if icone and texto and texto[0].box_left <= icone[-1].box_right:
         ambiguo = True
     return "".join(_compacto(w.text) for w in texto), ambiguo
+
+
+# Releitura da célula Nome (14/12/2026, rn-200c5277, captura 78): o Financeiro parou em
+# ``nome_nao_exato`` com uma única linha ``consultaTesouraria.jsf`` 200 xhr bem visível. O ícone foi
+# separado pela posição (``QO`` em x 1453–1467, fronteira 1471) e o nome inteiro estava dentro da
+# coluna (x 1473–1585, coluna Nome 1455–1597), mas a leitura do PAINEL INTEIRO (x 690–1917, com a página
+# do SIAA à esquerda do DevTools) deu ``consultaTesouraria,jjsf``. Com os mesmos pixels do DevTools e
+# outra página à esquerda a leitura muda (CLAHE e segmentação do Tesseract dependem do recorte todo).
+# Quando a leitura do painel não dá o nome exato, a MESMA captura é relida só na célula Nome daquela
+# linha: da fronteira do ícone ao início da coluna seguinte, na altura das palavras da linha, em escala
+# 3 e uma linha (psm 7). A regra é a mesma (nome inteiro, ponto opcional, âncoras ^$): não há sufixo,
+# troca de letras nem correção; leitura de outro nome, vazia ou com palavra fora da célula continua
+# recusada. Linha ambígua (ícone x texto) não é relida.
+ESCALA_CELULA = 3.0
+MARGEM_CELULA = 3  # px acima e abaixo das palavras da linha
+
+
+def reler_celula_nome(view, linha: LinhaLida, span: tuple[float, float]) -> str | None:
+    """Nome compacto lido só na célula Nome de ``linha`` (mesma captura), ou None (nada lido, linha
+    ambígua ou palavra cruzando os limites da célula)."""
+    from remoteapp_ocr import ocr_region_from_bgr_crop
+
+    if linha.nome_ambiguo or linha.caixa_nome is None:
+        return None
+    x0, x1 = int(span[0] + FRONTEIRA_ICONE - FOLGA_NOME), int(span[1])
+    y0 = int(linha.caixa_nome[1]) - MARGEM_CELULA
+    y1 = int(round(linha.caixa_nome[3])) + MARGEM_CELULA + 1
+    _linhas, palavras = ocr_region_from_bgr_crop(view.bgr, x0, y0, x1, y1, view.shot_w, view.shot_h,
+                                                 scale=ESCALA_CELULA, psm=7)
+    palavras = sorted((w for w in palavras if w.text and _compacto(w.text)), key=lambda w: w.box_left)
+    if not palavras or any(w.box_left < x0 - 1 or w.box_right > x1 + 1 for w in palavras):
+        return None
+    return "".join(_compacto(w.text) for w in palavras)
+
+
+# Status 3xx (14/12/2026, prova do #75, captura 20): a busca do Financeiro devolveu 302 e o Chrome
+# mostrou Tipo "xhr / Redirecionamento", truncado para "xhr / ...". A leitura parava como
+# ``tipo_nao_xhr``, que confunde redirecionamento com OCR. O Status 3xx lido na célula (texto inteiro,
+# três dígitos começando por 3) vira o estado ``redirecionado``: é só uma observação da Rede, não prova
+# que a sessão caiu nem autoriza nova tentativa; a parada continua a mesma (a página é lida antes por
+# ``_aviso_antes_da_parada``).
+_STATUS_3XX = re.compile(r"^3\d\d$")
+
+
+def _redirecionado(linha: LinhaLida) -> bool:
+    return bool(_STATUS_3XX.match(linha.status))
+
+
+# Releitura das células Status e Tipo (15/12/2026, rn-299568fd, captura 78): a mesma falha do #75
+# na coluna Tipo. A linha ``consultaTesouraria.jsf`` 200 xhr estava visível e o painel inteiro não deu
+# "xhr". Só para a linha de nome exato, e só quando o painel não confirmou 200 e o tipo: a MESMA captura
+# é relida em cada célula (do início da coluna ao início da seguinte, na faixa da linha, escala 3,
+# psm 7). Vale só o texto inteiro: "200" e o tipo do módulo ("xhr"); um 3xx lido na célula Status vira
+# ``redirecionado``. Nada é corrigido, completado ou aproximado.
+def reler_celula(view, x0: float, x1: float, faixa: tuple[float, float]) -> str | None:
+    """Texto compacto de uma célula (mesma captura), ou None (nada lido ou palavra fora da célula)."""
+    from remoteapp_ocr import ocr_region_from_bgr_crop
+
+    x0, x1 = int(x0), int(x1)
+    y0, y1 = int(faixa[0]) - MARGEM_CELULA, int(round(faixa[1])) + MARGEM_CELULA + 1
+    _linhas, palavras = ocr_region_from_bgr_crop(view.bgr, x0, y0, x1, y1, view.shot_w, view.shot_h,
+                                                 scale=ESCALA_CELULA, psm=7)
+    palavras = sorted((w for w in palavras if w.text and _compacto(w.text)), key=lambda w: w.box_left)
+    if not palavras or any(w.box_left < x0 - 1 or w.box_right > x1 + 1 for w in palavras):
+        return None
+    return "".join(_compacto(w.text) for w in palavras)
 
 
 def _tipo_sem_coluna(grupo, status) -> str:
@@ -208,6 +282,9 @@ def linhas_da_lista(words, layout, tipo_sem_coluna: bool = False) -> list[LinhaL
             break  # barra de resumo do rodapé ("3 / 221 solicitações ..."): fim da lista
         nomes = sorted((w for w in grupo if span[0] - 2 <= w.center_x < span[1]), key=lambda w: w.center_x)
         nome, ambiguo = separar_nome(nomes, span[0])
+        texto = [w for w in nomes if w.box_left >= span[0] + FRONTEIRA_ICONE - FOLGA_NOME]
+        caixa = ((min(w.box_left for w in texto), min(w.box_top for w in texto),
+                  max(w.box_right for w in texto), max(w.box_bottom for w in texto)) if texto else None)
         ok = status is not None and any(status[0] <= w.center_x < status[1]
                                         and re.search(r"\b200\b", _compacto(w.text)) for w in grupo)
         tipo_txt = "".join(_compacto(w.text) for w in grupo
@@ -215,8 +292,12 @@ def linhas_da_lista(words, layout, tipo_sem_coluna: bool = False) -> list[LinhaL
         if tipo is None and tipo_sem_coluna:
             tipo_txt = _tipo_sem_coluna(grupo, status)
         doc = tipo_txt.startswith("docu")
+        status_txt = "".join(_compacto(w.text) for w in grupo
+                             if status is not None and status[0] <= w.center_x < status[1])
         y = sum(w.center_y for w in grupo) / len(grupo)
-        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None, ambiguo, tipo_txt))
+        faixa = (min(w.box_top for w in grupo), max(w.box_bottom for w in grupo))
+        saida.append(LinhaLida(y, nome, ok, doc, nomes[0].center_x if nomes else None, ambiguo, tipo_txt,
+                               caixa, status_txt, faixa))
     return saida
 
 
@@ -280,7 +361,7 @@ def ler_rodape(view, panel, layout) -> str:
 def ler_lista(view, spec: dict) -> LeituraLista | None:
     """Lê a lista da Rede nesta captura. None = Rede ausente ou lista ilegível."""
     from canvas_remote import collect_flow as cf
-    from canvas_remote.network_panel import layout_of
+    from canvas_remote.network_panel import layout_of, nome_column
     from remoteapp_ocr import normalize_text
 
     rede = cf._rede(view)
@@ -306,18 +387,94 @@ def ler_lista(view, spec: dict) -> LeituraLista | None:
         return LeituraLista(tuple(normalize_text(i.text) for i in abaixo), modulo)
     linhas = linhas_da_lista(words, layout, tipo_sem_coluna=_regra(spec)[1] == "xhr")
     cabecalho = "nome" in layout.columns and "status" in layout.columns
+    exatas, relidas, confirmadas = [], 0, 0
+    for l in linhas:
+        if _nome_exato(l, spec):
+            exatas.append(l.y)
+        elif not l.nome_ambiguo and l.caixa_nome is not None:
+            relidas += 1
+            nome = reler_celula_nome(view, l, nome_column(layout.columns))
+            if nome is not None and _regra(spec)[0].match(nome):
+                exatas.append(l.y)
+                confirmadas += 1
+    linhas, celulas = _reler_status_tipo(view, layout, linhas, exatas, spec)
     filtro_ok, _ev = cf._filter_evidence(view, cf._filter_stem(spec["filtro"]))
     return LeituraLista(
         textos,
         tuple(l.y for l in linhas),
         tuple(l.y for l in linhas if l.ok_200),
-        tuple(l.y for l in linhas if _nome_exato(l, spec)),
+        tuple(exatas),
         tuple(l.y for l in linhas if _tipo_ok(l, spec)),
         tuple(l.y for l in linhas if l.nome_ambiguo),
         cabecalho=cabecalho,
         filtro_ok=bool(filtro_ok),
         rodape=ler_rodape(view, panel, layout) if cabecalho and not linhas else "ilegivel",
+        releitura=f"{confirmadas}/{relidas}" if relidas else "",
+        redirecionado=tuple(l.y for l in linhas if _redirecionado(l)),
+        releitura_celulas=celulas,
+        contraditorio=tuple(l.y for l in linhas if l.contraditoria),
     )
+
+
+# Revisão do #80 (15/12/2026): a célula só CORRIGE uma leitura ilegível do painel; ela nunca vence uma
+# leitura concreta e diferente. Concreto = Status com 3 dígitos ou estado textual do DevTools (falha,
+# cancelado, bloqueado, pendente); Tipo da lista de tipos do DevTools. Se painel e célula leem valores
+# concretos e diferentes (ex.: painel 404 e célula 200; painel "fetch" e célula "xhr"; painel 200 e
+# célula 302), a linha fica ``contraditoria`` e a busca é recusada (``leitura_contraditoria``).
+_STATUS_CONCRETO = re.compile(r"^(\d{3}|\(?falha\)?|\(?failed\)?|\(?cancelad[oa]\)?|\(?canceled\)?"
+                              r"|\(?bloquead[oa]\)?|\(?blocked\)?|\(?pendente\)?|\(?pending\)?)$")
+_TIPOS_CONCRETOS = frozenset({
+    "documento", "document", "xhr", "fetch", "script", "folhadeestilo", "stylesheet", "png", "jpeg", "gif",
+    "svg+xml", "webp", "x-icon", "fonte", "font", "outro", "other", "ping", "preflight", "manifesto",
+    "manifest", "wasm", "websocket", "texto", "text", "midia", "media", "eventsource", "redirecionamento",
+})
+
+
+def _status_concreto(valor: str) -> bool:
+    return bool(valor) and bool(_STATUS_CONCRETO.match(valor))
+
+
+def _tipo_concreto(valor: str) -> bool:
+    return valor in _TIPOS_CONCRETOS
+
+
+def _reler_status_tipo(view, layout, linhas, exatas, spec) -> tuple[list[LinhaLida], str]:
+    """Linhas de nome exato sem 200 ou sem o tipo no painel inteiro: relê Status e Tipo na mesma
+    captura (``reler_celula``). Só Acadêmico e Financeiro (tipo xhr). Devolve as linhas (as relidas com o que a célula confirmou) e
+    ``"<confirmadas>/<relidas>"``. Só com as colunas Status e Tipo no cabeçalho."""
+    from dataclasses import replace
+    from canvas_remote.network_panel import _column_end
+
+    if _regra(spec)[1] != "xhr" or "status" not in layout.columns or "tipo" not in layout.columns:
+        return linhas, ""  # Inscrições (documento) fica como está
+    st = (layout.columns["status"][0], _column_end(layout.columns, "status"))
+    tp = (layout.columns["tipo"][0], _column_end(layout.columns, "tipo"))
+    tipo = _regra(spec)[1]
+    saida, relidas, confirmadas = [], 0, 0
+    for l in linhas:
+        if (_perto(exatas, l.y) != 1 or l.faixa is None or _redirecionado(l)
+                or (l.ok_200 and _tipo_ok(l, spec))):
+            saida.append(l)
+            continue
+        relidas += 1
+        status = reler_celula(view, st[0] - 2, st[1] - 1, l.faixa) or ""
+        lido = reler_celula(view, tp[0] - 2, tp[1] - 1, l.faixa) or ""
+        status_painel = "200" if l.ok_200 else l.status
+        contra = ((_status_concreto(status_painel) and _status_concreto(status) and status != status_painel)
+                  or (_tipo_concreto(l.tipo) and _tipo_concreto(lido) and lido != l.tipo))
+        if contra:
+            saida.append(replace(l, contraditoria=True))
+            continue
+        novo = replace(
+            l,
+            status=status if _STATUS_3XX.match(status) or status == "200" else l.status,
+            ok_200=l.ok_200 or status == "200",
+            tipo=lido if lido == tipo else l.tipo,
+        )
+        if novo.ok_200 and _tipo_ok(novo, spec) or _redirecionado(novo):
+            confirmadas += 1
+        saida.append(novo)
+    return saida, f"{confirmadas}/{relidas}" if relidas else ""
 
 
 def avaliar_lista_vazia(leitura: LeituraLista | None, marcadores=None) -> str:
@@ -359,6 +516,8 @@ def avaliar_requisicao_unica(leitura: LeituraLista | None, tipo: str = "document
         return None, "nome_ambiguo"
     if _perto(leitura.exato, y) != 1:
         return None, "nome_nao_exato"
+    if _perto(leitura.redirecionado, y):
+        return None, "redirecionado"
     if _perto(leitura.documento, y) != 1:
         return None, f"tipo_nao_{tipo}"
     if len(leitura.ok_200) != 1 or _perto(leitura.ok_200, y) != 1:
@@ -386,6 +545,10 @@ def avaliar_requisicoes_buscar(leitura: LeituraLista | None, spec: dict) -> tupl
             return (), "nome_ambiguo"
         if _perto(leitura.exato, y) != 1:
             return (), "nome_nao_exato"
+        if _perto(leitura.contraditorio, y):
+            return (), "leitura_contraditoria"
+        if _perto(leitura.redirecionado, y):
+            return (), "redirecionado"
         if _perto(leitura.documento, y) != 1:
             return (), f"tipo_nao_{tipo}"
         if _perto(leitura.ok_200, y) != 1:
@@ -555,7 +718,8 @@ def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova
             total = len(leitura.modulo)
         ys, motivo = avaliar_requisicoes_buscar(leitura, spec)
         nota = (f"rede_limpa leitura fase=buscar n={n} t={t0 - inicio:.1f}s dur={time.perf_counter() - t0:.1f}s "
-                f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}")
+                f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}"
+                + _nota_releitura(leitura))
         log.diagnostics.append(nota)
         print(nota, flush=True)
         if motivo == "trafego_concorrente":
@@ -702,6 +866,14 @@ def _parar(log, motivo: str, modulo: str = "inscricoes", **contagens) -> None:
     raise RuntimeError("rede limpa " + motivo.replace("_", " "))
 
 
+def _nota_releitura(leitura: LeituraLista | None) -> str:
+    """`` releitura_nome=<confirmadas>/<relidas>`` quando alguma célula Nome foi relida (sem texto)."""
+    if leitura is None:
+        return ""
+    return ((f" releitura_nome={leitura.releitura}" if leitura.releitura else "")
+            + (f" releitura_celulas={leitura.releitura_celulas}" if leitura.releitura_celulas else ""))
+
+
 def _evidencia(leitura: LeituraLista | None) -> str:
     """Qual evidência de lista vazia a leitura trouxe (só o tipo, nunca o texto)."""
     if leitura is None:
@@ -815,7 +987,8 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
             total = len(leitura.modulo)
         y, motivo = avaliar_requisicao_unica(leitura, _regra(spec)[1])
         nota = (f"rede_limpa leitura fase=abertura n={n} t={t0 - inicio:.1f}s dur={time.perf_counter() - t0:.1f}s "
-                f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}")
+                f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}"
+                + _nota_releitura(leitura))
         log.diagnostics.append(nota)
         print(nota, flush=True)
         if motivo == "trafego_concorrente":

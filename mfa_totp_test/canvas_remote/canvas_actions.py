@@ -29,6 +29,7 @@ class View:
     origin_y: float
     capture_id: int = 0
     ocr_cache: dict = field(default_factory=dict)
+    escolha: str = ""  # vários canvas: "canvas=N escolhido=i dentro=.. topo=.." (vazio com um só)
 
 
 @dataclass(frozen=True)
@@ -223,6 +224,50 @@ def caixa_canvas(loc, timeout_ms: int = OBSERVACAO_CANVAS_MS):
         return None
 
 
+def inventario_canvas(page, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> str:
+    """Todos os canvas da página local: ``i:WxH@x,y d=0/1 t=0/1`` (sem conteúdo). Só leitura."""
+    locs = page.locator("canvas")
+    partes = []
+    for index in range(locs.count()):
+        box = caixa_canvas(locs.nth(index), timeout_ms)
+        if not box:
+            partes.append(f"{index}:sem_caixa")
+            continue
+        vis = visibilidade_canvas(locs.nth(index), timeout_ms) or {}
+        partes.append(f"{index}:{int(box['width'])}x{int(box['height'])}@{int(box['x'])},{int(box['y'])}"
+                      f" d={int(vis.get('dentro') is True)} t={int(vis.get('topo') is True)}")
+    return f"canvas_total={len(partes)} " + (" | ".join(partes) or "-")
+
+
+def diferenca_canvas_pagina(view: View, pagina_bgr) -> str:
+    """Compara a captura do canvas (a que foi classificada) com o mesmo retângulo da página
+    inteira. ``dif_media`` (0-255) e distância de dHash 64 bits. Sem conteúdo."""
+    if view is None or pagina_bgr is None:
+        return "comparacao=indisponivel"
+    escala = view.shot_w / view.css_w if view.css_w else 1.0
+    x0, y0 = int(round(view.origin_x * escala)), int(round(view.origin_y * escala))
+    recorte = pagina_bgr[y0:y0 + view.shot_h, x0:x0 + view.shot_w]
+    if recorte.size == 0:
+        return "comparacao=fora_da_pagina"
+    if recorte.shape[:2] != view.bgr.shape[:2]:
+        recorte = cv2.resize(recorte, (view.shot_w, view.shot_h))
+    a = cv2.cvtColor(view.bgr, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    b = cv2.cvtColor(recorte, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    return f"dif_media={float(np.abs(a - b).mean()):.1f} dhash={dhash_distancia(view.bgr, recorte)}"
+
+
+def dhash(bgr) -> int:
+    """dHash 64 bits (9x8, cinza): impressão da tela sem conteúdo legível."""
+    cinza = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+    p = cv2.resize(cinza, (9, 8), interpolation=cv2.INTER_AREA)
+    bits = (p[:, 1:] > p[:, :-1]).flatten()
+    return int("".join("1" if b else "0" for b in bits), 2)
+
+
+def dhash_distancia(a, b) -> int:
+    return bin(dhash(a) ^ dhash(b)).count("1")
+
+
 def canvas_size(page, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> str:
     """Maior canvas visível, ou ausente. Não captura imagem."""
     locs = page.locator("canvas")
@@ -250,17 +295,109 @@ def canvas_ready(page, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> bool:
     return False
 
 
-def refresh(page) -> View:
-    locs = page.locator("canvas")
-    chosen = None
+# Visibilidade do canvas na página LOCAL do Windows App (não no Edge remoto, que é só pixel):
+# o centro do canvas está na janela e é ele (ou um filho) que está no topo nesse ponto.
+# ``modal``: algum diálogo LOCAL visível do Windows App (ex.: ``.rdp-conn-modal``, "Nas configurações
+# da sessão") cobre o centro do canvas — prova direta de que o canvas não é a tela em uso, sem depender
+# de ``elementFromPoint`` (que pode encontrar uma camada de entrada transparente do cliente).
+# ``unused``: classe que o cliente põe nos canvas fora de uso (vista em 15/12; só diagnóstico).
+_VISIBILIDADE_JS = """el => {
+  const r = el.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const dentro = cx >= 0 && cy >= 0 && cx < window.innerWidth && cy < window.innerHeight;
+  const t = dentro ? document.elementFromPoint(cx, cy) : null;
+  const modal = [...document.querySelectorAll('.rdp-conn-modal,[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]')]
+    .some(m => { const b = m.getBoundingClientRect(); const cs = getComputedStyle(m);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0 &&
+             cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom && !m.contains(el); });
+  const unused = (el.className || '').toString().split(/\\s+/).includes('unused');
+  return {dentro: dentro, topo: !!t && (t === el || el.contains(t)), modal: modal, unused: unused};
+}"""
+
+
+def visibilidade_canvas(loc, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> dict | None:
+    """``{"dentro": bool, "topo": bool}`` ou None (canvas sumiu, prazo ou erro). Só leitura."""
+    try:
+        return loc.evaluate(_VISIBILIDADE_JS, timeout=timeout_ms)
+    except Exception:
+        return None
+
+
+class CanvasNaoConfirmado(RuntimeError):
+    """Mais de um canvas e nenhum identificado sem ambiguidade (visível e no topo). Nenhuma
+    captura é devolvida: quem chama trata como canvas indisponível e não interage."""
+
+
+# Releitura passiva antes de recusar: só leitura do DOM local (caixas e visibilidade), sem captura,
+# sem clique e sem tecla. 3 leituras em ~0,6 s cobrem a troca de canvas durante a reconexão.
+RELEITURAS_CANVAS = 2
+INTERVALO_RELEITURA_CANVAS_S = 0.3
+
+
+def escolher_canvas(candidatos, visibilidade) -> tuple[int | None, str]:
+    """``candidatos``: [(área, índice, caixa)] válidos, na ordem do DOM. Devolve (índice ou None, nota).
+
+    Revisão do #80 (15/12/2026):
+    - Mais de um candidato: a identidade só é confirmada quando EXATAMENTE UM tem o centro na janela,
+      está no topo nesse ponto e não tem diálogo local por cima. Ambiguidade, nenhum visível ou falha
+      na leitura de QUALQUER candidato → None.
+    - Um candidato só: a visibilidade também é lida (uma avaliação no DOM local). Falha na leitura,
+      centro fora da janela ou diálogo local cobrindo o centro → None. ``topo`` falso sozinho NÃO
+      recusa aqui: numa sessão viva o cliente pode ter uma camada de entrada transparente sobre o
+      canvas (não verificado); ele fica na nota para coletar evidência antes de virar regra."""
+    info = {c[1]: visibilidade(c[1]) for c in candidatos}
+    lidos = all(isinstance(info[c[1]], dict) for c in candidatos)
+
+    def ok(c, exigir_topo):
+        v = info[c[1]] or {}
+        return (v.get("dentro") is True and v.get("modal") is not True
+                and (v.get("topo") is True or not exigir_topo))
+
+    if len(candidatos) == 1:
+        indice = candidatos[0][1] if lidos and ok(candidatos[0], False) else None
+    else:
+        confirmados = [c for c in candidatos if ok(c, True)]
+        indice = confirmados[0][1] if lidos and len(confirmados) == 1 else None
+
+    def flags(chave):
+        return "".join("?" if info[c[1]] is None else ("1" if info[c[1]].get(chave) is True else "0")
+                       for c in candidatos)
+
+    if len(candidatos) == 1 and indice is not None and flags("topo") == "1" and flags("unused") == "0":
+        return indice, ""  # caso normal: nenhuma nota (o log continua igual ao de sempre)
+    tamanhos = ",".join(f"{int(c[2]['width'])}x{int(c[2]['height'])}" for c in candidatos)
+    ordem = [c[1] for c in candidatos]
+    escolhido = ordem.index(indice) if indice is not None else "nenhum"
+    nota = (f"canvas={len(candidatos)} tamanhos={tamanhos} dentro={flags('dentro')} topo={flags('topo')} "
+            f"modal={flags('modal')} unused={flags('unused')} escolhido={escolhido}")
+    return indice, nota
+
+
+def _candidatos_canvas(locs) -> list:
+    candidatos = []
     for index in range(locs.count()):
         box = caixa_canvas(locs.nth(index), CAPTURA_CANVAS_MS)
         if box and box["width"] >= 400 and box["height"] >= 300:
-            if chosen is None or box["width"] * box["height"] > chosen[0]:
-                chosen = (box["width"] * box["height"], index, box)
-    if chosen is None:
-        raise RuntimeError("canvas remoto sem dimensao valida")
-    _, index, box = chosen
+            candidatos.append((box["width"] * box["height"], index, box))
+    return candidatos
+
+
+def refresh(page, *, dormir=time.sleep) -> View:
+    locs = page.locator("canvas")
+    for tentativa in range(RELEITURAS_CANVAS + 1):
+        if tentativa:
+            dormir(INTERVALO_RELEITURA_CANVAS_S)
+        candidatos = _candidatos_canvas(locs)
+        if not candidatos:
+            raise RuntimeError("canvas remoto sem dimensao valida")
+        index, escolha = escolher_canvas(candidatos, lambda i: visibilidade_canvas(locs.nth(i)))
+        if index is not None:
+            break
+    else:
+        raise CanvasNaoConfirmado(f"canvas nao confirmado {escolha} leituras={RELEITURAS_CANVAS + 1}")
+    if escolha and tentativa:
+        escolha += f" leituras={tentativa + 1}"
+    box = next(c[2] for c in candidatos if c[1] == index)
     loc = locs.nth(index)
     png = loc.screenshot(type="png", timeout=15000)
     bgr = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
@@ -279,6 +416,7 @@ def refresh(page) -> View:
         float(box["x"]),
         float(box["y"]),
         capture_id=_CAPTURES,
+        escolha=escolha,
     )
 
 

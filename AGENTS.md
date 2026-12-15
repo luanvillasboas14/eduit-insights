@@ -797,3 +797,25 @@ Arquivos-chave:
 - Impacto: `canvas_remote/resource_connect.py`, `canvas_remote/login_actions.py`,
   `test_resource_connect.py`. Sem deploy. Aviso dispensado manualmente em 14/12 15:18Z
   ("Próximo" e "Agora não", autorizado pelo usuário).
+
+### 2026-12-14 — Célula Nome relida na mesma captura (rn-200c5277, `nome_nao_exato`)
+
+- Modelo: Claude Opus 5.5
+- Fato: o Financeiro parou em `financeiro_busca` com uma única linha `consultaTesouraria.jsf` 200 xhr
+  visível (captura 78). Leituras registradas da busca: n=1 `sem_200`, n=2 `ok`, n=3 e n=4
+  `nome_nao_exato`. Só a captura 78 (n=4) foi preservada, e só a partir da coluna Nome; as capturas
+  de n=1 a n=3 e a página do SIAA à esquerda do DevTools não foram gravadas.
+- Reprodução: com o recorte 78 recolocado na posição e a página real da Consulta Alunos - Caf à
+  esquerda, o painel (x 690–1917) lê `consultaTesouraria,jjsf`. Com fundo liso, os mesmos pixels do
+  DevTools leem o nome exato. Cabeçalhos delimitam Nome em 1455–1597; o ícone `QO` (1453–1467) fica
+  antes da fronteira 1471 e o nome inteiro em 1473–1585. Não foi ícone grudado nem recorte incompleto:
+  foi conteúdo fora do DevTools alterando a leitura do painel (CLAHE e segmentação do recorte todo).
+  Que as leituras n=3/n=4 tenham sido exatamente essas é inferência, não registro.
+- Decisão: quando a leitura do painel não dá o nome exato numa linha não ambígua, a mesma captura é
+  relida só na célula Nome (da fronteira do ícone ao início da coluna seguinte, altura das palavras
+  ±3 px, escala 3, psm 7). A regra é a mesma (nome inteiro, `^...$`); palavra fora da célula, leitura
+  vazia ou outro nome continuam recusados; sem sufixo e sem troca de letras. Quantidade, tipo xhr,
+  status 200, requisição nova e reconfirmação na cópia não mudam. O log ganha `releitura_nome=c/r`.
+- Alternativa descartada: restringir toda leitura do painel ao DevTools (mudança maior, afeta
+  cabeçalhos, filtro e rodapé); aceitar por prefixo/sufixo ou corrigir caracteres.
+

@@ -673,6 +673,76 @@ def _ocultar_captura(png: bytes) -> bytes:
     return codificada.tobytes()
 
 
+# 15/12/2026 (revisão do #80): o diagnóstico não depende só do OCR para ocultar dados pessoais —
+# a falha investigada é justamente de OCR. Segunda camada, independente do OCR: a imagem inteira é
+# pixelada em blocos de ``_BLOCO_ESTRUTURAL`` (≥ 30 px na largura de 1920), o que torna ilegível
+# qualquer texto de até esse tamanho (nomes, contas, dados do aluno) e mantém o leiaute (molduras,
+# painéis, cores), que é o que a investigação de tela desconhecida/canvas antigo precisa. Nenhuma
+# região do canvas remoto tem conteúdo garantidamente não pessoal (abas e títulos podem ter nome),
+# então não há região em resolução cheia. Sem imagem decodificável: só os dados técnicos.
+_BLOCO_ESTRUTURAL_MIN = 30
+
+
+def _bloco_estrutural(largura: int) -> int:
+    return max(_BLOCO_ESTRUTURAL_MIN, int(round(largura / 64)))
+
+
+def imagem_estrutural(bgr):
+    """Pixelação em blocos EXATOS de ``bloco`` px (média de cada bloco): ilegível por construção, sem
+    OCR. As bordas incompletas são preenchidas por replicação antes da média e cortadas depois."""
+    import numpy as np
+
+    altura, largura = bgr.shape[:2]
+    bloco = _bloco_estrutural(largura)
+    ah, al = -(-altura // bloco) * bloco, -(-largura // bloco) * bloco
+    img = bgr if bgr.ndim == 3 else bgr[:, :, None]
+    cheia = np.pad(img, ((0, ah - altura), (0, al - largura), (0, 0)), mode="edge").astype(np.float32)
+    medias = cheia.reshape(ah // bloco, bloco, al // bloco, bloco, img.shape[2]).mean(axis=(1, 3))
+    saida = np.repeat(np.repeat(medias, bloco, axis=0), bloco, axis=1)[:altura, :largura]
+    saida = np.clip(np.rint(saida), 0, 255).astype(np.uint8)
+    return saida if bgr.ndim == 3 else saida[:, :, 0]
+
+
+def dados_tecnicos_imagem(bgr) -> str:
+    """Só números: tamanho, dHash, brilho médio e densidade de bordas numa grade 4x4 (0–f)."""
+    import cv2
+
+    from canvas_remote.canvas_actions import dhash
+
+    altura, largura = bgr.shape[:2]
+    cinza = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    bordas = cv2.Canny(cinza, 60, 160)
+    grade = ""
+    for gy in range(4):
+        for gx in range(4):
+            cel = bordas[gy * altura // 4:(gy + 1) * altura // 4, gx * largura // 4:(gx + 1) * largura // 4]
+            grade += "%x" % min(15, int(cel.mean() / 255 * 100))
+    return (f"tamanho={largura}x{altura} dhash={dhash(bgr):016x} brilho={int(cinza.mean())} "
+            f"bordas4x4={grade}")
+
+
+def sanitizar_diagnostico(png: bytes) -> tuple[bytes, str]:
+    """(png estrutural, dados técnicos). Primeira camada: o OCR de ``_ocultar_captura`` (se o OCR
+    falhar, segue — a segunda camada não depende dele). Segunda: pixelação por blocos. Levanta
+    CapturaInsegura só quando a imagem não decodifica: o chamador grava só o texto."""
+    import cv2
+    import numpy as np
+
+    original = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if original is None:
+        raise CapturaInsegura("imagem ilegivel")
+    tecnico = dados_tecnicos_imagem(original)
+    try:
+        coberta = cv2.imdecode(np.frombuffer(_ocultar_captura(png), dtype=np.uint8), cv2.IMREAD_COLOR)
+    except Exception:
+        coberta = None
+    base = coberta if coberta is not None and coberta.shape == original.shape else original
+    ok, saida = cv2.imencode(".png", imagem_estrutural(base))
+    if not ok:
+        raise CapturaInsegura("codificacao recusada")
+    return saida.tobytes(), tecnico + f" sanitizacao=estrutural bloco={_bloco_estrutural(original.shape[1])}"
+
+
 def tela_de_codigo_restaurada(state_id: str) -> bool:
     """A primeira leitura remota já é a tela de código. Fechar o Chrome não a renova."""
     return state_id == "inserir_codigo"
@@ -726,10 +796,12 @@ def _guardar_diagnostico(outcome: Outcome) -> bool:
     try:
         if not ok:
             raise CapturaInsegura("codificacao recusada")
-        sanitizada = _ocultar_captura(png.tobytes())
+        sanitizada, tecnico = sanitizar_diagnostico(png.tobytes())
     except CapturaInsegura:
         preservar(None, texto + "captura=omitida sanitizacao insegura\n", origem="login-decisao")
         return False
+    texto += tecnico + "\n"
+    (pasta / "parada-decisao.txt").write_text(texto, encoding="utf-8")
     (pasta / "parada-decisao.png").write_bytes(sanitizada)
     preservar(sanitizada, texto, origem="login-decisao")
     return True
@@ -744,7 +816,8 @@ def _registrar_parada(page, mark, motivo: str) -> None:
     sanitizada = None
     texto = motivo.strip()
     try:
-        sanitizada = _guardar_parada(page, "parada-decisao.png")
+        sanitizada, tecnico = _guardar_parada(page, "parada-decisao.png")
+        texto += "\n" + tecnico
         mark("captura sanitizada parada-decisao")
     except CapturaInsegura:
         texto += "\ncaptura=omitida sanitizacao insegura"
@@ -757,16 +830,16 @@ def _registrar_parada(page, mark, motivo: str) -> None:
     mark(f"parada preservada {nome}" if nome else "parada nao preservada")
 
 
-def _guardar_parada(page, nome: str) -> bytes:
+def _guardar_parada(page, nome: str) -> tuple[bytes, str]:
     from pathlib import Path
 
     destino = Path(__file__).resolve().parent / "diagnostics" / nome
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.unlink(missing_ok=True)  # nunca deixa a imagem de outra parada no lugar desta
     png = page.screenshot(type="png", timeout=15000)
-    sanitizada = _ocultar_captura(png)
+    sanitizada, tecnico = sanitizar_diagnostico(png)
     destino.write_bytes(sanitizada)
-    return sanitizada
+    return sanitizada, tecnico
 
 
 def _observar_sem_acao(page, mark, segundos: float = 20.0) -> None:
@@ -1057,7 +1130,7 @@ def _safe_size(page) -> str:
 
 def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
     """Uma passagem: link direto, recurso e login remoto. Não coleta."""
-    from canvas_remote.canvas_actions import click_shot, open_direct_link, refresh
+    from canvas_remote.canvas_actions import CanvasNaoConfirmado, click_shot, open_direct_link, refresh
     from canvas_remote.login_gate import readiness_line
     from canvas_remote.resource_connect import (
         canvas_dispensa_recurso,
@@ -1127,163 +1200,215 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             mark("link direto aberto na nova transacao")
         else:
             mark("link direto aberto" if opened else "link direto ja aberto")
+        _diagnosticar_windows_app(page, mark)
+        from canvas_remote import windows_app_estado as _wae
+
+        inicial = estado_inicial(lambda: _wae.ler(page), mark, deadline)
+        if inicial is None:
+            mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+            return 1
+        # Diálogo local estável no início: vai direto à etapa do recurso, sem deixar um canvas
+        # momentâneo dispensar a conexão (sequência de 15/12).
+        forcar_recurso = inicial in ESTADOS_INICIAIS_DE_RECURSO
         local_na_conexao = False
-        while True:
-            page = settle_after_local(
-                page, configured, expected, deadline, mark, link_opened=link_opened,
-                sinal=sinal,
-            )
-            if page is None:
-                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
-                return 1
-            canvas_up = False
-            if not fluxo_linux():
-                try:
-                    refresh(page)
-                    canvas_up = True
-                except RuntimeError:
-                    canvas_up = False
-            if canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
-                mark("canvas remoto ja visivel; conexao do recurso nao repetida")
-                status, resource_done, confirmed = "canvas", set(), False
-            else:
-                status, resource_done, confirmed = open_resource(
-                    page, expected, deadline, mark=mark
+        retomada = {"feita": False}
+        while True:  # uma passagem; no máximo uma retomada da conexão local (CamadaLocalAtiva)
+            while True:
+                page = settle_after_local(
+                    page, configured, expected, deadline, mark, link_opened=link_opened,
+                    sinal=sinal,
                 )
-            if status != "autenticar_local":
-                break
-            # Login Microsoft local durante "conectando": uma vez por execução e só sem
-            # credencial local já enviada (nunca repete senha nem código).
-            if local_na_conexao or sinal.credenciais:
-                mark("parado autenticacao do windows app local repetida")
+                if page is None:
+                    mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                    return 1
+                canvas_up = False
+                if not fluxo_linux():
+                    try:
+                        refresh(page)
+                        canvas_up = True
+                    except RuntimeError:
+                        canvas_up = False
+                if forcar_recurso:
+                    forcar_recurso = False
+                    mark(f"estado inicial {inicial}; etapa do recurso")
+                    status, feitos, confirmed = open_resource(page, expected, deadline, mark=mark)
+                    resource_done = resource_done | feitos
+                elif canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
+                    mark("canvas remoto ja visivel; conexao do recurso nao repetida")
+                    status, confirmed = "canvas", False
+                else:
+                    status, feitos, confirmed = open_resource(
+                        page, expected, deadline, mark=mark
+                    )
+                    # Acumula entre passagens: a retomada precisa saber se Conectar ou alguma
+                    # credencial do recurso já saiu nesta execução.
+                    resource_done = resource_done | feitos
+                if status != "autenticar_local":
+                    break
+                # Login Microsoft local durante "conectando": uma vez por execução e só sem
+                # credencial local já enviada (nunca repete senha nem código).
+                if local_na_conexao or sinal.credenciais:
+                    mark("parado autenticacao do windows app local repetida")
+                    mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                    return 1
+                local_na_conexao = True
+                mark("autenticacao microsoft local durante a conexao")
+                if _finish_local(page, expected, configured, deadline, mark, sinal=sinal) != "ok":
+                    mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                    return 1
+                link_opened = False
+            holder["confirmed"] = confirmed
+            if status != "canvas":
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
                 return 1
-            local_na_conexao = True
-            mark("autenticacao microsoft local durante a conexao")
-            if _finish_local(page, expected, configured, deadline, mark, sinal=sinal) != "ok":
-                mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
-                return 1
-            link_opened = False
-        holder["confirmed"] = confirmed
-        if status != "canvas":
-            mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
-            return 1
-        if time.monotonic() >= deadline:
-            mark("parado tempo esgotado")
-            mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
-            return 1
-
-        def read() -> Observation:
             if time.monotonic() >= deadline:
-                raise RuntimeError("tempo esgotado")
-            url = page.url or ""
-            try:
-                fim = _marcar_duracao(mark, "captura canvas")
-                view = refresh(page)
-                fim()
-            except RuntimeError:
-                holder["view"] = None
-                return Observation(
-                    url, configured, expected, False, "canvas_ausente", True, ""
-                )
-            holder["view"] = view
-            obs = observar(
-                view,
-                url=url,
-                configured=configured,
-                expected=expected,
-                confirmed=holder["confirmed"],
-                mark=mark,
-            )
-            if obs.state_id not in _LOADING:
-                vistos.add(obs.state_id)
-            return obs
-
-        def perform(step: Step, obs: Observation) -> None:
-            fim = _marcar_duracao(mark, "captura confirmacao")
-            view = refresh(page)
-            fim()
-            atual = observar(
-                view,
-                url=page.url or "",
-                configured=configured,
-                expected=expected,
-                confirmed=holder["confirmed"],
-                mark=mark,
-            )
-            confirmar_acao(step, atual)
-            if step.kind in _ENVIA_CREDENCIAL:
-                # Instrumentação: intenção antes do envio (ver renovador.evidencia_da_etapa).
-                mark(f"intencao credencial {step.kind} remoto")
-            if step.kind == "totp":
-                resultado = _enviar_totp(page, mark)
-                if resultado != "enviado":
-                    raise RuntimeError(resultado)
-            elif step.kind == "senha":
-                from canvas_remote.password_fill import substituir_senha_remota
-
-                def substituir() -> None:
-                    _type_secret(page, _load_password(), confirmar=False)
-
-                resultado = substituir_senha_remota(
-                    atual.point,
-                    atual.botao,
-                    lambda xy: click_shot(view, xy[0], xy[1]),
-                    substituir,
-                    lambda xy: click_shot(view, xy[0], xy[1]),
-                )
-                if resultado != "substituida":
-                    raise RuntimeError(resultado)
-            else:
-                click_shot(view, atual.point[0], atual.point[1])
-            if step.confirms_account:
-                holder["confirmed"] = True
-            remote_done.append(
-                "senha" if step.kind in {"senha", "entrar_preenchido"} else step.kind if step.kind == "totp" else step.reason
-            )
-            mark(f"acao {step.kind} {step.reason}")
-
-        from canvas_remote.janela_remota import PreparoJanela
-
-        preparo = PreparoJanela(
-            lambda: refresh(page),
-            lambda vista, ponto: click_shot(vista, ponto[0], ponto[1]),
-            mark,
-        )
-
-        def ajustar(obs: Observation) -> bool:
-            vista = holder.get("view")
-            if vista is None:
-                return False
-            return preparo.ajustar(vista, obs.state_id not in _OCR_NOISE)
-
-        try:
-            opening = _wait_known_remote(read, deadline, mark, ajustar=ajustar)
-            if opening is None:
                 mark("parado tempo esgotado")
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
                 return 1
-            if tela_de_codigo_restaurada(opening.state_id):
-                mark("parado tela antiga de inserir codigo")
-                _registrar_parada(page, mark, "tela antiga de inserir codigo")
+
+            def read() -> Observation:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("tempo esgotado")
+                url = page.url or ""
+                try:
+                    fim = _marcar_duracao(mark, "captura canvas")
+                    view = refresh(page)
+                    fim()
+                except RuntimeError as exc:
+                    holder["view"] = None
+                    _camada_local_persistente(page, holder, mark)
+                    if isinstance(exc, CanvasNaoConfirmado) and str(exc) != holder.get("recusa"):
+                        # Identidade do canvas não confirmada: nenhuma captura, nenhuma ação; a espera
+                        # segue passiva (canvas_ausente) até o prazo da transição.
+                        holder["recusa"] = str(exc)
+                        mark(f"observado {exc}")
+                    return Observation(
+                        url, configured, expected, False, "canvas_ausente", True, ""
+                    )
+                holder["view"] = view
+                if view.escolha and view.escolha != holder.get("escolha"):
+                    holder["escolha"] = view.escolha
+                    mark(f"observado {view.escolha}")
+                obs = observar(
+                    view,
+                    url=url,
+                    configured=configured,
+                    expected=expected,
+                    confirmed=holder["confirmed"],
+                    mark=mark,
+                )
+                if obs.state_id not in _LOADING:
+                    vistos.add(obs.state_id)
+                return obs
+
+            def perform(step: Step, obs: Observation) -> None:
+                fim = _marcar_duracao(mark, "captura confirmacao")
+                view = refresh(page)
+                fim()
+                atual = observar(
+                    view,
+                    url=page.url or "",
+                    configured=configured,
+                    expected=expected,
+                    confirmed=holder["confirmed"],
+                    mark=mark,
+                )
+                confirmar_acao(step, atual)
+                if step.kind in _ENVIA_CREDENCIAL:
+                    # Instrumentação: intenção antes do envio (ver renovador.evidencia_da_etapa).
+                    holder["credencial_remota"] = True  # antes do envio: na dúvida, conta como enviada
+                    mark(f"intencao credencial {step.kind} remoto")
+                if step.kind == "totp":
+                    resultado = _enviar_totp(page, mark)
+                    if resultado != "enviado":
+                        raise RuntimeError(resultado)
+                elif step.kind == "senha":
+                    from canvas_remote.password_fill import substituir_senha_remota
+
+                    def substituir() -> None:
+                        _type_secret(page, _load_password(), confirmar=False)
+
+                    resultado = substituir_senha_remota(
+                        atual.point,
+                        atual.botao,
+                        lambda xy: click_shot(view, xy[0], xy[1]),
+                        substituir,
+                        lambda xy: click_shot(view, xy[0], xy[1]),
+                    )
+                    if resultado != "substituida":
+                        raise RuntimeError(resultado)
+                else:
+                    click_shot(view, atual.point[0], atual.point[1])
+                if step.confirms_account:
+                    holder["confirmed"] = True
+                remote_done.append(
+                    "senha" if step.kind in {"senha", "entrar_preenchido"} else step.kind if step.kind == "totp" else step.reason
+                )
+                mark(f"acao {step.kind} {step.reason}")
+
+            from canvas_remote.janela_remota import PreparoJanela
+
+            preparo = PreparoJanela(
+                lambda: refresh(page),
+                lambda vista, ponto: click_shot(vista, ponto[0], ponto[1]),
+                mark,
+            )
+
+            def ajustar(obs: Observation) -> bool:
+                vista = holder.get("view")
+                if vista is None:
+                    return False
+                return preparo.ajustar(vista, obs.state_id not in _OCR_NOISE)
+
+            try:
+                opening = _wait_known_remote(read, deadline, mark, ajustar=ajustar,
+                                             diagnosticar=lambda obs: diagnosticar_desconhecida(page, obs, mark))
+                if opening is None:
+                    mark("parado tempo esgotado")
+                    mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                    return 1
+                if tela_de_codigo_restaurada(opening.state_id):
+                    mark("parado tela antiga de inserir codigo")
+                    _registrar_parada(page, mark, "tela antiga de inserir codigo")
+                    mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
+                    return 1
+                already = {"senha"} if opening.state_id in _SENHA_JA_ENVIADA else set()
+                if already:
+                    holder["credencial_remota"] = True  # senha herdada: trata como enviada
+                    mark("senha desta sessao nao sera repetida")
+                outcome = drive(
+                    read,
+                    perform,
+                    deadline=deadline,
+                    mark=mark,
+                    sent=already,
+                    inicial=opening,
+                )
+            except RuntimeError as exc:
+                from canvas_remote.resource_connect import _CREDENCIAL_RECURSO
+
+                motivo = motivo_sem_retomada(
+                    exc,
+                    retomada_feita=retomada["feita"],
+                    credencial_enviada=bool(sinal.credenciais or (resource_done & _CREDENCIAL_RECURSO)
+                                            or holder.get("credencial_remota")),
+                    conectar_acionado="configuracoes_sessao" in resource_done,
+                    prazo_esgotado=time.monotonic() >= deadline,
+                )
+                if motivo is None:
+                    retomada["feita"] = True
+                    link_opened = False  # mesma aba, sem reabrir o link
+                    holder.update(camada_local=None, camada_local_n=0, view=None, recusa=None)
+                    mark("retomada conexao local unica (configuracoes da sessao, nenhuma credencial, "
+                         "conectar nao acionado)")
+                    continue
+                if isinstance(exc, CamadaLocalAtiva):
+                    mark(f"retomada recusada {motivo}")
+                mark(f"parado {exc}")
+                _registrar_parada(page, mark, str(exc))
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
                 return 1
-            already = {"senha"} if opening.state_id in _SENHA_JA_ENVIADA else set()
-            if already:
-                mark("senha desta sessao nao sera repetida")
-            outcome = drive(
-                read,
-                perform,
-                deadline=deadline,
-                mark=mark,
-                sent=already,
-                inicial=opening,
-            )
-        except RuntimeError as exc:
-            mark(f"parado {exc}")
-            _registrar_parada(page, mark, str(exc))
-            mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
-            return 1
+            break
         omissao = (
             "nao_exercitada"
             if outcome.status == "concluido" and outcome.actions == 0
@@ -1346,6 +1471,183 @@ def carregamento_reconhecido(blob: str) -> bool:
     return _match(blob or "", *_CARREGAMENTO)
 
 
+def diagnosticar_desconhecida(page, obs: "Observation", mark) -> None:
+    """Na parada por tela desconhecida (15/12/2026, três automáticas sobre a mesma tela): registra
+    os critérios do portal (0/1 e nomes fixos), os canvas da página local, a diferença entre o canvas
+    classificado e a página inteira, e preserva a captura CLASSIFICADA (sanitizada). Antes só a
+    página inteira, tirada depois, era guardada — não necessariamente os pixels da decisão."""
+    import cv2
+    import numpy as np
+
+    from canvas_remote.canvas_actions import diferenca_canvas_pagina, dhash, inventario_canvas
+    from siaa_login_states import criterios_portal
+
+    mark(f"diagnostico {criterios_portal(obs.blob)}")
+    mark(f"diagnostico {inventario_canvas(page)}")
+    vista = getattr(obs, "vista", None)
+    pagina = None
+    try:
+        png = page.screenshot(type="png", timeout=15000)
+        pagina = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    except Exception:
+        pagina = None
+    if vista is not None:
+        mark(f"diagnostico captura canvas_x_pagina {diferenca_canvas_pagina(vista, pagina)} "
+             f"canvas={vista.shot_w}x{vista.shot_h} tela_dhash={dhash(vista.bgr):016x}")
+        _preservar_vista(vista, "login-canvas")
+
+
+def _preservar_vista(vista, origem: str) -> None:
+    import cv2
+
+    from canvas_remote.paradas import preservar
+
+    texto = f"captura={vista.capture_id} origem=canvas_classificado"
+    try:
+        ok, png = cv2.imencode(".png", vista.bgr)
+        if not ok:
+            raise CapturaInsegura("codificacao recusada")
+        sanitizada, tecnico = sanitizar_diagnostico(png.tobytes())
+        preservar(sanitizada, texto + "\n" + tecnico, origem=origem)
+    except Exception:
+        # Sem sanitização garantida: só os dados técnicos (quando a imagem ainda é lida).
+        try:
+            texto += "\n" + dados_tecnicos_imagem(vista.bgr)
+        except Exception:
+            pass
+        preservar(None, texto + "\ncaptura=omitida sanitizacao insegura", origem=origem)
+
+
+class CamadaLocalAtiva(RuntimeError):
+    """O laço remoto perdeu o canvas e a camada local do Windows App mostra um estado conhecido."""
+
+    def __init__(self, estado: str) -> None:
+        super().__init__(f"camada local ativa {estado}")
+        self.estado = estado
+
+
+# Retomada da conexão local (15/12/2026): o diálogo "Nas configurações da sessão" voltou depois que o
+# fluxo já estava no reconhecimento remoto. Uma única volta à etapa do recurso (que clica Conectar no
+# máximo uma vez), só sem nenhuma credencial enviada na execução e com Conectar ainda não acionado.
+ESTADO_RETOMAVEL = "dialogo:configuracoes_sessao"
+
+
+def motivo_sem_retomada(exc: BaseException, *, retomada_feita: bool, credencial_enviada: bool,
+                        conectar_acionado: bool, prazo_esgotado: bool) -> str | None:
+    """None = pode retomar; senão o motivo (registrado) de não retomar. Função pura."""
+    if not isinstance(exc, CamadaLocalAtiva):
+        return "nao e camada local"
+    if exc.estado != ESTADO_RETOMAVEL:
+        return f"estado {exc.estado} nao retomavel"
+    if retomada_feita:
+        return "retomada ja feita"
+    if credencial_enviada:
+        return "credencial ja enviada"
+    if conectar_acionado:
+        return "conectar ja acionado"
+    if prazo_esgotado:
+        return "prazo esgotado"
+    return None
+
+
+# Estado inicial estável (15/12/2026): escolhe o caminho antes de qualquer ação. Estado conhecido e
+# estável segue na hora. Diálogo não reconhecido ou dois canvas ativos (ambiguidade) que persistem até
+# ``LIMITE_ESTADO_INICIAL`` interrompem a execução sem ação. Página em branco, ilegível ou instável
+# (canvas que aparece e some) segue para o fluxo existente, que tem esperas e paradas próprias.
+ESTADOS_INICIAIS_ACEITOS = frozenset({
+    "sessao_ativa", "carregando", "catalogo", "autenticacao_microsoft", "desconectada",
+    "dialogo:configuracoes_sessao", "dialogo:login_recurso",
+})
+ESTADOS_INICIAIS_DE_RECURSO = frozenset({"dialogo:configuracoes_sessao", "dialogo:login_recurso"})
+LIMITE_ESTADO_INICIAL = 20.0
+
+
+def _ambigua(leitura) -> bool:
+    ativos = [c for c in (leitura or {}).get("canvases") or ()
+              if c.get("w", 0) >= 400 and c.get("h", 0) >= 300]
+    return len(ativos) > 1
+
+
+def estado_inicial(ler_uma, mark, deadline: float, *, limite: float = LIMITE_ESTADO_INICIAL,
+                   dormir=None, agora=None) -> str | None:
+    """Estado estável aceito, ``indefinido`` (segue o fluxo existente) ou None (parada registrada)."""
+    from canvas_remote import windows_app_estado as wae
+
+    dormir = dormir or time.sleep
+    agora = agora or time.monotonic
+    fim = min(deadline, agora() + limite)
+    anterior = None
+    while True:
+        ultima: dict = {}
+
+        def ler_e_guardar():
+            ultima["v"] = ler_uma()
+            return ultima["v"]
+
+        estado, seq = wae.estado_estavel(ler_e_guardar, leituras=3, intervalo=0.5, dormir=dormir)
+        if estado == "desconhecido" and _ambigua(ultima.get("v")):
+            estado = "canvas_ambiguo"
+        if estado != anterior:
+            mark(f"windows_app estado={estado} leituras={seq}")
+            anterior = estado
+        if estado in ESTADOS_INICIAIS_ACEITOS:
+            return estado
+        if agora() >= fim:
+            if estado in {"dialogo:outro", "canvas_ambiguo"}:
+                mark(f"parado windows_app estado {estado}")
+                return None
+            mark(f"windows_app estado inicial indefinido ({estado}); segue o fluxo existente")
+            return "indefinido"
+        dormir(1.0)
+
+
+# 15/12/2026 (prova do #80): sem canvas utilizável, o laço remoto agora confere a camada LOCAL do
+# Windows App. Um diálogo local conhecido (configurações da sessão, login do recurso) ou a sessão
+# desconectada, visto em ``LEITURAS_CAMADA_LOCAL`` leituras seguidas (~1 s cada), encerra o
+# reconhecimento remoto com motivo explícito, em vez de esperar 20 s como "tela desconhecida". Não
+# clica: voltar à etapa do recurso dentro da mesma execução é a fase 2 da proposta.
+LEITURAS_CAMADA_LOCAL = 3
+
+
+def _camada_local_persistente(page, holder: dict, mark) -> None:
+    from canvas_remote import windows_app_estado as wae
+
+    estado = wae.classificar(wae.ler(page))
+    interrompe = estado in wae.LOCAIS_CONHECIDOS or estado == "dialogo:outro"
+    if interrompe and estado == holder.get("camada_local"):
+        holder["camada_local_n"] = holder.get("camada_local_n", 1) + 1
+    else:
+        holder["camada_local"], holder["camada_local_n"] = estado, 1
+    if interrompe and holder["camada_local_n"] == 1:
+        mark(f"observado camada local {estado}")
+    if interrompe and holder["camada_local_n"] >= LEITURAS_CAMADA_LOCAL:
+        raise CamadaLocalAtiva(estado)
+
+
+def _diagnosticar_windows_app(page, mark) -> None:
+    """Etapa inicial (só leitura): estado estável do Windows App antes de qualquer decisão. Nesta
+    fase só registra; não muda o caminho."""
+    from canvas_remote import windows_app_estado as wae
+
+    ultima: dict = {}
+
+    def ler_uma():
+        ultima["l"] = wae.ler(page)
+        return ultima["l"]
+
+    try:
+        estado, seq = wae.estado_estavel(ler_uma, leituras=3, intervalo=0.5)
+    except Exception as exc:  # noqa: BLE001
+        mark(f"windows_app estado=indisponivel {type(exc).__name__}")
+        return
+    l = ultima.get("l") or {}
+    # Idade da aba (carga do cliente web) e canvas do cliente: para medir se o reaproveitamento
+    # prolongado da mesma aba acompanha os estados inválidos.
+    canvas = l.get("canvases") or []
+    mark(f"windows_app estado={estado} leituras={seq} aba_carregada_ha_s={l.get('carregada_ha_s', '?')} "
+         f"canvas_total={len(canvas)} canvas_unused={sum(1 for c in canvas if c.get('unused'))}")
+
+
 def unknown_should_stop(elapsed: float) -> bool:
     """Estado desconhecido repetido não ocupa o prazo inteiro da prova."""
     return elapsed >= _UNKNOWN_LIMIT
@@ -1369,7 +1671,7 @@ def unknown_diagnosis(blob: str) -> str:
     )
 
 
-def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation | None:
+def _wait_known_remote(read, deadline: float, mark, ajustar=None, diagnosticar=None) -> Observation | None:
     """Espera o Edge remoto classificar. Devolve a leitura já feita.
 
     Só clica por `ajustar` (janela do Edge remoto restaurada e aviso "Restaurar páginas"),
@@ -1428,6 +1730,11 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation
                 unknown_since = time.monotonic()
             elif unknown_should_stop(time.monotonic() - unknown_since):
                 detail = unknown_diagnosis(obs.blob)
+                if diagnosticar is not None:
+                    try:
+                        diagnosticar(obs)  # só registro; nunca muda a decisão
+                    except Exception as exc:  # pragma: no cover - diagnóstico não derruba a parada
+                        mark(f"diagnostico portal indisponivel {type(exc).__name__}")
                 mark(f"parado diagnostico {detail}")
                 raise RuntimeError(f"diagnostico {detail}")
         else:
