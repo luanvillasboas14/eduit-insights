@@ -234,6 +234,22 @@ class RenovadorTest(unittest.TestCase):
                   "parado diagnostico tempo_limite=0 use_sua_senha=0 avancar=0 transacao_invalida=0 aprovar_entrada=0"]
         r = renovador.resultado_da_prova(linhas, 1)
         self.assertEqual((r.erro, r.credenciais_enviadas), ("tela_desconhecida", False))
+        self.assertNotIn("tela", r.evidencia)  # flag desligada: contrato atual da API
+
+    def test_tela_na_evidencia_so_com_a_flag(self) -> None:
+        import os
+
+        from canvas_remote import renovador
+
+        linhas = ["instrumentacao credencial ativa", "login remoto",
+                  "observado remoto estado=desconhecida ambiguo=sim canvas=sim",
+                  "diagnostico captura canvas_x_pagina dif_media=0.0 dhash=0 canvas=1918x838 tela_dhash=0123456789abcdef",
+                  "parado diagnostico tempo_limite=0", "termino_execucao 2026-12-14T20:59:21"]
+        with patch.dict(os.environ, {renovador.EVIDENCIA_TELA_ENV: "1"}):
+            r = renovador.resultado_da_prova(linhas, 1)
+        self.assertEqual(r.evidencia, {"credencial_na_etapa": "nao", "etapa": "login_remoto",
+                                       "tela": "0123456789abcdef"})
+        self.assertIsNone(renovador.tela_da_parada(["parado x", "diagnostico captura tela_dhash=0123456789abcdef"]))
 
 
 if __name__ == "__main__":
