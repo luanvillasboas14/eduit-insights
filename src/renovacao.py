@@ -948,6 +948,13 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
             if m not in me:
                 continue
             dados = ex["modulos"].get(m) or {}
+            if (orcamento_por_modulo() and automatica_do_episodio and novo in ESTADOS_BLOQUEIAM
+                    and _nao_tentado(dados)):
+                # Módulo que a execução nem chegou a tentar (login falhou, prazo, ou parou no módulo
+                # anterior) não gasta o saldo próprio: devolve a tentativa contada no ``sondar``. O
+                # custo comum fica onde já está: ``falhas_login`` (teto compartilhado), o orçamento do
+                # episódio e o limite global de logins em 24 h, que não são devolvidos.
+                me[m]["execucoes"] = max(0, me[m].get("execucoes", 0) - 1)
             if _modulo_ok(dados):
                 me[m].update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None,
                              reexpirado_em=None)
