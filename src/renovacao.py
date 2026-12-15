@@ -115,7 +115,15 @@ MOTIVOS_NAO_EXECUTADO = ("falha_anterior", "falha_antes_da_coleta")
 ESTADOS_STATUS = ("desativada", "aguardando_agenda", "monitorando", "em_execucao", "concluida", "bloqueada", "falhou")
 PROXIMAS_ACOES = ("nenhuma", "aguardar", "revisar_e_liberar", "intervencao_humana", "renovacao_manual")
 BLOQUEIO_MOTIVOS = ("falha_login", "falha_execucao", "resultado_incerto", "execucao_interrompida",
-                    "cancelamentos_repetidos", "nao_executado", "orcamento_esgotado")
+                    "cancelamentos_repetidos", "nao_executado", "orcamento_esgotado", "sem_progresso")
+# Proposta (com a flag do orçamento por módulo), 15/12/2026: duas falhas automáticas seguidas do
+# mesmo módulo, sem credencial, com o mesmo erro e a mesma impressão de tela (``evidencia.tela``,
+# dHash 64 bits do canvas, sem conteúdo) não repetem uma terceira vez: o módulo fica bloqueado como
+# ``sem_progresso``. Recuperação controlada: UMA liberação automática por episódio e módulo, depois
+# de ``RECUPERACAO_SEM_PROGRESSO_S``; se a tela continuar igual, só Liberar, manual ou a sessão
+# voltando sozinha (reconciliação) resolvem.
+RECUPERACAO_SEM_PROGRESSO_S = 3600
+_TELA = re.compile(r"^[0-9a-f]{16}$")
 
 # Evidência opcional do executor em ``concluir``. Ausente (executor antigo) = desconhecido.
 CREDENCIAL_NA_ETAPA = ("nao", "sim", "desconhecido")
@@ -177,7 +185,10 @@ def _modulo_sem_orcamento(ep: dict, m: str) -> bool:
     """Com a proposta: saldo do próprio módulo e teto de falhas de login do episódio. Sem ela:
     saldo do episódio (comportamento atual)."""
     if orcamento_por_modulo():
-        if ep["orcamento"].get("falhas_login", 0) >= LIMITE_EXECUCOES_AUTOMATICAS:
+        # Teto comum do login: falhas de autenticação e de interface SOMADAS (o total não mudou
+        # com a separação de 15/12; ela só serve ao diagnóstico e à regra de tela sem progresso).
+        orc = ep["orcamento"]
+        if orc.get("falhas_login", 0) + orc.get("falhas_interface", 0) >= LIMITE_EXECUCOES_AUTOMATICAS:
             # O login é compartilhado: falhas dele esgotam todos os módulos, inclusive um que
             # entre depois no episódio (senão ganharia saldo novo para repetir o mesmo login).
             return True
@@ -943,7 +954,14 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
             # Sem login confirmado (inclui incerta/interrompida): conta no teto compartilhado ANTES
             # de decidir a repetição de cada módulo, para a falha que atinge o teto já bloquear
             # (``orcamento_esgotado``) em vez de deixar o módulo marcado para repetir sem saldo.
-            ep["orcamento"]["falhas_login"] = ep["orcamento"].get("falhas_login", 0) + 1
+            # Com a flag, só conta como falha de AUTENTICAÇÃO o que pode ter enviado credencial;
+            # a falha de interface com prova de que nada saiu (instrumentação ativa e etapa
+            # identificada) vai para ``falhas_interface``, limitada pelo saldo do módulo, pelo
+            # limite global e pela regra de tela sem progresso.
+            if orcamento_por_modulo() and _sem_credencial_comprovado(ex):
+                ep["orcamento"]["falhas_interface"] = ep["orcamento"].get("falhas_interface", 0) + 1
+            else:
+                ep["orcamento"]["falhas_login"] = ep["orcamento"].get("falhas_login", 0) + 1
         for m in solicitados:
             if m not in me:
                 continue
@@ -955,7 +973,10 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
                 # custo comum fica onde já está: ``falhas_login`` (teto compartilhado), o orçamento do
                 # episódio e o limite global de logins em 24 h, que não são devolvidos.
                 me[m]["execucoes"] = max(0, me[m].get("execucoes", 0) - 1)
+            if orcamento_por_modulo() and automatica_do_episodio and not _modulo_ok(dados):
+                _registrar_tela(me[m], ex, reservas, m)
             if _modulo_ok(dados):
+                me[m].update(ultima_tela=None, ultima_tela_erro=None)
                 me[m].update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None,
                              reexpirado_em=None)
                 if orcamento_por_modulo():
@@ -969,6 +990,9 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
                 motivo = "resultado_incerto" if dados.get("publicacao") in PUBLICACAO_INCERTA else _motivo_bloqueio(ex)
                 if reservas.get("sem_orcamento") and _classe_repeticao(ex, dados) is not None:
                     motivo = "orcamento_esgotado"
+                if m in reservas.get("sem_progresso", ()):
+                    motivo = "sem_progresso"
+                    me[m]["sem_progresso_em"] = iso(agora, ms=True)
                 if (motivo != "resultado_incerto" and ex["estado"] != "interrompida" and _nao_tentado(dados)
                         and _motivo_nao_executado(ex, m) == "falha_anterior"):
                     # Bloqueio conservador de um módulo que nem foi tentado (a execução parou no
@@ -1028,6 +1052,38 @@ def _classe_repeticao(ex: dict, dados: dict) -> str | None:
     return None
 
 
+def _sem_credencial_comprovado(ex: dict) -> bool:
+    ev = ex.get("evidencia") or {}
+    return (not ex.get("credenciais_enviadas") and ev.get("credencial_na_etapa") == "nao"
+            and ev.get("etapa") in ("login_local", "login_remoto"))
+
+
+def _registrar_tela(d: dict, ex: dict, reservas: dict, m: str) -> None:
+    """Falha automática do módulo: compara com a anterior (mesmo erro, mesma tela, sem credencial)
+    e guarda esta. Sem ``evidencia.tela`` nada é comparado (executor sem a flag)."""
+    tela = (ex.get("evidencia") or {}).get("tela")
+    if tela and _sem_credencial_comprovado(ex):
+        if d.get("ultima_tela") == tela and d.get("ultima_tela_erro") == ex.get("erro"):
+            reservas.setdefault("sem_progresso", set()).add(m)
+        d.update(ultima_tela=tela, ultima_tela_erro=ex.get("erro"))
+    else:
+        d.update(ultima_tela=None, ultima_tela_erro=None)
+
+
+def _recuperar_sem_progresso(ep: dict, agora: datetime) -> None:
+    """Recuperação controlada: uma vez por episódio e módulo, ``RECUPERACAO_SEM_PROGRESSO_S``
+    depois do bloqueio ``sem_progresso``, o módulo volta a aguardar repetição (com o saldo e os
+    limites de sempre). A tela registrada fica: se vier igual de novo, bloqueia de vez."""
+    for d in ep["modulos_estado"].values():
+        if d.get("bloqueio_motivo") != "sem_progresso" or d.get("sem_progresso_recuperacoes", 0) >= 1:
+            continue
+        desde = parse_iso(d.get("sem_progresso_em"))
+        if desde is not None and (agora - desde).total_seconds() >= RECUPERACAO_SEM_PROGRESSO_S:
+            d.update(bloqueado=False, bloqueio_motivo=None, repetir=True,
+                     sem_progresso_recuperacoes=d.get("sem_progresso_recuperacoes", 0) + 1)
+    _derivar_episodio(ep)
+
+
 def _repetir_modulo(ep: dict, ex: dict, m: str, dados: dict, agora: datetime, reservas: dict) -> bool:
     """Marca o módulo para repetição se a política e o orçamento permitem. Reserva os limites
     específicos uma vez por execução (login compartilhado)."""
@@ -1036,6 +1092,8 @@ def _repetir_modulo(ep: dict, ex: dict, m: str, dados: dict, agora: datetime, re
     classe = _classe_repeticao(ex, dados)
     if classe is None:
         return False
+    if m in reservas.get("sem_progresso", ()):
+        return False  # mesma tela, mesmo erro, sem credencial: não repete (bloqueia sem_progresso)
     orc = ep["orcamento"]
     limites = {"coleta_302": LIMITE_COLETA_302, "totp": LIMITE_TOTP}
     if _modulo_sem_orcamento(ep, m):
@@ -1274,6 +1332,9 @@ def _reabrir_reexpirados(me: dict, mods: dict, expirados: dict, agora: datetime)
 def _manter(estado: dict, obs: dict, agora: datetime) -> None:
     _expirar(estado, obs, agora)
     _atualizar_episodio(estado, obs, agora)
+    ep = estado.get("episodio")
+    if ep is not None and orcamento_por_modulo() and estado.get("execucao_atual") is None:
+        _recuperar_sem_progresso(ep, agora)
 
 
 def _elegivel_automatica(estado: dict, obs: dict, agora: datetime) -> tuple[bool, str]:
@@ -1547,6 +1608,7 @@ def _repeticao_publica(estado: dict, obs: dict, agora: datetime) -> dict:
             "logins_automaticos_24h": len(_logins_recentes(estado, agora)),
             "limite_logins_24h": LIMITE_LOGINS_AUTOMATICOS,
             "falhas_login": orc.get("falhas_login", 0),
+            "falhas_interface": orc.get("falhas_interface", 0),
         }
     return {
         **extra,
@@ -1765,10 +1827,12 @@ def liberar(corpo, agora: datetime | None = None) -> dict:
             "em": iso(agora), "versao_config": cfg["versao"], "modulos": liberados,
             "execucoes_antes": orc["execucoes"], "ultima_falha": orc["ultima_falha"],
         }])[-LIBERACOES_MAX:]
-        orc.update(execucoes=0, coleta_302=0, totp=0, falhas_login=0, proxima_em=None)
+        orc.update(execucoes=0, coleta_302=0, totp=0, falhas_login=0, falhas_interface=0, proxima_em=None)
         for m in liberados:
             ep["modulos_estado"][m]["repetir"] = False
             ep["modulos_estado"][m]["execucoes"] = 0  # o limite global de logins não é zerado
+            ep["modulos_estado"][m].update(ultima_tela=None, ultima_tela_erro=None, sem_progresso_em=None,
+                                           sem_progresso_recuperacoes=0)
         _derivar_episodio(ep)
         cfg["versao"] += 1
         cfg["atualizada_em"] = iso(agora)
@@ -1955,7 +2019,7 @@ def _validar_evidencia(valor) -> dict:
         return {"credencial_na_etapa": "desconhecido", "etapa": "desconhecida"}
     if not isinstance(valor, dict):
         raise Recusa(400, "evidencia: deve ser um objeto")
-    extras = sorted(set(valor) - {"credencial_na_etapa", "etapa", "relogio_verificado", "codigo_novo"})
+    extras = sorted(set(valor) - {"credencial_na_etapa", "etapa", "relogio_verificado", "codigo_novo", "tela"})
     if extras:
         raise Recusa(400, "evidencia: campo nao permitido")
     cred = valor.get("credencial_na_etapa", "desconhecido")
@@ -1965,6 +2029,10 @@ def _validar_evidencia(valor) -> dict:
     if etapa not in ETAPAS_EVIDENCIA:
         raise Recusa(400, "evidencia.etapa: login_local, login_remoto ou desconhecida")
     saida = {"credencial_na_etapa": cred, "etapa": etapa}
+    if "tela" in valor:
+        if not isinstance(valor["tela"], str) or not _TELA.match(valor["tela"]):
+            raise Recusa(400, "evidencia.tela: 16 hexadecimais")
+        saida["tela"] = valor["tela"]
     for campo in ("relogio_verificado", "codigo_novo"):
         if campo in valor:
             if type(valor[campo]) is not bool:

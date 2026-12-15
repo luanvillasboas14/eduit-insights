@@ -90,6 +90,7 @@ _MOTIVO = {
     "codigo_rejeitado": "o código de verificação foi recusado",
     "solicitacao_negada": "a solicitação de login foi negada",
     "orcamento_esgotado": "as tentativas automáticas do episódio se esgotaram",
+    "sem_progresso": "duas tentativas seguidas pararam na mesma tela, sem progresso",
     "limite_global_logins": "o limite global de logins automáticos foi atingido",
     "aguardando_repeticao": "aguardando a próxima tentativa automática",
     "confirmando_recuperacao": "confirmando a recuperação da sessão",
@@ -400,6 +401,10 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
             motivos.append("Bloqueado: " + ", ".join(
                 f"{_ROTULO_MODULO.get(m, m) if m != 'episodio' else 'renovação'} ({motivo_txt(mot)})"
                 for m, mot in bloqueados) + "; nova tentativa só pelo painel (Liberar).")
+            if any(mot == "sem_progresso" for _m, mot in bloqueados):
+                minutos = renovacao.RECUPERACAO_SEM_PROGRESSO_S // 60
+                partes.append(f"Duas tentativas seguidas pararam na mesma tela, sem progresso; no máximo uma "
+                              f"nova tentativa automática depois de {minutos} min, e só se a tela mudar ela segue.")
             modulos += [m for m, _ in bloqueados if m != "episodio"]
         partes.append(f"{_agenda_txt(agenda, agora).capitalize()}. Revisar no painel (Conexão SIAA).")
         motivos.append(f"{_agenda_txt(agenda, agora).capitalize()}.")

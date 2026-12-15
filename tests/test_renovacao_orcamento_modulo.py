@@ -150,7 +150,8 @@ class IncidenteComPropostaTest(_Proposta):
                                                   "evidencia": ev, "duracao_ms": 1000}, self.t)
             self.avancar(minutes=20)
         ep = self.ep()
-        self.assertEqual(ep["orcamento"]["falhas_login"], renovacao.LIMITE_EXECUCOES_AUTOMATICAS)
+        self.assertEqual(ep["orcamento"].get("falhas_login", 0) + ep["orcamento"].get("falhas_interface", 0),
+                         renovacao.LIMITE_EXECUCOES_AUTOMATICAS)
         self.expira("academico", "financeiro", em=self.t)
         self.assertEqual(self.ep()["modulos_estado"]["academico"]["execucoes"], 0)
         self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
@@ -326,7 +327,7 @@ class RevisaoTest(_Proposta):
         self.expira("academico", "financeiro", em=self.t)
         ep = self.ep()
         me = ep["modulos_estado"]
-        self.assertEqual(ep["orcamento"]["falhas_login"], 3)
+        self.assertEqual(ep["orcamento"].get("falhas_login", 0) + ep["orcamento"].get("falhas_interface", 0), 3)
         self.assertEqual(me["academico"]["execucoes"], 1)
         for m in ("academico", "financeiro"):
             self.assertEqual((me[m]["bloqueado"], me[m]["bloqueio_motivo"], me[m]["repetir"]),
@@ -414,7 +415,7 @@ class NaoExecutadoTest(_Proposta):
         ep = estado["episodio"]
         self.assertEqual({m: d["execucoes"] for m, d in ep["modulos_estado"].items()},
                          {"academico": 0, "financeiro": 0})
-        self.assertEqual(ep["orcamento"]["falhas_login"], 1)
+        self.assertEqual(ep["orcamento"].get("falhas_login", 0) + ep["orcamento"].get("falhas_interface", 0), 1)
         self.assertEqual(ep["orcamento"]["execucoes"], 1)
         self.assertEqual(len(estado["logins_automaticos"]), 1)
 
@@ -436,7 +437,7 @@ class NaoExecutadoTest(_Proposta):
         self.expira("academico", em=self.t)
         ep = self.ep()
         self.assertEqual(ep["modulos_estado"]["academico"]["execucoes"], 0)
-        self.assertEqual(ep["orcamento"]["falhas_login"], 3)
+        self.assertEqual(ep["orcamento"].get("falhas_login", 0) + ep["orcamento"].get("falhas_interface", 0), 3)
         self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
 
 
@@ -457,6 +458,122 @@ class NaoExecutadoSemFlagTest(NaoExecutadoTest):
 
     def test_tres_falhas_de_login_bloqueiam_mesmo_com_saldo_devolvido(self) -> None:
         self.skipTest("coberto por test_renovacao")
+
+
+_EV_REMOTO_NAO = {"credencial_na_etapa": "nao", "etapa": "login_remoto"}
+_TELA_A, _TELA_B = "0123456789abcdef", "fedcba9876543210"
+
+
+class CategoriasESemProgressoTest(_Proposta):
+    """15/12/2026: falha de interface (sem credencial comprovado) separada da de autenticação, e
+    duas falhas seguidas sobre a mesma tela não geram a terceira (14/12: 20:58, 21:06, 21:27)."""
+
+    def falhar(self, tela: str | None, ev: dict | None = None, cred: bool = False, mods=("academico",)) -> dict:
+        self.expira(*mods, em=self.t)
+        r = self.sondar(self.t)
+        self.assertEqual(r["acao"], "renovar", self.decisao())
+        evidencia = dict(ev if ev is not None else _EV_REMOTO_NAO)
+        if tela is not None:
+            evidencia["tela"] = tela
+        renovacao.concluir(r["execucao_id"], {"estado": "falhou", "login": "falhou", "erro": "tela_desconhecida",
+                                              "modulos": {m: NAO_EXEC for m in r["modulos"]},
+                                              "credenciais_enviadas": cred, "evidencia": evidencia,
+                                              "duracao_ms": 1000}, self.t)
+        self.avancar(minutes=20)
+        return r
+
+    def me(self, m: str = "academico") -> dict:
+        return self.ep()["modulos_estado"][m]
+
+    def test_interface_comprovada_nao_conta_como_falha_de_login(self) -> None:
+        self.falhar(_TELA_A)
+        orc = self.ep()["orcamento"]
+        self.assertEqual((orc.get("falhas_login", 0), orc.get("falhas_interface", 0)), (0, 1))
+
+    def test_sem_prova_de_nao_envio_continua_falha_de_login(self) -> None:
+        self.falhar(None, ev={"credencial_na_etapa": "desconhecido", "etapa": "login_remoto"})
+        orc = self.ep()["orcamento"]
+        self.assertEqual((orc.get("falhas_login", 0), orc.get("falhas_interface", 0)), (1, 0))
+
+    def test_mesma_tela_duas_vezes_bloqueia_sem_progresso(self) -> None:
+        self.falhar(_TELA_A)
+        self.assertEqual((self.me()["bloqueado"], self.me()["repetir"]), (False, True))
+        self.falhar(_TELA_A)
+        self.expira("academico", em=self.t)
+        self.assertEqual((self.me()["bloqueado"], self.me()["bloqueio_motivo"]), (True, "sem_progresso"))
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+
+    def test_telas_diferentes_repetem(self) -> None:
+        self.falhar(_TELA_A)
+        self.falhar(_TELA_B)
+        self.assertEqual((self.me()["bloqueado"], self.me()["repetir"]), (False, True))
+
+    def test_sem_tela_na_evidencia_nada_muda(self) -> None:
+        self.falhar(None)
+        self.falhar(None)
+        self.assertFalse(self.me()["bloqueado"])
+
+    def test_recuperacao_controlada_uma_vez(self) -> None:
+        self.falhar(_TELA_A)
+        self.falhar(_TELA_A)
+        self.avancar(minutes=30)
+        self.expira("academico", em=self.t)
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")  # 50 min: ainda bloqueado
+        self.avancar(minutes=20)
+        self.expira("academico", em=self.t)
+        self.assertEqual(self.me()["bloqueio_motivo"], None)
+        self.falhar(_TELA_A)  # a única liberação automática encontrou a mesma tela
+        self.expira("academico", em=self.t)
+        self.assertEqual(self.me()["bloqueio_motivo"], "sem_progresso")
+        self.avancar(minutes=180)
+        self.expira("academico", em=self.t)
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+        self.assertEqual(self.me()["sem_progresso_recuperacoes"], 1)
+
+    def test_liberar_zera_a_tela_e_a_recuperacao(self) -> None:
+        self.falhar(_TELA_A)
+        self.falhar(_TELA_A)
+        versao = self.status(self.t)["config"]["versao"]
+        renovacao.liberar({"episodio_id": self.ep()["id"], "versao": versao}, self.t)
+        d = self.me()
+        self.assertEqual((d["ultima_tela"], d["sem_progresso_recuperacoes"], d["bloqueado"]), (None, 0, False))
+        self.assertEqual(self.ep()["orcamento"]["falhas_interface"], 0)
+
+    def test_tela_invalida_recusada(self) -> None:
+        self.expira("academico", em=self.t)
+        r = self.sondar(self.t)
+        for ruim in ("0123", "0123456789ABCDEF", 123, "g123456789abcdef"):
+            with self.subTest(ruim=ruim), self.assertRaises(renovacao.Recusa):
+                renovacao.concluir(r["execucao_id"], {"estado": "falhou", "login": "falhou", "erro": "tela_desconhecida",
+                                                      "modulos": {"academico": NAO_EXEC}, "credenciais_enviadas": False,
+                                                      "evidencia": {**_EV_REMOTO_NAO, "tela": ruim}, "duracao_ms": 1}, self.t)
+
+    def test_alerta_com_motivo_legivel(self) -> None:
+        from src import alertas
+
+        self.falhar(_TELA_A)
+        self.falhar(_TELA_A)
+        self.expira("academico", em=self.t)
+        textos = " ".join(c.texto for c in alertas.condicoes(alertas.coletar(), self.t, alertas.Config())[0].values())
+        self.assertIn("mesma tela", textos)
+
+
+class CategoriasSemFlagTest(_Proposta):
+    """Flag desligada: ``tela`` é aceita (para o executor poder enviar) e ignorada."""
+    FLAG = False
+
+    def test_tela_aceita_e_ignorada(self) -> None:
+        for _ in range(2):
+            self.expira("academico", em=self.t)
+            r = self.sondar(self.t)
+            self.assertEqual(r["acao"], "renovar")
+            renovacao.concluir(r["execucao_id"], {"estado": "falhou", "login": "falhou", "erro": "tela_desconhecida",
+                                                  "modulos": {"academico": NAO_EXEC}, "credenciais_enviadas": False,
+                                                  "evidencia": {**_EV_REMOTO_NAO, "tela": _TELA_A}, "duracao_ms": 1}, self.t)
+            self.avancar(minutes=20)
+        ep = self.ep()
+        self.assertNotEqual(ep["modulos_estado"]["academico"].get("bloqueio_motivo"), "sem_progresso")
+        self.assertEqual(ep["orcamento"]["falhas_login"], 2)
 
 
 if __name__ == "__main__":  # pragma: no cover
