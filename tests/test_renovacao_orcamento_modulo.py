@@ -395,6 +395,70 @@ class RevisaoTest(_Proposta):
         self.assertEqual(self.decisao(), (True, "aguardando_executor"))
 
 
+class NaoExecutadoTest(_Proposta):
+    """15/12/2026: módulo que a execução nem tentou não gasta o saldo próprio. O custo comum
+    (falhas de login, orçamento do episódio e limite global) continua contado."""
+
+    def concluir_falha(self, r: dict, modulos: dict, login: str, erro: str) -> None:
+        renovacao.concluir(r["execucao_id"], {"estado": "falhou", "login": login, "erro": erro,
+                                              "modulos": modulos, "credenciais_enviadas": login == "ok",
+                                              "evidencia": _EV_SEM_CREDENCIAL if login != "ok" else None,
+                                              "duracao_ms": 1000}, self.t)
+
+    def test_login_falhou_devolve_o_saldo_dos_dois_e_conta_o_teto_comum(self) -> None:
+        self.expira("academico", "financeiro", em=self.t)
+        r = self.sondar(self.t)
+        self.assertEqual(r["modulos"], ["academico", "financeiro"])
+        self.concluir_falha(r, {"academico": NAO_EXEC, "financeiro": NAO_EXEC}, "falhou", "prazo_excedido")
+        estado = renovacao.ler_estado()[0]
+        ep = estado["episodio"]
+        self.assertEqual({m: d["execucoes"] for m, d in ep["modulos_estado"].items()},
+                         {"academico": 0, "financeiro": 0})
+        self.assertEqual(ep["orcamento"]["falhas_login"], 1)
+        self.assertEqual(ep["orcamento"]["execucoes"], 1)
+        self.assertEqual(len(estado["logins_automaticos"]), 1)
+
+    def test_so_o_modulo_nao_tentado_e_devolvido(self) -> None:
+        self.expira("academico", "financeiro", em=self.t)
+        r = self.sondar(self.t)
+        self.concluir_falha(r, {"academico": FALHOU, "financeiro": NAO_EXEC}, "ok", "coleta_falhou")
+        me = self.ep()["modulos_estado"]
+        self.assertEqual((me["academico"]["execucoes"], me["financeiro"]["execucoes"]), (1, 0))
+        self.assertEqual(self.ep()["orcamento"]["falhas_login"], 0)
+
+    def test_tres_falhas_de_login_bloqueiam_mesmo_com_saldo_devolvido(self) -> None:
+        for _ in range(3):
+            self.expira("academico", em=self.t)
+            r = self.sondar(self.t)
+            self.assertEqual(r["acao"], "renovar", self.decisao())
+            self.concluir_falha(r, {"academico": NAO_EXEC}, "falhou", "tela_desconhecida")
+            self.avancar(minutes=20)
+        self.expira("academico", em=self.t)
+        ep = self.ep()
+        self.assertEqual(ep["modulos_estado"]["academico"]["execucoes"], 0)
+        self.assertEqual(ep["orcamento"]["falhas_login"], 3)
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+
+
+class NaoExecutadoSemFlagTest(NaoExecutadoTest):
+    """Flag desligada: nada muda (o saldo é o do episódio)."""
+    FLAG = False
+
+    def test_login_falhou_devolve_o_saldo_dos_dois_e_conta_o_teto_comum(self) -> None:
+        self.expira("academico", "financeiro", em=self.t)
+        r = self.sondar(self.t)
+        self.concluir_falha(r, {"academico": NAO_EXEC, "financeiro": NAO_EXEC}, "falhou", "prazo_excedido")
+        me = self.ep()["modulos_estado"]
+        self.assertEqual((me["academico"]["execucoes"], me["financeiro"]["execucoes"]), (1, 1))
+        self.assertEqual(self.ep()["orcamento"]["execucoes"], 1)
+
+    def test_so_o_modulo_nao_tentado_e_devolvido(self) -> None:
+        self.skipTest("só com a flag")
+
+    def test_tres_falhas_de_login_bloqueiam_mesmo_com_saldo_devolvido(self) -> None:
+        self.skipTest("coberto por test_renovacao")
+
+
 if __name__ == "__main__":  # pragma: no cover
     import unittest
     unittest.main()
