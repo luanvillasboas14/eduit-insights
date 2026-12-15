@@ -29,6 +29,7 @@ class View:
     origin_y: float
     capture_id: int = 0
     ocr_cache: dict = field(default_factory=dict)
+    escolha: str = ""  # vários canvas: "canvas=N escolhido=i dentro=.. topo=.." (vazio com um só)
 
 
 @dataclass(frozen=True)
@@ -223,6 +224,50 @@ def caixa_canvas(loc, timeout_ms: int = OBSERVACAO_CANVAS_MS):
         return None
 
 
+def inventario_canvas(page, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> str:
+    """Todos os canvas da página local: ``i:WxH@x,y d=0/1 t=0/1`` (sem conteúdo). Só leitura."""
+    locs = page.locator("canvas")
+    partes = []
+    for index in range(locs.count()):
+        box = caixa_canvas(locs.nth(index), timeout_ms)
+        if not box:
+            partes.append(f"{index}:sem_caixa")
+            continue
+        vis = visibilidade_canvas(locs.nth(index), timeout_ms) or {}
+        partes.append(f"{index}:{int(box['width'])}x{int(box['height'])}@{int(box['x'])},{int(box['y'])}"
+                      f" d={int(vis.get('dentro') is True)} t={int(vis.get('topo') is True)}")
+    return f"canvas_total={len(partes)} " + (" | ".join(partes) or "-")
+
+
+def diferenca_canvas_pagina(view: View, pagina_bgr) -> str:
+    """Compara a captura do canvas (a que foi classificada) com o mesmo retângulo da página
+    inteira. ``dif_media`` (0-255) e distância de dHash 64 bits. Sem conteúdo."""
+    if view is None or pagina_bgr is None:
+        return "comparacao=indisponivel"
+    escala = view.shot_w / view.css_w if view.css_w else 1.0
+    x0, y0 = int(round(view.origin_x * escala)), int(round(view.origin_y * escala))
+    recorte = pagina_bgr[y0:y0 + view.shot_h, x0:x0 + view.shot_w]
+    if recorte.size == 0:
+        return "comparacao=fora_da_pagina"
+    if recorte.shape[:2] != view.bgr.shape[:2]:
+        recorte = cv2.resize(recorte, (view.shot_w, view.shot_h))
+    a = cv2.cvtColor(view.bgr, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    b = cv2.cvtColor(recorte, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    return f"dif_media={float(np.abs(a - b).mean()):.1f} dhash={dhash_distancia(view.bgr, recorte)}"
+
+
+def dhash(bgr) -> int:
+    """dHash 64 bits (9x8, cinza): impressão da tela sem conteúdo legível."""
+    cinza = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+    p = cv2.resize(cinza, (9, 8), interpolation=cv2.INTER_AREA)
+    bits = (p[:, 1:] > p[:, :-1]).flatten()
+    return int("".join("1" if b else "0" for b in bits), 2)
+
+
+def dhash_distancia(a, b) -> int:
+    return bin(dhash(a) ^ dhash(b)).count("1")
+
+
 def canvas_size(page, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> str:
     """Maior canvas visível, ou ausente. Não captura imagem."""
     locs = page.locator("canvas")
@@ -250,17 +295,69 @@ def canvas_ready(page, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> bool:
     return False
 
 
+# Visibilidade do canvas na página LOCAL do Windows App (não no Edge remoto, que é só pixel):
+# o centro do canvas está na janela e é ele (ou um filho) que está no topo nesse ponto.
+_VISIBILIDADE_JS = """el => {
+  const r = el.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const dentro = cx >= 0 && cy >= 0 && cx < window.innerWidth && cy < window.innerHeight;
+  const t = dentro ? document.elementFromPoint(cx, cy) : null;
+  return {dentro: dentro, topo: !!t && (t === el || el.contains(t))};
+}"""
+
+
+def visibilidade_canvas(loc, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> dict | None:
+    """``{"dentro": bool, "topo": bool}`` ou None (canvas sumiu, prazo ou erro). Só leitura."""
+    try:
+        return loc.evaluate(_VISIBILIDADE_JS, timeout=timeout_ms)
+    except Exception:
+        return None
+
+
+def escolher_canvas(candidatos, visibilidade) -> tuple[int, str]:
+    """``candidatos``: [(área, índice, caixa)] válidos, na ordem do DOM. Devolve (índice, nota).
+
+    15/12/2026: depois de uma reconexão completa, a hipótese é que o Windows App mantenha no DOM
+    um canvas da sessão anterior (até maior: 1919x959 contra 1918x838). A regra antiga (maior área,
+    o primeiro no empate) poderia capturar esse canvas, e ``loc.screenshot`` o rola para a vista.
+    Com mais de um candidato: só os com o centro dentro da janela; entre eles, o único no topo;
+    sem um único no topo, o de maior área entre os visíveis; sem visível nenhum, a regra antiga.
+    Com um candidato só, nada muda (nenhuma leitura extra)."""
+    def antiga(pool):
+        melhor = None
+        for item in pool:
+            if melhor is None or item[0] > melhor[0]:
+                melhor = item
+        return melhor[1]
+
+    if len(candidatos) == 1:
+        return candidatos[0][1], ""
+    info = {c[1]: (visibilidade(c[1]) or {}) for c in candidatos}
+    dentro = [c for c in candidatos if info[c[1]].get("dentro") is True]
+    pool = dentro or candidatos
+    topo = [c for c in pool if info[c[1]].get("topo") is True]
+    indice = topo[0][1] if len(topo) == 1 else antiga(pool)
+
+    def flags(chave):
+        return "".join("1" if info[c[1]].get(chave) is True else "0" for c in candidatos)
+
+    tamanhos = ",".join(f"{int(c[2]['width'])}x{int(c[2]['height'])}" for c in candidatos)
+    nota = (f"canvas={len(candidatos)} tamanhos={tamanhos} dentro={flags('dentro')} topo={flags('topo')} "
+            f"escolhido={[c[1] for c in candidatos].index(indice)} antiga={[c[1] for c in candidatos].index(antiga(candidatos))}")
+    return indice, nota
+
+
 def refresh(page) -> View:
     locs = page.locator("canvas")
-    chosen = None
+    candidatos = []
     for index in range(locs.count()):
         box = caixa_canvas(locs.nth(index), CAPTURA_CANVAS_MS)
         if box and box["width"] >= 400 and box["height"] >= 300:
-            if chosen is None or box["width"] * box["height"] > chosen[0]:
-                chosen = (box["width"] * box["height"], index, box)
-    if chosen is None:
+            candidatos.append((box["width"] * box["height"], index, box))
+    if not candidatos:
         raise RuntimeError("canvas remoto sem dimensao valida")
-    _, index, box = chosen
+    index, escolha = escolher_canvas(candidatos, lambda i: visibilidade_canvas(locs.nth(i)))
+    box = next(c[2] for c in candidatos if c[1] == index)
     loc = locs.nth(index)
     png = loc.screenshot(type="png", timeout=15000)
     bgr = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
@@ -279,6 +376,7 @@ def refresh(page) -> View:
         float(box["x"]),
         float(box["y"]),
         capture_id=_CAPTURES,
+        escolha=escolha,
     )
 
 

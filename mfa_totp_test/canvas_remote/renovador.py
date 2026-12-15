@@ -585,6 +585,26 @@ def evidencia_da_etapa(textos: list[str], rc: int | None, *, prazo_excedido: boo
     return {"credencial_na_etapa": valor, "etapa": etapa}, etapa
 
 
+# Impressão da tela da parada (dHash 64 bits do canvas classificado, sem conteúdo), para a API
+# reconhecer duas falhas seguidas sobre a mesma tela sem progresso (14/12/2026: três automáticas
+# sobre a mesma captura). Só é enviada com SIAA_EVIDENCIA_TELA=1: a API anterior recusa campos
+# desconhecidos na evidência (400), então o executor só liga isto depois da API aceitar ``tela``.
+_TELA_DHASH = re.compile(r"\btela_dhash=([0-9a-f]{16})\b")
+EVIDENCIA_TELA_ENV = "SIAA_EVIDENCIA_TELA"
+
+
+def tela_da_parada(textos: list[str]) -> str | None:
+    """dHash da última linha ``diagnostico captura … tela_dhash=…`` antes da parada, ou None."""
+    achado = None
+    for t in textos:
+        if t.startswith("parado "):
+            break
+        if t.startswith("diagnostico captura "):
+            m = _TELA_DHASH.search(t)
+            achado = m.group(1) if m else achado
+    return achado
+
+
 def etapa_interrompida(textos: list[str]) -> str | None:
     """Etapa da linha ``etapa_interrompida <etapa> …`` da coleta (a primeira), ou None."""
     for texto in textos:
@@ -682,6 +702,9 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
         login = "nao_executado"
 
     evidencia, etapa = evidencia_da_etapa(textos, rc, prazo_excedido=prazo_excedido)
+    tela = tela_da_parada(textos) if os.environ.get(EVIDENCIA_TELA_ENV) == "1" else None
+    if tela is not None:
+        evidencia = {**evidencia, "tela": tela}
 
     def r(estado: str, erro: str | None) -> Resultado:
         # Depois de credencial enviada não existe `cancelada`.

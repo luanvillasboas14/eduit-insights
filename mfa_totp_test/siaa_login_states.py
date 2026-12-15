@@ -410,6 +410,44 @@ def _moldura_do_portal(blob: str) -> bool:
     )
 
 
+# Diagnóstico da tela desconhecida (15/12/2026): três automáticas seguidas (14/12 20:58, 21:06,
+# 21:27) pararam em ``desconhecida`` diante do SIAA autenticado, e o log só trazia sinais de MFA.
+# Estes critérios são os mesmos de ``_is_siaa_authenticated``/``_moldura_do_portal``, um a um, como
+# 0/1, e os nomes dos marcadores do Entra encontrados (palavras fixas do código). Nenhum texto lido
+# da tela entra na linha.
+_EXCLUSOES_PORTAL = (
+    ("verifique", r"verifique sua identidade"),
+    ("entrar_office", r"entrar com office"),
+    ("escolha_conta", r"escolha uma conta"),
+    ("insira_senha", r"insira a senha"),
+    ("inserir_codigo", r"inserir codigo"),
+    ("aprovar", r"aprovar solicitacao"),
+    ("negada", r"solicitacao negada"),
+)
+
+
+def criterios_portal(blob: str) -> str:
+    """``portal endereco=0 moldura=0 marca=1 sair=1 inicio=1 aba=1 sessao=1 modulos=1
+    entra=- exclusao=- linhas=N``. Só nomes e 0/1."""
+    entra = [m.replace(" ", "_") for m in _ENTRA_MARKERS if m in blob]
+    exclusao = [nome for nome, padrao in _EXCLUSOES_PORTAL if _match(blob, padrao)]
+    campos = (
+        ("endereco", _match(blob, r"siaa", r"cruzeirodosul")),
+        ("moldura", _moldura_do_portal(blob)),
+        ("marca", _match(blob, r"cruzeiro do sul")),
+        ("sair", _match(blob, r"\bsair\b")),
+        ("inicio", _match(blob, r"\binicio\b")),
+        ("aba", _match(blob, r"consulta academica", r"consulta alunos\W{0,3}caf", r"consulta de candidatos")),
+        ("sessao", _match(blob, r"\bportal\b", r"\binicio\b", r"\bsair\b", r"\bmenu\b", r"\bhome\b")),
+        ("modulos", _match(blob, r"academico", r"financeiro", r"tesouraria", r"consulta academica", r"modulo")),
+    )
+    return " ".join(
+        ["portal", *(f"{nome}={int(bool(v))}" for nome, v in campos),
+         f"entra={','.join(entra) or '-'}", f"exclusao={','.join(exclusao) or '-'}",
+         f"caracteres={len(blob)}"]
+    )
+
+
 def _is_siaa_authenticated(blob: str) -> bool:
     """Endereço do SIAA, controle da sessão e um módulo. Um termo isolado não basta."""
     if _match(
