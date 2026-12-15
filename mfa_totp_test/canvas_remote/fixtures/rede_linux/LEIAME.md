@@ -80,3 +80,8 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
 - `filtro_financeiro_seta_da_pagina_recorte_falha.png`: recorte **real** gravado pela coleta na própria
   recusa (rn-85f99088, captura 47), origem x 1396, y 170 (114x24): seta, contorno do campo em foco e
   "consu". Usado em `test_filtro_campo_estrutura.py`.
+- `rede_financeiro_nome_celula_c78.png`: recorte **real** gravado pela parada de `rn-200c5277` (14/12/2026
+  ~15:50 UTC, `financeiro_busca`, `nome_nao_exato`), captura 78, canvas 1919x838: x 1447–1917, y 110–834
+  (do início da coluna Nome menos 8 px ao fim do painel), só o DevTools. Uma linha `consultaTesouraria.jsf`
+  200 xhr, iniciador `jquery.js.jsf`. A página do SIAA à esquerda não foi gravada; os testes a recompõem
+  com `rede_financeiro_com_rede_do_academico.png`. Base de `test_rede_nome_celula.py`.
