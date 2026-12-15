@@ -114,15 +114,28 @@ class SoTextoQuandoInseguraTest(unittest.TestCase):
         self.assertIn("captura omitida sanitizacao insegura", marcas)
 
     def test_diagnostico_da_decisao_sem_imagem(self):
+        """Revisão do #80: sem sanitização garantida (imagem que não decodifica), só o texto."""
+        chamadas = []
+        vista = type("V", (), {"bgr": _logon_com_nome()})()
+        desfecho = la.Outcome("parado", "motivo", 0, capture_id=3, vista=vista)
+        with patch.object(la, "sanitizar_diagnostico", side_effect=la.CapturaInsegura("x")), patch(
+            "canvas_remote.paradas.preservar", side_effect=lambda png, texto, origem: chamadas.append((png, texto))
+        ):
+            self.assertFalse(la._guardar_diagnostico(desfecho))
+        self.assertIsNone(chamadas[0][0])
+        self.assertIn("omitida", chamadas[0][1])
+
+    def test_diagnostico_da_decisao_com_ocr_falho_fica_estrutural(self):
+        """Revisão do #80: o OCR falhar não expõe nada — a pixelação não depende dele."""
         chamadas = []
         vista = type("V", (), {"bgr": _logon_com_nome()})()
         desfecho = la.Outcome("parado", "motivo", 0, capture_id=3, vista=vista)
         with patch.object(la, "_ocultar_captura", side_effect=la.CapturaInsegura("x")), patch(
             "canvas_remote.paradas.preservar", side_effect=lambda png, texto, origem: chamadas.append((png, texto))
         ):
-            self.assertFalse(la._guardar_diagnostico(desfecho))
-        self.assertIsNone(chamadas[0][0])
-        self.assertIn("omitida", chamadas[0][1])
+            self.assertTrue(la._guardar_diagnostico(desfecho))
+        self.assertIsNotNone(chamadas[0][0])
+        self.assertIn("sanitizacao=estrutural", chamadas[0][1])
 
 
 if __name__ == "__main__":
