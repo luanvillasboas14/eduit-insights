@@ -1586,14 +1586,14 @@ def estado_inicial(ler_uma, mark, deadline: float, *, limite: float = LIMITE_EST
 
         estado, seq = wae.estado_estavel(ler_e_guardar, leituras=3, intervalo=0.5, dormir=dormir)
         if estado == "desconhecido" and _ambigua(ultima.get("v")):
-            estado = "ambiguo"
+            estado = "canvas_ambiguo"
         if estado != anterior:
             mark(f"windows_app estado={estado} leituras={seq}")
             anterior = estado
         if estado in ESTADOS_INICIAIS_ACEITOS:
             return estado
         if agora() >= fim:
-            if estado in {"dialogo:outro", "ambiguo"}:
+            if estado in {"dialogo:outro", "canvas_ambiguo"}:
                 mark(f"parado windows_app estado {estado}")
                 return None
             mark(f"windows_app estado inicial indefinido ({estado}); segue o fluxo existente")

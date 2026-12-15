@@ -199,7 +199,7 @@ class EstadoInicialTest(unittest.TestCase):
         dois = {**_SEM_CANVAS, "canvases": [{"w": 1918, "h": 838}, {"w": 1919, "h": 959}]}
         marcas = []
         self.assertIsNone(la.estado_inicial(lambda: dois, marcas.append, 1e9, dormir=dormir, agora=agora))
-        self.assertEqual(marcas[-1], "parado windows_app estado ambiguo")
+        self.assertEqual(marcas[-1], "parado windows_app estado canvas_ambiguo")
 
     def test_pagina_em_branco_ou_ilegivel_segue_o_fluxo_existente(self) -> None:
         for leitura in (_SEM_CANVAS, None):
@@ -217,7 +217,7 @@ class EstadoInicialTest(unittest.TestCase):
 
     def test_renovador_mapeia(self) -> None:
         from canvas_remote import renovador
-        r = renovador.resultado_da_prova(["login remoto", "parado windows_app estado ambiguo"], 1)
+        r = renovador.resultado_da_prova(["login remoto", "parado windows_app estado canvas_ambiguo"], 1)
         self.assertEqual((r.erro, r.credenciais_enviadas), ("tela_desconhecida", False))
 
 
