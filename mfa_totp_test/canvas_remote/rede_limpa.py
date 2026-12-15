@@ -111,6 +111,7 @@ class LeituraLista:
     releitura: str = ""              # "<confirmadas>/<relidas>" das células Nome relidas (vazio: nenhuma)
     redirecionado: tuple[float, ...] = ()  # linhas com Status 3xx (redirecionamento observado na Rede)
     releitura_celulas: str = ""      # "<confirmadas>/<relidas>" das células Status/Tipo relidas
+    contraditorio: tuple[float, ...] = ()  # linhas em que painel e célula leram valores concretos diferentes
 
 
 def _compacto(texto: str) -> str:
@@ -132,6 +133,7 @@ class LinhaLida:
     caixa_nome: tuple[float, float, float, float] | None = None  # palavras do nome (sem o ícone)
     status: str = ""             # texto compacto da célula Status ("200", "302", ...)
     faixa: tuple[float, float] | None = None  # topo e base das palavras da linha
+    contraditoria: bool = False  # painel e célula leram Status ou Tipo concretos e diferentes
 
 
 TOL_AGRUPAR = 8  # px: palavras da mesma linha da lista
@@ -410,7 +412,30 @@ def ler_lista(view, spec: dict) -> LeituraLista | None:
         releitura=f"{confirmadas}/{relidas}" if relidas else "",
         redirecionado=tuple(l.y for l in linhas if _redirecionado(l)),
         releitura_celulas=celulas,
+        contraditorio=tuple(l.y for l in linhas if l.contraditoria),
     )
+
+
+# Revisão do #80 (15/12/2026): a célula só CORRIGE uma leitura ilegível do painel; ela nunca vence uma
+# leitura concreta e diferente. Concreto = Status com 3 dígitos ou estado textual do DevTools (falha,
+# cancelado, bloqueado, pendente); Tipo da lista de tipos do DevTools. Se painel e célula leem valores
+# concretos e diferentes (ex.: painel 404 e célula 200; painel "fetch" e célula "xhr"; painel 200 e
+# célula 302), a linha fica ``contraditoria`` e a busca é recusada (``leitura_contraditoria``).
+_STATUS_CONCRETO = re.compile(r"^(\d{3}|\(?falha\)?|\(?failed\)?|\(?cancelad[oa]\)?|\(?canceled\)?"
+                              r"|\(?bloquead[oa]\)?|\(?blocked\)?|\(?pendente\)?|\(?pending\)?)$")
+_TIPOS_CONCRETOS = frozenset({
+    "documento", "document", "xhr", "fetch", "script", "folhadeestilo", "stylesheet", "png", "jpeg", "gif",
+    "svg+xml", "webp", "x-icon", "fonte", "font", "outro", "other", "ping", "preflight", "manifesto",
+    "manifest", "wasm", "websocket", "texto", "text", "midia", "media", "eventsource", "redirecionamento",
+})
+
+
+def _status_concreto(valor: str) -> bool:
+    return bool(valor) and bool(_STATUS_CONCRETO.match(valor))
+
+
+def _tipo_concreto(valor: str) -> bool:
+    return valor in _TIPOS_CONCRETOS
 
 
 def _reler_status_tipo(view, layout, linhas, exatas, spec) -> tuple[list[LinhaLida], str]:
@@ -434,6 +459,12 @@ def _reler_status_tipo(view, layout, linhas, exatas, spec) -> tuple[list[LinhaLi
         relidas += 1
         status = reler_celula(view, st[0] - 2, st[1] - 1, l.faixa) or ""
         lido = reler_celula(view, tp[0] - 2, tp[1] - 1, l.faixa) or ""
+        status_painel = "200" if l.ok_200 else l.status
+        contra = ((_status_concreto(status_painel) and _status_concreto(status) and status != status_painel)
+                  or (_tipo_concreto(l.tipo) and _tipo_concreto(lido) and lido != l.tipo))
+        if contra:
+            saida.append(replace(l, contraditoria=True))
+            continue
         novo = replace(
             l,
             status=status if _STATUS_3XX.match(status) or status == "200" else l.status,
@@ -514,6 +545,8 @@ def avaliar_requisicoes_buscar(leitura: LeituraLista | None, spec: dict) -> tupl
             return (), "nome_ambiguo"
         if _perto(leitura.exato, y) != 1:
             return (), "nome_nao_exato"
+        if _perto(leitura.contraditorio, y):
+            return (), "leitura_contraditoria"
         if _perto(leitura.redirecionado, y):
             return (), "redirecionado"
         if _perto(leitura.documento, y) != 1:

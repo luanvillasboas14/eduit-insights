@@ -91,6 +91,60 @@ class Captura78De15DezTest(unittest.TestCase):
                 self.assertEqual(nota, "0/1")
 
 
+class ContradicaoPainelCelulaTest(unittest.TestCase):
+    """Revisão do #80: a célula só corrige leitura ilegível; valor concreto diferente recusa a busca."""
+
+    _LAYOUT = type("L", (), {"columns": {"nome": (1455, 1597), "status": (1597, 1642),
+                                         "tipo": (1642, 1689), "iniciador": (1689, 1790)}})()
+
+    def _linha(self, status: str, ok_200: bool, tipo: str) -> rl.LinhaLida:
+        return rl.LinhaLida(361.0, "consultatesouraria.jsf", ok_200, False, 1461.0, False, tipo,
+                            (1473.0, 355.0, 1585.0, 367.0), status, (355.0, 367.0))
+
+    def _reler(self, linha, celulas):
+        with patch.object(rl, "reler_celula", side_effect=celulas):
+            return rl._reler_status_tipo(None, self._LAYOUT, [linha], [361.0], FIN)
+
+    def _avaliar(self, linhas):
+        l = linhas[0]
+        leitura = rl.LeituraLista((), (l.y,), tuple(x.y for x in linhas if x.ok_200), (l.y,),
+                                  tuple(x.y for x in linhas if rl._tipo_ok(x, FIN)), (),
+                                  redirecionado=tuple(x.y for x in linhas if rl._redirecionado(x)),
+                                  contraditorio=tuple(x.y for x in linhas if x.contraditoria))
+        return rl.avaliar_requisicoes_buscar(leitura, FIN)[1]
+
+    def test_contradicoes_recusam(self) -> None:
+        casos = [
+            ("404 no painel, 200 na célula", self._linha("404", False, "xhr"), ["200", "xhr"]),
+            ("fetch no painel, xhr na célula", self._linha("200", True, "fetch"), ["200", "xhr"]),
+            ("200 no painel, 302 na célula", self._linha("200", True, "xhn"), ["302", "xhr"]),
+            ("falha no painel, 200 na célula", self._linha("(falha)", False, "xhr"), ["200", "xhr"]),
+            ("documento no painel, xhr na célula", self._linha("", False, "documento"), ["200", "xhr"]),
+        ]
+        for nome, linha, celulas in casos:
+            with self.subTest(nome):
+                linhas, nota = self._reler(linha, celulas)
+                self.assertTrue(linhas[0].contraditoria)
+                self.assertEqual(nota, "0/1")
+                self.assertEqual(self._avaliar(linhas), "leitura_contraditoria")
+
+    def test_ilegivel_no_painel_e_corrigido(self) -> None:
+        for linha in (self._linha("2o0", False, "xhn"), self._linha("", False, ""), self._linha("200xhr", False, "")):
+            with self.subTest(status=linha.status, tipo=linha.tipo):
+                linhas, nota = self._reler(linha, ["200", "xhr"])
+                self.assertFalse(linhas[0].contraditoria)
+                self.assertEqual((nota, self._avaliar(linhas)), ("1/1", "ok"))
+
+    def test_celula_ilegivel_nao_contradiz(self) -> None:
+        linhas, _n = self._reler(self._linha("404", False, "xhr"), ["4o4", "xhr"])
+        self.assertFalse(linhas[0].contraditoria)
+        self.assertEqual(self._avaliar(linhas), "sem_200")
+
+    def test_mesmo_valor_nao_contradiz(self) -> None:
+        linhas, _n = self._reler(self._linha("200", True, "xhn"), ["200", "xhr"])
+        self.assertEqual(self._avaliar(linhas), "ok")
+
+
 class Captura20Redirecionamento302Test(unittest.TestCase):
     """302 real: estado próprio, antes do Tipo; não vira ok nem tipo_nao_xhr."""
 
