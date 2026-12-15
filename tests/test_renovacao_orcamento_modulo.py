@@ -337,6 +337,33 @@ class RevisaoTest(_Proposta):
         self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
         self.assertIn("renovacao", {c.tipo for c in self.alerta().values()})
 
+    def test_saldo_exposto_e_o_efetivo_com_o_teto_comum(self) -> None:
+        """Revisão de 15/12: duas falhas de login do Financeiro deixam 1 no teto comum; o Acadêmico,
+        que entra com 0 execuções próprias, não pode aparecer com saldo 3."""
+        from src import alertas
+
+        self.falha_login("financeiro")
+        self.falha_login("financeiro")
+        self.expira("academico", "financeiro", em=self.t)
+        rep = self.ep()["repeticao"]
+        self.assertEqual(rep["teto_login"], {"usadas": 2, "limite": 3})
+        self.assertEqual(rep["limite_por_modulo"], renovacao.LIMITE_EXECUCOES_POR_MODULO)
+        self.assertEqual(rep["execucoes_por_modulo"].get("financeiro"), 2)
+        self.assertEqual(rep["saldo_por_modulo"]["academico"], 1)
+        self.assertEqual(rep["saldo_por_modulo"]["financeiro"], 1)
+        estado = renovacao.ler_estado()[0]
+        for m in ("academico", "financeiro"):
+            self.assertEqual(renovacao.saldo_modulo(estado, estado["episodio"], m, self.t) > 0,
+                             renovacao.modulo_com_saldo(estado, estado["episodio"], m, self.t), m)
+        # O 3º login falho esgota os dois — o saldo 1 exposto era exatamente o que restava.
+        self.falha_login("academico", "financeiro")
+        self.expira("academico", "financeiro", em=self.t)
+        rep = self.ep()["repeticao"]
+        self.assertEqual((rep["saldo_por_modulo"]["academico"], rep["saldo_por_modulo"]["financeiro"]), (0, 0))
+        textos = " ".join(c.texto + " " + c.motivo
+                          for c in alertas.condicoes(alertas.coletar(), self.t, alertas.Config())[0].values())
+        self.assertIn("login compartilhado no episódio: 3 de 3", textos)
+
     def test_academico_repetindo_com_episodio_acima_de_3(self) -> None:
         """Painel, alerta e espaçamento seguem o saldo do módulo, não o contador do episódio."""
         from src import alertas, espacamento_pings

@@ -385,7 +385,9 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
             usadas = ", ".join(f"{_ROTULO_MODULO.get(m, m)} {(me_.get(m) or {}).get('execucoes', 0)} de "
                                f"{renovacao.LIMITE_EXECUCOES_POR_MODULO}"
                                for m in renovacao.modulos_ativos() if m in me_)
-            motivos.append(f"Tentativas automáticas desde o último sucesso: {usadas}. Logins automáticos em 24 h: "
+            motivos.append(f"Tentativas automáticas desde o último sucesso: {usadas}. Falhas do login "
+                           f"compartilhado no episódio: {renovacao.falhas_teto_login(ep)} de "
+                           f"{renovacao.LIMITE_EXECUCOES_AUTOMATICAS}. Logins automáticos em 24 h: "
                            f"{len(renovacao._logins_recentes(estado, agora))} de {renovacao.LIMITE_LOGINS_AUTOMATICOS}.")
         elif bloqueados and orc and _politica_ativa():
             motivos.append(f"Tentativas automáticas usadas: {orc.get('execucoes')} de {orc.get('limite')}.")

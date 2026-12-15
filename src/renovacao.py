@@ -188,13 +188,23 @@ def _modulo_sem_orcamento(ep: dict, m: str) -> bool:
         # Teto comum do login: falhas de autenticação e de interface SOMADAS (o total não mudou
         # com a separação de 15/12; ela só serve ao diagnóstico e à regra de tela sem progresso).
         orc = ep["orcamento"]
-        if orc.get("falhas_login", 0) + orc.get("falhas_interface", 0) >= LIMITE_EXECUCOES_AUTOMATICAS:
+        if falhas_teto_login(ep) >= LIMITE_EXECUCOES_AUTOMATICAS:
             # O login é compartilhado: falhas dele esgotam todos os módulos, inclusive um que
             # entre depois no episódio (senão ganharia saldo novo para repetir o mesmo login).
             return True
         return ep["modulos_estado"][m].get("execucoes", 0) >= LIMITE_EXECUCOES_POR_MODULO
     orc = ep["orcamento"]
     return orc["execucoes"] >= orc["limite"]
+
+
+def falhas_teto_login(ep: dict) -> int:
+    orc = ep["orcamento"]
+    return orc.get("falhas_login", 0) + orc.get("falhas_interface", 0)
+
+
+def saldo_teto_login(ep: dict) -> int:
+    """Falhas de login que ainda cabem no teto comum do episódio (compartilhado pelos módulos)."""
+    return max(LIMITE_EXECUCOES_AUTOMATICAS - falhas_teto_login(ep), 0)
 
 
 def modulo_com_saldo(estado: dict, ep: dict, m: str, agora: datetime) -> bool:
@@ -213,8 +223,12 @@ def saldo_modulo(estado: dict, ep: dict, m: str, agora: datetime) -> int:
     if not modulo_com_saldo(estado, ep, m, agora):
         return 0
     if orcamento_por_modulo():
+        # O saldo exposto é o EFETIVO: o menor entre o do módulo, o do teto comum do login e o do
+        # limite global (revisão de 15/12: antes o teto comum não entrava, e o painel mostrava saldo
+        # que a política não concederia).
         proprio = LIMITE_EXECUCOES_POR_MODULO - ep["modulos_estado"][m].get("execucoes", 0)
-        return max(min(proprio, LIMITE_LOGINS_AUTOMATICOS - len(_logins_recentes(estado, agora))), 0)
+        return max(min(proprio, saldo_teto_login(ep),
+                       LIMITE_LOGINS_AUTOMATICOS - len(_logins_recentes(estado, agora))), 0)
     orc = ep["orcamento"]
     return max(orc["limite"] - orc["execucoes"], 0)
 
@@ -1609,6 +1623,11 @@ def _repeticao_publica(estado: dict, obs: dict, agora: datetime) -> dict:
             "limite_logins_24h": LIMITE_LOGINS_AUTOMATICOS,
             "falhas_login": orc.get("falhas_login", 0),
             "falhas_interface": orc.get("falhas_interface", 0),
+            # Os três limites que a política aplica, com o que já foi usado em cada um; o saldo
+            # por módulo acima já é o mínimo deles.
+            "limite_por_modulo": LIMITE_EXECUCOES_POR_MODULO,
+            "execucoes_por_modulo": {m: me[m].get("execucoes", 0) for m in modulos_ativos() if m in me},
+            "teto_login": {"usadas": falhas_teto_login(ep), "limite": LIMITE_EXECUCOES_AUTOMATICAS},
         }
     return {
         **extra,
