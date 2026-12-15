@@ -387,7 +387,9 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
                                for m in renovacao.modulos_ativos() if m in me_)
             motivos.append(f"Tentativas automáticas desde o último sucesso: {usadas}. Falhas do login "
                            f"compartilhado no episódio: {renovacao.falhas_teto_login(ep)} de "
-                           f"{renovacao.LIMITE_EXECUCOES_AUTOMATICAS}. Logins automáticos em 24 h: "
+                           f"{renovacao.LIMITE_EXECUCOES_AUTOMATICAS}. Falhas de interface sem credencial: "
+                           f"{orc.get('falhas_interface', 0)} de {renovacao.LIMITE_FALHAS_INTERFACE}. "
+                           f"Logins automáticos em 24 h: "
                            f"{len(renovacao._logins_recentes(estado, agora))} de {renovacao.LIMITE_LOGINS_AUTOMATICOS}.")
         elif bloqueados and orc and _politica_ativa():
             motivos.append(f"Tentativas automáticas usadas: {orc.get('execucoes')} de {orc.get('limite')}.")

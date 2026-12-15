@@ -150,6 +150,13 @@ ORCAMENTO_MODULO_ENV = "SIAA_RENOVACAO_ORCAMENTO_MODULO"
 LIMITE_EXECUCOES_POR_MODULO = 3       # execuções automáticas do módulo desde o último sucesso dele
 LIMITE_LOGINS_AUTOMATICOS = 6         # "logins automáticos" na janela móvel, global (ver abaixo)
 JANELA_LOGINS_S = 24 * 3600
+# Candidato 15/12/2026 (auditoria): falha TÉCNICA de interface, com prova de que nenhuma credencial
+# saiu, não consome os limites de AUTENTICAÇÃO (teto de falhas de login do episódio e limite global de
+# logins em 24 h). Ela tem teto próprio por episódio, compartilhado pelos módulos (o login é um só):
+# sem ele, a falha de interface no login devolveria o saldo dos módulos não tentados e não seria
+# limitada por nada. A proteção contra repetir credenciais não muda: o que pode ter enviado
+# credencial continua em ``falhas_login`` e só repete com ``credencial_na_etapa == "nao"``.
+LIMITE_FALHAS_INTERFACE = 3
 # O que conta como "login automático" no limite global: cada EXECUÇÃO AUTOMÁTICA ATRIBUÍDA ao
 # executor (``sondar`` devolve ``renovar``), uma vez por execução, no instante da atribuição.
 # Conta mesmo que a execução pare antes de autenticar, não envie credencial ou seja cancelada
@@ -185,9 +192,10 @@ def _modulo_sem_orcamento(ep: dict, m: str) -> bool:
     """Com a proposta: saldo do próprio módulo e teto de falhas de login do episódio. Sem ela:
     saldo do episódio (comportamento atual)."""
     if orcamento_por_modulo():
-        # Teto comum do login: falhas de autenticação e de interface SOMADAS (o total não mudou
-        # com a separação de 15/12; ela só serve ao diagnóstico e à regra de tela sem progresso).
+        # Tetos comuns do login (compartilhado pelos módulos): autenticação e interface, separados.
         orc = ep["orcamento"]
+        if orc.get("falhas_interface", 0) >= LIMITE_FALHAS_INTERFACE:
+            return True  # teto próprio da interface (login compartilhado, sem credencial)
         if falhas_teto_login(ep) >= LIMITE_EXECUCOES_AUTOMATICAS:
             # O login é compartilhado: falhas dele esgotam todos os módulos, inclusive um que
             # entre depois no episódio (senão ganharia saldo novo para repetir o mesmo login).
@@ -198,13 +206,25 @@ def _modulo_sem_orcamento(ep: dict, m: str) -> bool:
 
 
 def falhas_teto_login(ep: dict) -> int:
-    orc = ep["orcamento"]
-    return orc.get("falhas_login", 0) + orc.get("falhas_interface", 0)
+    """Falhas de AUTENTICAÇÃO do episódio (podem ter enviado credencial). Interface fica fora."""
+    return ep["orcamento"].get("falhas_login", 0)
 
 
 def saldo_teto_login(ep: dict) -> int:
-    """Falhas de login que ainda cabem no teto comum do episódio (compartilhado pelos módulos)."""
-    return max(LIMITE_EXECUCOES_AUTOMATICAS - falhas_teto_login(ep), 0)
+    """Falhas de login que ainda cabem nos tetos comuns do episódio (autenticação e interface)."""
+    return max(min(LIMITE_EXECUCOES_AUTOMATICAS - falhas_teto_login(ep),
+                   LIMITE_FALHAS_INTERFACE - ep["orcamento"].get("falhas_interface", 0)), 0)
+
+
+def _devolver_login_global(estado: dict, ex: dict) -> None:
+    """Execução automática que comprovadamente não enviou credencial não é uma autenticação: sai do
+    limite global. ``_finalizar`` roda uma vez por execução. Sem relato (interrompida, incerta) ou
+    cancelada, continua contada (conservador)."""
+    marca = ex.get("_atribuida_em")
+    logins = list(estado.get("logins_automaticos") or [])
+    if marca in logins:
+        logins.remove(marca)
+        estado["logins_automaticos"] = logins
 
 
 def modulo_com_saldo(estado: dict, ep: dict, m: str, agora: datetime) -> bool:
@@ -239,7 +259,9 @@ def _logins_do_historico(execs: dict[str, dict]) -> list[str]:
     que não conhece o campo e o descarta ao gravar)."""
     saida = sorted(ex["inicio"] for ex in execs.values()
                    if ex.get("tipo") == "automatica" and isinstance(ex.get("inicio"), str)
-                   and parse_iso(ex["inicio"]) is not None)
+                   and parse_iso(ex["inicio"]) is not None
+                   and not (ex.get("estado") == "falhou" and ex.get("login") != "ok"
+                            and _sem_credencial_comprovado(ex)))
     return saida[-50:]
 
 
@@ -974,6 +996,7 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
             # limite global e pela regra de tela sem progresso.
             if orcamento_por_modulo() and _sem_credencial_comprovado(ex):
                 ep["orcamento"]["falhas_interface"] = ep["orcamento"].get("falhas_interface", 0) + 1
+                _devolver_login_global(estado, ex)
             else:
                 ep["orcamento"]["falhas_login"] = ep["orcamento"].get("falhas_login", 0) + 1
         for m in solicitados:
@@ -1628,6 +1651,7 @@ def _repeticao_publica(estado: dict, obs: dict, agora: datetime) -> dict:
             "limite_por_modulo": LIMITE_EXECUCOES_POR_MODULO,
             "execucoes_por_modulo": {m: me[m].get("execucoes", 0) for m in modulos_ativos() if m in me},
             "teto_login": {"usadas": falhas_teto_login(ep), "limite": LIMITE_EXECUCOES_AUTOMATICAS},
+            "teto_interface": {"usadas": orc.get("falhas_interface", 0), "limite": LIMITE_FALHAS_INTERFACE},
         }
     return {
         **extra,

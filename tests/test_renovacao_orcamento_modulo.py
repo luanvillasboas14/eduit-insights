@@ -146,7 +146,7 @@ class IncidenteComPropostaTest(_Proposta):
             r = self.sondar(self.t)
             self.assertEqual((r["acao"], r["modulos"]), ("renovar", ["financeiro"]))
             renovacao.concluir(r["execucao_id"], {"estado": "falhou", "login": "falhou", "erro": "tela_desconhecida",
-                                                  "modulos": {"financeiro": FALHOU}, "credenciais_enviadas": False,
+                                                  "modulos": {"financeiro": FALHOU}, "credenciais_enviadas": True,
                                                   "evidencia": ev, "duracao_ms": 1000}, self.t)
             self.avancar(minutes=20)
         ep = self.ep()
@@ -306,7 +306,7 @@ class RevisaoTest(_Proposta):
         r = self.sondar(self.t)
         self.assertEqual(r["acao"], "renovar", self.decisao())
         renovacao.concluir(r["execucao_id"], {"estado": "falhou", "login": "falhou", "erro": "tela_desconhecida",
-                                              "modulos": {m: FALHOU for m in r["modulos"]}, "credenciais_enviadas": False,
+                                              "modulos": {m: FALHOU for m in r["modulos"]}, "credenciais_enviadas": True,
                                               "evidencia": _EV_SEM_CREDENCIAL, "duracao_ms": 1000}, self.t)
         self.avancar(minutes=20)
         return r
@@ -444,7 +444,10 @@ class NaoExecutadoTest(_Proposta):
                          {"academico": 0, "financeiro": 0})
         self.assertEqual(ep["orcamento"].get("falhas_login", 0) + ep["orcamento"].get("falhas_interface", 0), 1)
         self.assertEqual(ep["orcamento"]["execucoes"], 1)
-        self.assertEqual(len(estado["logins_automaticos"]), 1)
+        # Candidato 15/12: a falha comprovadamente sem credencial é de interface; conta no teto
+        # próprio da interface e sai do limite global de AUTENTICAÇÕES.
+        self.assertEqual(ep["orcamento"].get("falhas_interface", 0), 1)
+        self.assertEqual(len(estado["logins_automaticos"]), 0)
 
     def test_so_o_modulo_nao_tentado_e_devolvido(self) -> None:
         self.expira("academico", "financeiro", em=self.t)
@@ -606,3 +609,104 @@ class CategoriasSemFlagTest(_Proposta):
 if __name__ == "__main__":  # pragma: no cover
     import unittest
     unittest.main()
+
+
+class InterfaceForaDosLimitesDeAutenticacaoTest(_Proposta):
+    """Candidato 15/12/2026 (auditoria): falha técnica de interface com prova de que nenhuma
+    credencial saiu não consome o teto de autenticação nem o limite global de 24 h; tem teto próprio
+    por episódio. O que pode ter enviado credencial continua contando e protegido contra repetição."""
+
+    def falha(self, mods=("academico",), cred=False, ev=None, tela=None) -> dict:
+        self.expira(*mods, em=self.t)
+        r = self.sondar(self.t)
+        self.assertEqual(r["acao"], "renovar", self.decisao())
+        evidencia = dict(ev if ev is not None else _EV_REMOTO_NAO)
+        if tela:
+            evidencia["tela"] = tela
+        renovacao.concluir(r["execucao_id"], {"estado": "falhou", "login": "falhou", "erro": "tela_desconhecida",
+                                              "modulos": {m: NAO_EXEC for m in r["modulos"]},
+                                              "credenciais_enviadas": cred, "evidencia": evidencia,
+                                              "duracao_ms": 1000}, self.t)
+        self.avancar(minutes=20)
+        return r
+
+    def test_interface_nao_consome_teto_de_autenticacao_nem_limite_global(self) -> None:
+        self.falha(tela=_TELA_A)
+        self.falha(tela=_TELA_B)
+        estado = renovacao.ler_estado()[0]
+        orc = estado["episodio"]["orcamento"]
+        self.assertEqual((orc.get("falhas_login", 0), orc["falhas_interface"]), (0, 2))
+        self.assertEqual(renovacao.falhas_teto_login(estado["episodio"]), 0)
+        self.assertEqual(estado["logins_automaticos"], [])
+        rep = self.ep()["repeticao"]
+        self.assertEqual(rep["teto_login"], {"usadas": 0, "limite": 3})
+        self.assertEqual(rep["teto_interface"], {"usadas": 2, "limite": renovacao.LIMITE_FALHAS_INTERFACE})
+
+    def test_teto_proprio_da_interface_limita_mesmo_com_saldo_devolvido(self) -> None:
+        """Falha no login: os dois módulos não tentados recebem o saldo de volta (#77); sem o teto
+        próprio, nada limitaria a repetição."""
+        for tela in (_TELA_A, _TELA_B, "00112233445566ff"):
+            self.falha(mods=("academico", "financeiro"), tela=tela)
+        ep = self.ep()
+        self.assertEqual({m: d["execucoes"] for m, d in ep["modulos_estado"].items()}, {"academico": 0, "financeiro": 0})
+        me = self.ep()["modulos_estado"]
+        self.assertEqual({m: (d["bloqueado"], d["bloqueio_motivo"]) for m, d in me.items()},
+                         {m: (True, "orcamento_esgotado") for m in ("academico", "financeiro")})
+        self.expira("academico", "financeiro", em=self.t)
+        self.assertEqual(self.sondar(self.t)["acao"], "nenhuma")
+        self.assertFalse(self.decisao()[0])
+        self.assertEqual(renovacao.ler_estado()[0]["logins_automaticos"], [])
+
+    def test_credencial_possivelmente_enviada_continua_no_teto_e_no_global(self) -> None:
+        self.falha(cred=True)  # local já enviou: falha de autenticação
+        estado = renovacao.ler_estado()[0]
+        self.assertEqual((estado["episodio"]["orcamento"].get("falhas_login"),
+                          estado["episodio"]["orcamento"].get("falhas_interface", 0)), (1, 0))
+        self.assertEqual(len(estado["logins_automaticos"]), 1)
+
+    def test_sem_prova_de_nao_envio_nao_repete_e_conta_como_autenticacao(self) -> None:
+        self.falha(ev={"credencial_na_etapa": "desconhecido", "etapa": "login_remoto"})
+        estado = renovacao.ler_estado()[0]
+        me = estado["episodio"]["modulos_estado"]["academico"]
+        self.assertEqual(estado["episodio"]["orcamento"].get("falhas_login"), 1)
+        self.assertEqual(len(estado["logins_automaticos"]), 1)
+        self.assertFalse(me["repetir"])  # proteção contra repetir credencial preservada
+        self.assertTrue(me["bloqueado"])
+
+    def test_reconstrucao_do_global_exclui_interface_comprovada(self) -> None:
+        self.falha(tela=_TELA_A)
+        self.falha(cred=True)
+        path = renovacao.estado_path()
+        bruto = json.loads(path.read_text(encoding="utf-8"))
+        esperado = bruto.pop("logins_automaticos")
+        path.write_text(json.dumps(bruto), encoding="utf-8")
+        self.assertEqual(len(esperado), 1)
+        self.assertEqual(renovacao.ler_estado()[0]["logins_automaticos"], esperado)
+
+    def test_alerta_mostra_os_dois_tetos(self) -> None:
+        from src import alertas
+
+        for tela in (_TELA_A, _TELA_B, "00112233445566ff"):
+            self.falha(mods=("academico", "financeiro"), tela=tela)
+        self.expira("academico", "financeiro", em=self.t)
+        self.sondar(self.t)
+        textos = " ".join(c.texto + " " + c.motivo
+                          for c in alertas.condicoes(alertas.coletar(), self.t, alertas.Config())[0].values())
+        self.assertIn("Falhas de interface sem credencial: 3 de 3", textos)
+        self.assertIn("login compartilhado no episódio: 0 de 3", textos)
+
+
+class InterfaceSemFlagTest(InterfaceForaDosLimitesDeAutenticacaoTest):
+    """Flag desligada: comportamento atual (falha sem login confirmado conta em ``falhas_login``)."""
+    FLAG = False
+
+    def test_interface_nao_consome_teto_de_autenticacao_nem_limite_global(self) -> None:
+        self.falha(tela=_TELA_A)
+        orc = self.ep()["orcamento"] if self.ep() else {}
+        self.assertEqual(orc.get("falhas_interface", 0), 0)
+
+    test_teto_proprio_da_interface_limita_mesmo_com_saldo_devolvido = None
+    test_credencial_possivelmente_enviada_continua_no_teto_e_no_global = None
+    test_sem_prova_de_nao_envio_nao_repete_e_conta_como_autenticacao = None
+    test_reconstrucao_do_global_exclui_interface_comprovada = None
+    test_alerta_mostra_os_dois_tetos = None
