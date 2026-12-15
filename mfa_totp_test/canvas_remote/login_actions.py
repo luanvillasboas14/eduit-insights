@@ -1200,6 +1200,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             mark("link direto aberto na nova transacao")
         else:
             mark("link direto aberto" if opened else "link direto ja aberto")
+        _diagnosticar_windows_app(page, mark)
         local_na_conexao = False
         while True:
             page = settle_after_local(
@@ -1256,6 +1257,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 fim()
             except RuntimeError as exc:
                 holder["view"] = None
+                _camada_local_persistente(page, holder, mark)
                 if isinstance(exc, CanvasNaoConfirmado) and str(exc) != holder.get("recusa"):
                     # Identidade do canvas não confirmada: nenhuma captura, nenhuma ação; a espera
                     # segue passiva (canvas_ausente) até o prazo da transição.
@@ -1473,6 +1475,41 @@ def _preservar_vista(vista, origem: str) -> None:
         except Exception:
             pass
         preservar(None, texto + "\ncaptura=omitida sanitizacao insegura", origem=origem)
+
+
+# 15/12/2026 (prova do #80): sem canvas utilizável, o laço remoto agora confere a camada LOCAL do
+# Windows App. Um diálogo local conhecido (configurações da sessão, login do recurso) ou a sessão
+# desconectada, visto em ``LEITURAS_CAMADA_LOCAL`` leituras seguidas (~1 s cada), encerra o
+# reconhecimento remoto com motivo explícito, em vez de esperar 20 s como "tela desconhecida". Não
+# clica: voltar à etapa do recurso dentro da mesma execução é a fase 2 da proposta.
+LEITURAS_CAMADA_LOCAL = 3
+
+
+def _camada_local_persistente(page, holder: dict, mark) -> None:
+    from canvas_remote import windows_app_estado as wae
+
+    estado = wae.classificar(wae.ler(page))
+    if estado in wae.LOCAIS_CONHECIDOS and estado == holder.get("camada_local"):
+        holder["camada_local_n"] = holder.get("camada_local_n", 1) + 1
+    else:
+        holder["camada_local"], holder["camada_local_n"] = estado, 1
+    if estado in wae.LOCAIS_CONHECIDOS and holder["camada_local_n"] == 1:
+        mark(f"observado camada local {estado}")
+    if estado in wae.LOCAIS_CONHECIDOS and holder["camada_local_n"] >= LEITURAS_CAMADA_LOCAL:
+        raise RuntimeError(f"camada local ativa {estado}")
+
+
+def _diagnosticar_windows_app(page, mark) -> None:
+    """Etapa inicial (só leitura): estado estável do Windows App antes de qualquer decisão. Nesta
+    fase só registra; não muda o caminho."""
+    from canvas_remote import windows_app_estado as wae
+
+    try:
+        estado, seq = wae.estado_estavel(lambda: wae.ler(page), leituras=3, intervalo=0.5)
+    except Exception as exc:  # noqa: BLE001
+        mark(f"windows_app estado=indisponivel {type(exc).__name__}")
+        return
+    mark(f"windows_app estado={estado} leituras={seq}")
 
 
 def unknown_should_stop(elapsed: float) -> bool:

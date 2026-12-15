@@ -67,10 +67,34 @@ def _cands(*caixas):
 
 class EscolhaCanvasTest(unittest.TestCase):
 
-    def test_um_canvas_nao_le_visibilidade(self) -> None:
-        def nunca(_i):
-            raise AssertionError("não deveria ler")
-        self.assertEqual(ca.escolher_canvas(_cands((0, 41, 1918, 838)), nunca), (0, ""))
+    def test_um_canvas_visivel_sem_nota(self) -> None:
+        vis = {0: {"dentro": True, "topo": True, "modal": False, "unused": False}}
+        self.assertEqual(ca.escolher_canvas(_cands((0, 41, 1918, 838)), vis.get), (0, ""))
+
+    def test_um_canvas_com_dialogo_local_por_cima_recusa(self) -> None:
+        """15/12 17:44Z: ``.rdp-conn-modal`` cobrindo a página inteira."""
+        vis = {0: {"dentro": True, "topo": False, "modal": True, "unused": False}}
+        i, nota = ca.escolher_canvas(_cands((0, 41, 1918, 838)), vis.get)
+        self.assertIsNone(i)
+        self.assertIn("modal=1", nota)
+
+    def test_um_canvas_sem_leitura_recusa(self) -> None:
+        self.assertIsNone(ca.escolher_canvas(_cands((0, 41, 1918, 838)), lambda _i: None)[0])
+
+    def test_um_canvas_fora_da_janela_recusa(self) -> None:
+        vis = {0: {"dentro": False, "topo": False, "modal": False}}
+        self.assertIsNone(ca.escolher_canvas(_cands((0, 2000, 1918, 838)), vis.get)[0])
+
+    def test_um_canvas_sem_topo_serve_com_nota(self) -> None:
+        """Camada de entrada transparente não verificada: topo falso sozinho não recusa, mas fica na nota."""
+        vis = {0: {"dentro": True, "topo": False, "modal": False, "unused": False}}
+        i, nota = ca.escolher_canvas(_cands((0, 41, 1918, 838)), vis.get)
+        self.assertEqual(i, 0)
+        self.assertIn("topo=0", nota)
+
+    def test_varios_com_modal_por_cima_do_topo_recusa(self) -> None:
+        vis = {0: {"dentro": True, "topo": True, "modal": True}, 1: {"dentro": False, "topo": False}}
+        self.assertIsNone(ca.escolher_canvas(_cands((0, 41, 1918, 838), (0, 2000, 1919, 959)), vis.get)[0])
 
     def test_canvas_antigo_maior_fora_da_janela_perde(self) -> None:
         vis = {0: {"dentro": False, "topo": False}, 1: {"dentro": True, "topo": True}}
@@ -404,6 +428,86 @@ class SanitizacaoEstruturalTest(unittest.TestCase):
         png, texto = guardado[0]
         self.assertIsNotNone(png)
         self.assertIn("sanitizacao=estrutural", texto)
+
+
+
+_LEITURA_1744 = {  # leitura local real de 15/12 17:5xZ, só marcadores (sem texto)
+    "url": "https://windows.cloud.microsoft/webclient/avd/a/b", "modal_conexao": True, "conectar_visivel": True,
+    "senha_visivel": False, "modais": 1, "desconectado": False, "carregando": False,
+    "canvases": [{"w": 0, "h": 0, "unused": True}] * 4,
+}
+
+
+class EstadoWindowsAppTest(unittest.TestCase):
+
+    def test_classificacao(self) -> None:
+        from canvas_remote import windows_app_estado as wae
+        base = {**_LEITURA_1744, "modal_conexao": False, "conectar_visivel": False, "modais": 0}
+        casos = {
+            "dialogo:configuracoes_sessao": _LEITURA_1744,
+            "sessao_ativa": {**base, "canvases": [{"w": 1918, "h": 838, "unused": False}] + [{"w": 0, "h": 0}] * 3},
+            "desconectada": {**base, "desconectado": True},
+            "carregando": {**base, "carregando": True},
+            "dialogo:login_recurso": {**base, "senha_visivel": True},
+            "dialogo:outro": {**base, "modais": 1, "canvases": [{"w": 1918, "h": 838}]},
+            "catalogo": {**base, "url": "https://windows.cloud.microsoft/"},
+            "autenticacao_microsoft": {**base, "url": "https://login.microsoftonline.com/x"},
+            "desconhecido": {**base, "canvases": [{"w": 1918, "h": 838}, {"w": 1919, "h": 959}]},
+        }
+        for esperado, leitura in casos.items():
+            with self.subTest(esperado):
+                self.assertEqual(wae.classificar(leitura), esperado)
+        self.assertEqual(wae.classificar(None), "desconhecido")
+        self.assertEqual(wae.classificar({**base, "url": "https://exemplo.test/"}), "desconhecido")
+
+    def test_estado_estavel(self) -> None:
+        from canvas_remote import windows_app_estado as wae
+        ativa = {**_LEITURA_1744, "modal_conexao": False, "conectar_visivel": False, "modais": 0,
+                 "canvases": [{"w": 1918, "h": 838}]}
+        seq = iter([ativa, _LEITURA_1744, _LEITURA_1744])
+        self.assertEqual(wae.estado_estavel(lambda: next(seq), dormir=lambda _s: None),
+                         ("dialogo:configuracoes_sessao", "sessao_ativa,dialogo:configuracoes_sessao,dialogo:configuracoes_sessao"))
+        seq = iter([ativa, _LEITURA_1744, ativa, _LEITURA_1744])
+        self.assertEqual(wae.estado_estavel(lambda: next(seq), dormir=lambda _s: None)[0], "instavel")
+
+
+class CamadaLocalNoLacoRemotoTest(unittest.TestCase):
+    """O laço remoto sem canvas confere a camada local e para com motivo explícito, sem clicar."""
+
+    def test_dialogo_persistente_encerra_na_terceira_leitura(self) -> None:
+        from canvas_remote import windows_app_estado as wae
+        holder, marcas = {}, []
+        with patch.object(wae, "ler", return_value=_LEITURA_1744):
+            la._camada_local_persistente(object(), holder, marcas.append)
+            la._camada_local_persistente(object(), holder, marcas.append)
+            with self.assertRaises(RuntimeError) as cm:
+                la._camada_local_persistente(object(), holder, marcas.append)
+        self.assertEqual(str(cm.exception), "camada local ativa dialogo:configuracoes_sessao")
+        self.assertEqual(marcas, ["observado camada local dialogo:configuracoes_sessao"])
+
+    def test_dialogo_passageiro_nao_encerra(self) -> None:
+        from canvas_remote import windows_app_estado as wae
+        holder = {}
+        ativa = {**_LEITURA_1744, "modal_conexao": False, "conectar_visivel": False, "modais": 0,
+                 "canvases": [{"w": 1918, "h": 838}]}
+        with patch.object(wae, "ler", side_effect=[_LEITURA_1744, _LEITURA_1744, ativa, _LEITURA_1744, _LEITURA_1744]):
+            for _ in range(5):
+                la._camada_local_persistente(object(), holder, lambda _m: None)
+
+    def test_carregando_nao_encerra(self) -> None:
+        from canvas_remote import windows_app_estado as wae
+        holder = {}
+        carregando = {**_LEITURA_1744, "modal_conexao": False, "conectar_visivel": False, "modais": 0, "carregando": True}
+        with patch.object(wae, "ler", return_value=carregando):
+            for _ in range(10):
+                la._camada_local_persistente(object(), holder, lambda _m: None)
+
+    def test_renovador_mapeia_sem_credencial(self) -> None:
+        from canvas_remote import renovador
+        linhas = ["login remoto", "observado camada local dialogo:configuracoes_sessao",
+                  "parado camada local ativa dialogo:configuracoes_sessao"]
+        r = renovador.resultado_da_prova(linhas, 1)
+        self.assertEqual((r.erro, r.credenciais_enviadas), ("tela_desconhecida", False))
 
 
 if __name__ == "__main__":

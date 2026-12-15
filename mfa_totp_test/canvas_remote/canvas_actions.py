@@ -297,12 +297,21 @@ def canvas_ready(page, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> bool:
 
 # Visibilidade do canvas na página LOCAL do Windows App (não no Edge remoto, que é só pixel):
 # o centro do canvas está na janela e é ele (ou um filho) que está no topo nesse ponto.
+# ``modal``: algum diálogo LOCAL visível do Windows App (ex.: ``.rdp-conn-modal``, "Nas configurações
+# da sessão") cobre o centro do canvas — prova direta de que o canvas não é a tela em uso, sem depender
+# de ``elementFromPoint`` (que pode encontrar uma camada de entrada transparente do cliente).
+# ``unused``: classe que o cliente põe nos canvas fora de uso (vista em 15/12; só diagnóstico).
 _VISIBILIDADE_JS = """el => {
   const r = el.getBoundingClientRect();
   const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   const dentro = cx >= 0 && cy >= 0 && cx < window.innerWidth && cy < window.innerHeight;
   const t = dentro ? document.elementFromPoint(cx, cy) : null;
-  return {dentro: dentro, topo: !!t && (t === el || el.contains(t))};
+  const modal = [...document.querySelectorAll('.rdp-conn-modal,[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]')]
+    .some(m => { const b = m.getBoundingClientRect(); const cs = getComputedStyle(m);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0 &&
+             cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom && !m.contains(el); });
+  const unused = (el.className || '').toString().split(/\\s+/).includes('unused');
+  return {dentro: dentro, topo: !!t && (t === el || el.contains(t)), modal: modal, unused: unused};
 }"""
 
 
@@ -328,28 +337,39 @@ INTERVALO_RELEITURA_CANVAS_S = 0.3
 def escolher_canvas(candidatos, visibilidade) -> tuple[int | None, str]:
     """``candidatos``: [(área, índice, caixa)] válidos, na ordem do DOM. Devolve (índice ou None, nota).
 
-    15/12/2026 (revisão do #80): com mais de um candidato, a identidade só é confirmada quando
-    EXATAMENTE UM tem o centro dentro da janela E está no topo nesse ponto (``elementFromPoint``
-    na página LOCAL do Windows App). Ambiguidade (zero ou vários no topo), nenhum visível ou falha
-    na leitura da visibilidade de QUALQUER candidato devolvem None: não há mais escolha pelo maior. Com um candidato só,
-    nada muda (nenhuma leitura extra), como em todas as provas até aqui."""
-    if len(candidatos) == 1:
-        return candidatos[0][1], ""
+    Revisão do #80 (15/12/2026):
+    - Mais de um candidato: a identidade só é confirmada quando EXATAMENTE UM tem o centro na janela,
+      está no topo nesse ponto e não tem diálogo local por cima. Ambiguidade, nenhum visível ou falha
+      na leitura de QUALQUER candidato → None.
+    - Um candidato só: a visibilidade também é lida (uma avaliação no DOM local). Falha na leitura,
+      centro fora da janela ou diálogo local cobrindo o centro → None. ``topo`` falso sozinho NÃO
+      recusa aqui: numa sessão viva o cliente pode ter uma camada de entrada transparente sobre o
+      canvas (não verificado); ele fica na nota para coletar evidência antes de virar regra."""
     info = {c[1]: visibilidade(c[1]) for c in candidatos}
-    confirmados = [c for c in candidatos
-                   if (info[c[1]] or {}).get("dentro") is True and (info[c[1]] or {}).get("topo") is True]
     lidos = all(isinstance(info[c[1]], dict) for c in candidatos)
-    indice = confirmados[0][1] if lidos and len(confirmados) == 1 else None
+
+    def ok(c, exigir_topo):
+        v = info[c[1]] or {}
+        return (v.get("dentro") is True and v.get("modal") is not True
+                and (v.get("topo") is True or not exigir_topo))
+
+    if len(candidatos) == 1:
+        indice = candidatos[0][1] if lidos and ok(candidatos[0], False) else None
+    else:
+        confirmados = [c for c in candidatos if ok(c, True)]
+        indice = confirmados[0][1] if lidos and len(confirmados) == 1 else None
 
     def flags(chave):
         return "".join("?" if info[c[1]] is None else ("1" if info[c[1]].get(chave) is True else "0")
                        for c in candidatos)
 
+    if len(candidatos) == 1 and indice is not None and flags("topo") == "1" and flags("unused") == "0":
+        return indice, ""  # caso normal: nenhuma nota (o log continua igual ao de sempre)
     tamanhos = ",".join(f"{int(c[2]['width'])}x{int(c[2]['height'])}" for c in candidatos)
     ordem = [c[1] for c in candidatos]
     escolhido = ordem.index(indice) if indice is not None else "nenhum"
     nota = (f"canvas={len(candidatos)} tamanhos={tamanhos} dentro={flags('dentro')} topo={flags('topo')} "
-            f"escolhido={escolhido}")
+            f"modal={flags('modal')} unused={flags('unused')} escolhido={escolhido}")
     return indice, nota
 
 
