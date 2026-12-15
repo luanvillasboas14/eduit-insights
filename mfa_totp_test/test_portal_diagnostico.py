@@ -76,21 +76,42 @@ class EscolhaCanvasTest(unittest.TestCase):
         vis = {0: {"dentro": False, "topo": False}, 1: {"dentro": True, "topo": True}}
         i, nota = ca.escolher_canvas(_cands((0, 2000, 1919, 959), (0, 41, 1918, 838)), vis.get)
         self.assertEqual(i, 1)
-        self.assertIn("escolhido=1 antiga=0", nota)
+        self.assertIn("escolhido=1", nota)
         self.assertIn("tamanhos=1919x959,1918x838", nota)
 
     def test_dois_visiveis_vale_o_do_topo(self) -> None:
         vis = {0: {"dentro": True, "topo": False}, 1: {"dentro": True, "topo": True}}
         self.assertEqual(ca.escolher_canvas(_cands((0, 41, 1918, 838), (0, 41, 1918, 838)), vis.get)[0], 1)
 
-    def test_sem_topo_unico_vale_a_maior_area_entre_os_visiveis(self) -> None:
+    def test_sem_topo_unico_recusa_em_vez_do_maior(self) -> None:
         vis = {0: {"dentro": True, "topo": False}, 1: {"dentro": True, "topo": False}, 2: {"dentro": False}}
         cands = _cands((0, 41, 800, 600), (0, 41, 1918, 838), (0, 2000, 1919, 959))
-        self.assertEqual(ca.escolher_canvas(cands, vis.get)[0], 1)
+        i, nota = ca.escolher_canvas(cands, vis.get)
+        self.assertIsNone(i)
+        self.assertIn("escolhido=nenhum", nota)
 
-    def test_sem_leitura_de_visibilidade_mantem_a_regra_antiga(self) -> None:
+    def test_dois_no_topo_recusa(self) -> None:
+        vis = {0: {"dentro": True, "topo": True}, 1: {"dentro": True, "topo": True}}
+        self.assertIsNone(ca.escolher_canvas(_cands((0, 41, 1918, 838), (0, 41, 1918, 838)), vis.get)[0])
+
+    def test_nenhum_visivel_recusa(self) -> None:
+        vis = {0: {"dentro": False, "topo": False}, 1: {"dentro": False, "topo": False}}
+        self.assertIsNone(ca.escolher_canvas(_cands((0, 2000, 1918, 838), (0, 3000, 1919, 959)), vis.get)[0])
+
+    def test_topo_fora_da_janela_nao_conta(self) -> None:
+        vis = {0: {"dentro": False, "topo": True}, 1: {"dentro": True, "topo": False}}
+        self.assertIsNone(ca.escolher_canvas(_cands((0, 41, 1918, 838), (0, 41, 1918, 838)), vis.get)[0])
+
+    def test_sem_leitura_de_visibilidade_recusa(self) -> None:
         cands = _cands((0, 41, 1918, 838), (0, 2000, 1919, 959))
-        self.assertEqual(ca.escolher_canvas(cands, lambda _i: None)[0], 1)
+        i, nota = ca.escolher_canvas(cands, lambda _i: None)
+        self.assertIsNone(i)
+        self.assertIn("dentro=?? topo=??", nota)
+
+    def test_leitura_parcial_nao_confirma_o_unico_lido(self) -> None:
+        """Se a visibilidade de algum candidato não pôde ser lida, ele pode ser o verdadeiro: recusa."""
+        vis = {0: {"dentro": True, "topo": True}, 1: None}
+        self.assertIsNone(ca.escolher_canvas(_cands((0, 41, 1918, 838), (0, 41, 1918, 838)), vis.get)[0])
 
 
 class _Loc:
@@ -126,6 +147,55 @@ class _Pagina:
 
     def screenshot(self, type="png", timeout=None):  # noqa: A002
         return self.png
+
+
+class RefreshTest(unittest.TestCase):
+
+    def test_releitura_passiva_confirma_na_segunda_leitura(self) -> None:
+        import cv2
+        import numpy as np
+        png = cv2.imencode(".png", np.zeros((838, 1918, 3), np.uint8))[1].tobytes()
+        ambiguo, certo = {"dentro": True, "topo": False}, {"dentro": True, "topo": True}
+
+        class LocSeq(_Loc):
+            def __init__(self, box, seq):
+                super().__init__(box, None)
+                self.seq = list(seq)
+
+            def evaluate(self, _js, timeout=None):
+                return self.seq.pop(0) if len(self.seq) > 1 else self.seq[0]
+
+            def screenshot(self, type="png", timeout=None):  # noqa: A002
+                return png
+
+        a = LocSeq({"x": 0, "y": 2000, "width": 1919, "height": 959}, [ambiguo, {"dentro": False, "topo": False}])
+        b = LocSeq({"x": 0, "y": 41, "width": 1918, "height": 838}, [ambiguo, certo])
+        dormidas = []
+        v = ca.refresh(_Pagina([a, b]), dormir=dormidas.append)
+        self.assertEqual(v.loc, b)
+        self.assertEqual(dormidas, [ca.INTERVALO_RELEITURA_CANVAS_S])
+        self.assertTrue(v.escolha.endswith("escolhido=1 leituras=2"))
+
+    def test_ambiguo_em_todas_as_leituras_recusa_sem_captura(self) -> None:
+        class LocSemCaptura(_Loc):
+            def screenshot(self, *a, **k):
+                raise AssertionError("não deveria capturar")
+
+        vis = {"dentro": True, "topo": False}
+        itens = [LocSemCaptura({"x": 0, "y": 41, "width": 1918, "height": 838}, vis),
+                 LocSemCaptura({"x": 0, "y": 41, "width": 1919, "height": 959}, vis)]
+        dormidas = []
+        with self.assertRaises(ca.CanvasNaoConfirmado) as cm:
+            ca.refresh(_Pagina(itens), dormir=dormidas.append)
+        self.assertEqual(len(dormidas), ca.RELEITURAS_CANVAS)
+        self.assertIn("escolhido=nenhum leituras=3", str(cm.exception))
+        self.assertIsInstance(cm.exception, RuntimeError)  # chamadores tratam como canvas indisponível
+
+    def test_erro_na_visibilidade_recusa(self) -> None:
+        itens = [_Loc({"x": 0, "y": 41, "width": 1918, "height": 838}, RuntimeError("x")),
+                 _Loc({"x": 0, "y": 41, "width": 1919, "height": 959}, RuntimeError("x"))]
+        with self.assertRaises(ca.CanvasNaoConfirmado):
+            ca.refresh(_Pagina(itens), dormir=lambda _s: None)
 
 
 class InventarioTest(unittest.TestCase):
@@ -226,7 +296,7 @@ class RenovadorTest(unittest.TestCase):
         from canvas_remote import renovador
 
         linhas = ["login remoto", "observado remoto estado=desconhecida ambiguo=sim canvas=sim",
-                  "observado canvas=2 tamanhos=1919x959,1918x838 dentro=01 topo=01 escolhido=1 antiga=0",
+                  "observado canvas=2 tamanhos=1919x959,1918x838 dentro=01 topo=01 escolhido=1",
                   "diagnostico portal endereco=0 moldura=1 marca=1 sair=1 inicio=1 aba=1 sessao=1 modulos=1 "
                   "entra=- exclusao=- caracteres=900",
                   "diagnostico canvas_total=2 0:1919x959@0,2000 d=0 t=0 | 1:1918x838@0,41 d=1 t=1",
@@ -250,6 +320,89 @@ class RenovadorTest(unittest.TestCase):
         self.assertEqual(r.evidencia, {"credencial_na_etapa": "nao", "etapa": "login_remoto",
                                        "tela": "0123456789abcdef"})
         self.assertIsNone(renovador.tela_da_parada(["parado x", "diagnostico captura tela_dhash=0123456789abcdef"]))
+
+
+class SanitizacaoEstruturalTest(unittest.TestCase):
+    """Revisão do #80: a imagem preservada não depende só do OCR para ficar sem dado pessoal."""
+
+    def _tela(self):
+        import cv2
+        import numpy as np
+        bgr = np.full((838, 1918, 3), 235, np.uint8)
+        cv2.rectangle(bgr, (0, 0), (1918, 60), (90, 40, 20), -1)
+        for i, y in enumerate(range(150, 700, 45)):
+            cv2.putText(bgr, f"Fulano Beltrano {i} conta.exemplo@dominio.test", (200, y),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.9, (20, 20, 20), 2)
+        return bgr
+
+    def _png(self, bgr):
+        import cv2
+        return cv2.imencode(".png", bgr)[1].tobytes()
+
+    def _blocos_uniformes(self, bgr, bloco):
+        h, w = bgr.shape[:2]
+        for y in range(0, (h // bloco) * bloco, bloco):
+            for x in range(0, (w // bloco) * bloco, bloco):
+                cel = bgr[y:y + bloco, x:x + bloco]
+                if int(cel.max()) - int(cel.min()) > 0:
+                    return False
+        return True
+
+    def test_pixela_mesmo_se_o_ocr_nao_cobrir_nada(self) -> None:
+        import cv2
+        import numpy as np
+        png = self._png(self._tela())
+        with patch.object(la, "_ocultar_captura", lambda b: b):  # OCR "falhou em achar" tudo
+            saida, tecnico = la.sanitizar_diagnostico(png)
+        img = cv2.imdecode(np.frombuffer(saida, np.uint8), cv2.IMREAD_COLOR)
+        bloco = la._bloco_estrutural(1918)
+        self.assertGreaterEqual(bloco, 30)
+        h, w = img.shape[:2]
+        self.assertTrue(self._blocos_uniformes(img[: (h // bloco) * bloco, : (w // bloco) * bloco], bloco))
+        self.assertIn("sanitizacao=estrutural", tecnico)
+        self.assertRegex(tecnico, r"^tamanho=1918x838 dhash=[0-9a-f]{16} brilho=\d+ bordas4x4=[0-9a-f]{16} ")
+
+    def test_pixela_mesmo_se_o_ocr_levantar(self) -> None:
+        with patch.object(la, "_ocultar_captura", side_effect=RuntimeError("tesseract")):
+            saida, _t = la.sanitizar_diagnostico(self._png(self._tela()))
+        self.assertTrue(saida.startswith(b"\x89PNG"))
+
+    def test_saida_sem_texto_legivel(self) -> None:
+        import cv2
+        import numpy as np
+        import pytesseract
+        from tesseract_paths import configure_pytesseract
+        configure_pytesseract()
+        saida, _t = la.sanitizar_diagnostico(self._png(self._tela()))
+        img = cv2.imdecode(np.frombuffer(saida, np.uint8), cv2.IMREAD_COLOR)
+        lido = pytesseract.image_to_string(img)
+        for proibido in ("fulano", "beltrano", "conta", "exemplo", "dominio", "@"):
+            self.assertNotIn(proibido, lido.lower())
+
+    def test_imagem_ilegivel_vira_so_texto(self) -> None:
+        with self.assertRaises(la.CapturaInsegura):
+            la.sanitizar_diagnostico(b"nao e png")
+
+    def test_preservar_vista_sem_sanitizacao_guarda_so_dados_tecnicos(self) -> None:
+        guardado = []
+        vista = View(None, 1918.0, 838.0, 1918, 838, self._tela(), 0, 0, capture_id=3)
+        with patch.object(la, "sanitizar_diagnostico", side_effect=la.CapturaInsegura("x")), \
+                patch("canvas_remote.paradas.preservar", lambda png, texto, origem: guardado.append((png, texto))):
+            la._preservar_vista(vista, "login-canvas")
+        png, texto = guardado[0]
+        self.assertIsNone(png)
+        self.assertIn("captura=omitida sanitizacao insegura", texto)
+        self.assertIn("dhash=", texto)
+        self.assertNotIn("Fulano", texto)
+
+    def test_preservar_vista_grava_estrutural(self) -> None:
+        guardado = []
+        vista = View(None, 1918.0, 838.0, 1918, 838, self._tela(), 0, 0, capture_id=4)
+        with patch("canvas_remote.paradas.preservar", lambda png, texto, origem: guardado.append((png, texto))):
+            la._preservar_vista(vista, "login-canvas")
+        png, texto = guardado[0]
+        self.assertIsNotNone(png)
+        self.assertIn("sanitizacao=estrutural", texto)
 
 
 if __name__ == "__main__":

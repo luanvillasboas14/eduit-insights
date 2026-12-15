@@ -314,49 +314,69 @@ def visibilidade_canvas(loc, timeout_ms: int = OBSERVACAO_CANVAS_MS) -> dict | N
         return None
 
 
-def escolher_canvas(candidatos, visibilidade) -> tuple[int, str]:
-    """``candidatos``: [(área, índice, caixa)] válidos, na ordem do DOM. Devolve (índice, nota).
+class CanvasNaoConfirmado(RuntimeError):
+    """Mais de um canvas e nenhum identificado sem ambiguidade (visível e no topo). Nenhuma
+    captura é devolvida: quem chama trata como canvas indisponível e não interage."""
 
-    15/12/2026: depois de uma reconexão completa, a hipótese é que o Windows App mantenha no DOM
-    um canvas da sessão anterior (até maior: 1919x959 contra 1918x838). A regra antiga (maior área,
-    o primeiro no empate) poderia capturar esse canvas, e ``loc.screenshot`` o rola para a vista.
-    Com mais de um candidato: só os com o centro dentro da janela; entre eles, o único no topo;
-    sem um único no topo, o de maior área entre os visíveis; sem visível nenhum, a regra antiga.
-    Com um candidato só, nada muda (nenhuma leitura extra)."""
-    def antiga(pool):
-        melhor = None
-        for item in pool:
-            if melhor is None or item[0] > melhor[0]:
-                melhor = item
-        return melhor[1]
 
+# Releitura passiva antes de recusar: só leitura do DOM local (caixas e visibilidade), sem captura,
+# sem clique e sem tecla. 3 leituras em ~0,6 s cobrem a troca de canvas durante a reconexão.
+RELEITURAS_CANVAS = 2
+INTERVALO_RELEITURA_CANVAS_S = 0.3
+
+
+def escolher_canvas(candidatos, visibilidade) -> tuple[int | None, str]:
+    """``candidatos``: [(área, índice, caixa)] válidos, na ordem do DOM. Devolve (índice ou None, nota).
+
+    15/12/2026 (revisão do #80): com mais de um candidato, a identidade só é confirmada quando
+    EXATAMENTE UM tem o centro dentro da janela E está no topo nesse ponto (``elementFromPoint``
+    na página LOCAL do Windows App). Ambiguidade (zero ou vários no topo), nenhum visível ou falha
+    na leitura da visibilidade de QUALQUER candidato devolvem None: não há mais escolha pelo maior. Com um candidato só,
+    nada muda (nenhuma leitura extra), como em todas as provas até aqui."""
     if len(candidatos) == 1:
         return candidatos[0][1], ""
-    info = {c[1]: (visibilidade(c[1]) or {}) for c in candidatos}
-    dentro = [c for c in candidatos if info[c[1]].get("dentro") is True]
-    pool = dentro or candidatos
-    topo = [c for c in pool if info[c[1]].get("topo") is True]
-    indice = topo[0][1] if len(topo) == 1 else antiga(pool)
+    info = {c[1]: visibilidade(c[1]) for c in candidatos}
+    confirmados = [c for c in candidatos
+                   if (info[c[1]] or {}).get("dentro") is True and (info[c[1]] or {}).get("topo") is True]
+    lidos = all(isinstance(info[c[1]], dict) for c in candidatos)
+    indice = confirmados[0][1] if lidos and len(confirmados) == 1 else None
 
     def flags(chave):
-        return "".join("1" if info[c[1]].get(chave) is True else "0" for c in candidatos)
+        return "".join("?" if info[c[1]] is None else ("1" if info[c[1]].get(chave) is True else "0")
+                       for c in candidatos)
 
     tamanhos = ",".join(f"{int(c[2]['width'])}x{int(c[2]['height'])}" for c in candidatos)
+    ordem = [c[1] for c in candidatos]
+    escolhido = ordem.index(indice) if indice is not None else "nenhum"
     nota = (f"canvas={len(candidatos)} tamanhos={tamanhos} dentro={flags('dentro')} topo={flags('topo')} "
-            f"escolhido={[c[1] for c in candidatos].index(indice)} antiga={[c[1] for c in candidatos].index(antiga(candidatos))}")
+            f"escolhido={escolhido}")
     return indice, nota
 
 
-def refresh(page) -> View:
-    locs = page.locator("canvas")
+def _candidatos_canvas(locs) -> list:
     candidatos = []
     for index in range(locs.count()):
         box = caixa_canvas(locs.nth(index), CAPTURA_CANVAS_MS)
         if box and box["width"] >= 400 and box["height"] >= 300:
             candidatos.append((box["width"] * box["height"], index, box))
-    if not candidatos:
-        raise RuntimeError("canvas remoto sem dimensao valida")
-    index, escolha = escolher_canvas(candidatos, lambda i: visibilidade_canvas(locs.nth(i)))
+    return candidatos
+
+
+def refresh(page, *, dormir=time.sleep) -> View:
+    locs = page.locator("canvas")
+    for tentativa in range(RELEITURAS_CANVAS + 1):
+        if tentativa:
+            dormir(INTERVALO_RELEITURA_CANVAS_S)
+        candidatos = _candidatos_canvas(locs)
+        if not candidatos:
+            raise RuntimeError("canvas remoto sem dimensao valida")
+        index, escolha = escolher_canvas(candidatos, lambda i: visibilidade_canvas(locs.nth(i)))
+        if index is not None:
+            break
+    else:
+        raise CanvasNaoConfirmado(f"canvas nao confirmado {escolha} leituras={RELEITURAS_CANVAS + 1}")
+    if escolha and tentativa:
+        escolha += f" leituras={tentativa + 1}"
     box = next(c[2] for c in candidatos if c[1] == index)
     loc = locs.nth(index)
     png = loc.screenshot(type="png", timeout=15000)

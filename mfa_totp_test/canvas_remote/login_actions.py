@@ -673,6 +673,70 @@ def _ocultar_captura(png: bytes) -> bytes:
     return codificada.tobytes()
 
 
+# 15/12/2026 (revisão do #80): o diagnóstico não depende só do OCR para ocultar dados pessoais —
+# a falha investigada é justamente de OCR. Segunda camada, independente do OCR: a imagem inteira é
+# pixelada em blocos de ``_BLOCO_ESTRUTURAL`` (≥ 30 px na largura de 1920), o que torna ilegível
+# qualquer texto de até esse tamanho (nomes, contas, dados do aluno) e mantém o leiaute (molduras,
+# painéis, cores), que é o que a investigação de tela desconhecida/canvas antigo precisa. Nenhuma
+# região do canvas remoto tem conteúdo garantidamente não pessoal (abas e títulos podem ter nome),
+# então não há região em resolução cheia. Sem imagem decodificável: só os dados técnicos.
+_BLOCO_ESTRUTURAL_MIN = 30
+
+
+def _bloco_estrutural(largura: int) -> int:
+    return max(_BLOCO_ESTRUTURAL_MIN, int(round(largura / 64)))
+
+
+def imagem_estrutural(bgr):
+    """Pixelação por blocos (média de área): ilegível por construção, sem OCR."""
+    import cv2
+
+    altura, largura = bgr.shape[:2]
+    bloco = _bloco_estrutural(largura)
+    pequena = cv2.resize(bgr, (max(1, largura // bloco), max(1, altura // bloco)), interpolation=cv2.INTER_AREA)
+    return cv2.resize(pequena, (largura, altura), interpolation=cv2.INTER_NEAREST)
+
+
+def dados_tecnicos_imagem(bgr) -> str:
+    """Só números: tamanho, dHash, brilho médio e densidade de bordas numa grade 4x4 (0–f)."""
+    import cv2
+
+    from canvas_remote.canvas_actions import dhash
+
+    altura, largura = bgr.shape[:2]
+    cinza = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    bordas = cv2.Canny(cinza, 60, 160)
+    grade = ""
+    for gy in range(4):
+        for gx in range(4):
+            cel = bordas[gy * altura // 4:(gy + 1) * altura // 4, gx * largura // 4:(gx + 1) * largura // 4]
+            grade += "%x" % min(15, int(cel.mean() / 255 * 100))
+    return (f"tamanho={largura}x{altura} dhash={dhash(bgr):016x} brilho={int(cinza.mean())} "
+            f"bordas4x4={grade}")
+
+
+def sanitizar_diagnostico(png: bytes) -> tuple[bytes, str]:
+    """(png estrutural, dados técnicos). Primeira camada: o OCR de ``_ocultar_captura`` (se o OCR
+    falhar, segue — a segunda camada não depende dele). Segunda: pixelação por blocos. Levanta
+    CapturaInsegura só quando a imagem não decodifica: o chamador grava só o texto."""
+    import cv2
+    import numpy as np
+
+    original = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if original is None:
+        raise CapturaInsegura("imagem ilegivel")
+    tecnico = dados_tecnicos_imagem(original)
+    try:
+        coberta = cv2.imdecode(np.frombuffer(_ocultar_captura(png), dtype=np.uint8), cv2.IMREAD_COLOR)
+    except Exception:
+        coberta = None
+    base = coberta if coberta is not None and coberta.shape == original.shape else original
+    ok, saida = cv2.imencode(".png", imagem_estrutural(base))
+    if not ok:
+        raise CapturaInsegura("codificacao recusada")
+    return saida.tobytes(), tecnico + f" sanitizacao=estrutural bloco={_bloco_estrutural(original.shape[1])}"
+
+
 def tela_de_codigo_restaurada(state_id: str) -> bool:
     """A primeira leitura remota já é a tela de código. Fechar o Chrome não a renova."""
     return state_id == "inserir_codigo"
@@ -726,10 +790,12 @@ def _guardar_diagnostico(outcome: Outcome) -> bool:
     try:
         if not ok:
             raise CapturaInsegura("codificacao recusada")
-        sanitizada = _ocultar_captura(png.tobytes())
+        sanitizada, tecnico = sanitizar_diagnostico(png.tobytes())
     except CapturaInsegura:
         preservar(None, texto + "captura=omitida sanitizacao insegura\n", origem="login-decisao")
         return False
+    texto += tecnico + "\n"
+    (pasta / "parada-decisao.txt").write_text(texto, encoding="utf-8")
     (pasta / "parada-decisao.png").write_bytes(sanitizada)
     preservar(sanitizada, texto, origem="login-decisao")
     return True
@@ -744,7 +810,8 @@ def _registrar_parada(page, mark, motivo: str) -> None:
     sanitizada = None
     texto = motivo.strip()
     try:
-        sanitizada = _guardar_parada(page, "parada-decisao.png")
+        sanitizada, tecnico = _guardar_parada(page, "parada-decisao.png")
+        texto += "\n" + tecnico
         mark("captura sanitizada parada-decisao")
     except CapturaInsegura:
         texto += "\ncaptura=omitida sanitizacao insegura"
@@ -757,16 +824,16 @@ def _registrar_parada(page, mark, motivo: str) -> None:
     mark(f"parada preservada {nome}" if nome else "parada nao preservada")
 
 
-def _guardar_parada(page, nome: str) -> bytes:
+def _guardar_parada(page, nome: str) -> tuple[bytes, str]:
     from pathlib import Path
 
     destino = Path(__file__).resolve().parent / "diagnostics" / nome
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.unlink(missing_ok=True)  # nunca deixa a imagem de outra parada no lugar desta
     png = page.screenshot(type="png", timeout=15000)
-    sanitizada = _ocultar_captura(png)
+    sanitizada, tecnico = sanitizar_diagnostico(png)
     destino.write_bytes(sanitizada)
-    return sanitizada
+    return sanitizada, tecnico
 
 
 def _observar_sem_acao(page, mark, segundos: float = 20.0) -> None:
@@ -1057,7 +1124,7 @@ def _safe_size(page) -> str:
 
 def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
     """Uma passagem: link direto, recurso e login remoto. Não coleta."""
-    from canvas_remote.canvas_actions import click_shot, open_direct_link, refresh
+    from canvas_remote.canvas_actions import CanvasNaoConfirmado, click_shot, open_direct_link, refresh
     from canvas_remote.login_gate import readiness_line
     from canvas_remote.resource_connect import (
         canvas_dispensa_recurso,
@@ -1181,8 +1248,13 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 fim = _marcar_duracao(mark, "captura canvas")
                 view = refresh(page)
                 fim()
-            except RuntimeError:
+            except RuntimeError as exc:
                 holder["view"] = None
+                if isinstance(exc, CanvasNaoConfirmado) and str(exc) != holder.get("recusa"):
+                    # Identidade do canvas não confirmada: nenhuma captura, nenhuma ação; a espera
+                    # segue passiva (canvas_ausente) até o prazo da transição.
+                    holder["recusa"] = str(exc)
+                    mark(f"observado {exc}")
                 return Observation(
                     url, configured, expected, False, "canvas_ausente", True, ""
                 )
@@ -1381,13 +1453,19 @@ def _preservar_vista(vista, origem: str) -> None:
 
     from canvas_remote.paradas import preservar
 
-    ok, png = cv2.imencode(".png", vista.bgr)
     texto = f"captura={vista.capture_id} origem=canvas_classificado"
     try:
+        ok, png = cv2.imencode(".png", vista.bgr)
         if not ok:
             raise CapturaInsegura("codificacao recusada")
-        preservar(_ocultar_captura(png.tobytes()), texto, origem=origem)
-    except CapturaInsegura:
+        sanitizada, tecnico = sanitizar_diagnostico(png.tobytes())
+        preservar(sanitizada, texto + "\n" + tecnico, origem=origem)
+    except Exception:
+        # Sem sanitização garantida: só os dados técnicos (quando a imagem ainda é lida).
+        try:
+            texto += "\n" + dados_tecnicos_imagem(vista.bgr)
+        except Exception:
+            pass
         preservar(None, texto + "\ncaptura=omitida sanitizacao insegura", origem=origem)
 
 
