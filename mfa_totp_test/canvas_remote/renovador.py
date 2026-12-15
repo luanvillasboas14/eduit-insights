@@ -387,7 +387,8 @@ _PARADAS_LOGIN = (
     ("politica_inesperada",
      ("aprovacao obrigatoria", "metodo local nao suportado", "tela de erro", "tela de recurso nao suportada")),
     # Sem confirmação do que aconteceu: tela não reconhecida (no início ou no meio do login).
-    ("tela_desconhecida", ("estado nao suportado", "diagnostico ", "transicao nao ocorreu")),
+    ("tela_desconhecida", ("estado nao suportado", "diagnostico ", "transicao nao ocorreu", "camada local ativa",
+                           "windows_app estado")),
     # Tempo do login esgotado (timeout), distinto de tela desconhecida.
     ("prazo_excedido", ("tempo esgotado",)),
 )
