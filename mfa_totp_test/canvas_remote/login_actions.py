@@ -1203,9 +1203,13 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
         _diagnosticar_windows_app(page, mark)
         from canvas_remote import windows_app_estado as _wae
 
-        if estado_inicial(lambda: _wae.ler(page), mark, deadline) is None:
+        inicial = estado_inicial(lambda: _wae.ler(page), mark, deadline)
+        if inicial is None:
             mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
             return 1
+        # Diálogo local estável no início: vai direto à etapa do recurso, sem deixar um canvas
+        # momentâneo dispensar a conexão (sequência de 15/12).
+        forcar_recurso = inicial in ESTADOS_INICIAIS_DE_RECURSO
         local_na_conexao = False
         retomada = {"feita": False}
         while True:  # uma passagem; no máximo uma retomada da conexão local (CamadaLocalAtiva)
@@ -1224,7 +1228,12 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                         canvas_up = True
                     except RuntimeError:
                         canvas_up = False
-                if canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
+                if forcar_recurso:
+                    forcar_recurso = False
+                    mark(f"estado inicial {inicial}; etapa do recurso")
+                    status, feitos, confirmed = open_resource(page, expected, deadline, mark=mark)
+                    resource_done = resource_done | feitos
+                elif canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
                     mark("canvas remoto ja visivel; conexao do recurso nao repetida")
                     status, confirmed = "canvas", False
                 else:
@@ -1541,33 +1550,54 @@ def motivo_sem_retomada(exc: BaseException, *, retomada_feita: bool, credencial_
     return None
 
 
-# Estado inicial estável (15/12/2026): o caminho só começa com a camada local num estado conhecido.
-# Desconhecido, instável (ex.: canvas que aparece e some) ou diálogo não reconhecido esperam até
-# ``LIMITE_ESTADO_INICIAL`` e, persistindo, interrompem a execução sem ação.
+# Estado inicial estável (15/12/2026): escolhe o caminho antes de qualquer ação. Estado conhecido e
+# estável segue na hora. Diálogo não reconhecido ou dois canvas ativos (ambiguidade) que persistem até
+# ``LIMITE_ESTADO_INICIAL`` interrompem a execução sem ação. Página em branco, ilegível ou instável
+# (canvas que aparece e some) segue para o fluxo existente, que tem esperas e paradas próprias.
 ESTADOS_INICIAIS_ACEITOS = frozenset({
     "sessao_ativa", "carregando", "catalogo", "autenticacao_microsoft", "desconectada",
     "dialogo:configuracoes_sessao", "dialogo:login_recurso",
 })
+ESTADOS_INICIAIS_DE_RECURSO = frozenset({"dialogo:configuracoes_sessao", "dialogo:login_recurso"})
 LIMITE_ESTADO_INICIAL = 20.0
 
 
+def _ambigua(leitura) -> bool:
+    ativos = [c for c in (leitura or {}).get("canvases") or ()
+              if c.get("w", 0) >= 400 and c.get("h", 0) >= 300]
+    return len(ativos) > 1
+
+
 def estado_inicial(ler_uma, mark, deadline: float, *, limite: float = LIMITE_ESTADO_INICIAL,
-                   dormir=time.sleep, agora=time.monotonic) -> str | None:
-    """Estado estável e aceito, ou None (parada já registrada). Só leitura."""
+                   dormir=None, agora=None) -> str | None:
+    """Estado estável aceito, ``indefinido`` (segue o fluxo existente) ou None (parada registrada)."""
     from canvas_remote import windows_app_estado as wae
 
+    dormir = dormir or time.sleep
+    agora = agora or time.monotonic
     fim = min(deadline, agora() + limite)
     anterior = None
     while True:
-        estado, seq = wae.estado_estavel(ler_uma, leituras=3, intervalo=0.5, dormir=dormir)
+        ultima: dict = {}
+
+        def ler_e_guardar():
+            ultima["v"] = ler_uma()
+            return ultima["v"]
+
+        estado, seq = wae.estado_estavel(ler_e_guardar, leituras=3, intervalo=0.5, dormir=dormir)
+        if estado == "desconhecido" and _ambigua(ultima.get("v")):
+            estado = "ambiguo"
         if estado != anterior:
             mark(f"windows_app estado={estado} leituras={seq}")
             anterior = estado
         if estado in ESTADOS_INICIAIS_ACEITOS:
             return estado
         if agora() >= fim:
-            mark(f"parado windows_app estado {estado}")
-            return None
+            if estado in {"dialogo:outro", "ambiguo"}:
+                mark(f"parado windows_app estado {estado}")
+                return None
+            mark(f"windows_app estado inicial indefinido ({estado}); segue o fluxo existente")
+            return "indefinido"
         dormir(1.0)
 
 

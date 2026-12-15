@@ -40,7 +40,11 @@ class _Pagina:
     url = _URL
 
 
-def _rodar(recurso, modos, leituras=None):
+def _rodar_sem_estado_inicial(recurso, modos, leituras=None):
+    return _rodar(recurso, modos, leituras, estado_inicial=False)
+
+
+def _rodar(recurso, modos, leituras=None, estado_inicial=True):
     """``recurso``: retornos de ``open_resource`` por passagem. ``modos`` por chamada do laço remoto:
     ``dialogo`` (lê até a camada local interromper), ``abre`` (tela remota reconhecida) ou
     ``senha_herdada`` (abertura já depois da senha, e o canvas some durante o ``drive``)."""
@@ -82,7 +86,6 @@ def _rodar(recurso, modos, leituras=None):
             (la, "configured_account", lambda: "conta"),
             (la, "settle_after_local", lambda page, *a, **k: page),
             (la, "_diagnosticar_windows_app", lambda page, mark: None),
-            (la, "estado_inicial", lambda *a, **k: "sessao_ativa"),
             (la, "_wait_known_remote", wait_known_remote),
             (la, "drive", drive),
             (la, "_registrar_parada", lambda *a, **k: None),
@@ -94,6 +97,8 @@ def _rodar(recurso, modos, leituras=None):
             (wae, "ler", ler),
         ):
             pilha.enter_context(patch.object(alvo, nome, valor))
+        if estado_inicial:
+            pilha.enter_context(patch.object(la, "estado_inicial", lambda *a, **k: "sessao_ativa"))
         pilha.enter_context(contextlib.redirect_stdout(saida))
         rc_ = la.execute("http://127.0.0.1:9222", timeout_sec=120)
     return rc_, chamadas, saida.getvalue()
@@ -146,6 +151,22 @@ class SequenciaDe15DezTest(unittest.TestCase):
         self.assertIn("parado camada local ativa desconectada", log)
 
 
+class EscolhaPeloEstadoInicialTest(unittest.TestCase):
+
+    def test_dialogo_estavel_no_inicio_vai_ao_recurso_sem_dispensa_por_canvas(self) -> None:
+        with patch.object(la, "estado_inicial", lambda *a, **k: "dialogo:configuracoes_sessao"), \
+                patch.object(rc, "canvas_dispensa_recurso", lambda up, snap: True):
+            rc_, n, log = _rodar_sem_estado_inicial([("canvas", {"configuracoes_sessao"}, False)], ["abre"])
+        self.assertEqual((rc_, n["recurso"]), (0, 1), log)
+        self.assertIn("estado inicial dialogo:configuracoes_sessao; etapa do recurso", log)
+        self.assertNotIn("conexao do recurso nao repetida", log)
+
+    def test_ambiguidade_inicial_para_sem_acao(self) -> None:
+        with patch.object(la, "estado_inicial", lambda *a, **k: None):
+            rc_, n, _log = _rodar_sem_estado_inicial([("canvas", set(), False)], ["abre"])
+        self.assertEqual((rc_, n["recurso"], n["remoto"]), (1, 0, 0))
+
+
 class MotivoSemRetomadaTest(unittest.TestCase):
 
     def test_regras(self) -> None:
@@ -173,12 +194,20 @@ class EstadoInicialTest(unittest.TestCase):
         self.assertEqual(estado, "dialogo:configuracoes_sessao")
         self.assertTrue(any(m.startswith("windows_app estado=instavel") for m in marcas))
 
-    def test_desconhecido_persistente_interrompe(self) -> None:
+    def test_ambiguidade_persistente_interrompe(self) -> None:
         agora, dormir = self._relogio()
-        dois = {**_SEM_CANVAS, "canvases": [{"w": 1918, "h": 838}, {"w": 1919, "h": 959}]}  # ambíguo
+        dois = {**_SEM_CANVAS, "canvases": [{"w": 1918, "h": 838}, {"w": 1919, "h": 959}]}
         marcas = []
         self.assertIsNone(la.estado_inicial(lambda: dois, marcas.append, 1e9, dormir=dormir, agora=agora))
-        self.assertEqual(marcas[-1], "parado windows_app estado desconhecido")
+        self.assertEqual(marcas[-1], "parado windows_app estado ambiguo")
+
+    def test_pagina_em_branco_ou_ilegivel_segue_o_fluxo_existente(self) -> None:
+        for leitura in (_SEM_CANVAS, None):
+            agora, dormir = self._relogio()
+            marcas = []
+            self.assertEqual(la.estado_inicial(lambda: leitura, marcas.append, 1e9, dormir=dormir, agora=agora),
+                             "indefinido")
+            self.assertFalse(any(m.startswith("parado") for m in marcas))
 
     def test_dialogo_desconhecido_inicial_interrompe(self) -> None:
         agora, dormir = self._relogio()
@@ -188,7 +217,7 @@ class EstadoInicialTest(unittest.TestCase):
 
     def test_renovador_mapeia(self) -> None:
         from canvas_remote import renovador
-        r = renovador.resultado_da_prova(["login remoto", "parado windows_app estado desconhecido"], 1)
+        r = renovador.resultado_da_prova(["login remoto", "parado windows_app estado ambiguo"], 1)
         self.assertEqual((r.erro, r.credenciais_enviadas), ("tela_desconhecida", False))
 
 
