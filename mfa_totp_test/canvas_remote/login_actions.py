@@ -688,13 +688,19 @@ def _bloco_estrutural(largura: int) -> int:
 
 
 def imagem_estrutural(bgr):
-    """Pixelação por blocos (média de área): ilegível por construção, sem OCR."""
-    import cv2
+    """Pixelação em blocos EXATOS de ``bloco`` px (média de cada bloco): ilegível por construção, sem
+    OCR. As bordas incompletas são preenchidas por replicação antes da média e cortadas depois."""
+    import numpy as np
 
     altura, largura = bgr.shape[:2]
     bloco = _bloco_estrutural(largura)
-    pequena = cv2.resize(bgr, (max(1, largura // bloco), max(1, altura // bloco)), interpolation=cv2.INTER_AREA)
-    return cv2.resize(pequena, (largura, altura), interpolation=cv2.INTER_NEAREST)
+    ah, al = -(-altura // bloco) * bloco, -(-largura // bloco) * bloco
+    img = bgr if bgr.ndim == 3 else bgr[:, :, None]
+    cheia = np.pad(img, ((0, ah - altura), (0, al - largura), (0, 0)), mode="edge").astype(np.float32)
+    medias = cheia.reshape(ah // bloco, bloco, al // bloco, bloco, img.shape[2]).mean(axis=(1, 3))
+    saida = np.repeat(np.repeat(medias, bloco, axis=0), bloco, axis=1)[:altura, :largura]
+    saida = np.clip(np.rint(saida), 0, 255).astype(np.uint8)
+    return saida if bgr.ndim == 3 else saida[:, :, 0]
 
 
 def dados_tecnicos_imagem(bgr) -> str:
