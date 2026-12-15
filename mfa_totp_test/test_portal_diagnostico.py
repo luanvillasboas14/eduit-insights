@@ -344,7 +344,8 @@ class SanitizacaoEstruturalTest(unittest.TestCase):
         for y in range(0, (h // bloco) * bloco, bloco):
             for x in range(0, (w // bloco) * bloco, bloco):
                 cel = bgr[y:y + bloco, x:x + bloco]
-                if int(cel.max()) - int(cel.min()) > 0:
+                plano = cel.reshape(-1, cel.shape[-1]).astype(int)
+                if (plano.max(axis=0) - plano.min(axis=0)).any():  # por canal
                     return False
         return True
 
