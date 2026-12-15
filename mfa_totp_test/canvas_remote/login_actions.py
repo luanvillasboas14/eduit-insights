@@ -1187,6 +1187,9 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                     url, configured, expected, False, "canvas_ausente", True, ""
                 )
             holder["view"] = view
+            if view.escolha and view.escolha != holder.get("escolha"):
+                holder["escolha"] = view.escolha
+                mark(f"observado {view.escolha}")
             obs = observar(
                 view,
                 url=url,
@@ -1258,7 +1261,8 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
             return preparo.ajustar(vista, obs.state_id not in _OCR_NOISE)
 
         try:
-            opening = _wait_known_remote(read, deadline, mark, ajustar=ajustar)
+            opening = _wait_known_remote(read, deadline, mark, ajustar=ajustar,
+                                         diagnosticar=lambda obs: diagnosticar_desconhecida(page, obs, mark))
             if opening is None:
                 mark("parado tempo esgotado")
                 mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
@@ -1346,6 +1350,47 @@ def carregamento_reconhecido(blob: str) -> bool:
     return _match(blob or "", *_CARREGAMENTO)
 
 
+def diagnosticar_desconhecida(page, obs: "Observation", mark) -> None:
+    """Na parada por tela desconhecida (15/12/2026, três automáticas sobre a mesma tela): registra
+    os critérios do portal (0/1 e nomes fixos), os canvas da página local, a diferença entre o canvas
+    classificado e a página inteira, e preserva a captura CLASSIFICADA (sanitizada). Antes só a
+    página inteira, tirada depois, era guardada — não necessariamente os pixels da decisão."""
+    import cv2
+    import numpy as np
+
+    from canvas_remote.canvas_actions import diferenca_canvas_pagina, dhash, inventario_canvas
+    from siaa_login_states import criterios_portal
+
+    mark(f"diagnostico {criterios_portal(obs.blob)}")
+    mark(f"diagnostico {inventario_canvas(page)}")
+    vista = getattr(obs, "vista", None)
+    pagina = None
+    try:
+        png = page.screenshot(type="png", timeout=15000)
+        pagina = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    except Exception:
+        pagina = None
+    if vista is not None:
+        mark(f"diagnostico captura canvas_x_pagina {diferenca_canvas_pagina(vista, pagina)} "
+             f"canvas={vista.shot_w}x{vista.shot_h} tela_dhash={dhash(vista.bgr):016x}")
+        _preservar_vista(vista, "login-canvas")
+
+
+def _preservar_vista(vista, origem: str) -> None:
+    import cv2
+
+    from canvas_remote.paradas import preservar
+
+    ok, png = cv2.imencode(".png", vista.bgr)
+    texto = f"captura={vista.capture_id} origem=canvas_classificado"
+    try:
+        if not ok:
+            raise CapturaInsegura("codificacao recusada")
+        preservar(_ocultar_captura(png.tobytes()), texto, origem=origem)
+    except CapturaInsegura:
+        preservar(None, texto + "\ncaptura=omitida sanitizacao insegura", origem=origem)
+
+
 def unknown_should_stop(elapsed: float) -> bool:
     """Estado desconhecido repetido não ocupa o prazo inteiro da prova."""
     return elapsed >= _UNKNOWN_LIMIT
@@ -1369,7 +1414,7 @@ def unknown_diagnosis(blob: str) -> str:
     )
 
 
-def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation | None:
+def _wait_known_remote(read, deadline: float, mark, ajustar=None, diagnosticar=None) -> Observation | None:
     """Espera o Edge remoto classificar. Devolve a leitura já feita.
 
     Só clica por `ajustar` (janela do Edge remoto restaurada e aviso "Restaurar páginas"),
@@ -1428,6 +1473,11 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None) -> Observation
                 unknown_since = time.monotonic()
             elif unknown_should_stop(time.monotonic() - unknown_since):
                 detail = unknown_diagnosis(obs.blob)
+                if diagnosticar is not None:
+                    try:
+                        diagnosticar(obs)  # só registro; nunca muda a decisão
+                    except Exception as exc:  # pragma: no cover - diagnóstico não derruba a parada
+                        mark(f"diagnostico portal indisponivel {type(exc).__name__}")
                 mark(f"parado diagnostico {detail}")
                 raise RuntimeError(f"diagnostico {detail}")
         else:
