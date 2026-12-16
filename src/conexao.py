@@ -85,7 +85,14 @@ _MOTIVO_RE = re.compile(r"^[a-z0-9_]{1,40}$")
 _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _CAMPOS_EVENTO = ("em", "modulo", "classe", "motivo", "etapa", "modo", "status_http", "duracao_ms", "origem",
                   "ping_destino", "ping_jsessionid", "ping_afinidade",
-                  "get_destino", "get_jsessionid", "get_afinidade", "diag_falha")
+                  "get_destino", "get_jsessionid", "get_afinidade", "diag_falha",
+                  "ping_marca", "ping_familia", "ping_caminho", "ping_vs_formato",
+                  "get_marca", "get_familia", "get_caminho",
+                  "queda_sinal", "retorno", "queda_s")
+# X1/X2 (classificacao_quedas, 16/12/2026): onde e qual evidência de autenticação, classe do caminho do
+# destino, formato do ViewState; na abertura de uma falha, o sinal; no retorno, se foi a MESMA sessão
+# (temporariamente indisponível), outra publicação, intervenção externa ou indeterminado. Só enums e um
+# inteiro de segundos.
 # Diagnóstico passivo (16/12/2026, investigação das expirações do Acadêmico): só classes fixas, nunca
 # URL, query, valor de cookie, identificador ou corpo. Separado por resposta: ``ping_*`` (POST JSF) e
 # ``get_*`` (GET inicial ou de confirmação). ``*_destino``: para onde o SIAA mandou (3xx ou <redirect>
@@ -605,6 +612,20 @@ def evento(**campos) -> dict:
                 ev[f"{etapa}_{chave}"] = None
     if ev["diag_falha"] is not True:
         ev["diag_falha"] = None
+    from src import classificacao_quedas as cq
+
+    for etapa in ("ping", "get"):
+        for chave, valores in (("marca", cq.MARCAS), ("familia", cq.FAMILIAS), ("caminho", cq.CAMINHOS)):
+            if ev[f"{etapa}_{chave}"] not in valores:
+                ev[f"{etapa}_{chave}"] = None
+    if ev["ping_vs_formato"] not in cq.VS_FORMATOS:
+        ev["ping_vs_formato"] = None
+    if ev["queda_sinal"] not in cq.QUEDA_SINAIS:
+        ev["queda_sinal"] = None
+    if ev["retorno"] not in cq.RETORNOS:
+        ev["retorno"] = None
+    if not _inteiro(ev["queda_s"]):
+        ev["queda_s"] = None
     return ev
 
 
