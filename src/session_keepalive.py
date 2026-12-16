@@ -18,6 +18,7 @@ import hashlib
 import logging
 import os
 import random
+import re
 import socket
 import sys
 import time
@@ -183,6 +184,8 @@ def _resolver_jitter(jitter, jitter_minutos: float | None) -> float:
 # 30/11/2026: o TS01 rotaciona a cada 200, então a versão testada nunca é a gravada depois; a
 # renovação precisa das duas para encadear sondas sem aceitar uma publicação concorrente.
 _VERSOES: dict[str, dict[str, str]] = {}
+# Diagnóstico da resposta que decidiu o ciclo de cada módulo (ver ``diagnostico_resposta``).
+_DIAG: dict[str, dict] = {}
 
 
 def _commit_probe(module: str, new_header: str, original: str):
@@ -514,6 +517,44 @@ def _motivo_descarte(module: str, versao_original: str) -> str:
     return "disponibilidade_mudou"
 
 
+def diagnostico_resposta(status, headers, body: str = "") -> dict:
+    """Classes fixas sobre a resposta, sem URL, query nem valores (ver ``conexao.DESTINOS``).
+
+    ``destino`` só para 3xx (Location) ou partial-response JSF com ``<redirect url>``; os
+    booleanos dizem se a resposta trouxe Set-Cookie JSESSIONID / INGRESSCOOKIE."""
+    from src import session_jsf as jsf
+
+    headers = headers or {}
+    alvo = ""
+    if isinstance(status, int) and 300 <= status < 400:
+        alvo = headers.get("Location") or headers.get("location") or ""
+    elif body and "<partial-response" in body[:2000].lower():
+        achado = jsf._REDIRECT_RE.search(body)
+        alvo = achado.group(1) if achado else ""
+    destino = None
+    if alvo:
+        partes = urlsplit(alvo.strip())
+        host = (partes.hostname or "").lower()
+        caminho = (partes.path or "").lower()
+        if host.endswith("microsoftonline.com") or host.endswith("login.microsoft.com"):
+            destino = "entra"
+        elif "/my.policy" in caminho or "/vdesk" in caminho or "my.logout" in caminho:
+            destino = "apm"
+        elif not host or "cruzeirodosul" in host:
+            destino = "siaa_login" if jsf._tem_login(caminho) or "login" in caminho or "oauth" in caminho else "siaa_outro"
+        else:
+            destino = "outro"
+    nomes = set()
+    bruto = getattr(headers, "get_all", None)
+    valores = bruto("Set-Cookie") if callable(bruto) else [headers.get("Set-Cookie") or headers.get("set-cookie") or ""]
+    for valor in valores or []:
+        for parte in re.split(r",(?=\s*[A-Za-z0-9_\-]+=)", valor or ""):
+            nome = parte.split("=", 1)[0].strip()
+            if nome:
+                nomes.add(nome.upper())
+    return {"destino": destino, "sessao_nova": "JSESSIONID" in nomes, "afinidade_nova": "INGRESSCOOKIE" in nomes}
+
+
 def _resultado_jsf(module: str, classe: str, status, motivo: str, etapa: str, **extra) -> dict:
     return {
         "module": module,
@@ -584,6 +625,8 @@ def _ciclo_jsf(
         res = jsf.ResultadoPing(jsf.INDISPONIVEL, "rede", 0)
     else:
         res = jsf.classificar_ping(resp.status_code, dict(resp.headers), resp.text)
+        _DIAG[module] = diagnostico_resposta(resp.status_code, getattr(getattr(resp, "raw", None), "headers", None)
+                                             or resp.headers, resp.text)
 
     if res.classe == jsf.SESSAO_EXPIRADA:
         # Sinal de login no ping NÃO basta para declarar a sessão expirada: o
@@ -764,6 +807,9 @@ def _jsf_get_inicial(
         return _resultado_jsf(module, "indisponivel_siaa", 0, "rede", "get_inicial")
 
     status = resp.status_code
+    # A última resposta do ciclo decide (na confirmação por GET, é o GET).
+    _DIAG[module] = diagnostico_resposta(status, getattr(getattr(resp, "raw", None), "headers", None) or resp.headers,
+                                        getattr(resp, "text", ""))
     classe = situacao_operacional(status, dict(resp.headers), resp.text, module=module)
     if login_amplo and classe == "inconclusivo" and _login_no_get(status, dict(resp.headers), resp.text):
         classe = "sessao_expirada"
@@ -997,6 +1043,7 @@ def executar_ciclo(
             continue
         t0 = time.monotonic()
         _VERSOES.pop(module, None)
+        _DIAG.pop(module, None)
         # Versão sondada (só o hash, só para o status interno): lida ANTES da
         # sonda; se uma publicação acontecer no meio, o hash fica o antigo e a
         # evidência é recusada pela renovação (direção segura).
@@ -1025,6 +1072,9 @@ def executar_ciclo(
         # Duração por módulo (só para o status estruturado; o TSV não muda).
         resultado["duracao_ms"] = int((time.monotonic() - t0) * 1000)
         versoes = _VERSOES.pop(module, {})
+        diag = _DIAG.pop(module, None)
+        if diag:
+            resultado.setdefault("diagnostico", diag)
         # A versão lida pela própria sonda vale mais que a leitura acima (publicação entre as duas).
         resultado["versao_hash"] = versoes.get("testada") or versao_hash
         # Persistida só quando a sonda autenticada gravou (CAS) sobre a versão testada.
@@ -1397,6 +1447,7 @@ class Agendador:
                 etapa=r.get("etapa") or "get", modo=modo_usado,
                 status_http=status_http if type(status_http) is int else None,
                 duracao_ms=r.get("duracao_ms"), origem=origem,
+                **(r.get("diagnostico") or {}),
             )
             eventos.append(ev)
             ultimo = dict(ev)

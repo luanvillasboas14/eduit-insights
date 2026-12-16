@@ -83,7 +83,13 @@ ORIGENS = ("agendada", "reabertura", "inicio")
 MODOS_USADOS = ("get", "jsf", "get_fallback")
 _MOTIVO_RE = re.compile(r"^[a-z0-9_]{1,40}$")
 _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
-_CAMPOS_EVENTO = ("em", "modulo", "classe", "motivo", "etapa", "modo", "status_http", "duracao_ms", "origem")
+_CAMPOS_EVENTO = ("em", "modulo", "classe", "motivo", "etapa", "modo", "status_http", "duracao_ms", "origem",
+                  "destino", "sessao_nova", "afinidade_nova")
+# Diagnóstico passivo da resposta (16/12/2026, investigação das expirações do Acadêmico): só classes
+# fixas e booleanos, nunca URL, query, valor de cookie ou corpo. ``destino``: para onde o SIAA mandou
+# (redirect 3xx ou <redirect> JSF). ``sessao_nova``/``afinidade_nova``: a resposta emitiu Set-Cookie
+# JSESSIONID / INGRESSCOOKIE (o servidor abriu outra sessão / o ingress mudou o pod de destino).
+DESTINOS = ("entra", "apm", "siaa_login", "siaa_outro", "outro")
 
 _THREAD_LOCK = threading.RLock()
 
@@ -587,6 +593,11 @@ def evento(**campos) -> dict:
         ev["origem"] = None
     for chave in ("status_http", "duracao_ms"):
         if not _inteiro(ev[chave]):
+            ev[chave] = None
+    if ev["destino"] not in DESTINOS:
+        ev["destino"] = None
+    for chave in ("sessao_nova", "afinidade_nova"):
+        if type(ev[chave]) is not bool:
             ev[chave] = None
     return ev
 
