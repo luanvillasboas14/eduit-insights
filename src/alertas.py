@@ -435,9 +435,18 @@ def ciclo(inst: dict, agora: datetime, cfg: Config, transporte: Transporte, esta
                 ref = f"{base}#{n}"
             inc = incidentes[chave] = {"tipo": cond.tipo, "referencia": ref,
                                        "rotulo": cond.rotulo, "aberto_em": conexao.iso(agora), "avisado": False}
-        # Campos de exibição: os da 1ª detecção (o aviso nasce com eles e não muda a cada ciclo).
+        # Campos de exibição: os da condição ATUAL. O incidente é um por episódio e o episódio
+        # muda por dentro (16/12: aberto com "Acadêmico bloqueado, 1 de 3"; depois Acadêmico
+        # resolvido, Financeiro bloqueado e 3 de 3), então o texto da 1ª detecção envelhece. O
+        # texto avisado fica em ``*_inicial``; nenhum aviso novo é enviado por causa da mudança
+        # (a deduplicação por ocorrência continua: o painel atualiza o mesmo aviso).
         for campo in ("titulo", "modulo", "motivo"):
-            inc.setdefault(campo, getattr(cond, campo) or cond.rotulo)
+            atual = getattr(cond, campo) or cond.rotulo
+            inc.setdefault(f"{campo}_inicial", inc.get(campo) or atual)
+            if inc.get(campo) != atual:
+                if campo in inc:
+                    inc["atualizado_em"] = conexao.iso(agora)
+                inc[campo] = atual
         inc["ocorrencia"] = ocorrencia_id(cond.tipo, inc["referencia"])
         if not inc["avisado"]:
             msg = {"evento": "alerta", "tipo": cond.tipo, "texto": cond.texto, "em": conexao.iso(agora),
@@ -486,7 +495,8 @@ def executar_uma_vez(cfg: Config, transporte: Transporte, agora: datetime | None
     return enviadas
 
 
-_CAMPOS_ABERTO = ("ocorrencia", "tipo", "titulo", "modulo", "motivo", "aberto_em")
+_CAMPOS_ABERTO = ("ocorrencia", "tipo", "titulo", "modulo", "motivo", "aberto_em", "atualizado_em",
+                  "motivo_inicial")
 _CAMPOS_RECUPERADO = ("ocorrencia", "tipo", "titulo", "modulo", "aberto_em", "recuperado_em")
 
 
