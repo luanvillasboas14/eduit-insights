@@ -1,0 +1,86 @@
+criada_em	execucao	estado	erro	parada	leituras_tipo_nao_xhr	divisores_rede	login_completo	etapas
+2026-11-16T20:41:11	rn-a2be71a4	concluida	-	-	0	0	0	
+2026-11-17T10:30:26	rn-1b029e27	falhou	login_falhou	-	0	0	0	
+2026-11-17T11:07:41	rn-3b266032	concluida	-	-	0	0	0	
+2026-11-18T10:30:13	rn-8910a630	concluida	-	-	0	0	0	
+2026-11-19T10:30:23	rn-3feb764f	concluida	-	-	0	0	0	
+2026-11-19T10:43:21	rn-35bf4e2f	falhou	coleta_falhou	-	0	0	0	
+2026-11-19T13:15:52	rn-fb3935cc	falhou	coleta_falhou	-	0	0	0	
+2026-11-20T10:30:32	rn-15126860	falhou	login_falhou	-	0	0	0	
+2026-11-20T19:36:07	rn-5da0629e	falhou	login_falhou	-	0	0	0	
+2026-11-21T11:43:42	rn-448fe706	concluida	-	-	0	0	0	
+2026-11-21T21:02:46	rn-1fe53fcc	concluida	-	-	0	0	0	
+2026-11-21T22:22:10	rn-990713f2	falhou	coleta_falhou	-	0	0	0	
+2026-11-23T10:30:12	rn-9d27f4db	concluida	-	-	0	0	0	
+2026-11-24T01:08:05	rn-33e2d92d	falhou	coleta_falhou	-	0	0	0	
+2026-11-24T16:06:27	rn-beea82f6	concluida	-	-	0	0	0	
+2026-11-25T02:10:10	rn-953d3b65	concluida	-	-	0	0	0	
+2026-11-25T10:30:18	rn-4766ed85	concluida	-	-	0	0	0	
+2026-11-25T21:56:45	rn-8467176b	falhou	coleta_falhou	-	0	0	0	
+2026-11-26T00:55:42	rn-f908cd81	concluida	-	-	0	0	0	
+2026-11-26T02:48:52	rn-a27eeaaf	falhou	login_falhou	-	0	0	0	
+2026-11-26T10:30:15	rn-1a5343b8	falhou	coleta_falhou	-	0	0	0	
+2026-11-26T12:05:34	rn-c439197f	concluida	-	-	0	0	0	
+2026-11-26T19:01:54	rn-8905d8fb	falhou	login_falhou	-	0	0	0	
+2026-11-27T10:30:25	rn-e5d0405a	falhou	login_falhou	-	0	0	0	
+2026-11-27T22:17:01	rn-87dafc3e	falhou	login_falhou	-	0	0	0	
+2026-11-27T22:58:25	rn-ea35641e	falhou	login_falhou	-	0	0	0	
+2026-11-27T23:41:03	rn-6ad69bf0	concluida	-	-	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_busca:ok financeiro_copia:ok financeiro_consulta:ok
+2026-11-28T10:30:18	rn-8a31c3da	concluida	-	-	0	0	0	
+2026-11-28T21:04:03	rn-3b15eeb0	concluida	-	-	0	0	0	
+2026-11-29T15:51:03	rn-dba21eb8	concluida	-	-	0	0	0	
+2026-11-30T10:30:22	rn-b9190142	falhou	coleta_falhou	inscricoes_menu formulario ausente	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_busca:ok financeiro_copia:ok financeiro_consulta:ok inscricoes_rede:ok inscricoes_recarga:ok inscricoes_menu:x
+2026-11-30T14:58:47	rn-3dea932a	concluida	-	-	0	0	1	inicio:ok inscricoes_rede:ok inscricoes_recarga:ok inscricoes_menu:ok inscricoes_confirmacao:ok inscricoes_abertura:ok inscricoes_copia:ok inscricoes_consulta:ok
+2026-11-30T16:20:52	rn-133e0333	falhou	coleta_falhou	inscricoes_rede tela academica	0	0	0	inicio:ok inscricoes_rede:x
+2026-11-30T19:21:14	rn-3394496d	concluida	-	-	0	0	1	inicio:ok inscricoes_rede:ok inscricoes_recarga:ok inscricoes_menu:ok inscricoes_confirmacao:ok inscricoes_abertura:ok inscricoes_copia:ok inscricoes_consulta:ok
+2026-11-30T19:34:36	rn-8dea7652	falhou	coleta_falhou	inscricoes_copia probe nao autenticado	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_busca:ok academico_copia:ok academico_consulta:ok inscricoes_rede:ok inscricoes_recarga:ok inscricoes_menu:ok inscricoes_confirmacao:ok inscricoes_abertura:ok inscricoes_copia:ok
+2026-11-30T19:50:15	rn-4ce04875	falhou	coleta_falhou	inscricoes_copia probe nao autenticado	0	0	0	inicio:ok inscricoes_rede:ok inscricoes_recarga:ok inscricoes_menu:ok inscricoes_confirmacao:ok inscricoes_abertura:ok inscricoes_copia:ok
+2026-12-01T10:30:21	rn-29bf270d	concluida	-	-	0	0	0	
+2026-12-01T14:59:48	rn-2b99d321	falhou	coleta_falhou	inscricoes_limpeza rede limpa limpeza malsucedida	0	0	1	inicio:ok inscricoes_rede:ok inscricoes_limpeza:x
+2026-12-01T17:48:35	rn-e037399b	falhou	coleta_falhou	inscricoes_abertura rede limpa nome nao exato	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_busca:ok academico_copia:ok academico_consulta:ok inscricoes_rede:ok inscricoes_limpeza:ok inscricoes_recarga:ok inscricoes_menu:ok inscricoes_confirmacao:ok inscricoes_abertura:x
+2026-12-02T16:15:13	rn-280df26f	falhou	login_falhou	-	0	0	0	
+2026-12-02T16:27:39	rn-3bb13282	concluida	-	-	0	0	0	
+2026-12-02T17:14:53	rn-643e1b9e	falhou	coleta_falhou	academico_menu formulario ausente	0	0	0	inicio:ok academico_menu:x
+2026-12-02T19:35:31	rn-07087cff	concluida	-	-	0	0	1	inicio:ok inscricoes_rede:ok inscricoes_limpeza:ok inscricoes_recarga:ok inscricoes_menu:ok inscricoes_confirmacao:ok inscricoes_abertura:ok inscricoes_copia:ok inscricoes_consulta:ok
+2026-12-02T19:39:17	rn-04d7bf63	concluida	-	-	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_busca:ok academico_copia:ok academico_consulta:ok
+2026-12-02T19:49:40	rn-ef0da612	concluida	-	-	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_busca:ok academico_copia:ok academico_consulta:ok
+2026-12-02T20:08:28	rn-a2816f17	concluida	-	-	0	0	0	
+2026-12-02T20:26:40	rn-0afbe92d	falhou	coleta_falhou	academico_copia probe nao autenticado	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_busca:ok academico_copia:ok
+2026-12-02T20:38:52	rn-abe8fc2b	falhou	coleta_falhou	academico_copia probe nao autenticado	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_busca:ok academico_copia:ok
+2026-12-03T10:30:09	rn-2214d359	falhou	coleta_falhou	financeiro_rede filtro da rede nao recebeu o texto	0	0	0	inicio:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:x
+2026-12-05T13:36:27	rn-04907965	concluida	-	-	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_busca:ok financeiro_copia:ok financeiro_consulta:ok
+2026-12-05T20:18:03	rn-a9c51d2a	concluida	-	-	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok
+2026-12-05T21:02:55	rn-dd1c339b	falhou	coleta_falhou	-	0	0	0	inicio:ok academico_menu:x
+2026-12-07T14:11:38	rn-79fe8fd2	concluida	-	-	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_limpeza:ok financeiro_busca:ok financeiro_copia:ok financeiro_consulta:ok
+2026-12-07T14:28:56	rn-385482d9	falhou	coleta_falhou	academico_busca rede limpa quantidade 	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_limpeza:ok academico_busca:x
+2026-12-07T16:24:06	rn-06c7b5cf	concluida	-	-	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok
+2026-12-07T17:22:35	rn-b6a08018	falhou	coleta_falhou	academico_busca buscar ausente	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_limpeza:ok academico_busca:x
+2026-12-07T19:23:30	rn-51a21e23	falhou	tela_desconhecida	-	0	0	0	
+2026-12-08T10:30:14	rn-9593e4d7	concluida	-	-	0	0	0	inicio:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_limpeza:ok financeiro_busca:ok financeiro_copia:ok financeiro_consulta:ok
+2026-12-08T15:27:48	rn-86c582e9	falhou	coleta_falhou	academico_rede menu da rede ausente	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:x
+2026-12-08T16:41:53	rn-fc6b7386	concluida	-	-	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok
+2026-12-08T21:50:39	rn-dcd2ef20	concluida	-	-	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok
+2026-12-09T00:34:05	rn-6969fd81	falhou	coleta_falhou	financeiro_rede filtro da rede nao recebeu o texto	0	0	1	inicio:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:x
+2026-12-09T10:30:37	rn-772d585f	concluida	-	-	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok
+2026-12-09T14:02:30	rn-7a5c34c6	concluida	-	-	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok
+2026-12-10T13:19:06	rn-f1dc7cff	falhou	tela_desconhecida	-	0	0	0	
+2026-12-10T13:55:27	rn-b9a8346a	falhou	coleta_falhou	financeiro_busca rede limpa lista ilegivel	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_formulario:ok financeiro_limpeza:ok financeiro_busca:x
+2026-12-10T15:08:52	rn-ec45a913	falhou	coleta_falhou	financeiro_busca rede limpa ok	0	0	0	inicio:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_formulario:ok financeiro_limpeza:ok financeiro_busca:x
+2026-12-10T15:26:26	rn-85f99088	falhou	coleta_falhou	financeiro_rede filtro da rede nao recebeu o texto	0	0	1	inicio:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:x
+2026-12-10T17:43:37	rn-f85bf395	falhou	tela_desconhecida	-	0	0	0	
+2026-12-12T14:11:43	rn-e0d421b8	falhou	coleta_falhou	financeiro_busca rede limpa nome nao exato	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_formulario:ok financeiro_limpeza:ok financeiro_busca:x
+2026-12-14T13:19:38	rn-c42bcd7f	falhou	prazo_excedido	-	0	0	0	
+2026-12-14T15:45:31	rn-200c5277	falhou	coleta_falhou	financeiro_busca rede limpa nome nao exato	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_formulario:ok financeiro_limpeza:ok financeiro_busca:x
+2026-12-14T16:24:57	rn-86c612c0	falhou	coleta_falhou	academico_busca modulo_indisponivel	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:x academico_reabertura:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:x
+2026-12-14T18:14:09	rn-58fdeaab	falhou	coleta_falhou	academico_menu formulario ausente	0	0	0	inicio:ok academico_menu:x
+2026-12-14T20:40:27	rn-270ab497	concluida	-	-	0	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok
+2026-12-14T20:58:52	rn-21f9433a	falhou	tela_desconhecida	-	0	0	0	
+2026-12-14T21:06:22	rn-94e52173	falhou	tela_desconhecida	-	0	0	0	
+2026-12-14T21:27:25	rn-8c60e3d0	falhou	tela_desconhecida	-	0	0	0	
+2026-12-15T12:17:54	rn-299568fd	falhou	coleta_falhou	financeiro_busca rede limpa tipo nao xhr	9	0	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_formulario:ok financeiro_limpeza:ok financeiro_busca:x
+2026-12-15T19:24:30	rn-79415fbf	concluida	-	-	0	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_formulario:ok financeiro_limpeza:ok financeiro_busca:ok financeiro_copia:ok financeiro_consulta:ok
+2026-12-15T20:16:49	rn-fde25f7e	falhou	coleta_falhou	academico_busca rede limpa tipo nao xhr	13	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:x academico_reabertura:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:x
+2026-12-15T20:31:23	rn-943c004f	falhou	coleta_falhou	financeiro_copia probe nao autenticado	3	0	0	inicio:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_formulario:ok financeiro_limpeza:ok financeiro_busca:ok financeiro_copia:ok
+2026-12-15T20:52:30	rn-9beb54ba	falhou	coleta_falhou	financeiro_menu formulario ausente	0	0	0	inicio:ok financeiro_menu:x
+2026-12-16T15:48:15	rn-2ff2cbf4	falhou	coleta_falhou	financeiro_busca rede limpa tipo nao xhr	11	0	0	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:ok financeiro_confirmacao:ok financeiro_rede:ok financeiro_formulario:ok financeiro_limpeza:ok financeiro_busca:x
+2026-12-16T20:55:37	rn-f8180c08	falhou	coleta_falhou	financeiro_menu item de consulta ausente	0	1	1	inicio:ok academico_menu:ok academico_confirmacao:ok academico_rede:ok academico_formulario:ok academico_limpeza:ok academico_busca:ok academico_copia:ok academico_consulta:ok financeiro_menu:x
