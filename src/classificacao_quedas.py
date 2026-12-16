@@ -33,13 +33,20 @@ X2 — transições por módulo (``Rastreador``):
   houve execução do executor no intervalo), ``publicacao`` (outra publicação),
   ``intervencao_externa`` (semeadura manual ou cookie trocado sem publicação) ou ``indeterminado``;
   mais ``queda_s`` (segundos entre a falha e o retorno).
-- Depois de um reinício do keepalive não há falha aberta conhecida: nada é atribuído.
+- O estado (última classe e falha aberta) persiste em ``.classificacao_quedas.json`` na pasta dos
+  cookies, com sal próprio; ilegível ou ausente → começa vazio e nada é atribuído.
+- Continuidade: observação com horário anterior à última é ignorada; JSESSIONID diferente sozinho
+  não prova intervenção (o servidor pode reemitir) → ``indeterminado``.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+import secrets
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urlsplit
 
 MARCAS = ("caminho", "query", "corpo", "nenhuma")
@@ -160,18 +167,26 @@ def _sinal_da_queda(classe: str, campos: dict) -> str:
 
 
 def execucoes_entre(inicio: datetime, fim: datetime) -> int | None:
-    """Quantas execuções do executor COMEÇARAM entre ``inicio`` e ``fim`` (ou estavam em curso no
-    início). Lê só ``renovacao_execucoes.jsonl``; ``None`` se não der para ler (vira indeterminado)."""
+    """Quantas execuções do executor começaram entre ``inicio`` e ``fim`` (ou estavam em curso no
+    início). Lê só ``renovacao_execucoes.jsonl``. ``None`` (vira indeterminado) se não der para ler
+    ou se o arquivo não cobre o intervalo (registro mais antigo depois de ``inicio``: o arquivo é
+    cortado nas últimas linhas)."""
     from src import renovacao
 
     try:
         ultimas: dict[str, dict] = {}
+        mais_antigo = None
         with open(renovacao.execucoes_path(), encoding="utf-8") as f:
             for linha in f:
                 if linha.strip():
                     x = json.loads(linha)
                     if isinstance(x, dict) and x.get("id"):
                         ultimas[x["id"]] = x
+                        t = _quando(x.get("criada_em") or x.get("inicio") or x.get("registrado_em"))
+                        if t is not None and (mais_antigo is None or t < mais_antigo):
+                            mais_antigo = t
+        if mais_antigo is not None and mais_antigo > inicio:
+            return None
         total = 0
         for x in ultimas.values():
             ini = _quando(x.get("inicio") or x.get("criada_em"))
@@ -195,44 +210,167 @@ def _quando(valor) -> datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
+def _iso(t: datetime) -> str:
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def estado_path() -> Path:
+    from src import session_store
+
+    return Path(session_store.COOKIES_DIR) / ".classificacao_quedas.json"
+
+
+_ESTADO_VERSAO = 1
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
 class Rastreador:
-    """X2: memória por módulo da última falha aberta. Só em memória; reinício zera (sem atribuição)."""
+    """X2: por módulo, a última classe observada e a falha aberta.
 
-    def __init__(self, execucoes=execucoes_entre) -> None:
+    O estado sobrevive a reinício num arquivo próprio (``estado_path``), na mesma pasta protegida dos
+    cookies, gravado só quando muda (abertura/fecho de queda ou troca de classe) e sem nunca
+    interferir no keepalive: erro de leitura começa vazio, erro de gravação é ignorado. O arquivo não
+    tem valor de cookie nem hash direto: JSESSIONID e versão entram com um sal aleatório do próprio
+    arquivo, só comparáveis entre si.
+    """
+
+    def __init__(self, execucoes=execucoes_entre, caminho=None) -> None:
         self._execucoes = execucoes
-        self._ultimo: dict[str, str] = {}
+        self._caminho = caminho  # None: estado_path() a cada uso; False: só memória
+        self._ultimo: dict[str, dict] = {}
         self._queda: dict[str, dict] = {}
+        self._sal = secrets.token_hex(16)
+        self._carregar()
 
+    # --- persistência (passiva) ------------------------------------------------------------
+    def _path(self):
+        if self._caminho is False:
+            return None
+        return Path(self._caminho) if self._caminho else estado_path()
+
+    def _carregar(self) -> None:
+        try:
+            p = self._path()
+            if p is None or not p.exists():
+                return
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(d, dict) or d.get("versao") != _ESTADO_VERSAO or not re.match(r"^[0-9a-f]{32}$", str(d.get("sal"))):
+                return
+            sal = d["sal"]
+            ultimo, queda = {}, {}
+            for m, v in (d.get("modulos") or {}).items():
+                if not isinstance(v, dict):
+                    continue
+                u = v.get("ultimo") or {}
+                if u.get("classe") in CLASSES_FALHA + ("disponivel",) and _quando(u.get("em")):
+                    ultimo[m] = {"classe": u["classe"], "em": _quando(u["em"])}
+                q = v.get("queda")
+                if isinstance(q, dict) and _quando(q.get("em")):
+                    queda[m] = {"em": _quando(q["em"]), "identidade": self._identidade_valida(q.get("identidade")),
+                                "restaurada": True}
+            self._sal, self._ultimo, self._queda = sal, ultimo, queda
+        except Exception:  # noqa: BLE001 - estado ilegível: começa vazio (sem atribuição)
+            self._ultimo, self._queda = {}, {}
+
+    @staticmethod
+    def _identidade_valida(idt) -> dict | None:
+        if not isinstance(idt, dict):
+            return None
+        out = {}
+        for chave in ("jsid", "versao"):
+            out[chave] = idt.get(chave) if isinstance(idt.get(chave), str) and _HEX64.match(idt.get(chave)) else None
+        pub = idt.get("publicacao_id")
+        out["publicacao_id"] = pub if isinstance(pub, str) and re.match(r"^[0-9a-f]{32}$", pub) else None
+        out["origem"] = idt.get("origem") if idt.get("origem") in ("publicacao", "sonda", "manual") else None
+        return out
+
+    def _gravar(self) -> None:
+        try:
+            p = self._path()
+            if p is None:
+                return
+            mods = {}
+            for m in set(self._ultimo) | set(self._queda):
+                v = {}
+                if m in self._ultimo:
+                    v["ultimo"] = {"classe": self._ultimo[m]["classe"], "em": _iso(self._ultimo[m]["em"])}
+                if m in self._queda:
+                    q = self._queda[m]
+                    v["queda"] = {"em": _iso(q["em"]), "identidade": q.get("identidade")}
+                mods[m] = v
+            tmp = p.with_name(p.name + ".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"versao": _ESTADO_VERSAO, "sal": self._sal, "modulos": mods}, f)
+            os.replace(tmp, p)
+        except Exception:  # noqa: BLE001 - gravação é só diagnóstico
+            pass
+
+    def _selar(self, identidade: dict | None) -> dict | None:
+        """Identidade comparável e gravável: hashes com o sal do arquivo, nunca o hash direto."""
+        if not identidade:
+            return None
+        def h(v):
+            return hashlib.sha256((self._sal + v).encode()).hexdigest() if isinstance(v, str) and v else None
+        return {"jsid": h(identidade.get("jsid")), "versao": h(identidade.get("versao")),
+                "publicacao_id": identidade.get("publicacao_id"), "origem": identidade.get("origem")}
+
+    # --- observação --------------------------------------------------------------------------
     def observar(self, module: str, classe: str, em: datetime, identidade: dict | None, campos: dict) -> dict:
         """Campos extras do evento deste resultado (vazio na maioria dos ciclos)."""
+        if classe != "disponivel" and classe not in CLASSES_FALHA:
+            return {}
         extra: dict = {}
         anterior = self._ultimo.get(module)
+        mudou = anterior is None or anterior["classe"] != classe
+        if anterior is not None and em < anterior["em"]:
+            # Relógio para trás ou evento fora de ordem: não abre, não fecha e não atribui nada.
+            return {}
         if classe == "disponivel":
             queda = self._queda.pop(module, None)
             if queda is not None:
-                extra["retorno"] = self._retorno(queda, em, identidade)
-                extra["queda_s"] = max(0, int((em - queda["em"]).total_seconds()))
-        elif classe in CLASSES_FALHA and anterior == "disponivel" and module not in self._queda:
-            self._queda[module] = {"em": em, "identidade": dict(identidade) if identidade else None}
+                mudou = True
+                if em < queda["em"]:
+                    extra["retorno"] = "indeterminado"
+                else:
+                    extra["retorno"] = self._retorno(queda, em, self._selar(identidade))
+                    extra["queda_s"] = int((em - queda["em"]).total_seconds())
+        elif anterior is not None and anterior["classe"] == "disponivel" and module not in self._queda:
+            self._queda[module] = {"em": em, "identidade": self._selar(identidade)}
             extra["queda_sinal"] = _sinal_da_queda(classe, campos)
-        if classe == "disponivel" or classe in CLASSES_FALHA:
-            self._ultimo[module] = classe
+            mudou = True
+        self._ultimo[module] = {"classe": classe, "em": em}
+        if mudou:
+            self._gravar()
         return extra
 
     def _retorno(self, queda: dict, em: datetime, agora: dict | None) -> str:
+        """Compara a versão sondada na queda com a do retorno. Só atribui com evidência:
+        - ``publicacao``: outra publicação (``publicacao_id`` válido e diferente);
+        - ``intervencao_externa``: escrita manual DEPOIS da queda (origem passou a ``manual``, ou já
+          era manual e a versão mudou). Escrita manual anterior à queda não conta;
+        - ``mesma_sessao`` / ``mesma_sessao_com_execucao``: mesmo vínculo, sem escrita manual nova e
+          mesmo JSESSIONID;
+        - todo o resto (inclusive JSESSIONID diferente sem outra evidência, que o próprio servidor pode
+          reemitir) → ``indeterminado``."""
         antes = queda.get("identidade")
         if not antes or not agora:
             return "indeterminado"
-        if agora.get("origem") == "manual":
-            return "intervencao_externa"
         pub_antes, pub_agora = antes.get("publicacao_id"), agora.get("publicacao_id")
-        if pub_antes and pub_agora and pub_antes != pub_agora:
+        if pub_agora and pub_agora != pub_antes and agora.get("origem") in ("publicacao", "sonda"):
             return "publicacao"
-        jsid_antes, jsid_agora = antes.get("jsid"), agora.get("jsid")
-        if not jsid_antes or not jsid_agora or not pub_antes or not pub_agora:
+        if agora.get("origem") == "manual":
+            if antes.get("origem") != "manual":
+                return "intervencao_externa"
+            if antes.get("versao") and agora.get("versao") and antes["versao"] != agora["versao"]:
+                return "intervencao_externa"
+            if not antes.get("versao") or not agora.get("versao"):
+                return "indeterminado"
+        if pub_antes != pub_agora or antes.get("origem") is None or agora.get("origem") is None:
             return "indeterminado"
-        if jsid_antes != jsid_agora:
-            return "intervencao_externa"  # cookie trocado sem publicação nova
+        jsid_antes, jsid_agora = antes.get("jsid"), agora.get("jsid")
+        if not jsid_antes or not jsid_agora or jsid_antes != jsid_agora:
+            return "indeterminado"
         n = self._execucoes(queda["em"], em)
         if n is None:
             return "indeterminado"
@@ -240,8 +378,8 @@ class Rastreador:
 
 
 def identidade_da_versao(module: str, conteudo: str) -> dict | None:
-    """Identidade da versão sondada, só para comparação em memória: hash do JSESSIONID e vínculo da
-    publicação. Nunca é gravada nem registrada."""
+    """Identidade da versão sondada (em memória): hash do JSESSIONID, hash da versão e vínculo da
+    publicação. O Rastreador só guarda essa identidade com sal; nunca vai para evento ou log."""
     from src import session_store
 
     try:
@@ -249,6 +387,7 @@ def identidade_da_versao(module: str, conteudo: str) -> dict | None:
         if not conteudo or atual.strip() != conteudo.strip():
             return None  # publicação no meio: a identidade não é a da versão sondada
         return {"jsid": session_store.hash_jsessionid(conteudo) or None,
+                "versao": session_store.hash_cookie(conteudo),
                 "publicacao_id": meta.get("publicacao_id"), "origem": meta.get("origem")}
     except Exception:  # noqa: BLE001
         return None

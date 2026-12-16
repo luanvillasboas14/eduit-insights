@@ -619,9 +619,15 @@ Arquivos-chave:
 - Contexto: desde 01/12 o Acadêmico teve quatro 302 que voltaram a 200 com o
   mesmo cookie (01/12 14:06, 14:35, 18:17; 09/12 18:13). O keepalive os tratava
   como sessão expirada. São os casos de regressão dos testes.
-- Regras: nenhuma requisição a mais; o hash do JSESSIONID só é comparado em
-  memória; sem sinal suficiente, `indeterminado`; reinício do keepalive zera a
-  memória e não atribui nada. Classe, motivo, pausa, espaçamento, gravação de
+- Regras: nenhuma requisição a mais; sem sinal suficiente, `indeterminado`.
+- Revisão (16/12): o estado (última classe e falha aberta) persiste em
+  `cookies/.classificacao_quedas.json`, gravado só quando muda e com hashes
+  salgados pelo próprio arquivo (nunca o hash direto do JSESSIONID); ilegível →
+  começa vazio. `intervencao_externa` exige escrita manual DEPOIS da queda
+  (origem passou a `manual`, ou a versão manual mudou); JSESSIONID diferente
+  sozinho é `indeterminado` (o servidor pode reemitir). Evento com horário
+  anterior ao último é ignorado; execuções só contam se o arquivo cobre o
+  intervalo. Classe, motivo, pausa, espaçamento, gravação de
   cookie e a evidência da renovação não mudam.
 - Alternativa descartada: reclassificar o 302 sem marca como "temporário" já na
   queda (não há sinal do servidor que separe isso de uma expiração antes do
