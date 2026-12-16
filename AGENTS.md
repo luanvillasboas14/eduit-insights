@@ -604,6 +604,22 @@ Arquivos-chave:
 - Inscrições continua fora (`MODULOS` = acadêmico, financeiro). Prazo global de 480 s inalterado.
 - Ordem de implantação: executor (sem `modulos` coleta os dois, como antes) → API → painel.
 
+### 2026-11-23 — Incidentes SIAA nos Avisos do painel (implantado)
+
+- Modelo: Claude Opus 5.5
+- Decisão: incidentes de renovação (falhou/incerta/bloqueada) e de heartbeat (executor, keepalive)
+  viram Avisos do painel, só para fabio@ e marcelo@ (admin). A API avalia (`src/alertas.py`, serviço
+  `alertas`) e expõe `GET /alertas`; o painel puxa a cada 60 s (`siaa_avisos.py`, ligado por
+  `SIAA_AVISOS_INCIDENTES=1`) e mostra popup durante o uso (polling leve). Sem WhatsApp/e-mail/n8n.
+- Alternativas descartadas: webhook/n8n com WhatsApp (troca de decisão do usuário: destino interno).
+- Estado: #33 (`13f5449`) e #141 (`9962385`) implantados e geração ligada; **aviso/popup de incidente
+  real ainda não observado**. Backups `docker save` e restauração em
+  `docs/IMPLANTACAO-2026-11-23-AVISOS-SIAA.md`. A retenção anterior (`pre-herdado-menu`) não foi
+  encontrada: causa desconhecida.
+- Mesma data, 17:30–17:45 UTC: #27 (diagnóstico da seletiva, `427aed5`) e #24 (filtro da Rede com âncora,
+  `c1a0741`) implantados em deploys separados, com backups `docker save` (`pre-diag27`, `pre-filtro24`).
+  **Filtro ainda não validado ao vivo** (nenhuma renovação natural no acompanhamento).
+
 ## Convenções
 
 - Responder/registrar em português.
