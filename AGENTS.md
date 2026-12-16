@@ -573,6 +573,41 @@ Arquivos-chave:
   antes (`formulario carregado`). Nota `formulario ... resultado=buscar_nao_reapareceu pagina=<classe>`.
 - #61 fica fora. Sem deploy.
 
+### 2026-12-16 — Menu do módulo pela árvore estrutural (incidente rn-f8180c08)
+
+- Modelo: Claude Opus 5.5
+- Fato (reprodução offline na imagem implantada, sem rede): na captura 57 da `rn-f8180c08` o
+  Financeiro estava aberto e o "Consultas" dele recolhido (y 432), mas o psm 6 da caixa do menu
+  (x até 22 % da largura, com o painel central dentro) não devolveu essa linha nem a do
+  cabeçalho. Com só o painel apagado (x ≥ 322), o mesmo psm 6 devolve "consultas" em y 432.
+  Houve um clique no cabeçalho e nenhum em "Consultas"; a releitura única terminou em
+  "item de consulta ausente".
+- Decisão: `canvas_remote/menu_arvore.py`. As linhas da árvore saem dos pixels da coluna da
+  árvore (faixas de tinta, sem o painel central; a borda do painel é medida, com 0,168 w de
+  reserva). Um item tem ícone e, se tem filhos, uma seta: aberta (mais larga que alta) ou
+  fechada (mais alta que larga). O nível vem da coluna do ícone entre as colunas da própria
+  captura; o pai é o item anterior um nível acima. Aberto = filhos visíveis, conferido com a
+  seta; a divergência é transição (espera). O rótulo é lido por linha (psm 7; faixa azul exata
+  na linha selecionada). Os níveis 0 e 1 aceitam uma letra trocada (semelhança ≥ 0,85, rótulos
+  vizinhos ≤ 0,53) e um rótulo desconhecido conta como ilegível (espera); as folhas exigem o
+  padrão do módulo. O alvo só vale dentro do grupo: cabeçalho de nível 0 único, "Consultas"
+  filho direto único dele, item filho direto único desse "Consultas".
+- `open_consulta`: cada passo parte de uma captura estável (duas leituras iguais da árvore, até
+  5, 0,35 s entre elas). A árvore incerta, em transição ou ilegível relê (até 3 vezes) e depois
+  para. Cabeçalho até 1 clique, "Consultas" até 2 (cada um decidido numa captura estável nova),
+  item 1. Ambiguidade ou ausência com tudo legível param sem clique. Os recortes de parada
+  passam a sair com o painel central em branco.
+- Comparação com o implantado (`c67a769`) em 47 capturas únicas × 3 módulos: 136 decisões
+  iguais e 5 diferentes. As diferentes: a captura 57 (o antigo para; o novo abre o "Consultas"
+  do Financeiro, y 432) e 4 observações do Acadêmico com o item já visível e selecionado (o
+  antigo clicaria em "Consultas", fechando o grupo; o novo clica no item). Custo: a árvore leva
+  de 2,3 a 3,8 s por captura (o psm 6 antigo levava de 1,2 a 2,0 s, com `--cpus 1`).
+- Alternativa descartada: só apagar o painel antes do psm 6. Corrige a captura 57, mas mantém a
+  hierarquia por proximidade de linhas OCR da tela inteira.
+- Impacto: `menu_arvore.py`, `collect_flow.open_consulta` e diagnósticos do menu, testes
+  (`test_menu_arvore.py`; os testes da orquestração antiga saíram de `test_menu_consultas_ocr.py`
+  e `test_menu_consultas_reabertura.py`) e 6 fixtures. Sem deploy, prova ou interação remota.
+
 ## Convenções
 
 - Responder/registrar em português.
