@@ -604,6 +604,29 @@ Arquivos-chave:
 - Inscrições continua fora (`MODULOS` = acadêmico, financeiro). Prazo global de 480 s inalterado.
 - Ordem de implantação: executor (sem `modulos` coleta os dois, como antes) → API → painel.
 
+### 2026-12-16 — Classificação passiva das quedas e dos retornos (X1/X2)
+
+- Modelo: Claude Opus 5.5
+- Decisão: `src/classificacao_quedas.py` acrescenta ao evento do keepalive, só com
+  enums e um inteiro: onde e qual evidência de autenticação apareceu
+  (`*_marca`: caminho/query/corpo/nenhuma; `*_familia`: entra/apm/acesso_negado/
+  login_siaa/texto_sessao/nenhuma), a classe do caminho do destino (`*_caminho`)
+  e o formato do ViewState do ping (`ping_vs_formato`). Na primeira falha depois
+  de `disponivel`, `queda_sinal` (aplicacao_indisponivel, autenticacao_externa,
+  acesso_negado, login_siaa ou indeterminado); no primeiro `disponivel` seguinte,
+  `retorno` (mesma_sessao, mesma_sessao_com_execucao, publicacao,
+  intervencao_externa ou indeterminado) e `queda_s`.
+- Contexto: desde 01/12 o Acadêmico teve quatro 302 que voltaram a 200 com o
+  mesmo cookie (01/12 14:06, 14:35, 18:17; 09/12 18:13). O keepalive os tratava
+  como sessão expirada. São os casos de regressão dos testes.
+- Regras: nenhuma requisição a mais; o hash do JSESSIONID só é comparado em
+  memória; sem sinal suficiente, `indeterminado`; reinício do keepalive zera a
+  memória e não atribui nada. Classe, motivo, pausa, espaçamento, gravação de
+  cookie e a evidência da renovação não mudam.
+- Alternativa descartada: reclassificar o 302 sem marca como "temporário" já na
+  queda (não há sinal do servidor que separe isso de uma expiração antes do
+  retorno).
+
 ## Convenções
 
 - Responder/registrar em português.
