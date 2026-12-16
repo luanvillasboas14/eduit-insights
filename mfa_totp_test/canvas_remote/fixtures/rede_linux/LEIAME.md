@@ -85,3 +85,10 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   (do início da coluna Nome menos 8 px ao fim do painel), só o DevTools. Uma linha `consultaTesouraria.jsf`
   200 xhr, iniciador `jquery.js.jsf`. A página do SIAA à esquerda não foi gravada; os testes a recompõem
   com `rede_financeiro_com_rede_do_academico.png`. Base de `test_rede_nome_celula.py`.
+- `rede_financeiro_tipo_c75_20261216.png`, `rede_financeiro_ok_c19_20261210.png`,
+  `rede_academico_tipo_c40_20261215.png`: recortes **reais** gravados pelo executor
+  (`recorte_da_lista`, da coluna Nome até o fim do painel, canvas 1919x838; c75 da `rn-2ff2cbf4`,
+  16/12 15:53 UTC; c19 de 10/12; c40 da `rn-fde25f7e`, 15/12 20:20 UTC). Só a lista da Rede (nome,
+  status, tipo, iniciador, tamanho, hora), sem cabeçalhos de requisição nem dados de aluno. No painel
+  inteiro o OCR não lê o rótulo "Iniciador" e a coluna Tipo vai até "Hora" (``tipo_nao_xhr``);
+  usados por `test_rede_colunas_divisores.py` (colunas pelos divisores da tabela).
