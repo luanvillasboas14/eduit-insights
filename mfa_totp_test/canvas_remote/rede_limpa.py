@@ -328,6 +328,24 @@ def _tipo_sem_coluna(grupo, status) -> str:
     return _compacto(entre[0].text) if len(entre) == 1 else ""
 
 
+def _celula_apos(columns, intervalo) -> tuple[float, float] | None:
+    """Célula sem rótulo (``com_divisores``) que começa exatamente onde ``intervalo`` termina."""
+    if intervalo is None:
+        return None
+    from canvas_remote.network_panel import _column_end
+
+    for chave, (inicio, _fim) in columns.items():
+        if chave.startswith(SEM_ROTULO) and abs(inicio - intervalo[1]) < 0.5:
+            return inicio, _column_end(columns, chave)
+    return None
+
+
+def _palavra_unica(grupo, celula) -> str:
+    """Texto da única palavra da linha dentro da célula; mais de uma (ou nenhuma) → ``""``."""
+    dentro = [w for w in grupo if celula[0] <= w.center_x < celula[1]]
+    return _compacto(dentro[0].text) if len(dentro) == 1 else ""
+
+
 def linhas_da_lista(words, layout, tipo_sem_coluna: bool = False) -> list[LinhaLida]:
     """Todas as linhas da lista desta captura, de cima para baixo. A lista está filtrada pelo nome do
     módulo: qualquer linha conta (inclusive a selecionada, cujo nome o OCR pode não ler).
@@ -372,7 +390,10 @@ def linhas_da_lista(words, layout, tipo_sem_coluna: bool = False) -> list[LinhaL
         tipo_txt = "".join(_compacto(w.text) for w in grupo
                            if tipo is not None and tipo[0] <= w.center_x < tipo[1])
         if tipo is None and tipo_sem_coluna:
-            tipo_txt = _tipo_sem_coluna(grupo, status)
+            # Com os divisores, Status termina no divisor: a célula seguinte (sem rótulo lido) é a do
+            # tipo e vale só com uma única palavra, como na regra antiga entre o "200" e a coluna seguinte.
+            seguinte = _celula_apos(layout.columns, status)
+            tipo_txt = _palavra_unica(grupo, seguinte) if seguinte else _tipo_sem_coluna(grupo, status)
         doc = tipo_txt.startswith("docu")
         status_txt = "".join(_compacto(w.text) for w in grupo
                              if status is not None and status[0] <= w.center_x < status[1])
@@ -803,7 +824,7 @@ def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova
         ys, motivo = avaliar_requisicoes_buscar(leitura, spec)
         nota = (f"rede_limpa leitura fase=buscar n={n} t={t0 - inicio:.1f}s dur={time.perf_counter() - t0:.1f}s "
                 f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}"
-                + _nota_releitura(leitura))
+                + _nota_releitura(leitura) + _nota_colunas(leitura))
         log.diagnostics.append(nota)
         print(nota, flush=True)
         if motivo == "trafego_concorrente":
@@ -950,13 +971,17 @@ def _parar(log, motivo: str, modulo: str = "inscricoes", **contagens) -> None:
     raise RuntimeError("rede limpa " + motivo.replace("_", " "))
 
 
+def _nota_colunas(leitura: LeituraLista | None) -> str:
+    """`` divisores=<n> sem_rotulo=<n>`` (ou ``incoerentes_<n>``) da delimitação das colunas."""
+    return f" {leitura.colunas}" if leitura is not None and leitura.colunas else ""
+
+
 def _nota_releitura(leitura: LeituraLista | None) -> str:
     """`` releitura_nome=<confirmadas>/<relidas>`` quando alguma célula Nome foi relida (sem texto)."""
     if leitura is None:
         return ""
     return ((f" releitura_nome={leitura.releitura}" if leitura.releitura else "")
-            + (f" releitura_celulas={leitura.releitura_celulas}" if leitura.releitura_celulas else "")
-            + (f" {leitura.colunas}" if leitura.colunas else ""))
+            + (f" releitura_celulas={leitura.releitura_celulas}" if leitura.releitura_celulas else ""))
 
 
 def _evidencia(leitura: LeituraLista | None) -> str:
@@ -1073,7 +1098,7 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
         y, motivo = avaliar_requisicao_unica(leitura, _regra(spec)[1])
         nota = (f"rede_limpa leitura fase=abertura n={n} t={t0 - inicio:.1f}s dur={time.perf_counter() - t0:.1f}s "
                 f"linhas={total if leitura is not None else 'ilegivel'} estado={motivo}"
-                + _nota_releitura(leitura))
+                + _nota_releitura(leitura) + _nota_colunas(leitura))
         log.diagnostics.append(nota)
         print(nota, flush=True)
         if motivo == "trafego_concorrente":
