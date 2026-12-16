@@ -571,6 +571,23 @@ def evidencia_da_etapa(textos: list[str], rc: int | None, *, prazo_excedido: boo
     else:
         inicio, etapa = 0, "login_local"
     trecho = textos[inicio : parada + 1]
+    fim_login = next((i for i, t in enumerate(textos) if t.startswith("termino_execucao")), None)
+    if fim_login is not None and fim_login < parada:
+        # 15/12/2026 (rn-fde25f7e, rn-943c004f, rn-9beb54ba): login concluído e parada depois, na
+        # coleta. A linha ``termino_execucao`` fecha a etapa de login e vem ANTES da parada, e a
+        # regra abaixo (término depois da parada) dava sempre "desconhecido", mesmo com o login
+        # reaproveitado sem nenhuma ação. A etapa de login está completa: vale o log inteiro até a
+        # parada (qualquer envio ou intenção em qualquer etapa conta), com a mesma exigência de
+        # instrumentação, código de saída e prazo.
+        anterior = textos[: parada + 1]
+        if any(_CREDENCIAL.match(t) for t in anterior):
+            valor = "sim"
+        elif any(_INTENCAO.match(t) for t in anterior):
+            valor = "desconhecido"
+        else:
+            instrumentada = any(t.startswith(_INSTRUMENTADA) for t in textos)
+            valor = "nao" if instrumentada and rc is not None and not prazo_excedido else "desconhecido"
+        return {"credencial_na_etapa": valor, "etapa": etapa}, etapa
     if any(_CREDENCIAL.match(t) for t in trecho):
         valor = "sim"
     elif any(_INTENCAO.match(t) for t in trecho):

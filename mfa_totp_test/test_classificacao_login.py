@@ -399,3 +399,50 @@ class IntegracaoApiAnteriorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _coleta(*, login: list[str], completo_rc: bool = True) -> list[str]:
+    """Prova com login concluído e parada na coleta (forma dos logs de 15/12 20:16–20:53Z)."""
+    linhas = ["t=0.1s chrome ja_ativo", "t=0.1s login remoto", "inicio_execucao 2026-12-15T20:16:50",
+              "instrumentacao credencial ativa", "link=sim conta=sim cofre senha=sim totp=sim"]
+    linhas += login
+    linhas += ["termino_execucao 2026-12-15T20:16:56", "t=6.6s login concluido", "t=6.6s coleta e consultas",
+               "modulos solicitados academico", "etapa academico_busca 31.1s RuntimeError",
+               "validacao", "  academico | cookie=nao | http=- | falha_coleta | autenticado=nao",
+               "t=209.4s parado coleta nao concluida"]
+    return linhas
+
+
+_SEM_LOGIN = ["2026-12-15T20:16:56 t=6.4s observado remoto estado=siaa_autenticado ambiguo=nao canvas=sim",
+              "2026-12-15T20:16:56 t=6.4s login nao reiniciado",
+              "2026-12-15T20:16:56 t=6.4s concluido siaa autenticado acoes 0"]
+
+
+class EvidenciaParadaNaColetaTest(unittest.TestCase):
+    """15/12/2026: login reaproveitado (0 ações) e parada na coleta davam "desconhecido"."""
+
+    def test_login_reaproveitado_sem_acao_e_nao(self) -> None:
+        r = rv.resultado_da_prova(_coleta(login=_SEM_LOGIN), 1)
+        self.assertEqual((r.estado, r.erro, r.login), ("falhou", "coleta_falhou", "ok"))
+        self.assertFalse(r.credenciais_enviadas)
+        self.assertEqual(r.evidencia["credencial_na_etapa"], "nao")
+
+    def test_credencial_enviada_no_login_continua_sim(self) -> None:
+        login = ["2026-12-15T20:16:52 t=2.0s intencao credencial senha remoto",
+                 "2026-12-15T20:16:52 t=2.1s acao senha senha_siaa"] + _SEM_LOGIN[:1]
+        r = rv.resultado_da_prova(_coleta(login=login), 1)
+        self.assertEqual(r.evidencia["credencial_na_etapa"], "sim")
+        self.assertTrue(r.credenciais_enviadas)
+
+    def test_intencao_sem_envio_continua_desconhecido(self) -> None:
+        login = ["2026-12-15T20:16:52 t=2.0s intencao credencial totp remoto"] + _SEM_LOGIN[:1]
+        r = rv.resultado_da_prova(_coleta(login=login), 1)
+        self.assertEqual(r.evidencia["credencial_na_etapa"], "desconhecido")
+
+    def test_sem_instrumentacao_ou_prazo_continua_desconhecido(self) -> None:
+        linhas = [x for x in _coleta(login=_SEM_LOGIN) if x != "instrumentacao credencial ativa"]
+        self.assertEqual(rv.resultado_da_prova(linhas, 1).evidencia["credencial_na_etapa"], "desconhecido")
+        r = rv.resultado_da_prova(_coleta(login=_SEM_LOGIN), 1, prazo_excedido=True)
+        self.assertEqual(r.evidencia["credencial_na_etapa"], "desconhecido")
+        self.assertEqual(rv.resultado_da_prova(_coleta(login=_SEM_LOGIN), None).evidencia["credencial_na_etapa"],
+                         "desconhecido")
