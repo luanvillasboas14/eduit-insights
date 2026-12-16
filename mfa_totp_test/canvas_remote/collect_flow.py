@@ -848,6 +848,15 @@ def _menu_estavel(page, deadline: float | None) -> tuple[View, bool]:
     return view, False
 
 
+def _arvore_inalterada(page, view: View) -> bool:
+    """Captura nova logo antes do clique: a árvore (só pixels, sem OCR) tem de ser a mesma da
+    captura em que a decisão foi tomada. O OCR da árvore leva alguns segundos; nesse intervalo o
+    menu pode ter terminado de abrir ou fechar, e o ponto decidido não vale mais."""
+    atual = refresh(page)
+    return _menu_arvore.assinatura(atual.bgr, _regiao_da_arvore(atual)) == _menu_arvore.assinatura(
+        view.bgr, _regiao_da_arvore(view))
+
+
 def _arvore_do_menu(view: View):
     return _menu_arvore.arvore(view.bgr, _regiao_da_arvore(view), shot_w=view.shot_w, shot_h=view.shot_h)
 
@@ -879,9 +888,10 @@ def _observar_menu(view: View, log: RunLog, spec: dict, arv, decisao) -> None:
 def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) -> None:
     """Abre a consulta do módulo pelo menu, pela árvore estrutural (menu_arvore).
 
-    Cada passo: captura estável da árvore → decisão única → no máximo um clique. Cabeçalho até
-    1 clique, "Consultas" até 2 (cada um decidido sobre captura estável nova), filho 1. Árvore
-    incerta, em transição ou com rótulo ilegível espera e relê (até _MAX_ESPERAS_MENU)."""
+    Cada passo: captura estável da árvore → decisão única → limite de cliques → captura nova
+    com a árvore igual → no máximo um clique. Cabeçalho até 1 clique, "Consultas" até 2 (cada
+    um decidido sobre captura estável nova), filho 1. Árvore incerta, em transição, com rótulo
+    ilegível ou que mudou antes do clique espera e relê (até _MAX_ESPERAS_MENU, somadas)."""
     cliques = {"abrir_cabecalho": 0, "abrir_consultas": 0}
     limites = {"abrir_cabecalho": _MAX_CLIQUES_CABECALHO, "abrir_consultas": _MAX_CLIQUES_CONSULTAS}
     esperas = 0
@@ -900,17 +910,20 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
             _observar_menu(view, log, spec, arv, decisao)
         if decisao.acao == "parar":
             _parar_menu(view, log, spec, decisao.motivo)
+        if decisao.acao in cliques and cliques[decisao.acao] >= limites[decisao.acao]:
+            motivo = "cabecalho do modulo nao abriu" if decisao.acao == "abrir_cabecalho" else "consultas nao abriu"
+            _parar_menu(view, log, spec, motivo)
+        if decisao.acao != "aguardar" and not _arvore_inalterada(page, view):
+            decisao = _menu_arvore.Decisao("aguardar", "menu mudou antes do clique", resumo=decisao.resumo)
         if decisao.acao == "aguardar":
             esperas += 1
             if esperas > _MAX_ESPERAS_MENU:
                 _parar_menu(view, log, spec, decisao.motivo)
             log.recoveries.append(f"menu releitura {spec['modulo']} {decisao.motivo}")
             continue
+        ensure_deadline(deadline)
         regiao = _regiao_da_arvore(view)
         if decisao.acao in cliques:
-            if cliques[decisao.acao] >= limites[decisao.acao]:
-                motivo = "cabecalho do modulo nao abriu" if decisao.acao == "abrir_cabecalho" else "consultas nao abriu"
-                _parar_menu(view, log, spec, motivo)
             _clicar_alvo(view, decisao, regiao)
             cliques[decisao.acao] += 1
             if decisao.acao == "abrir_consultas" and cliques[decisao.acao] == 2:

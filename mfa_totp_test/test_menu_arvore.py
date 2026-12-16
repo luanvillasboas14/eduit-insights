@@ -440,12 +440,14 @@ class AberturaTest(unittest.TestCase):
     """open_consulta com capturas reais: a tela mostrada depende de quantos cliques já houve."""
 
     def _abrir(self, telas, spec_modulo: str = "financeiro", *, alternar: bool = False, prazo_cai_em=None,
-               form_apos: int | None = None):
+               form_apos: int | None = None, roteiro: list | None = None):
         cliques: list[tuple[float, float]] = []
         leituras = {"n": 0, "prazo": 0}
 
         def refresh(_page):
             leituras["n"] += 1
+            if roteiro:  # telas exatas por leitura (a última se repete)
+                return roteiro.pop(0) if len(roteiro) > 1 else roteiro[0]
             if alternar:
                 return telas[leituras["n"] % 2]
             return telas[min(len(cliques), len(telas) - 1)]
@@ -516,8 +518,33 @@ class AberturaTest(unittest.TestCase):
         self.assertEqual(cliques, [])
         self.assertTrue(any("menu releitura financeiro menu em movimento" == r for r in log.recoveries))
 
+    def test_menu_que_muda_depois_da_decisao_nao_e_clicado(self) -> None:
+        """A decisão sai de duas leituras iguais da tela recolhida; a captura antes do clique já
+        mostra outra árvore: nada é clicado sobre a decisão antiga, e o passo é refeito."""
+        recolhido, aberto = _vista(_INCIDENTE_RECOLHIDO, 1), _vista(_INCIDENTE_PARADA, 2)
+        cliques, erro, log, _i = self._abrir(
+            [], roteiro=[recolhido, recolhido, aberto, aberto, aberto, aberto], form_apos=None)
+        self.assertIn("menu releitura financeiro menu mudou antes do clique", log.recoveries)
+        # Refeito sobre a árvore nova: o clique é no Consultas do Financeiro, nunca no cabeçalho.
+        self.assertTrue(cliques, erro)
+        self.assertLessEqual(abs(cliques[0][1] - 432), 4, cliques)
+
+    def test_limite_atingido_para_sem_captura_extra(self) -> None:
+        leituras = []
+        vista = _vista(_INCIDENTE_PARADA, 57)
+        original = cf._arvore_inalterada
+
+        def contar(page, view):
+            leituras.append(1)
+            return original(page, view)
+
+        with patch.object(cf, "_arvore_inalterada", side_effect=contar):
+            cliques, erro, _log, _i = self._abrir([vista])
+        self.assertEqual((erro, len(cliques)), ("consultas nao abriu", 2))
+        self.assertEqual(len(leituras), 2)  # uma conferência por clique; nenhuma no passo que para
+
     def test_prazo_interrompe_antes_do_segundo_clique(self) -> None:
-        cliques, erro, _log, _i = self._abrir([_vista(_INCIDENTE_PARADA, 57)], prazo_cai_em=2)
+        cliques, erro, _log, _i = self._abrir([_vista(_INCIDENTE_PARADA, 57)], prazo_cai_em=3)
         self.assertEqual(erro, "tempo esgotado")
         self.assertEqual(len(cliques), 1)
 
