@@ -18,6 +18,7 @@ import hashlib
 import logging
 import os
 import random
+import re
 import socket
 import sys
 import time
@@ -183,6 +184,8 @@ def _resolver_jitter(jitter, jitter_minutos: float | None) -> float:
 # 30/11/2026: o TS01 rotaciona a cada 200, então a versão testada nunca é a gravada depois; a
 # renovação precisa das duas para encadear sondas sem aceitar uma publicação concorrente.
 _VERSOES: dict[str, dict[str, str]] = {}
+# Diagnóstico da resposta que decidiu o ciclo de cada módulo (ver ``diagnostico_resposta``).
+_DIAG: dict[str, dict] = {}
 
 
 def _commit_probe(module: str, new_header: str, original: str):
@@ -514,6 +517,121 @@ def _motivo_descarte(module: str, versao_original: str) -> str:
     return "disponibilidade_mudou"
 
 
+# Estado de um cookie na resposta, comparado em memória com o valor enviado (nunca persistido).
+COOKIE_NAO_RECEBIDO = "nao_recebido"
+COOKIE_REEMITIDO_IGUAL = "reemitido_igual"
+COOKIE_ALTERADO = "alterado"
+COOKIE_INDETERMINADO = "indeterminado"
+_COOKIES_DIAG = {"jsessionid": "JSESSIONID", "afinidade": "INGRESSCOOKIE"}
+
+
+def _destino(alvo: str) -> str | None:
+    from src import session_jsf as jsf
+
+    if not alvo:
+        return None
+    partes = urlsplit(alvo.strip())
+    host = (partes.hostname or "").lower()
+    caminho = (partes.path or "").lower()
+    if host.endswith("microsoftonline.com") or host.endswith("login.microsoft.com"):
+        return "entra"
+    if "/my.policy" in caminho or "/vdesk" in caminho or "my.logout" in caminho:
+        return "apm"
+    if not host or "cruzeirodosul" in host:
+        return "siaa_login" if jsf._tem_login(caminho) or "login" in caminho or "oauth" in caminho else "siaa_outro"
+    return "outro"
+
+
+def _set_cookies(headers) -> list[tuple[str, str]] | None:
+    """Pares (NOME, valor) de todos os Set-Cookie; None se não der para ler com segurança."""
+    get_all = getattr(headers, "get_all", None) or getattr(headers, "getlist", None)
+    if callable(get_all):
+        brutos = list(get_all("Set-Cookie") or [])
+    else:
+        unico = headers.get("Set-Cookie") if hasattr(headers, "get") else None
+        if unico is None and hasattr(headers, "get"):
+            unico = headers.get("set-cookie")
+        # Vários Set-Cookie juntados por vírgula (requests): separa só antes de "nome=".
+        brutos = re.split(r",(?=\s*[A-Za-z0-9_\-]+=)", unico) if unico else []
+    pares = []
+    for bruto in brutos:
+        if not isinstance(bruto, str):
+            return None
+        nome, sep, resto = bruto.partition("=")
+        if not sep:
+            continue
+        pares.append((nome.strip().upper(), resto.split(";", 1)[0].strip()))
+    return pares
+
+
+def _estado_cookie(pares, nome: str, enviados: dict[str, str]) -> str:
+    if pares is None:
+        return COOKIE_INDETERMINADO
+    valores = {v for n, v in pares if n == nome}
+    if not valores:
+        return COOKIE_NAO_RECEBIDO
+    enviado = next((v for n, v in enviados.items() if n.strip().upper() == nome), None)
+    if len(valores) != 1 or enviado is None:
+        return COOKIE_INDETERMINADO  # mais de um valor, ou nada enviado para comparar
+    return COOKIE_REEMITIDO_IGUAL if valores.pop() == enviado else COOKIE_ALTERADO
+
+
+def diagnostico_resposta(status, headers, body: str = "", enviados: dict[str, str] | None = None) -> dict:
+    """Classes fixas sobre uma resposta, sem URL, query, valor nem identificador.
+
+    ``destino``: só para 3xx (Location) ou partial-response JSF com ``<redirect url>``.
+    ``jsessionid`` / ``afinidade``: JSESSIONID / INGRESSCOOKIE da resposta comparado, em memória,
+    com o valor enviado (``nao_recebido``, ``reemitido_igual``, ``alterado``, ``indeterminado``).
+    Um cookie alterado não prova sessão nova nem troca de servidor: é só o que o servidor emitiu."""
+    from src import session_jsf as jsf
+
+    headers = headers if headers is not None else {}
+    alvo = ""
+    if isinstance(status, int) and 300 <= status < 400:
+        alvo = (headers.get("Location") or headers.get("location") or "") if hasattr(headers, "get") else ""
+    elif isinstance(body, str) and "<partial-response" in body[:2000].lower():
+        achado = jsf._REDIRECT_RE.search(body)
+        alvo = achado.group(1) if achado else ""
+    pares = _set_cookies(headers)
+    enviados = enviados or {}
+    return {
+        "destino": _destino(alvo),
+        **{chave: _estado_cookie(pares, nome, enviados) for chave, nome in _COOKIES_DIAG.items()},
+    }
+
+
+def _registrar_diag(module: str, etapa: str, resp, enviados: dict[str, str]) -> None:
+    """Guarda o diagnóstico de ``etapa`` ("ping" ou "get"). Isolado: qualquer erro vira só a marca
+    ``falha`` e nunca muda o resultado do keepalive."""
+    try:
+        headers = getattr(getattr(resp, "raw", None), "headers", None) or resp.headers
+        diag = diagnostico_resposta(resp.status_code, headers, getattr(resp, "text", "") or "", enviados)
+    except Exception:  # noqa: BLE001 - instrumentação nunca derruba o ciclo
+        diag = {"falha": True}
+    try:
+        _DIAG.setdefault(module, {})[etapa] = diag
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def diagnostico_para_evento(diag) -> dict:
+    """Campos planos do evento (``ping_*`` e ``get_*``); vazio se não houver ou se falhar."""
+    try:
+        campos = {}
+        for etapa in ("ping", "get"):
+            d = (diag or {}).get(etapa)
+            if not isinstance(d, dict):
+                continue
+            if d.get("falha"):
+                campos["diag_falha"] = True
+                continue
+            for chave in ("destino", "jsessionid", "afinidade"):
+                campos[f"{etapa}_{chave}"] = d.get(chave)
+        return campos
+    except Exception:  # noqa: BLE001
+        return {"diag_falha": True}
+
+
 def _resultado_jsf(module: str, classe: str, status, motivo: str, etapa: str, **extra) -> dict:
     return {
         "module": module,
@@ -584,6 +702,7 @@ def _ciclo_jsf(
         res = jsf.ResultadoPing(jsf.INDISPONIVEL, "rede", 0)
     else:
         res = jsf.classificar_ping(resp.status_code, dict(resp.headers), resp.text)
+        _registrar_diag(module, "ping", resp, original_values)
 
     if res.classe == jsf.SESSAO_EXPIRADA:
         # Sinal de login no ping NÃO basta para declarar a sessão expirada: o
@@ -764,6 +883,8 @@ def _jsf_get_inicial(
         return _resultado_jsf(module, "indisponivel_siaa", 0, "rede", "get_inicial")
 
     status = resp.status_code
+    # Guardado à parte do ping: na confirmação por GET a sequência completa fica no evento.
+    _registrar_diag(module, "get", resp, original_values)
     classe = situacao_operacional(status, dict(resp.headers), resp.text, module=module)
     if login_amplo and classe == "inconclusivo" and _login_no_get(status, dict(resp.headers), resp.text):
         classe = "sessao_expirada"
@@ -997,6 +1118,7 @@ def executar_ciclo(
             continue
         t0 = time.monotonic()
         _VERSOES.pop(module, None)
+        _DIAG.pop(module, None)
         # Versão sondada (só o hash, só para o status interno): lida ANTES da
         # sonda; se uma publicação acontecer no meio, o hash fica o antigo e a
         # evidência é recusada pela renovação (direção segura).
@@ -1025,6 +1147,9 @@ def executar_ciclo(
         # Duração por módulo (só para o status estruturado; o TSV não muda).
         resultado["duracao_ms"] = int((time.monotonic() - t0) * 1000)
         versoes = _VERSOES.pop(module, {})
+        diag = _DIAG.pop(module, None)
+        if diag:
+            resultado.setdefault("diagnostico", diag)
         # A versão lida pela própria sonda vale mais que a leitura acima (publicação entre as duas).
         resultado["versao_hash"] = versoes.get("testada") or versao_hash
         # Persistida só quando a sonda autenticada gravou (CAS) sobre a versão testada.
@@ -1397,6 +1522,7 @@ class Agendador:
                 etapa=r.get("etapa") or "get", modo=modo_usado,
                 status_http=status_http if type(status_http) is int else None,
                 duracao_ms=r.get("duracao_ms"), origem=origem,
+                **diagnostico_para_evento(r.get("diagnostico")),
             )
             eventos.append(ev)
             ultimo = dict(ev)
