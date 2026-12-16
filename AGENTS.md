@@ -604,6 +604,20 @@ Arquivos-chave:
 - Inscrições continua fora (`MODULOS` = acadêmico, financeiro). Prazo global de 480 s inalterado.
 - Ordem de implantação: executor (sem `modulos` coleta os dois, como antes) → API → painel.
 
+### 2026-12-16 — Texto do alerta de renovação acompanha o episódio
+
+- Modelo: Claude Opus 5.5
+- Fato: o incidente de renovação é um por episódio (`ep.desde`), e `alertas.ciclo` gravava
+  título, módulo e motivo com `setdefault`, só na 1ª detecção. No episódio de 15/12 o texto
+  ficou "Bloqueado: Acadêmico … 1 de 3" depois de o Acadêmico ser resolvido e o Financeiro
+  bloquear com 3 de 3.
+- Decisão: os campos de exibição seguem a condição atual a cada ciclo. O texto avisado fica em
+  `*_inicial`, e `atualizado_em` marca a última mudança. Nenhum aviso novo é enviado pela
+  mudança; a ocorrência e a deduplicação ficam iguais. `GET /alertas` ganha `atualizado_em` e
+  `motivo_inicial`.
+- Alternativa descartada: reabrir ou reenviar o aviso a cada mudança (repetiria a notificação
+  no mesmo episódio).
+
 ## Convenções
 
 - Responder/registrar em português.

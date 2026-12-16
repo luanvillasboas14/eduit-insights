@@ -370,7 +370,10 @@ class PainelTest(unittest.TestCase):
             self.assertIn("passou do prazo", ab["motivo"])
             self.assertIn("MFA", ab["motivo"])
             self.assertIn("23/11 11:58", ab["motivo"])  # horário de Brasília (T0 - 2 min = 11:58 BRT)
-            self.assertEqual(set(ab), {"ocorrencia", "tipo", "titulo", "modulo", "motivo", "aberto_em"})
+            self.assertEqual(set(ab), {"ocorrencia", "tipo", "titulo", "modulo", "motivo", "aberto_em",
+                                       "atualizado_em", "motivo_inicial"})
+            self.assertIsNone(ab["atualizado_em"])
+            self.assertEqual(ab["motivo_inicial"], ab["motivo"])
             # ciclos seguintes, reinício: mesma ocorrência, campos não mudam
             dados2, _ = self._rodar([(T0 + timedelta(minutes=i), _inst(T0 + timedelta(minutes=i), ultima=ult, episodio=ep))
                                      for i in (1, 5)], path)
@@ -379,6 +382,43 @@ class PainelTest(unittest.TestCase):
             path.unlink()
             dados3, _ = self._rodar([(T0 + timedelta(minutes=9), _inst(T0 + timedelta(minutes=9), ultima=ult, episodio=ep))], path)
             self.assertEqual(dados3["abertos"][0]["ocorrencia"], ab["ocorrencia"])
+
+    def test_texto_acompanha_o_episodio_sem_novo_aviso(self) -> None:
+        """16/12/2026: o incidente do episódio de 15/12 ainda dizia "Acadêmico bloqueado, 1 de 3"
+        depois de o Acadêmico ser resolvido e o Financeiro bloquear com 3 de 3."""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "alertas_estado.json"
+            t = Simulado()
+            ep = _ep(T0 - timedelta(minutes=10), bloqueado=True, motivo="falha_execucao")
+            ep["orcamento"] = {"execucoes": 1, "limite": 3}
+            ult = _exec("falhou", T0 - timedelta(minutes=2), erro="coleta_falhou")
+            ult["episodio_id"] = ep["id"]
+            with patch.object(alertas, "_politica_ativa", return_value=True):
+                with patch.object(alertas, "coletar", return_value=_inst(ultima=ult, episodio=ep)):
+                    alertas.executar_uma_vez(CFG, t, agora=T0, path=path)
+                antes, _ = alertas.publico(path)
+                ab0, = antes["abertos"]
+                self.assertIn("Acadêmico", ab0["modulo"])
+                self.assertIn("1 de 3", ab0["motivo"])
+                # O mesmo episódio muda por dentro: Acadêmico resolvido, Financeiro bloqueado, 3 de 3.
+                ep2 = dict(ep, orcamento={"execucoes": 3, "limite": 3}, modulos_estado={
+                    "academico": {"bloqueado": False, "bloqueio_motivo": None, "tentativas_automaticas": 1},
+                    "financeiro": {"bloqueado": True, "bloqueio_motivo": "falha_execucao", "tentativas_automaticas": 2}})
+                ult2 = _exec("falhou", T0 + timedelta(minutes=30), erro="coleta_falhou", mods=("academico", "financeiro"))
+                ult2["episodio_id"] = ep["id"]
+                agora = T0 + timedelta(minutes=31)
+                with patch.object(alertas, "coletar", return_value=_inst(agora, ultima=ult2, episodio=ep2)):
+                    alertas.executar_uma_vez(CFG, t, agora=agora, path=path)
+            depois, _ = alertas.publico(path)
+            ab1, = depois["abertos"]
+            self.assertEqual(ab1["ocorrencia"], ab0["ocorrencia"])  # o mesmo aviso
+            self.assertEqual(ab1["aberto_em"], ab0["aberto_em"])
+            self.assertIn("3 de 3", ab1["motivo"])
+            self.assertIn("Financeiro (", ab1["motivo"])
+            self.assertNotIn("Acadêmico (", ab1["motivo"])
+            self.assertEqual(ab1["motivo_inicial"], ab0["motivo"])
+            self.assertEqual(ab1["atualizado_em"], alertas.conexao.iso(agora))
+            self.assertEqual(len([m for m in t.recebidas if m["evento"] == "alerta"]), 1)  # sem aviso novo
 
     def test_recuperacao_explicita_com_mesma_ocorrencia(self) -> None:
         with tempfile.TemporaryDirectory() as d:
