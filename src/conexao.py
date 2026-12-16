@@ -84,12 +84,15 @@ MODOS_USADOS = ("get", "jsf", "get_fallback")
 _MOTIVO_RE = re.compile(r"^[a-z0-9_]{1,40}$")
 _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _CAMPOS_EVENTO = ("em", "modulo", "classe", "motivo", "etapa", "modo", "status_http", "duracao_ms", "origem",
-                  "destino", "sessao_nova", "afinidade_nova")
-# Diagnóstico passivo da resposta (16/12/2026, investigação das expirações do Acadêmico): só classes
-# fixas e booleanos, nunca URL, query, valor de cookie ou corpo. ``destino``: para onde o SIAA mandou
-# (redirect 3xx ou <redirect> JSF). ``sessao_nova``/``afinidade_nova``: a resposta emitiu Set-Cookie
-# JSESSIONID / INGRESSCOOKIE (o servidor abriu outra sessão / o ingress mudou o pod de destino).
+                  "ping_destino", "ping_jsessionid", "ping_afinidade",
+                  "get_destino", "get_jsessionid", "get_afinidade", "diag_falha")
+# Diagnóstico passivo (16/12/2026, investigação das expirações do Acadêmico): só classes fixas, nunca
+# URL, query, valor de cookie, identificador ou corpo. Separado por resposta: ``ping_*`` (POST JSF) e
+# ``get_*`` (GET inicial ou de confirmação). ``*_destino``: para onde o SIAA mandou (3xx ou <redirect>
+# JSF). ``*_jsessionid`` / ``*_afinidade``: JSESSIONID / INGRESSCOOKIE da resposta comparado em memória
+# com o enviado. Alterado não prova sessão nova nem troca de servidor.
 DESTINOS = ("entra", "apm", "siaa_login", "siaa_outro", "outro")
+ESTADOS_COOKIE = ("nao_recebido", "reemitido_igual", "alterado", "indeterminado")
 
 _THREAD_LOCK = threading.RLock()
 
@@ -594,11 +597,14 @@ def evento(**campos) -> dict:
     for chave in ("status_http", "duracao_ms"):
         if not _inteiro(ev[chave]):
             ev[chave] = None
-    if ev["destino"] not in DESTINOS:
-        ev["destino"] = None
-    for chave in ("sessao_nova", "afinidade_nova"):
-        if type(ev[chave]) is not bool:
-            ev[chave] = None
+    for etapa in ("ping", "get"):
+        if ev[f"{etapa}_destino"] not in DESTINOS:
+            ev[f"{etapa}_destino"] = None
+        for chave in ("jsessionid", "afinidade"):
+            if ev[f"{etapa}_{chave}"] not in ESTADOS_COOKIE:
+                ev[f"{etapa}_{chave}"] = None
+    if ev["diag_falha"] is not True:
+        ev["diag_falha"] = None
     return ev
 
 
