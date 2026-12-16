@@ -112,6 +112,7 @@ class LeituraLista:
     redirecionado: tuple[float, ...] = ()  # linhas com Status 3xx (redirecionamento observado na Rede)
     releitura_celulas: str = ""      # "<confirmadas>/<relidas>" das células Status/Tipo relidas
     contraditorio: tuple[float, ...] = ()  # linhas em que painel e célula leram valores concretos diferentes
+    colunas: str = ""                # delimitação das colunas (``com_divisores``), só para o registro
 
 
 def _compacto(texto: str) -> str:
@@ -231,6 +232,87 @@ def reler_celula(view, x0: float, x1: float, faixa: tuple[float, float]) -> str 
     if not palavras or any(w.box_left < x0 - 1 or w.box_right > x1 + 1 for w in palavras):
         return None
     return "".join(_compacto(w.text) for w in palavras)
+
+
+# Colunas pelos divisores da tabela (16/12/2026, rn-2ff2cbf4, captura 75; também c78 de 14 e 15/12 e c19).
+# Causa comum das paradas ``tipo_nao_xhr`` com "200 xhr" visível no Financeiro: o OCR do painel inteiro
+# não leu o cabeçalho "Iniciador" (nem "Tamanho", truncado como "Tama..."), então o fim da coluna Tipo
+# virou o início de "Hora" e a célula juntou Tipo + Iniciador + Tamanho ("xhr70kbjquery..."). A releitura
+# da célula (#82) usava os mesmos limites e falhava igual (``releitura_celulas=0/1``). O fim de cada
+# coluna passa a vir da GEOMETRIA da tabela: os divisores verticais que o DevTools desenha entre as
+# colunas, em quase toda a altura da lista. Uma célula sem rótulo lido ganha uma entrada própria em
+# ``layout.columns`` (``_sem_rotulo_<n>``), e o fim das colunas vizinhas (``_column_end``) passa a ser o
+# divisor. Só vale se os divisores forem coerentes com o cabeçalho lido: cada rótulo começa dentro de uma
+# célula e nenhuma célula tem dois rótulos; senão o layout fica como estava (e a leitura continua estrita).
+# Nada no texto é corrigido: Status "200" e Tipo "xhr" continuam valendo só inteiros.
+DIVISOR_CONTRASTE = 12      # níveis de cinza abaixo dos dois vizinhos
+DIVISOR_FUNDO = 200         # vizinhos claros (fundo da lista)
+DIVISOR_FRACAO = 0.6        # fração mínima das linhas de pixels da lista com o divisor
+DIVISOR_MINIMO = 3          # divisores mínimos dentro do painel
+SEM_ROTULO = "_sem_rotulo_"
+
+
+def divisores_da_lista(view, layout) -> list[int]:
+    """Posições x (captura) dos divisores verticais da tabela, do topo do cabeçalho ao fim do painel."""
+    import numpy as np
+
+    x0, x1 = max(1, int(layout.data[0])), min(view.shot_w - 1, int(layout.data[2]))
+    y0, y1 = max(0, int(layout.header_top)), min(view.shot_h, int(layout.data[3]))
+    if x1 - x0 < 10 or y1 - y0 < 20:
+        return []
+    cinza = view.bgr[y0:y1, x0 - 1:x1 + 1].astype(np.int16).mean(axis=2)
+    centro, esq, dir_ = cinza[:, 1:-1], cinza[:, :-2], cinza[:, 2:]
+    marca = ((centro <= esq - DIVISOR_CONTRASTE) & (centro <= dir_ - DIVISOR_CONTRASTE)
+             & (esq >= DIVISOR_FUNDO) & (dir_ >= DIVISOR_FUNDO))
+    fracao = marca.mean(axis=0)
+    xs: list[int] = []
+    for i, f in enumerate(fracao):
+        if f >= DIVISOR_FRACAO:
+            x = x0 + i
+            if xs and x - xs[-1] <= 2:
+                continue
+            xs.append(x)
+    return xs
+
+
+def colunas_por_divisores(layout, divisores: list[int]) -> dict[str, tuple[float, float]] | None:
+    """``layout.columns`` com uma entrada para cada célula sem rótulo lido, ou None se os divisores não
+    batem com o cabeçalho (rótulo fora de célula, dois rótulos na mesma célula, poucos divisores)."""
+    if len(divisores) < DIVISOR_MINIMO:
+        return None
+    celulas = list(zip(divisores, divisores[1:]))
+    if layout.data[2] - divisores[-1] > 8:
+        celulas.append((divisores[-1], float(layout.data[2])))  # última coluna até a borda do painel
+    ocupadas: dict[int, str] = {}
+    for token, (inicio, _fim) in layout.columns.items():
+        dentro = [i for i, (a, b) in enumerate(celulas) if a < inicio + 1 < b]
+        if len(dentro) != 1 or dentro[0] in ocupadas:
+            return None
+        ocupadas[dentro[0]] = token
+    if "nome" not in ocupadas.values():
+        return None
+    colunas = dict(layout.columns)
+    primeira = min(ocupadas)
+    for i, (a, b) in enumerate(celulas):
+        if i > primeira and i not in ocupadas:
+            colunas[f"{SEM_ROTULO}{i}"] = (float(a + 1), float(b))
+    return colunas
+
+
+def com_divisores(view, layout):
+    """Layout com o fim das colunas pelos divisores (ver acima). Devolve ``(layout, nota)``; a nota vai
+    para o registro da leitura (``divisores=<n> sem_rotulo=<n>`` ou ``divisores=incoerentes``)."""
+    from dataclasses import replace as _replace
+
+    try:
+        xs = divisores_da_lista(view, layout)
+        colunas = colunas_por_divisores(layout, xs)
+    except Exception as exc:  # noqa: BLE001 - a geometria nunca derruba a leitura
+        return layout, f"divisores=erro_{type(exc).__name__}"
+    if colunas is None:
+        return layout, f"divisores=incoerentes_{len(xs)}"
+    extras = sum(1 for k in colunas if k.startswith(SEM_ROTULO))
+    return _replace(layout, columns=colunas), f"divisores={len(xs)} sem_rotulo={extras}"
 
 
 def _tipo_sem_coluna(grupo, status) -> str:
@@ -385,6 +467,7 @@ def ler_lista(view, spec: dict) -> LeituraLista | None:
         modulo = tuple(item.center_y for item in lines if item.center_y > corte
                        and spec["nome"].search(re.sub(r"[^\w]", "", normalize_text(item.text))))
         return LeituraLista(tuple(normalize_text(i.text) for i in abaixo), modulo)
+    layout, nota_divisores = com_divisores(view, layout)
     linhas = linhas_da_lista(words, layout, tipo_sem_coluna=_regra(spec)[1] == "xhr")
     cabecalho = "nome" in layout.columns and "status" in layout.columns
     exatas, relidas, confirmadas = [], 0, 0
@@ -413,6 +496,7 @@ def ler_lista(view, spec: dict) -> LeituraLista | None:
         redirecionado=tuple(l.y for l in linhas if _redirecionado(l)),
         releitura_celulas=celulas,
         contraditorio=tuple(l.y for l in linhas if l.contraditoria),
+        colunas=nota_divisores,
     )
 
 
@@ -871,7 +955,8 @@ def _nota_releitura(leitura: LeituraLista | None) -> str:
     if leitura is None:
         return ""
     return ((f" releitura_nome={leitura.releitura}" if leitura.releitura else "")
-            + (f" releitura_celulas={leitura.releitura_celulas}" if leitura.releitura_celulas else ""))
+            + (f" releitura_celulas={leitura.releitura_celulas}" if leitura.releitura_celulas else "")
+            + (f" {leitura.colunas}" if leitura.colunas else ""))
 
 
 def _evidencia(leitura: LeituraLista | None) -> str:
