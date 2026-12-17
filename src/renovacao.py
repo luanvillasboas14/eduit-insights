@@ -134,14 +134,38 @@ REPETIVEIS_SEM_CREDENCIAL = ("tela_desconhecida", "desafio_expirado", "transacao
                              "canvas_indisponivel", "navegador_falhou")
 LIBERACOES_MAX = 20
 
+# P1, prioridade do Acadêmico (desligada por padrão; só vale com a repetição ligada). Restringe, nunca
+# amplia: o orçamento do episódio, as esperas e os limites de autenticação continuam os mesmos.
+# Execução automática SEM o Acadêmico: no máximo LIMITE_SO_SECUNDARIO por episódio e nunca a última
+# unidade do orçamento (reservada a execuções que incluam o Acadêmico).
+PRIORIDADE_ENV = "SIAA_RENOVACAO_PRIORIDADE_ACADEMICO"
+MODULO_PRIORITARIO = "academico"
+LIMITE_SO_SECUNDARIO = 1
+
 
 def repeticao_ativa() -> bool:
     return os.environ.get(REPETICAO_ENV, "").strip() == "1"
 
 
+def prioridade_ativa() -> bool:
+    return repeticao_ativa() and os.environ.get(PRIORIDADE_ENV, "").strip() == "1"
+
+
+def _reserva_prioritario(ep: dict, alvo: list[str]) -> str | None:
+    """P1: motivo para recusar uma execução automática sem o Acadêmico, ou None."""
+    if not prioridade_ativa() or not alvo or MODULO_PRIORITARIO in alvo or MODULO_PRIORITARIO not in modulos_ativos():
+        return None
+    orc = ep["orcamento"]
+    if orc.get("so_secundario", 0) >= LIMITE_SO_SECUNDARIO:
+        return "limite_sem_academico"
+    if orc["execucoes"] >= orc["limite"] - 1:
+        return "reserva_academico"
+    return None
+
+
 def _orcamento_vazio() -> dict:
     return {"limite": LIMITE_EXECUCOES_AUTOMATICAS, "execucoes": 0, "coleta_302": 0, "totp": 0,
-            "proxima_em": None, "ultima_falha": None, "liberacoes": []}
+            "proxima_em": None, "ultima_falha": None, "liberacoes": [], "so_secundario": 0}
 ETAPA_AUTENTICADO = ETAPAS.index("autenticado")
 
 _EXEC_ID_RE = re.compile(r"^rn-[0-9a-f]{32}$")
@@ -309,7 +333,8 @@ def _validar_estado(dados) -> dict:
         _checar(isinstance(orc, dict))
         for chave, valor in _orcamento_vazio().items():
             orc.setdefault(chave, valor)
-        _checar(all(type(orc[k]) is int and orc[k] >= 0 for k in ("limite", "execucoes", "coleta_302", "totp")))
+        _checar(all(type(orc[k]) is int and orc[k] >= 0
+                    for k in ("limite", "execucoes", "coleta_302", "totp", "so_secundario")))
         _checar(_iso_ou_none(orc["proxima_em"]) and isinstance(orc["liberacoes"], list))
         me = ep.get("modulos_estado")
         if me is not None:
@@ -660,7 +685,7 @@ def _alvos_automatica(estado: dict, obs: dict, agora: datetime) -> list[str]:
             and me[m]["tentativas_automaticas"] == 0 and _modulo_fresco(m, obs, agora, ep, estado)]
 
 
-def _alvos_politica(estado: dict, obs: dict, agora: datetime, ep: dict) -> list[str]:
+def _alvos_politica(estado: dict, obs: dict, agora: datetime, ep: dict, reserva: bool = True) -> list[str]:
     """Política ativa: orçamento por episódio (login compartilhado), espera e conferência fresca.
 
     Módulo que entra depois no episódio não ganha orçamento próprio: usa o do episódio. A
@@ -685,6 +710,8 @@ def _alvos_politica(estado: dict, obs: dict, agora: datetime, ep: dict) -> list[
         if proxima is not None and obs["modulos"][m]["em"] < proxima:
             continue
         saida.append(m)
+    if reserva and _reserva_prioritario(ep, saida):
+        return []
     return saida
 
 
@@ -1203,6 +1230,10 @@ def _elegivel_automatica(estado: dict, obs: dict, agora: datetime) -> tuple[bool
     cancelada = parse_iso(ep.get("ultima_cancelada_em"))
     if cancelada is not None and (agora - cancelada).total_seconds() < ESPERA_APOS_CANCELADA_S:
         return False, "espera_apos_cancelamento"
+    if repeticao_ativa():
+        reservado = _reserva_prioritario(ep, _alvos_politica(estado, obs, agora, ep, reserva=False))
+        if reservado:
+            return False, reservado
     if not _alvos_automatica(estado, obs, agora):
         return False, "evidencia_nao_fresca"
     return True, "aguardando_executor"
@@ -1345,7 +1376,7 @@ def _resumo(estado: dict, obs: dict, agora: datetime) -> tuple[str, str, str]:
             return "concluida", "renovacao_ok", "nenhuma"
     if ok or ep is None:
         return "monitorando", motivo, "aguardar" if ok else "nenhuma"
-    if motivo == "tentativa_consumida":
+    if motivo in ("tentativa_consumida", "reserva_academico", "limite_sem_academico"):
         return "monitorando", motivo, "renovacao_manual"
     if motivo == "orcamento_esgotado":
         return "bloqueada", motivo, "revisar_e_liberar"
@@ -1420,7 +1451,10 @@ def _repeticao_publica(estado: dict, obs: dict, agora: datetime) -> dict:
         "intervencao_necessaria": bool(bloqueados) or (bool(pendentes) and ativa and saldo == 0 and not confirmando),
         "ultima_falha": orc["ultima_falha"],
         "liberacoes": len(orc["liberacoes"]),
-    }
+    } | ({"prioridade_academico": {"sem_academico_usadas": orc.get("so_secundario", 0),
+                                   "sem_academico_limite": LIMITE_SO_SECUNDARIO,
+                                   "reservada_academico": 1 if saldo >= 1 else 0}}
+         if prioridade_ativa() else {})
 
 
 def _proxima_verificacao(m: str, agora: datetime) -> dict | None:
@@ -1625,7 +1659,7 @@ def liberar(corpo, agora: datetime | None = None) -> dict:
             "em": iso(agora), "versao_config": cfg["versao"], "modulos": liberados,
             "execucoes_antes": orc["execucoes"], "ultima_falha": orc["ultima_falha"],
         }])[-LIBERACOES_MAX:]
-        orc.update(execucoes=0, coleta_302=0, totp=0, proxima_em=None)
+        orc.update(execucoes=0, coleta_302=0, totp=0, proxima_em=None, so_secundario=0)
         for m in liberados:
             ep["modulos_estado"][m]["repetir"] = False
         _derivar_episodio(ep)
@@ -1724,6 +1758,8 @@ def sondar(corpo, agora: datetime | None = None) -> dict:
         _atribuir(ex, executor_id, agora)
         # Uma execução = um login compartilhado: conta uma vez para o episódio.
         ep["orcamento"]["execucoes"] += 1
+        if prioridade_ativa() and MODULO_PRIORITARIO not in alvo:
+            ep["orcamento"]["so_secundario"] = ep["orcamento"].get("so_secundario", 0) + 1
         for m in alvo:
             ep["modulos_estado"][m]["tentativas_automaticas"] += 1
             ep["modulos_estado"][m]["repetir"] = False
