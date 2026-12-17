@@ -19,9 +19,11 @@ import cv2
 import numpy as np
 
 from canvas_remote import collect_flow as cf
+from canvas_remote import menu_arvore as _menu_arvore
 from canvas_remote.canvas_actions import View
 from remoteapp_ocr import OcrLine
 
+_ARVORE_VAZIA = _menu_arvore.Arvore(())  # decisão injetada: a árvore não é lida
 _LARGURA, _ALTURA = 1919, 838
 _FIXTURES = Path(__file__).resolve().parent / "canvas_remote" / "fixtures" / "menu_linux"
 
@@ -106,7 +108,7 @@ class RecusaComCapturaTest(unittest.TestCase):
                 patch.object(cf.time, "perf_counter", relogio), patch.object(cf, "_pause", relogio.pausa), \
                 patch.object(cf, "refresh", return_value=vista), patch.object(cf, "_raise_if_expired"), \
                 patch.object(cf, "_form_matches", return_value=False), \
-                patch.object(cf, "alvo_filho", return_value=SimpleNamespace(ponto=(160.0, 389.0), motivo="ok")), \
+                patch.object(cf, "_decisao_do_menu", return_value=(_ARVORE_VAZIA, _menu_arvore.Decisao("clicar_filho", "item de consulta visivel", (160.0, 389.0)))), \
                 patch.object(cf, "click_shot", side_effect=lambda _v, x, y, **k: cliques.append((x, y))):
             with self.assertRaisesRegex(RuntimeError, "formulario ausente"):
                 cf.open_consulta(None, cf._inscricoes.SPEC, cf.RunLog())

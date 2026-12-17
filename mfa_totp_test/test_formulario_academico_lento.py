@@ -28,8 +28,10 @@ import cv2
 import numpy as np
 
 from canvas_remote import collect_flow as cf
+from canvas_remote import menu_arvore as _menu_arvore
 from canvas_remote.canvas_actions import View
 
+_ARVORE_VAZIA = _menu_arvore.Arvore(())  # decisão injetada: a árvore não é lida
 _FIX = Path(__file__).resolve().parent / "canvas_remote" / "fixtures" / "formulario_linux"
 _LARGURA, _ALTURA = 1919, 838
 _ACADEMICO = next(spec for spec in cf._MODULES if spec["modulo"] == "academico")
@@ -104,7 +106,7 @@ class AberturaLentaTest(unittest.TestCase):
                 patch.object(cf, "refresh", side_effect=ler), patch.object(cf, "_raise_if_expired"), \
                 patch.object(cf, "_form_matches", side_effect=casou), \
                 patch.object(cf, "_observar_menu"), \
-                patch.object(cf, "alvo_filho", return_value=SimpleNamespace(ponto=_PONTO_ITEM, motivo="ok")), \
+                patch.object(cf, "_decisao_do_menu", return_value=(_ARVORE_VAZIA, _menu_arvore.Decisao("clicar_filho", "item de consulta visivel", _PONTO_ITEM))), \
                 patch.object(cf, "click_shot",
                              side_effect=lambda _v, x, y, **_k: cliques.append((x, y, relogio.t))):
             erro = None
