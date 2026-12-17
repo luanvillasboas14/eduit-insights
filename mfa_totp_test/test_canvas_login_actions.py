@@ -542,6 +542,25 @@ _MESMO_DOMINIO = "aluno@example.com"
 _OUTRA = "aluna@example.com"
 
 
+# Fonte dos geradores sintéticos: Arial no Windows; no Linux, Liberation Sans (métricas iguais às da
+# Arial, pacote fonts-liberation da imagem linux/testes). Sem fonte nenhuma o teste FALHA (não pula).
+_FONTES_ARIAL = (
+    r"C:\Windows\Fonts\arial.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+)
+
+
+def _fonte_arial(tamanho: int):
+    from pathlib import Path
+    from PIL import ImageFont
+
+    for caminho in _FONTES_ARIAL:
+        if Path(caminho).is_file():
+            return ImageFont.truetype(caminho, tamanho)
+    raise FileNotFoundError("nenhuma fonte Arial/Liberation Sans: " + ", ".join(_FONTES_ARIAL))
+
+
 def _imagem_sanitizada(linhas: list[str]) -> object:
     import cv2
     import numpy as np
@@ -549,7 +568,7 @@ def _imagem_sanitizada(linhas: list[str]) -> object:
 
     imagem = Image.new("RGB", (1400, 24 + 72 * len(linhas)), "white")
     desenho = ImageDraw.Draw(imagem)
-    fonte = ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf", 48)
+    fonte = _fonte_arial(48)
     y = 12
     for linha in linhas:
         desenho.text((24, y), linha, fill=(0, 0, 0), font=fonte)
@@ -775,7 +794,7 @@ def _cartao_sanitizado(linhas: list[str]) -> object:
     import numpy as np
     from PIL import Image, ImageDraw, ImageFont
 
-    fonte = ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf", 72)
+    fonte = _fonte_arial(72)
     imagem = Image.new("RGB", (1600, 40 + 110 * len(linhas)), "white")
     desenho = ImageDraw.Draw(imagem)
     y = 20

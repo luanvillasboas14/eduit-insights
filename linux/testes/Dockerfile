@@ -8,7 +8,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 SIAA_SESSION_PUBLISH=0 \
     PYTHONPATH=/app/mfa_totp_test:/app LANG=C.UTF-8 TZ=UTC
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        tesseract-ocr=5.3.0-2 tesseract-ocr-por fonts-liberation fonts-dejavu-core ca-certificates \
+        tesseract-ocr=5.3.0-2 tesseract-ocr-por fonts-liberation fonts-dejavu-core ca-certificates xclip \
     && rm -rf /var/lib/apt/lists/*
 COPY linux/testes/requirements-testes.txt /tmp/requirements-testes.txt
 RUN pip install --no-cache-dir -r /tmp/requirements-testes.txt
