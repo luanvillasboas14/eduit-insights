@@ -10,8 +10,8 @@ import random
 import statistics
 
 AGENDA_MIN_SEMANA = 6 * ((23 * 60 + 51) - (7 * 60 + 30))  # seg–sáb 07:30–23:51 = 5886 min
-DIAS_AGENDA_OBS = 21  # dias de agenda entre 21/11 e 16/12 (seg–sáb)
-QUEDAS = {"academico": 35, "financeiro": 17}  # F4 (disponível -> expirada, só na agenda)
+DIAS_AGENDA_OBS = 22  # dias de agenda de 21/11 a 16/12 inclusive (seg–sáb)
+QUEDAS = {"academico": 36, "financeiro": 17}  # F4 (disponível -> expirada, só na agenda)
 INDISP_EXTERNA = {"academico": 8, "financeiro": 1}  # 5xx/0 (F4)
 METAS = (0.95, 0.97, 0.98, 0.99, 0.995)
 rnd = random.Random(20261217)

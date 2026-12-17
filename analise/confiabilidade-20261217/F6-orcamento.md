@@ -1,19 +1,21 @@
 # F6 — Orçamento de indisponibilidade
 
+*Números atualizados com a leitura final de 17/12 02:53 UTC; as tabelas completas estão em `F6-resultado.md`. As diferenças para a versão anterior ficam abaixo de 0,3 p.p.*
+
 **Ferramenta:** `orcamento_indisponibilidade.py`. As tabelas completas estão em `F6-resultado.md`.
 
 - **Agenda real:** segunda a sábado, das 07:30 às 23:51, ou 5.886 min (98,1 h) por semana.
-- **Quedas medidas (F4):** Acadêmico ~10/semana; Financeiro ~4,9/semana.
+- **Quedas medidas (F4):** Acadêmico ~9,8/semana (36 em 22 dias de agenda); Financeiro ~4,9/semana.
 
 ## Orçamento por meta
 
 | meta | min/semana | por queda do Acadêmico | por queda do Financeiro |
 |---|---|---|---|
-| 95% | 294 | 29,4 min | 60,6 min |
-| 97% | 177 | 17,7 min | 36,4 min |
-| 98% | 118 | 11,8 min | 24,2 min |
-| 99% | 59 | **5,9 min** | 12,1 min |
-| 99,5% | 29 | **2,9 min** | 6,1 min |
+| 95% | 294 | 30,0 min | 63,5 min |
+| 97% | 177 | 18,0 min | 38,1 min |
+| 98% | 118 | 12,0 min | 25,4 min |
+| 99% | 59 | **6,0 min** | 12,7 min |
+| 99,5% | 29 | **3,0 min** | 6,3 min |
 
 ## Decomposição de um episódio
 
@@ -35,10 +37,10 @@
 
 | cenário | total por episódio | sem recuperação automática | Acadêmico (IC90%) | Financeiro (IC90%) |
 |---|---|---|---|---|
-| #93+#86 sem seletiva (p 0,5; humano 120 min) | 51,7 min | 28% | 91,1% (88,3–93,3) | 95,7% (93,7–97,2) |
-| #93 + seletiva #92 (p 0,8; humano 60 min) | 14,6 min | 7% | 97,4% (96,6–98,0) | 98,8% (98,2–99,2) |
-| otimista (p 0,95; humano 30 min) | 7,2 min | 0,6% | 98,7% (98,3–98,9) | 99,4% (99,1–99,6) |
-| teto: tudo automático | 6,3 min | 0% | **98,8% (98,5–99,1)** | **99,5% (99,2–99,7)** |
+| #93+#86 sem seletiva (p 0,5; humano 120 min) | 51,7 min | 28% | 91,3% (88,5–93,4) | 95,9% (94,0–97,3) |
+| #93 + seletiva #92 (p 0,8; humano 60 min) | 14,6 min | 7% | 97,4% (96,7–98,0) | 98,8% (98,3–99,2) |
+| otimista (p 0,95; humano 30 min) | 7,2 min | 0,6% | 98,7% (98,3–99,0) | 99,4% (99,1–99,6) |
+| teto: tudo automático | 6,3 min | 0% | **98,8% (98,5–99,1)** | **99,5% (99,3–99,7)** |
 
 **Calibração (inferência).** Com p = 0,11, que é o histórico de 2/19, o modelo dá 77,6% / 89%. O medido em 16/12 foi 32,9% / 3,8%. A diferença só fecha com uma espera humana efetiva de **~7 h por episódio**: bloqueios que atravessam a noite e o Financeiro sem renovação por dias. **O termo dominante hoje é o humano, não o técnico.**
 
