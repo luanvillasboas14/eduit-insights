@@ -1194,3 +1194,20 @@ Nada em produção mudou: sem deploy, merge, prova, Renovar agora, Liberar, logo
 2. Decidir quando passar o #96 a `observar`.
 3. Especificar e implementar a rota de reserva N1 na API (pré-requisito do #99).
 4. Depois de 18/12 18:58Z: copiar os arquivos e rodar `ops/relatorio_final_72h.py`.
+
+## Decisão sobre o #94 (17/12/2026, tarde)
+
+- **Aceite técnico** das correções do #94 (`9738015`), incluindo o encerramento da prova quando a supervisão falha.
+- Situações validadas offline:
+  - credencial sem linha processada;
+  - filho que não morre;
+  - reinício com relato só na memória;
+  - Acadêmico publicado com falha no Financeiro.
+- Resultado da validação: 13 testes novos; 73 testes do renovador OK; verificador contra a API OK.
+- **Implantação condicionada** a uma prova supervisionada (publicação 0), depois do fim da observação de 72 h (18/12 18:58Z). Sem merge nem deploy até lá.
+- **Leitura de 13:57:16Z:**
+  - Acadêmico e Financeiro sem queda desde 11:59:25Z, com 18 pings 200 cada;
+  - sem expiração, sem episódio e sem renovação automática;
+  - nenhum alerta aberto;
+  - observador ativo.
+- Rodada encerrada sem outras intervenções.
