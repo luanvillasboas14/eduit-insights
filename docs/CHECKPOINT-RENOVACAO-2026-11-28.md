@@ -963,3 +963,42 @@ Autorização do usuário: **exclusivamente** merge e deploy do #90 na API, SHA 
 O arquivo `.classificacao_quedas.json` pode ficar: a versão anterior o ignora. Os eventos novos continuam legíveis porque as chaves são aditivas. O alerta volta a fixar o texto inicial.
 
 **Não feito (fora da autorização):** deploy do executor, #93, Renovar, Liberar, logout, Windows App, agenda, frequência e política.
+
+## Rodada de confiabilidade (madrugada 17/12; só offline e leitura; nada implantado)
+
+**Regras cumpridas:** nenhum deploy, merge, prova, Renovar, Liberar ou logout; nenhum Windows App e nenhuma requisição ao SIAA; nenhum PR alterado (#83, #84, #88, #90–#93); observador de 72 h preservado.
+
+**Leitura final da produção (17/12 02:53Z, somente leitura):**
+
+- config v79 ativa e não suspensa;
+- episódio `ep-8e3b6db2667b` **bloqueado**, sem execução atual e sem `atual.json`;
+- contêineres de pé;
+- observador ativo (PID 1216088, até 18/12 18:58:47Z);
+- disco em 64%.
+
+**Branches novas (sem PR):**
+
+- `analise/confiabilidade-20261217`: ferramentas e relatórios F1–F9. O resumo está em `analise/confiabilidade-20261217/RELATORIO-EXECUTIVO.md`.
+- `infra/testes-linux` (a partir do #93): imagem de testes Linux com as versões do executor e a fonte portável nos geradores sintéticos.
+
+| frente | resultado-chave |
+|---|---|
+| F1 regressão histórica | 57 decisões em 52 capturas reais; 0 cliques errados nas duas versões; o #93 reproduz 0 das 8 falhas de código e a implantada, 3 |
+| F2 robustez | 875 variações; 0 perigosas. R1: árvore do menu para com fundo não branco (falha segura; 43/43 reais ok) |
+| F3 desempenho | menu (~31 s/módulo) e login (~85 s) dominam o tempo; OCR sem leitura redundante; #93 +2–4 s; reserva de reabertura de 120 s ≈ p90 da reabertura |
+| F4 módulos | Acadêmico: 36 quedas, mediana de 4,0 h; Financeiro: 17, mediana de 14,9 h; 10/36 simultâneas; latência não prevê queda |
+| F5 #92 adversarial | 7 propriedades ok. A1: N1 repete entre execuções. A2: pedido contraditório. C1: renovador com falha de gravação e filho vivo |
+| F6 orçamento | teto: Acadêmico ~98,8%, Financeiro ~99,5%; com #93+#92 (p ≥ 0,8) e humano ≤ 60 min: ~97,4% / ~98,8%; hoje domina a espera humana (~7 h por episódio, inferido) |
+| F7 arquitetura | diagrama, SPOFs, recuperação, rollback, lacunas de alerta, indicadores, painel proposto |
+| F8 testes | suíte do #93 em Linux: 1.070 testes; 5 dependem do Windows (2 `powershell`, 2 glifos da Arial, 1 OCR do Windows); fonte portável, `xclip`, `--init` e cópia gravável em `infra/testes-linux` |
+
+**Ordem recomendada:**
+
+1. Prova supervisionada e deploy do #93.
+2. Alertas de episódio aberto > 30 min e de executor/prova presos.
+3. Correção C1.
+4. #92 com A1 e A2.
+5. R1 e P1, com nova regressão.
+6. Pedido institucional.
+
+**Precisa de aval:** todos os itens acima, mais Liberar/Renovar do episódio bloqueado.
