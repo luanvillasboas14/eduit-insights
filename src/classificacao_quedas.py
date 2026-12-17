@@ -60,6 +60,16 @@ RETORNOS = ("mesma_sessao", "mesma_sessao_com_execucao", "publicacao", "interven
 # no mesmo ciclo. Adiados (pausa, agenda) não são observações e não passam por aqui.
 CLASSES_FALHA = ("sessao_expirada", "indisponivel_siaa", "http_403", "inconclusivo", "falha")
 
+# Fase 0 (17/12/2026, JSESSIONID dos 302): atributos dos Set-Cookie numa resposta 3xx, só em classes.
+# Nunca o valor, o domínio literal, a URL ou a data. Responde se o cookie emitido no 302 é do caminho
+# do módulo, de sessão ou persistente, e se o redirect é uma página final (no-store) ou um passo.
+SC_FAMILIAS = ("jsessionid", "afinidade", "f5_ts", "f5_outro", "oidc", "outro")
+SC_JS_PATHS = ("mesmo_modulo", "outro_modulo", "raiz", "siaa_outro", "sem_path", "ausente", "indeterminado")
+SC_JS_VALIDADES = ("sessao", "persistente", "removido", "ausente", "indeterminado")
+SC_JS_FLAGS = ("secure_httponly", "secure", "httponly", "nenhuma", "ausente", "indeterminado")
+LOCATION_FORMAS = ("relativa", "absoluta")
+_SC_SEPARADOR = re.compile(r",(?=\s*[A-Za-z0-9_.\-]+=)")
+
 _CORPO_MAX = 20000
 _VS_SERVIDOR_RE = re.compile(r"^-?\d+:-?\d+$")
 
@@ -109,6 +119,97 @@ def _classe_caminho(partes, module: str | None) -> str:
     if any(caminho.startswith(p) for m, p in jsf.PREFIXOS.items() if m != module):
         return "outro_modulo"
     return "siaa_outro"
+
+
+def _set_cookie_brutos(headers) -> list[str] | None:
+    """Linhas Set-Cookie inteiras; None se não der para ler com segurança."""
+    get_all = getattr(headers, "get_all", None) or getattr(headers, "getlist", None)
+    if callable(get_all):
+        brutos = list(get_all("Set-Cookie") or [])
+    elif hasattr(headers, "get"):
+        unico = headers.get("Set-Cookie") or headers.get("set-cookie")
+        # Vários Set-Cookie juntados por vírgula: separa só antes de "nome=" (Expires tem "Thu, 01").
+        brutos = _SC_SEPARADOR.split(unico) if unico else []
+    else:
+        return None
+    if not all(isinstance(b, str) for b in brutos):
+        return None
+    return brutos
+
+
+def _familia_cookie(nome: str) -> str:
+    n = nome.strip().lower()
+    if n == "jsessionid":
+        return "jsessionid"
+    if n == "ingresscookie":
+        return "afinidade"
+    if re.match(r"^ts[0-9a-f]{6,}", n):
+        return "f5_ts"
+    if n.startswith(("f5", "mrhsession", "lastmrh", "bigipserver")):
+        return "f5_outro"
+    if n.startswith(("msal", "openidconnect", ".aspnet")):
+        return "oidc"
+    return "outro"
+
+
+def _atributos(linha: str) -> tuple[str, dict[str, str]]:
+    partes = linha.split(";")
+    nome = partes[0].partition("=")[0].strip()
+    attrs = {}
+    for parte in partes[1:]:
+        chave, _, valor = parte.partition("=")
+        attrs[chave.strip().lower()] = valor.strip()
+    return nome, attrs
+
+
+def _validade(attrs: dict[str, str]) -> str:
+    if "max-age" in attrs:
+        try:
+            return "removido" if int(attrs["max-age"]) <= 0 else "persistente"
+        except ValueError:
+            return "indeterminado"
+    if "expires" in attrs:
+        return "removido" if "1970" in attrs["expires"] else "persistente"
+    return "sessao"
+
+
+def sinais_set_cookie(status, headers, module: str | None = None) -> dict:
+    """Fase 0: classes dos Set-Cookie e do redirect de uma resposta 3xx. Vazio fora de 3xx."""
+    if not (isinstance(status, int) and 300 <= status < 400):
+        return {}
+    headers = headers if headers is not None else {}
+    sinais: dict = {}
+    alvo = (_alvo(status, headers, "") or "").strip()
+    if alvo:
+        sinais["location_forma"] = "absoluta" if urlsplit(alvo).scheme else "relativa"
+    cache = (headers.get("Cache-Control") or headers.get("cache-control") or "") if hasattr(headers, "get") else ""
+    sinais["no_store"] = "no-store" in str(cache).lower()
+    brutos = _set_cookie_brutos(headers)
+    if brutos is None:
+        sinais.update(sc_familias=None, sc_js_path="indeterminado", sc_js_validade="indeterminado",
+                      sc_js_flags="indeterminado")
+        return sinais
+    lidos = [_atributos(b) for b in brutos if "=" in b.split(";", 1)[0]]
+    sinais["sc_familias"] = sorted({_familia_cookie(n) for n, _ in lidos})
+    js = [a for n, a in lidos if n.strip().lower() == "jsessionid"]
+    if not js:
+        sinais.update(sc_js_path="ausente", sc_js_validade="ausente", sc_js_flags="ausente")
+    elif len(js) > 1:
+        sinais.update(sc_js_path="indeterminado", sc_js_validade="indeterminado", sc_js_flags="indeterminado")
+    else:
+        attrs = js[0]
+        if "path" not in attrs:
+            sinais["sc_js_path"] = "sem_path"
+        else:
+            caminho = attrs["path"] or "/"
+            # Path de cookie costuma vir sem barra final ("/siaa_academico"); os prefixos têm barra.
+            sinais["sc_js_path"] = _classe_caminho(urlsplit(caminho if caminho.endswith("/") else caminho + "/"),
+                                                   module)
+        sinais["sc_js_validade"] = _validade(attrs)
+        secure, httponly = "secure" in attrs, "httponly" in attrs
+        sinais["sc_js_flags"] = ("secure_httponly" if secure and httponly else "secure" if secure
+                                 else "httponly" if httponly else "nenhuma")
+    return sinais
 
 
 def _vs_formato(body: str) -> str:

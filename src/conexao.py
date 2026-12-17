@@ -88,7 +88,14 @@ _CAMPOS_EVENTO = ("em", "modulo", "classe", "motivo", "etapa", "modo", "status_h
                   "get_destino", "get_jsessionid", "get_afinidade", "diag_falha",
                   "ping_marca", "ping_familia", "ping_caminho", "ping_vs_formato",
                   "get_marca", "get_familia", "get_caminho",
-                  "queda_sinal", "retorno", "queda_s")
+                  "queda_sinal", "retorno", "queda_s",
+                  "ping_sc_familias", "ping_sc_js_path", "ping_sc_js_validade", "ping_sc_js_flags",
+                  "ping_location_forma", "ping_no_store",
+                  "get_sc_familias", "get_sc_js_path", "get_sc_js_validade", "get_sc_js_flags",
+                  "get_location_forma", "get_no_store")
+# Fase 0 (17/12/2026): nas respostas 3xx, as famílias dos cookies emitidos e, do JSESSIONID, a classe
+# do Path, sessão/persistente/removido e Secure/HttpOnly; a forma do Location e Cache-Control no-store.
+# Só enums e booleanos.
 # X1/X2 (classificacao_quedas, 16/12/2026): onde e qual evidência de autenticação, classe do caminho do
 # destino, formato do ViewState; na abertura de uma falha, o sinal; no retorno, se foi a MESMA sessão
 # (temporariamente indisponível), outra publicação, intervenção externa ou indeterminado. Só enums e um
@@ -616,7 +623,10 @@ def evento(**campos) -> dict:
         from src import classificacao_quedas as cq
 
         listas = {"marca": cq.MARCAS, "familia": cq.FAMILIAS, "caminho": cq.CAMINHOS,
-                  "vs_formato": cq.VS_FORMATOS, "queda_sinal": cq.QUEDA_SINAIS, "retorno": cq.RETORNOS}
+                  "vs_formato": cq.VS_FORMATOS, "queda_sinal": cq.QUEDA_SINAIS, "retorno": cq.RETORNOS,
+                  "sc_familias": cq.SC_FAMILIAS, "sc_js_path": cq.SC_JS_PATHS,
+                  "sc_js_validade": cq.SC_JS_VALIDADES, "sc_js_flags": cq.SC_JS_FLAGS,
+                  "location_forma": cq.LOCATION_FORMAS}
     except Exception:  # noqa: BLE001 - diagnóstico indisponível: campos novos nulos, evento igual
         listas = {}
     for etapa in ("ping", "get"):
@@ -631,6 +641,18 @@ def evento(**campos) -> dict:
         ev["retorno"] = None
     if not _inteiro(ev["queda_s"]):
         ev["queda_s"] = None
+    for etapa in ("ping", "get"):
+        fams = ev[f"{etapa}_sc_familias"]
+        permitidas = listas.get("sc_familias", ())
+        if not (isinstance(fams, list) and all(f in permitidas for f in fams)):
+            ev[f"{etapa}_sc_familias"] = None
+        else:
+            ev[f"{etapa}_sc_familias"] = sorted(set(fams))
+        for chave in ("sc_js_path", "sc_js_validade", "sc_js_flags", "location_forma"):
+            if ev[f"{etapa}_{chave}"] not in listas.get(chave, ()):
+                ev[f"{etapa}_{chave}"] = None
+        if not isinstance(ev[f"{etapa}_no_store"], bool):
+            ev[f"{etapa}_no_store"] = None
     return ev
 
 

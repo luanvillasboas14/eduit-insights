@@ -607,6 +607,14 @@ def diagnostico_resposta(status, headers, body: str = "", enviados: dict[str, st
     except Exception as exc:  # noqa: BLE001 - os sinais novos nunca derrubam os do #85
         diag["sinais_falha"] = True
         aviso_diagnostico("sinais", exc)
+    try:
+        # Fase 0 (17/12/2026): classes dos Set-Cookie e do redirect, só em 3xx. Falha isolada.
+        from src import classificacao_quedas
+
+        diag.update(classificacao_quedas.sinais_set_cookie(status, headers, module))
+    except Exception as exc:  # noqa: BLE001
+        diag["sinais_falha"] = True
+        aviso_diagnostico("set_cookie", exc)
     return diag
 
 
@@ -625,6 +633,9 @@ def _registrar_diag(module: str, etapa: str, resp, enviados: dict[str, str]) -> 
         pass
 
 
+_CHAVES_SET_COOKIE = ("sc_familias", "sc_js_path", "sc_js_validade", "sc_js_flags", "location_forma", "no_store")
+
+
 def diagnostico_para_evento(diag) -> dict:
     """Campos planos do evento (``ping_*`` e ``get_*``); vazio se não houver ou se falhar."""
     try:
@@ -639,6 +650,9 @@ def diagnostico_para_evento(diag) -> dict:
             for chave in ("destino", "jsessionid", "afinidade"):
                 campos[f"{etapa}_{chave}"] = d.get(chave)
             for chave in ("marca", "familia", "caminho"):  # X1: só quando a resposta foi classificada
+                if chave in d:
+                    campos[f"{etapa}_{chave}"] = d.get(chave)
+            for chave in _CHAVES_SET_COOKIE:  # Fase 0: só em respostas 3xx
                 if chave in d:
                     campos[f"{etapa}_{chave}"] = d.get(chave)
             if etapa == "ping" and d.get("vs_formato"):
