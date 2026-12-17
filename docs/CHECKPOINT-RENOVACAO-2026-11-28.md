@@ -1211,3 +1211,56 @@ Nada em produção mudou: sem deploy, merge, prova, Renovar agora, Liberar, logo
   - nenhum alerta aberto;
   - observador ativo.
 - Rodada encerrada sem outras intervenções.
+
+## Estabilização: prontidão, prioridade do Acadêmico e indicadores (17/12/2026, fim da tarde)
+
+**Contexto:**
+- A janela de necessidade é 08:30–22:30 BRT. O Acadêmico é crítico e o Financeiro é secundário.
+- A investigação do JSESSIONID do 302 segue pendente. O #100 está congelado.
+- Sem merge, deploy, prova, renovação, Liberar ou mudança em produção.
+
+### Estado da produção (leitura de 17:03Z; janela desde 08:30 BRT = 11:30Z)
+
+| | Acadêmico | Financeiro |
+|---|---|---|
+| Disponibilidade na janela (11:30–17:03Z, 333 min) | ~91 % (indisponível até a publicação manual das 11:59:25Z) | ~89–90 % (mesmo início, mais a queda das 15:51Z) |
+| Pronto às 08:30 | não (episódio de 15/12 bloqueado até a manual `rn-efd5a9c4`) | não |
+| Sessões | uma, desde 11:59:25Z, ativa (5 h+), 47 pings 200 | 11:59:25→~15:45–15:51Z (3 h 46–52 min, 35 pings 200); desde 15:55Z, ativa (11 pings 200) |
+| Expirações na janela | 0 | 1 (15:51:09Z, acesso negado) |
+| Recuperações automáticas | — | `rn-75f24e8d`: detecção → publicação validada ~3 min 50 s; → confirmação pelo próximo ping 7 min 31 s |
+
+- **Manual de abertura** (`rn-efd5a9c4`): criada às 11:52:36Z, publicada às 11:59:25Z e confirmada às 11:59:55Z.
+- **Orçamento:** sem episódio aberto. O último (`ep-dccc4dc6`) usou 1 de 3.
+- **Alertas:** nenhum aberto.
+
+### PRs novos em rascunho
+
+| PR | O que é | Base | Testes |
+|---|---|---|---|
+| #101 | Prontidão matinal 07:50/08:00/08:20 (um incidente por dia, nível crescente; Financeiro sozinho no máximo atenção) | empilhado sobre o #96 | 742 OK (15 novos) |
+| #102 | P1, prioridade do Acadêmico no orçamento: sem o Acadêmico, no máximo 1 automática por episódio e nunca a última unidade | main | 704 OK (9 novos) |
+| #98 (atualizado `974fb7d`) | Seção 6 do relatório: janela 08:30–22:30 por módulo, prontidão e recuperação sem intervenção humana | main | 713 OK |
+
+- **#101:** inclui um ajuste no #96, que passa a ler o status dos módulos no modo `observar` (antes, `modulo_indisponivel` não era avaliado nesse modo). Na integração com o #96:
+  - causa já alertada (executor, keepalive, renovação, suspensa) não gera aviso duplicado;
+  - `modulo_indisponivel` espera a prontidão até as 08:30 e depois fica coberto por ela.
+- **#102, simulação com o histórico (35 episódios):**
+  - 2 automáticas seriam recusadas, e as duas tinham falhado;
+  - nenhuma recuperação do Financeiro perdida;
+  - orçamento esgotado em 3 episódios em vez de 5;
+  - **0 recuperações a mais do Acadêmico**, porque nos 2 episódios com saldo preservado ele estava bloqueado por falha própria.
+  - O ganho depende do #93 e do #94. O #83 permitiria logins a mais em 4 episódios; a P1 só restringe.
+
+### Dependências e ordem recomendada (cada passo exige aval; nada antes de 18/12 18:58Z)
+
+1. **#98** (só ops/): rodar o relatório final das 72 h, incluindo a seção 6.
+2. **#94**: prova supervisionada (publicação 0) e a 1ª renovação real acompanhada.
+3. **#95 + dcz-crm-sync#299**: exportação e painel.
+4. **#96 e #101 juntos, desligados.** Depois, `SIAA_ALERTAS_ESCALONADOS=observar` e `SIAA_PRONTIDAO=observar` por 2 manhãs (07:30–08:30) e 1 dia inteiro. Comparar com os estados reais. Só então ligar (`1`).
+5. **#102 desligado.** Ligar `SIAA_RENOVACAO_PRIORIDADE_ACADEMICO=1` só depois de 1–2 semanas de êxito medido das automáticas pós-#93/#94, pelo indicador "recuperação sem intervenção humana" do #98.
+6. **#99**: só com a API de reserva N1.
+7. **#100**: congelado; **#83**: não mexer.
+
+**Conflitos:**
+- o #101 depende do #96 (mesmo `alertas.py`);
+- o #102 toca `renovacao.py` e `alertas.py` (dicionário de motivos), sem sobreposição com as linhas do #95/#96. Rebase simples, se preciso.
