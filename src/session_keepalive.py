@@ -576,7 +576,8 @@ def _estado_cookie(pares, nome: str, enviados: dict[str, str]) -> str:
     return COOKIE_REEMITIDO_IGUAL if valores.pop() == enviado else COOKIE_ALTERADO
 
 
-def diagnostico_resposta(status, headers, body: str = "", enviados: dict[str, str] | None = None) -> dict:
+def diagnostico_resposta(status, headers, body: str = "", enviados: dict[str, str] | None = None,
+                         module: str | None = None, etapa: str = "get") -> dict:
     """Classes fixas sobre uma resposta, sem URL, query, valor nem identificador.
 
     ``destino``: só para 3xx (Location) ou partial-response JSF com ``<redirect url>``.
@@ -594,10 +595,19 @@ def diagnostico_resposta(status, headers, body: str = "", enviados: dict[str, st
         alvo = achado.group(1) if achado else ""
     pares = _set_cookies(headers)
     enviados = enviados or {}
-    return {
+    diag = {
         "destino": _destino(alvo),
         **{chave: _estado_cookie(pares, nome, enviados) for chave, nome in _COOKIES_DIAG.items()},
     }
+    try:
+        # X1 (classificacao_quedas): onde e qual evidência, classe do caminho, formato do ViewState.
+        from src import classificacao_quedas
+
+        diag.update(classificacao_quedas.sinais_resposta(status, headers, body, module, etapa))
+    except Exception as exc:  # noqa: BLE001 - os sinais novos nunca derrubam os do #85
+        diag["sinais_falha"] = True
+        aviso_diagnostico("sinais", exc)
+    return diag
 
 
 def _registrar_diag(module: str, etapa: str, resp, enviados: dict[str, str]) -> None:
@@ -605,7 +615,8 @@ def _registrar_diag(module: str, etapa: str, resp, enviados: dict[str, str]) -> 
     ``falha`` e nunca muda o resultado do keepalive."""
     try:
         headers = getattr(getattr(resp, "raw", None), "headers", None) or resp.headers
-        diag = diagnostico_resposta(resp.status_code, headers, getattr(resp, "text", "") or "", enviados)
+        diag = diagnostico_resposta(resp.status_code, headers, getattr(resp, "text", "") or "", enviados,
+                                    module=module, etapa=etapa)
     except Exception:  # noqa: BLE001 - instrumentação nunca derruba o ciclo
         diag = {"falha": True}
     try:
@@ -627,9 +638,64 @@ def diagnostico_para_evento(diag) -> dict:
                 continue
             for chave in ("destino", "jsessionid", "afinidade"):
                 campos[f"{etapa}_{chave}"] = d.get(chave)
+            for chave in ("marca", "familia", "caminho"):  # X1: só quando a resposta foi classificada
+                if chave in d:
+                    campos[f"{etapa}_{chave}"] = d.get(chave)
+            if etapa == "ping" and d.get("vs_formato"):
+                campos["ping_vs_formato"] = d.get("vs_formato")
+            if d.get("sinais_falha"):
+                campos["diag_falha"] = True
         return campos
     except Exception:  # noqa: BLE001
         return {"diag_falha": True}
+
+
+_AVISOS_DIAGNOSTICO: set[str] = set()
+
+
+def aviso_diagnostico(etapa: str, exc: BaseException) -> None:
+    """Registro técnico sanitizado da degradação do diagnóstico: só a etapa e o tipo da exceção (nunca a
+    mensagem, que poderia carregar caminho, cabeçalho ou cookie). Uma vez por etapa e processo."""
+    if etapa in _AVISOS_DIAGNOSTICO:
+        return
+    _AVISOS_DIAGNOSTICO.add(etapa)
+    try:
+        log.warning("diagnostico_quedas indisponivel etapa=%s erro=%s (keepalive segue sem ele)",
+                    etapa, type(exc).__name__)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class RastreadorInerte:
+    """Substituto quando ``classificacao_quedas`` não importa ou não constrói: não observa nada."""
+
+    inerte = True
+
+    def observar(self, *_a, **_k) -> dict:
+        return {}
+
+
+def criar_rastreador():
+    try:
+        from src import classificacao_quedas
+    except Exception as exc:  # noqa: BLE001
+        aviso_diagnostico("import", exc)
+        return RastreadorInerte()
+    try:
+        return classificacao_quedas.Rastreador()
+    except Exception as exc:  # noqa: BLE001
+        aviso_diagnostico("construcao", exc)
+        return RastreadorInerte()
+
+
+def _identidade(module: str, conteudo: str):
+    """X2 (classificacao_quedas): identidade da versão sondada, só para comparação em memória."""
+    try:
+        from src import classificacao_quedas
+
+        return classificacao_quedas.identidade_da_versao(module, conteudo)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _resultado_jsf(module: str, classe: str, status, motivo: str, etapa: str, **extra) -> dict:
@@ -1126,7 +1192,8 @@ def executar_ciclo(
             atual = session_store.read_module_cookies(module).strip()
             versao_hash = session_store.hash_cookie(atual) if atual else None
         except Exception:
-            versao_hash = None
+            atual, versao_hash = "", None
+        identidade = _identidade(module, atual)
         try:
             resultado = keepalive_once(
                 module,
@@ -1152,6 +1219,10 @@ def executar_ciclo(
             resultado.setdefault("diagnostico", diag)
         # A versão lida pela própria sonda vale mais que a leitura acima (publicação entre as duas).
         resultado["versao_hash"] = versoes.get("testada") or versao_hash
+        # X2: identidade só em memória (hash do JSESSIONID e vínculo); vale só se for a versão sondada.
+        if identidade is not None and versoes.get("testada") and versoes.get("testada") != versao_hash:
+            identidade = None
+        resultado["identidade"] = identidade
         # Persistida só quando a sonda autenticada gravou (CAS) sobre a versão testada.
         resultado["versao_persistida_hash"] = (
             versoes.get("persistida")
@@ -1233,6 +1304,9 @@ class Agendador:
         # nos eventos ou no histórico); a renovação amarra a evidência a ele.
         self.sondas: dict[str, dict] = {}
         self._sem_requisicao = {m: None for m in session_store.TODOS_MODULOS}
+        # X2: falha aberta e retorno por módulo (não muda decisão nenhuma). Diagnóstico indisponível
+        # (import ou construção) degrada para um rastreador inerte: o keepalive sobe igual.
+        self._rastreador = criar_rastreador()
         self._anexos = 0
         anterior = conexao.ler_status() or {}
         # Agendamento gravado pelo processo anterior: retomado, nunca sorteado de novo.
@@ -1517,12 +1591,18 @@ class Agendador:
             else:
                 motivo = "get_ok" if classe == "disponivel" else classe
             status_http = r.get("status")
+            campos_diag = diagnostico_para_evento(r.get("diagnostico"))
+            try:
+                transicao = self._rastreador.observar(m, classe, fim, r.get("identidade"), campos_diag)
+            except Exception as exc:  # noqa: BLE001 - classificação passiva nunca derruba o registro
+                transicao = {}
+                aviso_diagnostico("observar", exc)
             ev = cx.evento(
                 em=em, modulo=m, classe=classe, motivo=motivo,
                 etapa=r.get("etapa") or "get", modo=modo_usado,
                 status_http=status_http if type(status_http) is int else None,
                 duracao_ms=r.get("duracao_ms"), origem=origem,
-                **diagnostico_para_evento(r.get("diagnostico")),
+                **campos_diag, **transicao,
             )
             eventos.append(ev)
             ultimo = dict(ev)

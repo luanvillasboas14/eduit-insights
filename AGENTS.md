@@ -604,6 +604,60 @@ Arquivos-chave:
 - Inscrições continua fora (`MODULOS` = acadêmico, financeiro). Prazo global de 480 s inalterado.
 - Ordem de implantação: executor (sem `modulos` coleta os dois, como antes) → API → painel.
 
+### 2026-12-16 — Classificação passiva das quedas e dos retornos (X1/X2)
+
+- Modelo: Claude Opus 5.5
+- Decisão: `src/classificacao_quedas.py` acrescenta ao evento do keepalive, só com
+  enums e um inteiro: onde e qual evidência de autenticação apareceu
+  (`*_marca`: caminho/query/corpo/nenhuma; `*_familia`: entra/apm/acesso_negado/
+  login_siaa/texto_sessao/nenhuma), a classe do caminho do destino (`*_caminho`)
+  e o formato do ViewState do ping (`ping_vs_formato`). Na primeira falha depois
+  de `disponivel`, `queda_sinal` (aplicacao_indisponivel, autenticacao_externa,
+  acesso_negado, login_siaa ou indeterminado); no primeiro `disponivel` seguinte,
+  `retorno` (mesma_sessao, mesma_sessao_com_execucao, publicacao,
+  intervencao_externa ou indeterminado) e `queda_s`.
+- Contexto: desde 01/12 o Acadêmico teve quatro 302 que voltaram a 200 com o
+  mesmo cookie (01/12 14:06, 14:35, 18:17; 09/12 18:13). O keepalive os tratava
+  como sessão expirada. São os casos de regressão dos testes.
+- Regras: nenhuma requisição a mais; sem sinal suficiente, `indeterminado`.
+- Revisão (16/12): o estado (última classe e falha aberta) persiste em
+  `cookies/.classificacao_quedas.json`, gravado só quando muda e com hashes
+  salgados pelo próprio arquivo (nunca o hash direto do JSESSIONID); ilegível →
+  começa vazio. `intervencao_externa` exige escrita manual DEPOIS da queda
+  (origem passou a `manual`, ou a versão manual mudou); JSESSIONID diferente
+  sozinho é `indeterminado` (o servidor pode reemitir). Evento com horário
+  anterior ao último é ignorado; execuções só contam se o arquivo cobre o
+  intervalo. Classe, motivo, pausa, espaçamento, gravação de
+  cookie e a evidência da renovação não mudam.
+- Alternativa descartada: reclassificar o 302 sem marca como "temporário" já na
+  queda (não há sinal do servidor que separe isso de uma expiração antes do
+  retorno).
+
+### 2026-12-16 — Texto do alerta de renovação acompanha o episódio
+
+- Modelo: Claude Opus 5.5
+- Fato: o incidente de renovação é um por episódio (`ep.desde`), e `alertas.ciclo` gravava
+  título, módulo e motivo com `setdefault`, só na 1ª detecção. No episódio de 15/12 o texto
+  ficou "Bloqueado: Acadêmico … 1 de 3" depois de o Acadêmico ser resolvido e o Financeiro
+  bloquear com 3 de 3.
+- Decisão: os campos de exibição seguem a condição atual a cada ciclo. O texto avisado fica em
+  `*_inicial`, e `atualizado_em` marca a última mudança. Nenhum aviso novo é enviado pela
+  mudança; a ocorrência e a deduplicação ficam iguais. `GET /alertas` ganha `atualizado_em` e
+  `motivo_inicial`.
+- Alternativa descartada: reabrir ou reenviar o aviso a cada mudança (repetiria a notificação
+  no mesmo episódio).
+
+### 2026-12-17 — Diagnóstico de quedas nunca impede o keepalive
+
+- Modelo: Claude Opus 5.5
+- Decisão: `criar_rastreador()` constrói o rastreador do #87.
+  - Se a importação ou a construção falhar, devolve um `RastreadorInerte` (sem observação) e o keepalive sobe igual.
+  - `conexao.evento` passa a validar os campos novos sem depender do import: sem o módulo, eles ficam nulos e o restante do evento é idêntico.
+- Registro técnico: só etapa e tipo da exceção, uma vez por etapa e processo.
+  - Etapas: `import`, `construcao`, `observar`, `sinais`, `leitura`, `persistencia`.
+  - Nunca entram a mensagem nem o caminho.
+- Teste de equivalência: a mesma sequência de pings com e sem o diagnóstico gera as mesmas decisões (`precisa_renovacao`, estado, classe) e os mesmos eventos fora dos campos novos.
+
 ## Convenções
 
 - Responder/registrar em português.

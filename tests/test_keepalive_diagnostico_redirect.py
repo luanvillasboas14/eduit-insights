@@ -72,7 +72,9 @@ class EstadoCookieTest(unittest.TestCase):
     def test_alterado(self) -> None:
         r = d(302, "https://siaa.cruzeirodosul.edu.br/my.policy",
               set_cookies=[f"JSESSIONID={_SEGREDO}; Path=/x; HttpOnly", f"INGRESSCOOKIE={_SEGREDO}; Path=/"])
-        self.assertEqual(r, {"destino": "apm", "jsessionid": "alterado", "afinidade": "alterado"})
+        # Os sinais do X1 (classificacao_quedas) vêm junto; os três campos do #85 continuam os mesmos.
+        self.assertEqual({k: r[k] for k in ("destino", "jsessionid", "afinidade")},
+                         {"destino": "apm", "jsessionid": "alterado", "afinidade": "alterado"})
         self.assertNotIn(_SEGREDO, json.dumps(r))
 
     def test_indeterminado_sem_valor_enviado_ou_com_dois_valores(self) -> None:
