@@ -137,3 +137,41 @@ Esclarecimentos da implementação; nenhuma forma acima foi removida ou renomead
   agendado (até o máximo configurado, ex.: 8 min com 5–8), e não a cada 180 s como no fixo.
 - Reinício no modo fixo: com agendamento gravado no futuro, o worker espera a próxima execução em vez de sondar ao subir
   (retomada do contrato); sem agendamento gravado (arquivo atual de produção), sonda ao subir como hoje.
+
+## Formato 2 (17/12/2026): diagnóstico completo na exportação
+
+Aditivo: nada do formato 1 foi removido ou renomeado. `versao_formato` passa a `2`. As sondas e o `ultimo_resultado`
+de cada módulo já levavam os campos do #85/#90 (`ping_*`, `get_*`, `diag_falha`, `queda_sinal`, `retorno`,
+`queda_s`); o que os descartava era a lista branca do painel, corrigida no PR do `dcz-crm-sync`.
+
+Seções novas (todas por lista fixa, inteiros ou ISO; ausentes num backend antigo = `null` no painel):
+
+- `renovacao.config.atualizada_em`.
+- `renovacao.episodio.idade_s`: segundos desde a abertura do episódio.
+- `renovacao.episodio_anterior`: `desde`, `encerrado_em`, `duracao_s`, `modulos_estado` e `orcamento` do último
+  episódio encerrado (sem id).
+- `renovacao.orcamento`: orçamento efetivo do episódio aberto: `episodio_aberto`, `limite`, `execucoes`, `saldo`
+  (`max(0, limite - execucoes)`), `coleta_302`, `totp`, `proxima_em`, `ultima_falha` (rótulo `[a-z0-9_]`) e
+  `liberacoes` (quantidade). Sem episódio: o limite inteiro, `saldo = limite`.
+- `renovacao.elegibilidade.<modulo>`: `elegivel`, `motivo` e `bloqueio_motivo`. O motivo do módulo vem antes do
+  geral: `modulo_inativo`, `sem_queda`, `resolvido`, `bloqueado`, `confirmando_recuperacao`, `tentativa_consumida`;
+  depois o motivo geral da elegibilidade automática (`execucao_ativa`, `config_inativa`, `suspensa`,
+  `configuracao_ilegivel`, `janela_fechada`, `pausa_manual`, `disponibilidade_pausa`, `disponibilidade_desconhecida`,
+  `episodio_bloqueado`, `orcamento_esgotado`, `aguardando_repeticao`, `espera_apos_cancelamento`, …); por fim
+  `sem_evidencia_fresca`. Estado ilegível: `estado_ilegivel` em todos.
+- `renovacao.coletor_remoto`: `visto_em`, `visto_ha_s`, `trava_livre`, `execucao_em_andamento` (sem o id do executor).
+- `versoes`: `api.commit` e `coletor.commit` só de `EDUIT_API_COMMIT`/`EDUIT_COLETOR_COMMIT` (hex 7–40; senão
+  `null`). `api.impressao_codigo`: sha256 (16 hex) dos `src/*.py` da API, em ordem de nome, com `\r\n` → `\n`;
+  o mesmo cálculo sobre o `git archive` de um commit identifica a versão implantada sem git no contêiner.
+- `publicacoes.<modulo>`: `ultima_valida_em` e `ultima_valida_tipo` (última execução com `publicacao=ok` **e**
+  `sessao_validada=true`, de todo o registro, não só do período) e `vinculo_atual` (`publicacao`, `sonda`, `manual`)
+  do arquivo de sessão. Sem `publicacao_id` nem hash.
+- `quedas.<modulo>`: `{"quedas": [{"inicio": {...}, "fim": {...} | null}], "aberta"}`, derivado das sondas do
+  período. Uma queda começa na primeira sonda de falha depois de uma `disponivel` e termina na próxima `disponivel`.
+  `inicio` repete os campos do diagnóstico da sonda de abertura; `fim` traz `em`, `retorno`, `queda_s`,
+  `duracao_observada_s` e `origem_recuperacao`: `renovacao_manual`/`renovacao_automatica` (execução que publicou
+  e validou o módulo até 15 min antes), senão `espontanea` (`retorno` = mesma sessão), `publicacao`,
+  `intervencao_externa` ou `indeterminada`. Eventos antigos, sem os campos novos, entram com `null`.
+
+Continua fora: ids de execução/episódio/pedido/executor, `publicacao_id`, JSESSIONID, sal e hashes de identidade de
+`.classificacao_quedas.json`, cookies, tokens, URLs e textos livres.
