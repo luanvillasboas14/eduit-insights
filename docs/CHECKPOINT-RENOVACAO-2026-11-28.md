@@ -1264,3 +1264,46 @@ Nada em produção mudou: sem deploy, merge, prova, Renovar agora, Liberar, logo
 **Conflitos:**
 - o #101 depende do #96 (mesmo `alertas.py`);
 - o #102 toca `renovacao.py` e `alertas.py` (dicionário de motivos), sem sobreposição com as linhas do #95/#96. Rebase simples, se preciso.
+
+## Revisão do #101 e leitura final do dia (17/12/2026, 17:27Z)
+
+### Dois defeitos do #101 reproduzidos e corrigidos (`8bf4d3c`)
+
+**1. Falha antiga mantinha o alerta aberto.**
+- **Cenário:** a automática das 07:30 falha e uma manual recupera os módulos antes das 08:20.
+- **Defeito:** a prontidão seguia aberta e escalava a crítico às 08:20, com os módulos já válidos.
+- **Correção:**
+  - qualquer execução posterior, inclusive manual, supera a falha;
+  - a falha só conta enquanto algum módulo lido não estiver válido.
+- **Resultado:** um único aviso de recuperação, sem reabertura.
+
+**2. Status ausente, incompleto ou ilegível.**
+- **Defeito:** um módulo ausente do status fechava o incidente, o que gerava uma recuperação falsa.
+- **Correção:**
+  - um estado fora de `ESTADOS_MODULO`, ou ausente, passa a ser "sem leitura": não conta como saudável nem como queda;
+  - o incidente só fecha com os dois módulos lidos.
+- **Resultado:** com a leitura de volta e válida, o incidente fecha normalmente.
+
+**Testes:** 7 novos, determinísticos. Antes da correção, 5 deles falhavam. A suíte inteira passou (749 testes OK).
+
+### Leitura única (17:27:45Z), desde a recuperação de 08:59 BRT (publicação 11:59:25Z, 328 min)
+
+| | Acadêmico | Financeiro |
+|---|---|---|
+| Pings desde a recuperação | 50 × 200 | 49 × 200 + 1 × 302 (15:51:09Z) |
+| Disponibilidade desde a recuperação | **100 %** | **98,8 %** da detecção à publicação validada (3,8 min); 97,7 % até a confirmação (7,5 min); 95,9 % no pior caso, desde o último ping 200 (13,3 min) |
+| Indisponibilidade herdada da madrugada (08:30–08:59 BRT) | 29,4 min | 29,4 min |
+| Disponibilidade na janela inteira até agora (08:30 BRT →, 358 min) | 91,8 % | 90,7 % |
+
+**Origem da indisponibilidade herdada:**
+- as duas sessões da véspera morreram durante a noite: o primeiro ping do dia, às 10:30:04Z, já deu sessão expirada;
+- o episódio de 15/12 estava bloqueado, então a abertura não teve automática;
+- a recuperação foi a manual `rn-efd5a9c4`.
+
+**Estado no momento da leitura:**
+- sem episódio aberto e sem execução em curso;
+- renovação ativa e não suspensa;
+- nenhum alerta aberto;
+- observador `siaa-observacao-72h` ativo (PID 1216088).
+
+Rodada encerrada: sem deploy, merge, interação com o SIAA ou mudança em produção.
