@@ -1,0 +1,12 @@
+arquivo	esperado	fonte
+rede_academico_duas_xhr_buscar.png	ok	fixture com 2 xhr 200 (busca e carga)
+rede-captura-19-financeiro-ok.png	ok	historico ok
+rede-captura-78-financeiro-nome_nao_exato.png	ok	200 xhr visivel; falha historica corrigida pelo #82
+rede-captura-78-financeiro-tipo_nao_xhr.png	ok	200 xhr visivel (#86)
+rede-captura-75-financeiro-tipo_nao_xhr.png	ok	200 xhr visivel (#86)
+rede-captura-40-academico-tipo_nao_xhr.png	ok	2 xhr 200 visiveis (#86)
+rede-captura-20-financeiro-tipo_nao_xhr.png	recusa	conferencia visual 17/12: 302 visivel (recusar e correto; classe certa = redirecionado)
+rede-captura-21-academico-quantidade_1.png	recusa	conferencia visual 17/12: 1 xhr 200 e pagina com aviso de indisponibilidade
+rede-captura-23-academico-quantidade_1_modulo_indisponivel.png	recusa	modulo indisponivel na pagina
+rede-captura-43-academico-quantidade_1_modulo_indisponivel.png	recusa	modulo indisponivel na pagina
+rede-captura-21-academico-tipo_nao_xhr_modulo_indisponivel.png	recusa	modulo indisponivel na pagina
