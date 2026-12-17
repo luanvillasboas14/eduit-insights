@@ -1142,3 +1142,55 @@ O #83 continua congelado e o observador de 72 h foi preservado. O Docker local f
 - Revisão e merge dos rascunhos acima, e deploy de cada um, só com autorização.
 - O #95 e o #299 se complementam e devem ser implantados juntos: primeiro a API, depois o painel.
 - O #96 só tem efeito com `SIAA_ALERTAS_ESCALONADOS=1`.
+
+## Leitura de 13:11Z e segunda rodada offline (17/12/2026, tarde)
+
+Nada em produção mudou: sem deploy, merge, prova, Renovar agora, Liberar, logout ou Windows App. O observador não foi tocado.
+
+### Leitura única (13:11:23Z)
+
+- **Sessões:** Acadêmico e Financeiro sem queda desde a publicação das 11:59:25Z (1 h 12 min). Foram 11 pings por módulo, todos 200 `disponivel`, com intervalos de 310–478 s e sem oscilação.
+- **Renovação:** `monitorando`, v81, sem episódio e sem execução.
+- **Elegibilidade simulada sobre cópia:**
+  - expiração individual → renova só o módulo caído;
+  - expiração simultânea → renova os dois;
+  - à noite → `janela_fechada`.
+- **Observador:**
+  - 504 pings, 0 duplicatas, 0 faltas em relação ao histórico;
+  - execuções sem repetição desde a correção de 16/12;
+  - **não copia os campos do #90**, que ficam só em `conexao_eventos.jsonl`, com retenção de cerca de 11 dias.
+
+### Atualizações dos PRs
+
+- **#95 `ee1f18a`:** regressões em que a elegibilidade exportada é igual à decisão do `sondar` real (antes do episódio, janela fechada, suspensa, bloqueado). O código já usava as regras da API; a divergência vinha do relógio da simulação.
+- **#96 `b867305`:**
+  - `execucao_pendente` coberta pelo `executor` sem sinal não notifica e fica em `cobertos`;
+  - modo `SIAA_ALERTAS_ESCALONADOS=observar`, só no log;
+  - 727 testes OK.
+- **#99 (novo):** candidato #92 + #97 sobre `e1bce46` (com o #93). 38 testes, guarda de desligamento e `PERSISTENCIA-N1-API.md`.
+- **#94 `484c0b1`:** matriz offline contra a API mostrou que nenhum desfecho depois de credencial gera nova atribuição em 6 h. A coleta 302 com login ok repete 1x pela política existente.
+- **#98 `2350856`:** `ops/relatorio_final_72h.py`, relatório final offline com corte no #93.
+
+### Tabela consolidada dos PRs pendentes
+
+| PR | O que é | Base / depende de | Riscos | Testes | Implantação |
+|---|---|---|---|---|---|
+| #98 | Indicadores e relatório final das 72 h | main; nenhum | Nenhum em produção (só ops/) | 9 OK | 1º: merge a qualquer hora; rodar o relatório depois de 18/12 18:58Z |
+| #94 | C1: falha de disco ou supervisão não prende o executor | `feat/executor-linux` (com #93) | A prova é encerrada quando a supervisão falha ou o executor desliga, e o resultado fica `incerta`. Precisa de aceite. | Renovador OK; matriz contra a API: 0 segundas autenticações | 2º: depois da janela de observação, com prova supervisionada (publicação 0) e a 1ª renovação real acompanhada |
+| #95 | Exportação de diagnóstico formato 2 | main; usa funções privadas de `renovacao` | Acoplamento às funções `_*` da API; um teste quebra se elas mudarem | 50 OK (diagnóstico) | 3º: API; definir `EDUIT_API_COMMIT`; uma exportação real conferida sem ids |
+| dcz-crm-sync#299 | Painel: aceita os campos novos | master do painel; aproveita o #95 | Com a API antiga, os campos chegam nulos | Do painel | 3º-b: logo depois do #95 |
+| #96 | Alertas escalonados + mesma causa + modo observação | main; complementa o #95 (mesmo `alertas.py`, sem conflito) | Ligado, pode gerar ruído; o painel ainda não mostra `nivel` nem `cobertos` | 727 OK | 4º: implantar desligado, depois `observar` por 24 h comparando com os estados reais, e só então `1` |
+| #99 | Candidato recuperação seletiva (#92 + #97) | `feat/executor-linux`; depende de uma rota de reserva que ainda não existe na API | Ligá-lo sem a persistência permitiria N1 repetido após reinício | 38 OK + guarda | Não implantar. Primeiro a API de reserva (`PERSISTENCIA-N1-API.md`), depois prova supervisionada |
+| #92 / #97 | Proposta e correção (base antiga) | Superados pelo #99 para integração | — | — | Fechar quando o #99 for aceito |
+| #83 | Candidato API de 15/12 | — | Congelado | — | Não mexer |
+
+- **Conflitos:** os merges simulados entre #94, #95, #96, #98, #99 e #299 não deram conflito.
+- **Ordem:** #98 → #94 → #95 + #299 → #96 (desligado, depois `observar`) → #99 (só com a API de reserva).
+- **Janela:** nenhuma implantação antes de 18/12 18:58Z, para preservar a observação.
+
+### Pendências
+
+1. Aval para o comportamento do #94 na falha de supervisão.
+2. Decidir quando passar o #96 a `observar`.
+3. Especificar e implementar a rota de reserva N1 na API (pré-requisito do #99).
+4. Depois de 18/12 18:58Z: copiar os arquivos e rodar `ops/relatorio_final_72h.py`.
