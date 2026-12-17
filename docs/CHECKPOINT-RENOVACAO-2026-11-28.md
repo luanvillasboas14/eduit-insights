@@ -890,3 +890,51 @@ gravados; nunca restaurar backup antigo do estado.
 5. Seletiva N0/N1 com o teto de 24 h.
 
 Pelas simulações, 99% não é alcançável só pela política: com p = 95%, o máximo foi cerca de 96%. O ganho restante depende de reduzir a taxa de queda, ou seja, a causa no SIAA, ou o tempo até o humano.
+
+## Resumo executivo para 17/12 (preparado na noite de 16→17/12; nada implantado)
+
+**Estado (17/12 01:35Z, só leitura):**
+- Acadêmico disponível desde a publicação manual de 16/12 20:59:32Z: **4 h 34 min**, com todos os pings 200.
+- Financeiro em queda aberta desde 15/12 20:23Z (pausa).
+- Episódio `ep-8e3b6db2667b0a0b` bloqueado em 3/3.
+
+**Observador de 72 h** (PID 1216088, vivo; parcial de 01:00Z):
+- Disponibilidade na agenda: Acadêmico 32,9%, Financeiro 3,8%.
+- Automáticas: Acadêmico 0/1 e Financeiro 0/2. Manuais: Acadêmico 3/3 e Financeiro 1/3.
+- Nenhum retorno ao fluxo antigo.
+
+**PRs prontos (rascunho, sem merge):**
+
+| PR | Branch | SHA | Conteúdo | Testes |
+|---|---|---|---|---|
+| #90 | `candidato/api-87-89` | `8c50175` | #87 + #89 + degradação segura do diagnóstico | 188 OK |
+| #93 | `candidato/executor-88-91` | `4e95ae4` (base `c67a769` implantada) | #88 + #91; arquivos do #86 iguais byte a byte | 13 nesta árvore; 111 na mesma árvore pelo #91 |
+| #91 | `fix/menu-aviso-indisponivel` | `f66a6b6` | aviso "Funcionalidade indisponível" depois do menu | (no #93) |
+| #92 | `proposta/recuperacao-seletiva` | ver PR | máquina de estados N0/N1, só decisão | 18 OK |
+| análise | `analise/renovacao-politicas-20261216` | `a378b6e` | simulação v3, quedas × idade × horário | — |
+
+**Resultado das revisões:**
+1. **#90:** uma falha de importação ou construção do diagnóstico agora degrada para um rastreador inerte. O evento é validado sem depender do módulo. O registro traz só a etapa e o tipo da exceção. As decisões do keepalive ficam idênticas com e sem o diagnóstico (teste de equivalência).
+2. **Simulação:**
+   - A v2 lia o estado real (`not vivo[m]`). A v3 separa estado, evidência e decisão e mede FP e FN.
+   - Das "5 sondas 302", 4 copiaram uma linha antiga da Rede (#56/#60): o estado delas é desconhecido. Só 1 expiração está comprovada.
+   - As conclusões se mantêm. A seletiva fica igual ou acima de "sempre autenticar", com cerca de 15–24 autenticações automáticas por semana contra 27–28.
+3. **Quedas por horário, com a idade da sessão controlada:**
+   - 28 de 30 quedas ocorreram em 10–19 h (p = 0,0001).
+   - O executor em curso não está associado às quedas (0 de 30). A associação aparente era causalidade invertida.
+   - **14 de 14** sessões vivas no fechamento da agenda morreram durante a pausa.
+   - A causa não está comprovada, e a amostra é pequena e agrupada.
+
+**Ordem recomendada:**
+1. Implantar o #90 (só observação).
+2. Fazer a prova integrada do #93 com publicação 0 e, se aprovada, implantar o executor.
+3. Ativar o #83 (orçamento por módulo).
+4. Decidir sobre a pausa da agenda, já que toda sessão morre nela.
+5. #92, depois de a API enviar a evidência ao executor.
+
+**Pendências que exigem sua autorização:**
+- Merge e deploy do #90.
+- Prova integrada do #93 (roteiro no PR) e o deploy dele.
+- Merge do #83 e ativação da flag.
+- Qualquer mudança na agenda (pausa noturna).
+- Liberar ou renovar o Financeiro, que segue sem sessão desde 15/12.
