@@ -1095,3 +1095,50 @@ Ficaram de fora: Liberar, logout, #83, #84, #88/#91 separados e #92. Keepalive, 
 ### Pendências (sem autorização)
 - Corrigir a exportação JSON do painel para incluir os campos do diagnóstico.
 - Correção C1 do renovador; alertas de episódio aberto e de executor preso; #92 com A1/A2.
+
+## Frentes offline em horário comercial (17/12/2026, depois da recuperação do #93)
+
+Produção preservada como estava depois da recuperação. Nesta rodada não houve:
+
+- merge, deploy ou prova ao vivo;
+- "Renovar agora" ou "Liberar";
+- uso do Windows App ou requisição ao SIAA;
+- mudança de frequência, agenda ou política.
+
+O #83 continua congelado e o observador de 72 h foi preservado. O Docker local foi usado só para testes, com `--network none`, e desligado depois.
+
+### PRs em rascunho (sem merge)
+
+| PR | Base | O quê | Testes |
+|---|---|---|---|
+| luanvillasboas14/eduit-insights#94 | `feat/executor-linux` | C1: falha de gravação ou de supervisão depois do início da prova não prende o executor: encerra só o PID, conclui, reenvia o relato guardado em memória e não repete a execução. | 15 novos, 13 falham no antigo. Linux: 217 OK nos módulos do renovador. Na suíte completa, 1 falha e 8 erros, todos de ambiente e idênticos na base `e1bce46`. |
+| luanvillasboas14/eduit-insights#95 | `main` | Exportação formato 2: orçamento e saldo, elegibilidade por módulo com motivo, coletor remoto, versões (commit e impressão do código), última publicação válida, quedas e retornos com a origem da recuperação. | 16 novos; suíte 711 com 7 pulados. |
+| mfpi1209/dcz-crm-sync#299 | `master` | A lista branca do painel passa os campos #85/#90 (causa da lacuna) e as seções do formato 2. Backend antigo: `null`. | 4 novos; 86 OK; integração com a API real OK. |
+| luanvillasboas14/eduit-insights#96 | `main` | Alertas escalonados, desligados por padrão: módulo 15 min de agenda, episódio 30 min com subida para crítico no orçamento esgotado, recorrência 60 min, execução pendente e acima do prazo, suspensão longa e recuperação confirmada. | 24 novos com transporte simulado; suíte 719 OK. |
+| luanvillasboas14/eduit-insights#97 | `proposta/recuperacao-seletiva` (#92) | A1: um N1 por queda entre execuções (reserva gravada antes da credencial; reinício, reentrega e falha de persistência fecham). A2: pedido contraditório registrado. | 18 novos; 5.000 sequências aleatórias, 0 casos de duas credenciais (eram 1.945). |
+| luanvillasboas14/eduit-insights#98 | `main` | Indicadores reutilizáveis por módulo a partir de uma implantação e relatório da 1ª hora pós-#93. | 3 novos. |
+
+### Leitura única do estado (12:51:56Z)
+
+- Renovação: `ativa`, não suspensa, v81, `monitorando`. Sem execução nem episódio aberto.
+- Acadêmico e Financeiro: `disponivel` 200 às 12:49:23Z. Inscrições: `sessao_expirada`, módulo manual, como antes.
+- Alertas: nenhum aberto. O último recuperado é o bloqueio de 15/12, recuperado às 11:59:40Z.
+- Contêineres:
+  - o executor subiu há cerca de 1 h (#93);
+  - session-api, keepalive, alertas e insights-api subiram há 11 h (#90).
+- Observador `siaa-observacao-72h`: ativo, PID 1216088.
+- Executor: o renovador está ativo; a última execução é `rn-efd5a9c4` (concluída, rc 0); não há `atual.json`.
+
+### Indicadores pós-#93 (11:51:25Z–12:51:56Z)
+
+- **Fato**: os dois módulos entraram caídos, numa queda herdada da versão anterior. Voltaram às 11:59:55Z pela renovação manual autorizada.
+- **Fato**: desde então, 52 min sem expiração, com 8 sondas por módulo todas disponíveis.
+- **Fato**: disponibilidade em agenda de 85,2% no período, por causa dos 9 min finais da queda herdada.
+- **Fato**: 1 autenticação e 2 intervenções humanas (a retomada v81 e o "Renovar agora").
+- **Lacuna**: ainda não há dados para medir duração de sessão nem recuperação espontânea sob o #93. Regerar com o mesmo `--desde` depois do horário comercial (`ops/indicadores-pos-93-20261217.md` no #98).
+
+### Pendências
+
+- Revisão e merge dos rascunhos acima, e deploy de cada um, só com autorização.
+- O #95 e o #299 se complementam e devem ser implantados juntos: primeiro a API, depois o painel.
+- O #96 só tem efeito com `SIAA_ALERTAS_ESCALONADOS=1`.
