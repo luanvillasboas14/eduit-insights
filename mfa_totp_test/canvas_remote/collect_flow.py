@@ -948,8 +948,23 @@ def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) 
         if _form_matches(view, spec["modulo"]):
             log.recoveries.append(f"aba do modulo selecionada {spec['modulo']}")
             return
+        _aviso_depois_do_menu(view, spec["modulo"])
         _refuse_screen(view, _facts(view), spec["modulo"])
     _parar_menu(view, log, spec, "abertura do menu sem conclusao")
+
+
+def _aviso_depois_do_menu(view: View, modulo: str) -> None:
+    """Formulário ausente depois do clique no item: a página pode mostrar o aviso do SIAA
+    "Funcionalidade indisponível no momento" (rn-58fdeaab 14/12, rn-9beb54ba 15/12; recortes em
+    fixtures/paradas_linux). Até aqui isso virava "formulario ausente", sem a reabertura única que o
+    mesmo aviso já recebe no Buscar (``_reabrir_uma_vez``). Leitura que falha não muda a recusa."""
+    try:
+        aviso = aviso_da_pagina(view)
+    except Exception:  # noqa: BLE001 - OCR indisponível: segue a recusa de sempre
+        return
+    if aviso == AVISO_MODULO_INDISPONIVEL:
+        print(f"menu aviso modulo_indisponivel modulo={modulo}", flush=True)
+        raise ModuloIndisponivel("modulo indisponivel")
 
 
 def _toolbar_box(view: View, rede, height: int):

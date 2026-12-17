@@ -608,6 +608,20 @@ Arquivos-chave:
   (`test_menu_arvore.py`; os testes da orquestração antiga saíram de `test_menu_consultas_ocr.py`
   e `test_menu_consultas_reabertura.py`) e 6 fixtures. Sem deploy, prova ou interação remota.
 
+### 2026-12-17 — Aviso "Funcionalidade indisponível" reconhecido depois do menu
+
+- Modelo: Claude Opus 5.5
+- Fato: as duas paradas `formulario ausente` mais recentes (rn-58fdeaab, Acadêmico 14/12; rn-9beb54ba,
+  Financeiro 15/12) mostram, no recorte preservado da recusa, o aviso do SIAA "Funcionalidade
+  indisponível no momento. Ao persistir, realizar o logoff e logon no SIAA.".
+  - O aviso já era reconhecido no Buscar (`classificar_aviso`, reabertura única `_reabrir_uma_vez`), mas não depois do clique no item do menu.
+  - Por isso a parada saía como `formulario ausente`, sem a reabertura e com a classe errada.
+- Decisão: antes de recusar a tela em `open_consulta`, lê o aviso da página (mesma região e mesma função).
+  - Com o aviso, lança `ModuloIndisponivel`, que segue o caminho já existente: uma reabertura e depois `modulo_indisponivel`.
+  - Sem o aviso, ou com OCR indisponível, a recusa é a de antes.
+- Fora do escopo: a 3ª ocorrência (rn-643e1b9e, 02/12) era a aba Início, ou seja, o módulo ainda não tinha aberto. Foi tratada pela espera de 20 s do #59.
+- Testes: `test_menu_aviso_indisponivel.py`, com os recortes reais reposicionados na captura e Tesseract real.
+
 ## Convenções
 
 - Responder/registrar em português.
