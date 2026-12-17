@@ -128,6 +128,12 @@ def _abertura_de_hoje(inst: dict, agora: datetime) -> datetime:
     return datetime.combine(_local(agora).date(), ini, tzinfo=conexao.FUSO)
 
 
+def legivel(d) -> bool:
+    """Estado de módulo lido e conhecido. Ausente, incompleto ou fora da lista não é sessão saudável
+    nem queda: é falta de leitura (nada fecha por ele)."""
+    return isinstance(d, dict) and d.get("estado") in conexao.ESTADOS_MODULO
+
+
 def causas(inst: dict, agora: datetime, et: int, executor_max_s: int, keepalive_max_s: int) -> list[tuple]:
     """Lista de (causa, módulo afetado ou None, texto). Só leitura do instantâneo."""
     saida: list[tuple] = []
@@ -163,10 +169,13 @@ def causas(inst: dict, agora: datetime, et: int, executor_max_s: int, keepalive_
             saida.append(("bloqueio", alvo, f"{txt}{f' ({nomes})' if nomes else ''}; só pelo painel"))
 
     abertura = _abertura_de_hoje(inst, agora)
-    hoje = [e for e in inst.get("execucoes") or [] if isinstance(e, dict) and e.get("tipo") == "automatica"
+    # Qualquer execução de hoje (automática ou manual): uma recuperação manual posterior supera a falha.
+    hoje = [e for e in inst.get("execucoes") or [] if isinstance(e, dict)
             and (conexao.parse_iso(e.get("criada_em")) or abertura - timedelta(1)) >= abertura]
     finais = [e for e in hoje if e.get("estado") in renovacao.ESTADOS_FINAIS]
-    if finais and not em_curso:
+    # Falha antiga só importa enquanto algum módulo lido não está válido.
+    algum_ruim = any(legivel(mods.get(m)) and mods[m]["estado"] != "valida" for m in ("academico", "financeiro"))
+    if finais and not em_curso and algum_ruim:
         ultima = max(finais, key=lambda e: e.get("fim") or e.get("criada_em") or "")
         if ultima.get("estado") in _FALHAS:
             alvo = "academico" if "academico" in (ultima.get("modulos_solicitados") or []) else None
@@ -174,8 +183,8 @@ def causas(inst: dict, agora: datetime, et: int, executor_max_s: int, keepalive_
 
     for m in ("academico", "financeiro"):
         d = mods.get(m)
-        if not isinstance(d, dict) or d.get("estado") == "valida":
-            continue
+        if not legivel(d) or d.get("estado") == "valida":
+            continue  # sem leitura: nem saudável nem queda (o incidente fica congelado)
         # Até a última verificação, uma execução em andamento ainda pode resolver.
         if em_curso and et < 2:
             continue
@@ -184,7 +193,7 @@ def causas(inst: dict, agora: datetime, et: int, executor_max_s: int, keepalive_
 
 
 def nivel(et: int, lista: list[tuple], mods: dict) -> int:
-    acad_ruim = isinstance(mods.get("academico"), dict) and mods["academico"].get("estado") != "valida"
+    acad_ruim = legivel(mods.get("academico")) and mods["academico"]["estado"] != "valida"
     acad = acad_ruim or any(alvo == "academico" for _, alvo, _ in lista)
     return et if acad else min(et, 1)
 
@@ -198,7 +207,9 @@ def avaliar(inst: dict, agora: datetime, cfg: ConfigProntidao, memoria: dict, co
     st = inst.get("status_publico")
     if not cfg.liga or not isinstance(st, dict) or not isinstance(inst.get("renovacao"), dict):
         return ativas, fontes  # sem leitura: nada abre e nada fecha
-    fontes.add("status_publico")
+    mods_lidos = st.get("modulos") if isinstance(st.get("modulos"), dict) else {}
+    if all(legivel(mods_lidos.get(m)) for m in ("academico", "financeiro")):
+        fontes.add("status_publico")  # só com os dois módulos lidos o incidente pode fechar
     et = etapa(agora, cfg)
     try:
         aberta = isinstance(inst.get("agenda"), dict) and conexao.janela_aberta(inst["agenda"], agora)
@@ -216,7 +227,7 @@ def avaliar(inst: dict, agora: datetime, cfg: ConfigProntidao, memoria: dict, co
     memoria["dia"] = hoje
     mods = st.get("modulos") if isinstance(st.get("modulos"), dict) else {}
     nv = nivel(et, lista, mods)
-    estados = "; ".join(f"{_ROTULO[m]}: {(mods.get(m) or {}).get('estado') or 'sem estado'}"
+    estados = "; ".join(f"{_ROTULO[m]}: {mods[m]['estado'] if legivel(mods.get(m)) else 'sem leitura'}"
                         for m in ("academico", "financeiro"))
     itens = "; ".join(t for _, _, t in lista)
     hora = _local(agora).strftime("%H:%M")

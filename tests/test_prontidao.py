@@ -159,3 +159,78 @@ class ObservacaoTest(_P):
         texto = json.dumps(self.t.recebidas + [self.publico()], ensure_ascii=False)
         for s in SENSIVEIS:
             self.assertNotIn(s, texto)
+
+
+FALHA_0731 = {"tipo": "automatica", "estado": "falhou", "criada_em": iso(L(7, 31)), "fim": iso(L(7, 35)),
+              "modulos_solicitados": ["academico", "financeiro"], "erro": "coleta_falhou"}
+MANUAL_0805 = {"tipo": "manual", "estado": "concluida", "criada_em": iso(L(7, 58)), "fim": iso(L(8, 5)),
+               "modulos_solicitados": ["academico", "financeiro"]}
+
+
+class FalhaAntigaTest(_P):
+    """Ponto 1: a automática das 07:30 falha e uma manual recupera antes das 08:20."""
+
+    def fab(self, a):
+        if a < L(8, 5):
+            return _i(a, {"academico": "expirada", "financeiro": "expirada"}) | {"execucoes": [FALHA_0731]}
+        return _i(a) | {"execucoes": [FALHA_0731, MANUAL_0805]}
+
+    def test_recuperacao_manual_fecha_uma_vez_e_nao_reabre(self) -> None:
+        self.correr(L(7, 45), 60, self.fab, cfg=PRONT)  # 07:45 -> 08:45
+        self.assertEqual([(m["evento"], m.get("nivel")) for m in self.prontas()],
+                         [("alerta", "aviso"), ("escalado", "atencao"), ("recuperado", None)])
+        self.assertFalse(any(i.get("tipo") == "prontidao" for i in self.estado["incidentes"].values()))
+
+    def test_falha_antiga_com_modulos_validos_nao_abre(self) -> None:
+        self.correr(L(8, 6), 20, lambda a: _i(a) | {"execucoes": [FALHA_0731, MANUAL_0805]}, cfg=PRONT)
+        self.assertEqual(self.prontas(), [])
+
+    def test_falha_antiga_sem_manual_mas_modulos_validos_nao_abre(self) -> None:
+        # Ex.: a sessão voltou por publicação de outra origem; os módulos estão válidos.
+        self.correr(L(7, 49), 40, lambda a: _i(a) | {"execucoes": [FALHA_0731]}, cfg=PRONT)
+        self.assertEqual(self.prontas(), [])
+
+
+def _sem(inst, modulo=None, *, estado=None, tudo=False):
+    st = inst["status_publico"]
+    if tudo:
+        inst["status_publico"] = None
+    elif estado is not None:
+        st["modulos"][modulo] = {"estado": estado}
+    elif modulo is not None:
+        st["modulos"].pop(modulo)
+    return inst
+
+
+class StatusIlegivelTest(_P):
+    """Ponto 2: status ausente, incompleto ou ilegível não é sessão saudável nem recuperação."""
+
+    def abrir(self):
+        self.correr(L(8, 20), 1, lambda a: _i(a, {"academico": "expirada"}), cfg=PRONT)
+        self.assertEqual([m["evento"] for m in self.prontas()], ["alerta"])
+
+    def test_sem_status_nao_fecha(self) -> None:
+        self.abrir()
+        self.correr(L(8, 22), 30, lambda a: _sem(_i(a), tudo=True), cfg=PRONT)
+        self.assertEqual([m["evento"] for m in self.prontas()], ["alerta"])
+
+    def test_modulo_ausente_ou_estado_desconhecido_nao_fecha(self) -> None:
+        for kw in ({"modulo": "academico"}, {"modulo": "academico", "estado": "???"},
+                   {"modulo": "academico", "estado": None}):
+            with self.subTest(**kw):
+                self.setUp()
+                self.abrir()
+                self.correr(L(8, 22), 30, lambda a, kw=kw: _sem(_i(a), **kw), cfg=PRONT)
+                self.assertEqual([m["evento"] for m in self.prontas()], ["alerta"])
+
+    def test_modulo_ilegivel_nao_conta_como_pronto(self) -> None:
+        # Sem leitura do Acadêmico às 08:20 e nenhuma outra causa: não abre como "pronto" nem como queda.
+        self.correr(L(8, 19), 3, lambda a: _sem(_i(a), "academico"), cfg=PRONT)
+        self.assertEqual(self.prontas(), [])
+        self.assertNotIn("recuperacoes", self.estado.get("escalonados", {}))
+
+    def test_volta_da_leitura_valida_fecha_normalmente(self) -> None:
+        self.abrir()
+        self.correr(L(8, 22), 5, lambda a: _sem(_i(a), "academico"), cfg=PRONT)
+        self.correr(L(8, 28), 2, lambda a: _i(a), cfg=PRONT)
+        self.assertEqual([m["evento"] for m in self.prontas()], ["alerta", "recuperado"])
