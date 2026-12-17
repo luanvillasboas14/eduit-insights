@@ -56,6 +56,7 @@ _ROTULO = {"academico": "Acadêmico", "financeiro": "Financeiro", "inscricoes": 
 @dataclass(frozen=True)
 class ConfigEscalonada:
     ativo: bool = False
+    observar: bool = False            # só log: avalia num estado-sombra e nada vai ao painel
     modulo_min: int = 15
     episodio_min: int = 30
     recorrencia_min: int = 60
@@ -79,6 +80,7 @@ class ConfigEscalonada:
                                if t.strip() in TIPOS)
         return cls(
             ativo=(env.get("SIAA_ALERTAS_ESCALONADOS") or "0").strip() == "1",
+            observar=(env.get("SIAA_ALERTAS_ESCALONADOS") or "").strip().lower() == "observar",
             modulo_min=inteiro("SIAA_ESC_MODULO_MIN", 15, 1),
             episodio_min=inteiro("SIAA_ESC_EPISODIO_MIN", 30, 1),
             recorrencia_min=inteiro("SIAA_ESC_RECORRENCIA_MIN", 60, 1),
@@ -90,7 +92,7 @@ class ConfigEscalonada:
         )
 
     def liga(self, tipo: str) -> bool:
-        return self.ativo and tipo not in self.desligados
+        return (self.ativo or self.observar) and tipo not in self.desligados
 
 
 @dataclass(frozen=True)
@@ -135,7 +137,7 @@ def avaliar(inst: dict, agora: datetime, cfg: ConfigEscalonada, memoria: dict, c
     ativas: dict = {}
     congeladas: set = set()
     fontes: set = set()
-    if not cfg.ativo:
+    if not (cfg.ativo or cfg.observar):
         return Avaliacao(ativas, congeladas, fontes)
     livre = _janela_livre(inst, agora)
     _modulos(inst, agora, cfg, memoria, condicao, livre, ativas, congeladas, fontes)
@@ -285,6 +287,30 @@ def _renovacao(inst, agora, cfg, memoria, condicao, livre, ativas, congeladas, f
             congeladas.add(_chave(condicao, "renovacao_suspensa", ref))
     else:
         memoria.pop("suspensa", None)
+
+
+# Mesma causa provável: o alerta coberto não notifica enquanto o que cobre estiver ativo.
+COBERTURA = {"execucao_pendente": ("executor",)}
+
+
+def cobertos(candidatas: dict, ativas_reais: dict) -> dict:
+    """chave da condição coberta -> tipo que a cobre (só se o que cobre está ativo agora)."""
+    tipos_ativos = {c.tipo for c in ativas_reais.values()}
+    saida = {}
+    for chave, c in candidatas.items():
+        por = next((t for t in COBERTURA.get(c.tipo, ()) if t in tipos_ativos), None)
+        if por:
+            saida[chave] = por
+    return saida
+
+
+class TransporteObservacao:
+    """Modo observação: só o log, com prefixo próprio; nunca chega ao painel."""
+
+    def enviar(self, mensagem: dict) -> bool:
+        print(f"[alerta-observacao:{mensagem['evento']}:{mensagem.get('tipo')}:{mensagem.get('nivel', '-')}] "
+              f"{mensagem['texto']}", flush=True)
+        return True
 
 
 def texto_recuperado(inc: dict, agora: datetime) -> str | None:

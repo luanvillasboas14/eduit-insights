@@ -24,6 +24,24 @@ log; o painel puxa `GET /alertas`. Nada aqui consulta o SIAA.
 executor (`executor`, `SIAA_ALERTA_EXECUTOR_MAX_S`) e o de falha/bloqueio (`renovacao`) continuam
 como estão.
 
+## Modos
+
+- `SIAA_ALERTAS_ESCALONADOS` ausente ou `0`: desligado; comportamento de hoje.
+- `SIAA_ALERTAS_ESCALONADOS=observar`: **só log**. As regras rodam num estado-sombra (`escalonados_observacao` em `alertas_estado.json`), e cada aviso que seria dado sai no log como `[alerta-observacao:<evento>:<tipo>:<nivel>]`. Nada vai para `incidentes`, para `GET /alertas` ou para o transporte, e os alertas atuais não mudam. É o modo para comparar com os estados reais antes de ligar.
+- `SIAA_ALERTAS_ESCALONADOS=1`: ligado.
+
+## Mesma causa: executor sem sinal × execução pendente
+
+Quando o alerta atual `executor` (sem sinal) está ativo, a `execucao_pendente` é a mesma causa provável:
+
+- o incidente é registrado com `coberto_por: executor`, sem notificação própria;
+- ele aparece em `GET /alertas` na lista aditiva `cobertos`, que só existe quando há algum;
+- ele é anotado uma vez no log.
+
+Se o executor voltar e a pendência continuar, ela é avisada normalmente, porque passou a ser outra causa. Se a pendência sumir enquanto coberta, some sem aviso.
+
+Uma pendência avisada antes, quando o executor ainda dava sinal (causa própria), não é recolhida; os dois avisos ficam. Pelos limites padrão, o executor sem sinal (180 s) é detectado antes da pendência (5 min).
+
 ## Regras de deduplicação, identidade e agenda
 
 - **Identidade**:

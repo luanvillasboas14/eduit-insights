@@ -290,3 +290,85 @@ class TextosTest(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoberturaTest(_Base):
+    """Executor sem sinal e execução pendente: mesma causa provável, uma notificação só."""
+
+    def i(self, agora, executor_s, pendente_desde=None):
+        inst = _i(agora)
+        # Parado (> 180 s): visto_em fixo, como no serviço real; vivo: recente.
+        visto = T0 - timedelta(seconds=400) if executor_s > 180 else agora - timedelta(seconds=executor_s)
+        inst["renovacao"]["executor"]["visto_em"] = iso(visto)
+        if pendente_desde is not None:
+            inst["renovacao"]["execucao_atual"] = {"estado": "pendente", "criada_em": iso(pendente_desde, ms=True),
+                                                   "inicio": None}
+        return inst
+
+    def test_executor_parado_cobre_a_pendente(self) -> None:
+        criada = T0 - timedelta(minutes=6)
+        self.ciclo(self.i(T0, 400, criada), T0)
+        self.assertEqual(self.ev(), [("alerta", "executor")])
+        pend = [i for i in self.estado["incidentes"].values() if i["tipo"] == "execucao_pendente"]
+        self.assertEqual((len(pend), pend[0]["avisado"], pend[0]["coberto_por"]), (1, False, "executor"))
+        cob = self.publico()["cobertos"]
+        self.assertEqual([(c["tipo"], c["coberto_por"]) for c in cob], [("execucao_pendente", "executor")])
+        self.assertNotIn("execucao_pendente", [a["tipo"] for a in self.publico()["abertos"]])
+
+    def test_executor_volta_e_a_pendencia_continua_entao_avisa(self) -> None:
+        criada = T0 - timedelta(minutes=6)
+        self.ciclo(self.i(T0, 400, criada), T0)
+        self.ciclo(self.i(T0 + timedelta(minutes=1), 10, criada), T0 + timedelta(minutes=1))
+        self.assertEqual(self.ev(), [("alerta", "executor"), ("alerta", "execucao_pendente"),
+                                     ("recuperado", "executor")])
+
+    def test_pendencia_resolvida_enquanto_coberta_some_sem_aviso(self) -> None:
+        self.ciclo(self.i(T0, 400, T0 - timedelta(minutes=6)), T0)
+        self.ciclo(self.i(T0 + timedelta(minutes=1), 400), T0 + timedelta(minutes=1))
+        self.assertEqual(self.ev(), [("alerta", "executor")])
+        self.assertNotIn("execucao_pendente", [i["tipo"] for i in self.estado["incidentes"].values()])
+        self.assertNotIn("cobertos", self.publico())
+
+    def test_pendente_ja_avisada_nao_e_recolhida_pela_cobertura(self) -> None:
+        criada = T0 - timedelta(minutes=6)
+        self.ciclo(self.i(T0, 10, criada), T0)          # executor vivo: a pendência é causa própria
+        self.ciclo(self.i(T0 + timedelta(minutes=4), 400, criada), T0 + timedelta(minutes=4))
+        self.assertEqual(self.ev(), [("alerta", "execucao_pendente"), ("alerta", "executor")])
+        self.assertEqual(len(self.t.recebidas), 2)      # nenhuma repetição
+
+    def test_sem_escalonados_o_executor_segue_como_hoje(self) -> None:
+        self.ciclo(self.i(T0, 400, T0 - timedelta(minutes=6)), T0, alertas.Config())
+        self.assertEqual(self.ev(), [("alerta", "executor")])
+        self.assertNotIn("cobertos", self.publico())
+
+
+class ObservacaoTest(_Base):
+    OBS = alertas.Config(esc=ConfigEscalonada(observar=True))
+
+    def test_ambiente_observar(self) -> None:
+        c = ConfigEscalonada.do_ambiente({"SIAA_ALERTAS_ESCALONADOS": "observar"})
+        self.assertEqual((c.ativo, c.observar), (False, True))
+
+    def test_so_log_nada_no_painel_nem_no_transporte(self) -> None:
+        import contextlib
+        import io
+
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            self.correr(T0, 16, lambda a: _i(a, {"academico": "expirada"}, episodio=_ep(T0 - timedelta(minutes=40), 3)),
+                        cfg=self.OBS)
+            self.ciclo(_i(T0 + timedelta(minutes=17)), T0 + timedelta(minutes=17), self.OBS)
+        log = saida.getvalue()
+        self.assertEqual(self.t.recebidas, [])                      # transporte real: nada
+        self.assertEqual(self.estado.get("incidentes"), {})         # painel: nada
+        self.assertEqual(self.publico()["abertos"], [])
+        self.assertEqual(log.count("[alerta-observacao:alerta:modulo_indisponivel"), 1)
+        self.assertEqual(log.count("[alerta-observacao:alerta:episodio:critico]"), 1)
+        self.assertEqual(log.count("[alerta-observacao:recuperado:modulo_indisponivel"), 1)
+        self.assertIn("incidentes", self.estado["escalonados_observacao"])
+
+    def test_observacao_nao_mexe_nos_alertas_legados(self) -> None:
+        inst = _inst(T0, executor_s=400)
+        inst["status_publico"] = _st()
+        self.ciclo(inst, T0, self.OBS)
+        self.assertEqual(self.ev(), [("alerta", "executor")])
