@@ -1,0 +1,20 @@
+execucao	criada_em	tipo	parada	classe_revisada	corrigida_por
+rn-133e0333	2026-11-30T16:20	automatica	inscricoes_rede tela academica	interface_corrigida	#54
+rn-8dea7652	2026-11-30T19:34	automatica	inscricoes_copia probe nao autenticado	publicou_academico; inscricoes=copia_antiga_corrigida	#56
+rn-4ce04875	2026-11-30T19:50	automatica	inscricoes_copia probe nao autenticado	copia_antiga_corrigida	#56
+rn-643e1b9e	2026-12-02T17:14	automatica	academico_menu formulario ausente	indeterminada	-
+rn-04d7bf63	2026-12-02T19:39	manual	-	publicou	-
+rn-ef0da612	2026-12-02T19:49	automatica	-	publicou	-
+rn-0afbe92d	2026-12-02T20:26	automatica	academico_copia probe nao autenticado	copia_antiga_corrigida	#60
+rn-abe8fc2b	2026-12-02T20:38	automatica	academico_copia probe nao autenticado	copia_antiga_corrigida	#60
+rn-04907965	2026-12-05T13:36	manual	-	publicou	-
+rn-dd1c339b	2026-12-05T21:02	automatica	(sem etapa registrada)	indeterminada	-
+rn-385482d9	2026-12-07T14:28	automatica	academico_busca rede limpa quantidade 1	interface_corrigida	#68
+rn-06c7b5cf	2026-12-07T16:24	manual	-	publicou	-
+rn-b6a08018	2026-12-07T17:22	automatica	academico_busca buscar ausente	interface_corrigida	#68
+rn-ec45a913	2026-12-10T15:08	manual	financeiro_busca rede limpa ok	indeterminada	-
+rn-86c612c0	2026-12-14T16:24	automatica	academico_busca modulo_indisponivel	indeterminada	-
+rn-58fdeaab	2026-12-14T18:14	automatica	academico_menu formulario ausente	indeterminada	-
+rn-fde25f7e	2026-12-15T20:16	automatica	academico_busca rede limpa tipo nao xhr	interface_corrigida	#86
+rn-943c004f	2026-12-15T20:31	automatica	financeiro_copia probe nao autenticado	sessao_expirada_comprovada	-
+rn-9beb54ba	2026-12-15T20:52	automatica	financeiro_menu formulario ausente	indeterminada	-
