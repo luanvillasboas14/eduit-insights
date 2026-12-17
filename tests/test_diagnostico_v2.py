@@ -192,3 +192,74 @@ class QuedasTest(_V2):
         texto = self.get().get_data(as_text=True)
         for valor in (sal, jsid, versao, pub, EXECUTOR, *ids, "e" * 32):
             self.assertNotIn(valor, texto)
+
+
+class ElegibilidadeReflete_A_DecisaoTest(_V2):
+    """A elegibilidade exportada é a decisão que o ``sondar`` tomaria no mesmo instante (mesma cópia
+    do estado, relógio injetado): nada de regra própria no diagnóstico."""
+
+    NOITE = T0 + timedelta(hours=15)  # 03:00 em São Paulo: agenda fechada
+
+    def exportada(self, agora) -> dict:
+        corpo = diagnostico.exportar(agora - timedelta(hours=1), agora, agora)
+        return corpo["renovacao"]["elegibilidade"]
+
+    def decisao(self, agora) -> set:
+        r = self.sondar(agora)
+        if r.get("acao") != "renovar":
+            return set()
+        return set(renovacao.ler_estado()[0]["execucao_atual"]["modulos_solicitados"])
+
+    def conferir(self, expirados, em, agora) -> dict:
+        conexao.gravar_json_atomico(conexao.agenda_path(), {"ativa": True, "dias": [0, 1, 2, 3, 4, 5],
+                                                            "inicio": "07:30", "fim": "23:51", "versao": 1})
+        self.ativar()
+        if expirados:
+            self.expira(*expirados, em=em)
+        eleg = self.exportada(agora)
+        self.assertEqual({m for m, d in eleg.items() if d["elegivel"]}, self.decisao(agora))
+        return eleg
+
+    def test_antes_do_episodio_individual(self) -> None:
+        for m in ("academico", "financeiro"):
+            with self.subTest(m=m):
+                self.setUp()
+                eleg = self.conferir([m], T0 - timedelta(seconds=30), T0)
+                self.assertEqual(eleg[m], {"elegivel": True, "motivo": None, "bloqueio_motivo": None})
+                outro = "financeiro" if m == "academico" else "academico"
+                self.assertEqual(eleg[outro]["motivo"], "sem_queda")
+                self.tearDown()
+
+    def test_antes_do_episodio_simultanea(self) -> None:
+        eleg = self.conferir(["academico", "financeiro"], T0 - timedelta(seconds=30), T0)
+        self.assertTrue(eleg["academico"]["elegivel"] and eleg["financeiro"]["elegivel"])
+
+    def test_janela_fechada_mostra_a_queda_e_o_motivo(self) -> None:
+        eleg = self.conferir(["academico", "financeiro"], self.NOITE - timedelta(seconds=30), self.NOITE)
+        for m in ("academico", "financeiro"):
+            self.assertEqual(eleg[m]["motivo"], "janela_fechada", eleg)
+
+    def test_janela_fechada_modulo_saudavel_continua_sem_queda(self) -> None:
+        eleg = self.conferir(["financeiro"], self.NOITE - timedelta(seconds=30), self.NOITE)
+        self.assertEqual((eleg["financeiro"]["motivo"], eleg["academico"]["motivo"]), ("janela_fechada", "sem_queda"))
+
+    def test_sem_expiracao_ninguem_elegivel(self) -> None:
+        eleg = self.conferir([], None, T0)
+        self.assertTrue(all(d["motivo"] == "sem_queda" for d in eleg.values()))
+
+    def test_suspensa_ninguem_elegivel_e_motivo_suspensa(self) -> None:
+        self.ativar()
+        versao = renovacao.ler_estado()[0]["config"]["versao"]
+        renovacao.salvar_suspensao({"suspensa": True, "versao": versao}, T0 - timedelta(minutes=1))
+        self.expira("financeiro", em=T0 - timedelta(seconds=30))
+        eleg = self.exportada(T0)
+        self.assertEqual(eleg["financeiro"]["motivo"], "suspensa")
+        self.assertEqual(self.decisao(T0), set())
+
+    def test_bloqueado_depois_de_falha_coincide_com_o_sondar(self) -> None:
+        self.episodio_bloqueado()
+        agora = T0 + timedelta(minutes=5)
+        self.expira("financeiro", em=agora - timedelta(seconds=30))
+        eleg = self.exportada(agora)
+        self.assertEqual(eleg["financeiro"]["motivo"], "bloqueado")
+        self.assertEqual({m for m, d in eleg.items() if d["elegivel"]}, self.decisao(agora))
