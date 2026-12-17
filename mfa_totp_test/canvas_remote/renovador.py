@@ -16,6 +16,7 @@ Contrato: docs/CONTRATO-RENOVACAO-SIAA.md (seção "Executor"), repositório da 
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import queue
@@ -813,11 +814,74 @@ def _iniciar_padrao(argv: list[str], env: dict[str, str]):
     return subprocess.Popen(argv, **kwargs)
 
 
+def _nome_falha(exc: BaseException) -> str:
+    """Diagnóstico sem caminho nem mensagem: só a classe e o errno simbólico (ex.: OSError/ENOSPC)."""
+    numero = getattr(exc, "errno", None)
+    simbolo = errno.errorcode.get(numero) if isinstance(numero, int) else None
+    return f"{type(exc).__name__}/{simbolo}" if simbolo else type(exc).__name__
+
+
+class _LogDaProva:
+    """Arquivo de log da execução que nunca derruba a supervisão.
+
+    Uma falha de disco (abrir, escrever, flush) desliga só a cópia em arquivo, com uma linha de
+    diagnóstico no log do renovador; as linhas continuam na memória para classificar o resultado.
+    """
+
+    def __init__(self, caminho: Path, execucao_id: str):
+        self._execucao_id = execucao_id
+        self.falhou = False
+        try:
+            self._arquivo = open(caminho, "a", encoding="utf-8", errors="replace")
+        except OSError as exc:
+            self._arquivo = None
+            self._falhar("abrir", exc)
+            return
+        try:
+            os.chmod(caminho, 0o600)
+        except OSError:
+            pass
+
+    def _falhar(self, operacao: str, exc: BaseException) -> None:
+        if not self.falhou:
+            _log(f"execucao {self._execucao_id} falha_gravacao log_da_prova operacao={operacao} "
+                 f"falha={_nome_falha(exc)}; segue sem copia em arquivo")
+        self.falhou = True
+        arquivo, self._arquivo = self._arquivo, None
+        if arquivo is not None:
+            try:
+                arquivo.close()
+            except OSError:
+                pass
+
+    def escrever(self, texto: str) -> None:
+        if self._arquivo is None:
+            return
+        try:
+            self._arquivo.write(texto if texto.endswith("\n") else texto + "\n")
+            self._arquivo.flush()
+        except OSError as exc:
+            self._falhar("escrever", exc)
+
+    def fechar(self) -> None:
+        if self._arquivo is None:
+            return
+        try:
+            self._arquivo.close()
+        except OSError as exc:
+            self._falhar("fechar", exc)
+        self._arquivo = None
+
+
 class Renovador:
     def __init__(self, dep: Dependencias):
         self.dep = dep
         self.parar = threading.Event()
         self._filho = None
+        # Ids iniciados neste processo: barra reexecução mesmo quando o disco não guardou o id.
+        self._iniciadas: set[str] = set()
+        # Conclusão não entregue que o disco não conseguiu guardar: reenviada daqui (nunca a prova).
+        self._conclusao_em_memoria: dict | None = None
 
     # -- estado local ------------------------------------------------------------------
     @property
@@ -842,6 +906,8 @@ class Renovador:
         return self.dep.diretorio / "executadas"
 
     def ja_executada(self, execucao_id: str) -> bool:
+        if execucao_id in self._iniciadas:
+            return True
         atual = self.ler_atual()
         if atual is not None and atual.get("execucao_id") == execucao_id:
             return True
@@ -864,10 +930,27 @@ class Renovador:
             self.caminho_atual.unlink()
         except FileNotFoundError:
             pass
+        except OSError as exc:
+            # O arquivo fica; no próximo ciclo vira `interrompida`, que a API recusa (409) por já
+            # estar encerrada, e então é removido. Nunca reexecuta.
+            _log(f"falha_gravacao atual.json operacao=remover falha={_nome_falha(exc)}")
 
     # -- pendência (reinício ou conclusão não entregue) --------------------------------
     def resolver_pendente(self) -> bool:
         """True quando não há (mais) pendência local e o laço pode pedir trabalho."""
+        memoria = self._conclusao_em_memoria
+        if memoria is not None:
+            situacao = self.dep.api.concluir(memoria["execucao_id"], memoria["resultado"])
+            if situacao == "tentar":
+                _log(f"pendente {memoria['execucao_id']} concluir (memoria) nao entregue; nova tentativa depois")
+                return False
+            _log(f"pendente {memoria['execucao_id']} concluir (memoria) "
+                 f"{'entregue' if situacao == 'ok' else 'recusado_pela_api'}")
+            self._conclusao_em_memoria = None
+            atual = self.ler_atual()
+            if atual is not None and atual.get("execucao_id") == memoria["execucao_id"]:
+                self.limpar_atual()
+            return self.resolver_pendente()
         atual = self.ler_atual()
         if atual is None:
             return True
@@ -916,10 +999,18 @@ class Renovador:
         modulos = modulos_validos(resposta["modulos"]) if "modulos" in resposta else None
         return self.executar(execucao_id, modulos)
 
+    def _gravar_estado(self, estado_local: dict, execucao_id: str, fase: str) -> bool:
+        """Grava atual.json; numa falha de disco só registra o diagnóstico e devolve False."""
+        try:
+            self.gravar_atual(estado_local)
+            return True
+        except OSError as exc:
+            _log(f"execucao {execucao_id} falha_gravacao atual.json fase={fase} falha={_nome_falha(exc)}")
+            return False
+
     def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None) -> str:
         dep = self.dep
         inicio = dep.agora()
-        dep.diretorio.mkdir(parents=True, exist_ok=True)
         estado_local = {
             "execucao_id": execucao_id,
             "pid": None,
@@ -927,8 +1018,19 @@ class Renovador:
             "fase": "iniciando",
             "modulos": list(modulos) if modulos is not None else None,
         }
-        self.gravar_atual(estado_local)
-        self.registrar_executada(execucao_id)
+        # A prova só começa depois de o disco guardar que ela começou: sem esse registro um
+        # reinício não saberia reconciliar (nem barrar a reentrega). Falhou → não roda e relata.
+        self._iniciadas.add(execucao_id)
+        try:
+            dep.diretorio.mkdir(parents=True, exist_ok=True)
+            self.gravar_atual(estado_local)
+            self.registrar_executada(execucao_id)
+        except OSError as exc:
+            _log(f"execucao {execucao_id} falha_gravacao antes_da_prova falha={_nome_falha(exc)}; "
+                 "prova nao iniciada")
+            resultado = Resultado("falhou", "nao_executado", resultado_da_prova([], None, modulos=modulos).modulos,
+                                  "saida_inesperada", False, 0)
+            return self._concluir(execucao_id, estado_local, resultado)
         _log(f"execucao {execucao_id} iniciada")
         etapa_atual = ETAPAS[0]
         encerrada_na_api = dep.api.progresso(execucao_id, etapa_atual) == "encerrada"
@@ -939,6 +1041,7 @@ class Renovador:
         excedeu = False
         abandonada = False
         avisou_encerrada = False
+        falha_supervisao: str | None = None
         rc: int | None = None
 
         iniciar = dep.iniciar or _iniciar_padrao
@@ -953,9 +1056,6 @@ class Renovador:
             return self._concluir(execucao_id, estado_local, resultado)
 
         self._filho = proc
-        estado_local.update(pid=getattr(proc, "pid", None), fase="em_execucao")
-        self.gravar_atual(estado_local)
-
         fila: queue.Queue = queue.Queue()
 
         def ler() -> None:
@@ -967,14 +1067,30 @@ class Renovador:
             finally:
                 fila.put(None)
 
+        # O leitor nasce antes de qualquer outra gravação: o pipe da prova nunca fica sem dono.
         leitor = threading.Thread(target=ler, name="renovador-saida", daemon=True)
         leitor.start()
+        estado_local.update(pid=getattr(proc, "pid", None), fase="em_execucao")
+        # Falhar aqui não para nada: atual.json com `iniciando` e o mesmo id já existe, e um
+        # reinício o reconcilia (espera a trava e informa `interrompida`).
+        self._gravar_estado(estado_local, execucao_id, "em_execucao")
+        log = _LogDaProva(caminho_log, execucao_id)
+
+        def drenar() -> None:
+            nonlocal credenciais
+            leitor.join(timeout=1.0)
+            while True:
+                try:
+                    resto = fila.get_nowait()
+                except queue.Empty:
+                    break
+                if resto:
+                    log.escrever(resto)
+                    linhas.append(resto.rstrip("\n"))
+                    credenciais = credenciais or credenciais_na_linha(resto)
+
         fim_saida = False
-        with open(caminho_log, "a", encoding="utf-8", errors="replace") as log:
-            try:
-                os.chmod(caminho_log, 0o600)
-            except OSError:
-                pass
+        try:
             while True:
                 try:
                     linha = fila.get(timeout=0.5)
@@ -983,8 +1099,7 @@ class Renovador:
                 if linha is None:
                     fim_saida = True
                 elif linha:
-                    log.write(linha if linha.endswith("\n") else linha + "\n")
-                    log.flush()
+                    log.escrever(linha)
                     linhas.append(linha.rstrip("\n"))
                     if credenciais_na_linha(linha):
                         credenciais = True
@@ -1009,16 +1124,7 @@ class Renovador:
                         _log(f"execucao {execucao_id} encerrada na api antes das credenciais; prova interrompida")
                         abandonada = True
                         encerrar_filho(proc, dep.espera_sigint_s, dep.espera_sigterm_s, dep.espera_sigkill_s)
-                        leitor.join(timeout=1.0)
-                        while True:
-                            try:
-                                resto = fila.get_nowait()
-                            except queue.Empty:
-                                break
-                            if resto:
-                                log.write(resto if resto.endswith("\n") else resto + "\n")
-                                linhas.append(resto.rstrip("\n"))
-                                credenciais = credenciais or credenciais_na_linha(resto)
+                        drenar()
                         break
                 if fim_saida and proc.poll() is not None:
                     break
@@ -1027,36 +1133,54 @@ class Renovador:
                     # próximo boot vira `interrompida` (reinicio_executor).
                     _log(f"execucao {execucao_id} encerramento do executor; prova interrompida")
                     encerrar_filho(proc, ESPERA_SIGINT_SAIDA_S, 0.0, ESPERA_SIGKILL_SAIDA_S)
+                    log.fechar()
                     self._filho = None
                     return "encerrado"
                 if dep.agora() - inicio >= dep.prazo_total_s:
                     excedeu = True
                     _log(f"execucao {execucao_id} prazo excedido; encerrando a prova")
                     encerrar_filho(proc, dep.espera_sigint_s, dep.espera_sigterm_s, dep.espera_sigkill_s)
-                    # Junta o que ainda estiver na fila (sem esperar mais).
-                    leitor.join(timeout=1.0)
-                    while True:
-                        try:
-                            resto = fila.get_nowait()
-                        except queue.Empty:
-                            break
-                        if resto:
-                            log.write(resto if resto.endswith("\n") else resto + "\n")
-                            linhas.append(resto.rstrip("\n"))
+                    drenar()
                     break
-            rc = proc.poll()
-            log.write(
-                f"renovador rc={rc} prazo_excedido={'sim' if excedeu else 'nao'} "
-                f"encerrada_na_api={'sim' if encerrada_na_api else 'nao'}\n"
-            )
+        except Exception as exc:  # noqa: BLE001 - a supervisão nunca abandona um filho vivo
+            falha_supervisao = _nome_falha(exc)
+            _log(f"execucao {execucao_id} falha_supervisao falha={falha_supervisao}; encerrando a prova")
+            try:
+                encerrar_filho(proc, dep.espera_sigint_s, dep.espera_sigterm_s, dep.espera_sigkill_s)
+            finally:
+                try:
+                    drenar()
+                except Exception:  # noqa: BLE001
+                    pass
+        rc = proc.poll()
+        log.escrever(
+            f"renovador rc={rc} prazo_excedido={'sim' if excedeu else 'nao'} "
+            f"encerrada_na_api={'sim' if encerrada_na_api else 'nao'}"
+            + (f" falha_supervisao={falha_supervisao}" if falha_supervisao else "")
+        )
+        log.fechar()
         self._filho = None
         if etapa_atual != "finalizando" and not encerrada_na_api:
-            dep.api.progresso(execucao_id, "finalizando")
-        resultado = resultado_da_prova(linhas, rc, prazo_excedido=excedeu, modulos=modulos)
+            try:
+                dep.api.progresso(execucao_id, "finalizando")
+            except Exception as exc:  # noqa: BLE001 - o relato final vale mais que este aviso
+                _log(f"execucao {execucao_id} progresso finalizando falha={_nome_falha(exc)}")
+        try:
+            resultado = resultado_da_prova(linhas, rc, prazo_excedido=excedeu, modulos=modulos)
+        except Exception as exc:  # noqa: BLE001 - sem classificação, relata o mínimo seguro
+            falha_supervisao = falha_supervisao or _nome_falha(exc)
+            _log(f"execucao {execucao_id} falha_classificacao falha={_nome_falha(exc)}")
+            resultado = Resultado("falhou", "falhou" if credenciais else "nao_executado",
+                                  resultado_da_prova([], None, modulos=modulos).modulos, "saida_inesperada",
+                                  credenciais, 0)
         resultado.credenciais_enviadas = resultado.credenciais_enviadas or credenciais
         if abandonada and not resultado.credenciais_enviadas:
             # Relato tardio de uma execução que a API já encerrou: sem credencial, nada publicado.
             resultado.estado, resultado.erro = "cancelada", None
+        if falha_supervisao and resultado.estado != "concluida":
+            # A prova foi cortada pelo supervisor: nada a afirmar além do que as linhas mostram.
+            resultado.estado = "incerta" if resultado.credenciais_enviadas else "falhou"
+            resultado.erro = "saida_inesperada"
         if resultado.estado == "cancelada" and resultado.credenciais_enviadas:
             resultado.estado = "incerta"
         resultado.duracao_ms = int((dep.agora() - inicio) * 1000)
@@ -1072,15 +1196,25 @@ class Renovador:
     def _concluir(self, execucao_id: str, estado_local: dict, resultado: Resultado) -> str:
         corpo = resultado.corpo()
         # Primeiro registra localmente: se a API não responder, a conclusão é reenviada depois
-        # (nunca a prova).
+        # (nunca a prova). Sem disco, a cópia fica na memória deste processo.
         estado_local.update(fase="concluindo", resultado=corpo)
-        self.gravar_atual(estado_local)
+        guardado = self._gravar_estado(estado_local, execucao_id, "concluindo")
         situacao = self.dep.api.concluir(execucao_id, corpo)
         if situacao == "tentar":
-            _log(f"execucao {execucao_id} concluir nao entregue; nova tentativa depois")
+            if not guardado:
+                self._conclusao_em_memoria = {"execucao_id": execucao_id, "resultado": corpo}
+            _log(f"execucao {execucao_id} concluir nao entregue; nova tentativa depois"
+                 + ("" if guardado else " (conclusao so na memoria)"))
             return resultado.estado
         self.limpar_atual()
         return resultado.estado
+
+    def _encerrar_filho_orfao(self) -> None:
+        """Última barreira: nenhum ciclo termina deixando a prova viva sem supervisão."""
+        proc, self._filho = self._filho, None
+        if proc is not None and proc.poll() is None:
+            _log("prova sem supervisao encerrada")
+            encerrar_filho(proc, ESPERA_SIGINT_SAIDA_S, 0.0, ESPERA_SIGKILL_SAIDA_S)
 
     # -- laço --------------------------------------------------------------------------
     def rodar(self, intervalo: float = INTERVALO_SONDAGEM_S) -> int:
@@ -1089,8 +1223,10 @@ class Renovador:
             try:
                 self.ciclo()
             except Exception as exc:  # noqa: BLE001 - laço não morre por um ciclo
-                _log(f"ciclo falha={type(exc).__name__}")
+                _log(f"ciclo falha={_nome_falha(exc)}")
+                self._encerrar_filho_orfao()
             self.parar.wait(intervalo)
+        self._encerrar_filho_orfao()
         _log("encerrado")
         return 0
 
