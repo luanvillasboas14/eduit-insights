@@ -19,7 +19,6 @@ from canvas_remote.canvas_actions import (
     ShotTarget,
     View,
     clear_clipboard,
-    click_line,
     click_shot,
     click_target,
     connect_avd,
@@ -66,12 +65,7 @@ from canvas_remote.network_panel import (
 )
 from canvas_remote.screen_nav import (
     ScreenFacts,
-    alvo_consultas,
-    alvo_filho,
-    consultas_recolhido,
-    grupo_expandido,
     recuo_do_no,
-    rotulo_do_cabecalho,
     form_module_from_lines,
     identified_from_tabs,
     choose_active_tab,
@@ -79,6 +73,7 @@ from canvas_remote.screen_nav import (
     module_confirmed,
 )
 from canvas_remote import inscricoes_flow as _inscricoes
+from canvas_remote import menu_arvore as _menu_arvore
 from canvas_remote.session_publish import (
     PublishConfig,
     candidatos_publicaveis,
@@ -783,10 +778,12 @@ def _gravar_diagnostico(log: RunLog, crop, nome: str) -> None:
 
 
 def _salvar_menu(view: View, log: RunLog, motivo: str) -> None:
-    """Recorte do menu (sem a barra do usuário) na parada do menu."""
+    """Recorte do menu (sem a barra do usuário) na parada do menu, com o painel central apagado."""
     x0, y0, x1, y1 = _menu_box(view)
+    recorte = view.bgr[y0:y1, x0:x1].copy()
+    recorte[:, max(0, _fim_da_arvore(view, (x0, y0, x1, y1)) - x0):] = 255
     nome = f"menu-captura-{view.capture_id}-{motivo.replace(' ', '-')}.png"
-    _gravar_diagnostico(log, view.bgr[y0:y1, x0:x1], nome)
+    _gravar_diagnostico(log, recorte, nome)
 
 
 def _parar_menu(view: View, log: RunLog, spec: dict, motivo: str) -> None:
@@ -810,119 +807,149 @@ def _FIM_DA_ARVORE_X(view: View) -> int:
     return int(view.shot_w * 0.168)
 
 
-# Cliques em "Consultas" numa abertura: o 1º e, só com captura nova confirmando o grupo
-# recolhido e o filho ausente, um 2º (o 1º pode ter recolhido um grupo já aberto).
-_MAX_CLIQUES_CONSULTAS = 2
+def _fim_da_arvore(view: View, box) -> int:
+    """Coluna da borda vertical do painel do menu, medida na captura (24/24 capturas com painel:
+    x 324 em 1919). Sem borda visível (recorte já sanitizado), a proporção de sempre."""
+    x0, y0, x1, y1 = box
+    inicio = x0 + int(view.shot_w * 0.12)
+    regiao = view.bgr[y0:y1, inicio:x1]
+    if regiao.size:
+        cheias = ((regiao.min(axis=2) < 235).mean(axis=0) >= 0.8).nonzero()[0]
+        if len(cheias):
+            return inicio + int(cheias[0])
+    return _FIM_DA_ARVORE_X(view)
 
 
-def _observar_menu(view: View, log: RunLog, spec: dict, lines, child, patterns) -> None:
-    """Observação inicial do menu: estado legível (sem texto de tela) e recorte do menu."""
-    estado = consultas_recolhido(lines, spec["modulo"], patterns, _CONSULTAS)
+def _regiao_da_arvore(view: View) -> tuple[int, int, int, int]:
+    box = _menu_box(view)
+    x_inicio, _x = _coluna_da_arvore(view, box)
+    return x_inicio, box[1], _fim_da_arvore(view, box), box[3]
+
+
+# Abertura do menu pela árvore estrutural (menu_arvore): uma ação por captura estável.
+_MAX_CLIQUES_CABECALHO = 1
+_MAX_CLIQUES_CONSULTAS = 2  # o 2º só com captura estável nova mostrando "Consultas" ainda recolhido
+_MAX_ESPERAS_MENU = 3
+_ESTABILIZACAO_LEITURAS = 5
+_ESTABILIZACAO_INTERVALO_S = 0.35
+
+
+def _menu_estavel(page, deadline: float | None) -> tuple[View, bool]:
+    """Relê só até a árvore ficar igual em duas capturas seguidas (sem o painel central)."""
+    view = refresh(page)
+    anterior = _menu_arvore.assinatura(view.bgr, _regiao_da_arvore(view))
+    for _ in range(_ESTABILIZACAO_LEITURAS - 1):
+        _pause(_ESTABILIZACAO_INTERVALO_S, deadline)
+        view = refresh(page)
+        atual = _menu_arvore.assinatura(view.bgr, _regiao_da_arvore(view))
+        if atual == anterior:
+            return view, True
+        anterior = atual
+    return view, False
+
+
+def _arvore_inalterada(page, view: View) -> bool:
+    """Captura nova logo antes do clique: a árvore (só pixels, sem OCR) tem de ser a mesma da
+    captura em que a decisão foi tomada. O OCR da árvore leva alguns segundos; nesse intervalo o
+    menu pode ter terminado de abrir ou fechar, e o ponto decidido não vale mais."""
+    atual = refresh(page)
+    return _menu_arvore.assinatura(atual.bgr, _regiao_da_arvore(atual)) == _menu_arvore.assinatura(
+        view.bgr, _regiao_da_arvore(view))
+
+
+def _arvore_do_menu(view: View):
+    return _menu_arvore.arvore(view.bgr, _regiao_da_arvore(view), shot_w=view.shot_w, shot_h=view.shot_h)
+
+
+def _decisao_do_menu(view: View, spec: dict):
+    """(árvore, decisão) da captura: só a coluna da árvore, rótulo por linha."""
+    arv = _arvore_do_menu(view)
+    patterns = {item["modulo"]: item["menu"] for item in _MODULES}
+    return arv, _menu_arvore.decidir(arv, spec["modulo"], patterns, spec["child"], _CONSULTAS)
+
+
+def _observar_menu(view: View, log: RunLog, spec: dict, arv, decisao) -> None:
+    """Observação inicial do menu: estado estrutural (sem texto de tela além dos rótulos do menu)
+    e recorte sanitizado da árvore."""
+    r = decisao.resumo
     log.diagnostics.append(
-        f"menu inicial modulo={spec['modulo']} "
-        f"grupo_expandido={'sim' if grupo_expandido(lines, spec['modulo'], patterns) else 'nao'} "
-        f"consultas={'recolhido' if estado else 'aberto' if estado is False else 'incerto'} "
-        f"filho={child.motivo}"
+        f"menu inicial modulo={spec['modulo']} cabecalho={r.get('cabecalho', 'ausente')} "
+        f"consultas={r.get('consultas', 'ausente')} consultas_no_grupo={r.get('consultas_no_grupo', 0)} "
+        f"decisao={decisao.acao}:{decisao.motivo.replace(' ', '_')} itens={r.get('itens', 0)}"
     )
+    log.diagnostics.append(f"menu arvore {_menu_arvore.descrever(arv)}")
     # Nome fixo por módulo: a última observação sobrescreve a anterior (sem acumular arquivos).
-    # Sanitizado: a faixa do painel central que entra em _menu_box (onde fica uma consulta
-    # aberta) é apagada; só a árvore do menu é gravada.
     x0, y0, x1, y1 = _menu_box(view)
     recorte = view.bgr[y0:y1, x0:x1].copy()
-    recorte[:, max(0, _FIM_DA_ARVORE_X(view) - x0):] = 255
+    recorte[:, max(0, _fim_da_arvore(view, (x0, y0, x1, y1)) - x0):] = 255
     _gravar_diagnostico(log, recorte, f"menu-observacao-inicial-{spec['modulo']}.png")
 
 
 def open_consulta(page, spec: dict, log: RunLog, deadline: float | None = None) -> None:
-    cliques_consultas = 0
-    clicked_module = False
-    releu = False
+    """Abre a consulta do módulo pelo menu, pela árvore estrutural (menu_arvore).
+
+    Cada passo: captura estável da árvore → decisão única → limite de cliques → captura nova
+    com a árvore igual → no máximo um clique. Cabeçalho até 1 clique, "Consultas" até 2 (cada
+    um decidido sobre captura estável nova), filho 1. Árvore incerta, em transição, com rótulo
+    ilegível ou que mudou antes do clique espera e relê (até _MAX_ESPERAS_MENU, somadas)."""
+    cliques = {"abrir_cabecalho": 0, "abrir_consultas": 0}
+    limites = {"abrir_cabecalho": _MAX_CLIQUES_CABECALHO, "abrir_consultas": _MAX_CLIQUES_CONSULTAS}
+    esperas = 0
     observou = False
-    patterns = {item["modulo"]: item["menu"] for item in _MODULES}
-    for _ in range(7):
+    for _ in range(_MAX_CLIQUES_CABECALHO + _MAX_CLIQUES_CONSULTAS + _MAX_ESPERAS_MENU + 2):
         ensure_deadline(deadline)
-        view = refresh(page)
+        view, estavel = _menu_estavel(page, deadline)
         _raise_if_expired(view)
         if _form_matches(view, spec["modulo"]):
             return
-        box, lines = _menu(view)
-        words = read_words(view, box, psm=6)
-        child = alvo_filho(lines, words, spec["modulo"], patterns, spec["child"], _CONSULTAS)
+        arv, decisao = _decisao_do_menu(view, spec)
+        if not estavel and decisao.acao != "parar":
+            decisao = _menu_arvore.Decisao("aguardar", "menu em movimento", resumo=decisao.resumo)
         if not observou:
             observou = True
-            _observar_menu(view, log, spec, lines, child, patterns)
-        if child.motivo == "ambiguo":
-            _parar_menu(view, log, spec, "item de consulta ambiguo")
-        if child.ponto is not None:
-            _clicar_alvo(view, child, box)
-            view = _aguardar_formulario(page, spec["modulo"], deadline)
-            if _form_matches(view, spec["modulo"]):
-                return
-            for _tab_try in range(2):
-                ensure_deadline(deadline)
-                _raise_if_expired(view)
-                if _form_matches(view, spec["modulo"]):
-                    return
-                tab = _module_tab(view, spec)
-                if tab is None:
-                    break
-                click_shot(view, tab.box_left + 28, tab.center_y)
-                _pause(0.9, deadline)
-                view = refresh(page)
-            if _form_matches(view, spec["modulo"]):
-                log.recoveries.append(f"aba do modulo selecionada {spec['modulo']}")
-                return
-            _refuse_screen(view, _facts(view), spec["modulo"])
-        module = _closest(lines, spec["menu"], 0, view.shot_h)
-        if module is None:
-            if clicked_module:
-                # O cabeçalho já foi clicado nesta abertura: ilegível não autoriza outro clique.
-                _parar_menu(view, log, spec, "cabecalho do modulo ilegivel apos o clique")
-            raise RuntimeError("menu do modulo ausente")
-        consultas = alvo_consultas(lines, words, spec["modulo"], patterns, _CONSULTAS)
-        if consultas.motivo == "ambiguo":
-            _parar_menu(view, log, spec, "item de consulta ambiguo")
-        if consultas.ponto is not None and cliques_consultas == 0:
-            _clicar_alvo(view, consultas, box)
-            cliques_consultas = 1
-            releu = False
-            _pause(0.45, deadline)
+            _observar_menu(view, log, spec, arv, decisao)
+        if decisao.acao == "parar":
+            _parar_menu(view, log, spec, decisao.motivo)
+        if decisao.acao in cliques and cliques[decisao.acao] >= limites[decisao.acao]:
+            motivo = "cabecalho do modulo nao abriu" if decisao.acao == "abrir_cabecalho" else "consultas nao abriu"
+            _parar_menu(view, log, spec, motivo)
+        if decisao.acao != "aguardar" and not _arvore_inalterada(page, view):
+            decisao = _menu_arvore.Decisao("aguardar", "menu mudou antes do clique", resumo=decisao.resumo)
+        if decisao.acao == "aguardar":
+            esperas += 1
+            if esperas > _MAX_ESPERAS_MENU:
+                _parar_menu(view, log, spec, decisao.motivo)
+            log.recoveries.append(f"menu releitura {spec['modulo']} {decisao.motivo}")
             continue
-        if cliques_consultas == 1 and child.motivo == "ausente" and releu:
-            # Captura nova (após a releitura) ainda sem o filho: o 1º clique pode ter recolhido
-            # um grupo que já estava aberto (filho não reconhecido). Um 2º clique só se esta
-            # captura confirmar "Consultas" recolhido; na dúvida, para com diagnóstico.
-            estado = consultas_recolhido(lines, spec["modulo"], patterns, _CONSULTAS)
-            if estado is None or consultas.ponto is None:
-                _parar_menu(view, log, spec, "grupo de consultas incerto")
-            if estado is True and cliques_consultas < _MAX_CLIQUES_CONSULTAS:
-                _clicar_alvo(view, consultas, box)
-                cliques_consultas = 2
-                releu = False
+        ensure_deadline(deadline)
+        regiao = _regiao_da_arvore(view)
+        if decisao.acao in cliques:
+            _clicar_alvo(view, decisao, regiao)
+            cliques[decisao.acao] += 1
+            if decisao.acao == "abrir_consultas" and cliques[decisao.acao] == 2:
                 log.recoveries.append(f"consultas reaberto {spec['modulo']}")
-                _pause(0.45, deadline)
-                continue
-        if (
-            not cliques_consultas
-            and not clicked_module
-            and not grupo_expandido(lines, spec["modulo"], patterns)
-        ):
-            # Grupo recolhido (sem filhos visíveis): um clique no cabeçalho, uma vez, no
-            # texto do rótulo (o centro da linha lida pode cair no painel central).
-            alvo_cabecalho = rotulo_do_cabecalho(module, words, spec["menu"])
-            if alvo_cabecalho is None:
-                _parar_menu(view, log, spec, "cabecalho do modulo sem ponto")
-            click_line(view, alvo_cabecalho, box)
-            clicked_module = True
-            _pause(0.45, deadline)
             continue
-        if not releu:
-            # A árvore pode ainda estar abrindo: relê uma vez, sem clicar.
-            releu = True
-            _pause(0.8, deadline)
-            continue
-        _parar_menu(view, log, spec, "item de consulta ausente")
-    _parar_menu(view, log, spec, "item de consulta ausente")
+        # clicar_filho
+        _clicar_alvo(view, decisao, regiao)
+        view = _aguardar_formulario(page, spec["modulo"], deadline)
+        if _form_matches(view, spec["modulo"]):
+            return
+        for _tab_try in range(2):
+            ensure_deadline(deadline)
+            _raise_if_expired(view)
+            if _form_matches(view, spec["modulo"]):
+                return
+            tab = _module_tab(view, spec)
+            if tab is None:
+                break
+            click_shot(view, tab.box_left + 28, tab.center_y)
+            _pause(0.9, deadline)
+            view = refresh(page)
+        if _form_matches(view, spec["modulo"]):
+            log.recoveries.append(f"aba do modulo selecionada {spec['modulo']}")
+            return
+        _refuse_screen(view, _facts(view), spec["modulo"])
+    _parar_menu(view, log, spec, "abertura do menu sem conclusao")
 
 
 def _toolbar_box(view: View, rede, height: int):

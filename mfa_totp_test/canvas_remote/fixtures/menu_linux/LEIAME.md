@@ -32,3 +32,23 @@ x 0–422 da captura de 1919×838). Não há dados pessoais nos recortes.
 - `menu_vestibular_selecionado.png` e `menu_vestibular_expandido_selecionado.png`: prova do #51 em
   29/11/2026 (Inscrições), "Vestibular" selecionado antes e depois do clique que expande o grupo.
   Recorte da caixa do menu (x 0–422, y 167–770), sem a barra do usuário.
+- Árvore estrutural (16/12/2026, incidente `rn-f8180c08`). Capturas reais do executor Linux,
+  recorte da caixa do menu (x 0–422, y 167–770), com a faixa x ≥ 322 (painel central) em branco,
+  igual às observações iniciais que o executor já grava sanitizadas. Só rótulos do menu.
+  - `menu_rn_f8180c08_financeiro_recolhido.png`: observação inicial do Financeiro na
+    `rn-f8180c08`. Acadêmico aberto com "Consulta Acadêmica" selecionada; Financeiro recolhido.
+  - `menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png`: captura 57, a parada
+    "item de consulta ausente" da `rn-f8180c08`, depois do clique no cabeçalho. Financeiro
+    aberto e selecionado, com o "Consultas" dele recolhido (y 432), e o "Consultas" do
+    Acadêmico aberto (y 282). Na captura original o painel central fazia o psm 6 perder a linha
+    y 432; com o painel apagado o psm 6 a lê, e a árvore estrutural a acha nos dois casos.
+  - `menu_academico_recolhido_financeiro_aberto.png`: observação inicial do Acadêmico na prova
+    do #72 (10/12/2026). Acadêmico recolhido; Financeiro aberto com "Consulta Alunos - Caf"
+    selecionada.
+  - `menu_ambos_abertos_filho_financeiro_selecionado.png`: observação inicial do Financeiro no
+    incidente de 15/12/2026 20:16. Os dois grupos e os dois "Consultas" abertos.
+  - `menu_ambos_recolhidos.png`: observação inicial do Acadêmico na `rn-f8180c08`. Só os cinco
+    cabeçalhos.
+  - `menu_consultas_selecionado_ilegivel.png`: captura 38 (parada "item de consulta ausente").
+    "Consultas" do Acadêmico aberto e selecionado; o recorte da linha lê "eons alot" e a faixa
+    azul exata lê "Consultas".
