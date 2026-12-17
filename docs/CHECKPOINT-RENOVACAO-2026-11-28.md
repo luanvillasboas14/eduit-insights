@@ -938,3 +938,28 @@ Pelas simulações, 99% não é alcançável só pela política: com p = 95%, o 
 - Merge do #83 e ativação da flag.
 - Qualquer mudança na agenda (pausa noturna).
 - Liberar ou renovar o Financeiro, que segue sem sessão desde 15/12.
+
+## Implantação do #90 na API (17/12/2026, madrugada)
+
+Autorização do usuário: **exclusivamente** merge e deploy do #90 na API, SHA `8c50175ce2cc9e6ae6a8794f7877ac3f2e07dde9`. Executor, #93, #83, #84 e #92 ficaram intocados.
+
+| Hora (UTC) | Passo | Resultado |
+|---|---|---|
+| 01:41 | Pré-condições | Head do #90 = `8c50175` (completo acima). Base implantada `da2627f59718611de73529f5bf3fc2b828437d05`, igual à `main` e ancestral do #90. Contêineres de pé desde 16/12 15:30, rc 0. Acadêmico 200 (01:38:16), Financeiro em pausa. Sem `execucao_atual`, sem `atual.json`, `prova.lock` livre, nenhuma prova em curso. |
+| 01:41 | Backup `/var/lib/siaa-retencao/pre-api-90-20261217/` (700/600) | Imagens `:pre-90` dos 4 contêineres; `inspect` sem valores de env; compose e override (só cópia); `code-HEAD` `da2627f`; montagens e flags; tar do volume `cookies`; cópias de `renovacao_estado`, `alertas_estado`, `conexao_agenda` e `conexao_status`; `SHA256SUMS`. |
+| 01:41:36 | Renovação suspensa | config v77 → v78, sem execução atual. |
+| 01:42 | Merge único (`--match-head-commit 8c50175`) | `main` = `4b59f7c5e511a3fedd1acc203d2f47d88ac4c95d`, pais `da2627f` e `8c50175`. Árvore `dfce2ff`, idêntica à testada (188 testes). |
+| 01:42:12 | Deploy único do serviço `eduit_insights` (API do Easypanel por túnel temporário) | Checkout do servidor em `4b59f7c`. session-api, keepalive, insights-api e alertas reiniciados 01:42:32–33, rc 0. |
+| 01:42:44 | Verificação | Hashes de `session_keepalive.py` (7a88bd8b…), `conexao.py` (8fd7785b…), `classificacao_quedas.py` (b4e44237…) e `alertas.py` (fd5531c5…) **iguais** no commit, no checkout e nos contêineres session-api, keepalive e alertas. Montagens e flags iguais ao backup. `/health` ok. Keepalive com o mesmo comando (`--interval 180 --modo jsf`). |
+| 01:42:32 | Alerta existente | `renovacao:8e3b6db2667b`: **mesma ocorrência** (`4bd6fe59879fcdd28c9e`). Texto atualizado para a condição atual (3 de 3, Financeiro), `motivo_inicial` preservado, `atualizado_em` 01:42:32Z. **Sem novo envio.** |
+| 01:45:36 | Primeiro ciclo do keepalive na versão nova | Acadêmico 200 `disponivel`, Financeiro `adiado` (pausa), Inscrições 302 com `get_marca=caminho`. Intervalo de 7 min 20 s desde o ping anterior, dentro do espaçamento normal. `.classificacao_quedas.json` criado (modo 600, 245 bytes), o que prova o rastreador real e não o inerte. Nenhum erro no log, nenhum aviso `diagnostico_quedas`. Os 3000 eventos antigos seguem legíveis. |
+| 01:46:41 | Renovação retomada | config v79: `ativa=true`, `suspensa=false`, igual à anterior. Episódio segue bloqueado (estado anterior, não mexido). |
+| 01:46 | Observador de 72 h | Ativo (PID 1216088). Intervenção anotada em `NOTA.txt`. Efeito: cerca de 5 min de suspensão da renovação, com o episódio já bloqueado, e um ping de 7 min 20 s dentro do espaçamento. |
+
+**Rollback, se necessário:**
+1. `git revert -m 1 4b59f7c` em `main` e um deploy do `eduit_insights`.
+2. Alternativa imediata: subir as imagens `banco_eduit_insights-*:pre-90`.
+
+O arquivo `.classificacao_quedas.json` pode ficar: a versão anterior o ignora. Os eventos novos continuam legíveis porque as chaves são aditivas. O alerta volta a fixar o texto inicial.
+
+**Não feito (fora da autorização):** deploy do executor, #93, Renovar, Liberar, logout, Windows App, agenda, frequência e política.
