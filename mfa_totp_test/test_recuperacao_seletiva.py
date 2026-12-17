@@ -6,10 +6,10 @@ import unittest
 from canvas_remote import recuperacao_seletiva as rs
 
 
-def _ctx(alvos=("financeiro",), saudaveis=("academico",), **kw):
+def _ctx(alvos=("financeiro",), saudaveis=("academico",), registro=None, **kw):
     pedido = rs.Pedido(alvos={m: "sessao_expirada" for m in alvos}, evidencia={m: "h" + m[:3] for m in alvos},
                        saudaveis=frozenset(saudaveis), **kw)
-    return rs.Contexto(pedido)
+    return rs.Contexto(pedido, registro=registro if registro is not None else rs.RegistroN1())
 
 
 class EntradaTest(unittest.TestCase):
