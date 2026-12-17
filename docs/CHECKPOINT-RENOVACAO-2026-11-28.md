@@ -1002,3 +1002,96 @@ O arquivo `.classificacao_quedas.json` pode ficar: a versão anterior o ignora. 
 6. Pedido institucional.
 
 **Precisa de aval:** todos os itens acima, mais Liberar/Renovar do episódio bloqueado.
+
+## Recuperação e implantação do #93 no executor (17/12/2026, manhã)
+
+Autorizações do usuário:
+- uma prova supervisionada do #93, SHA `4e95ae4c68186656d9cab5e299e9af75d606fb0b`, com publicação 0;
+- se a prova passasse nos dois módulos, merge e deploy único do #93;
+- depois de todas as verificações, um único "Renovar agora" com `["academico","financeiro"]`.
+
+Ficaram de fora: Liberar, logout, #83, #84, #88/#91 separados e #92. Keepalive, agenda, frequência e limites de autenticação não foram alterados.
+
+### Fase 1 — Verificação (somente leitura, 11:33Z)
+- **Módulos:**
+  - Acadêmico `expirada`. Último 200 em 02:49:59Z (23:49:59 BRT); a sequência de 55 pings informada pelo usuário não foi recontada.
+  - Financeiro `expirada`, em pausa de indisponibilidade.
+- **Por que não houve renovação:**
+  - O episódio `ep-8e3b6db2667b` estava **bloqueado** desde 15/12 20:16Z (`falha_execucao`, Financeiro bloqueado).
+  - O orçamento estava esgotado: 3 de 3 execuções, `ultima_falha=coleta_falhou`.
+  - No Acadêmico, `repetir=true` e `reexpirado_em=10:30:04Z`. Mesmo assim, com o episódio bloqueado não há execução automática.
+- **Diagnóstico bruto às 07:30 BRT (10:30:04Z), primeiro ciclo da agenda (`origem=reabertura`):**
+  - **Acadêmico:**
+    - `classe=sessao_expirada`, `motivo=login_confirmado_get`, HTTP 302;
+    - o GET e o ping JSF deram o mesmo resultado: `destino=siaa_outro`, `familia=acesso_negado`, `marca=caminho`, `caminho=mesmo_modulo`, JSESSIONID `alterado`, afinidade `nao_recebido`;
+    - `queda_sinal=acesso_negado`, `queda_s=null`;
+    - `.classificacao_quedas.json` registrou a queda com `origem=sonda`.
+  - **Financeiro:** o GET inicial deu 302 com o mesmo diagnóstico.
+- **Fato:** a sessão viveu até o fechamento da janela (23:51 BRT) e amanheceu expirada. A queda aconteceu na madrugada, sem pings, e o momento exato não é observável.
+- **Lacuna registrada:** o JSON exportado pelo painel não traz os campos novos do diagnóstico (#85/#90: `get_*`, `ping_*`, `queda_*`). O arquivo `conexao_eventos.jsonl` traz. A correção da exportação fica para depois.
+
+### Fase 2 — Prova do #93 (11:39:03–11:45:25Z, rc 0)
+- **Pré-condições:**
+  - O app implantado era idêntico a `c67a769` (104 `.py`).
+  - O candidato só altera `collect_flow.py` (`925afb4f…`) e cria `menu_arvore.py` (`60141524…`), além dos testes.
+  - Sem `execucao_atual` nem `atual.json`, `prova.lock` livre, só o renovador ativo, `SIAA_SESSION_PUBLISH=0`, observador ativo.
+- **Execução:** cópia isolada em `/tmp/cand-93` dentro do executor, com `prova_sessao 480 --modulos academico,financeiro` e publicação 0. A cópia foi removida no fim.
+- **Autenticação nova:**
+  - local: senha e TOTP;
+  - recurso: senha e Entrar;
+  - remoto: senha e TOTP.
+
+  O SIAA ficou autenticado em t = 122 s, com 6 ações.
+- **Árvore do menu:**
+  - Acadêmico com tudo recolhido: a decisão foi `abrir_cabecalho:grupo_recolhido`.
+  - Financeiro com o Acadêmico e as Consultas dele abertos: a árvore leu 10 itens, e a abertura deu certo. É o caso que parou o `rn-f8180c08` em 16/12.
+- **Divisores da Rede:**
+  - Acadêmico: 8 em todas as leituras, 2 sem rótulo.
+  - Financeiro: 7 na primeira leitura e 8 nas seguintes.
+  - `releitura_celulas` foi exercitada uma vez por módulo (`sem_200`).
+- **Resultado:**
+  - Acadêmico: consulta encontrada e carregada, HTTP 200, 4 iframes.
+  - Financeiro: HTTP 200, sem login, 0 vencidos, 1 a vencer, 30 pagos.
+- **Tempo:** total de 380 s (login 122 s e coleta 258 s).
+  - Menu: 37,4 s no Acadêmico e 35,5 s no Financeiro.
+  - Recuperações: aviso "restaurar" fechado e Rede limpa nos dois módulos.
+  - Nenhum clique sem efeito.
+- **Preservação:** `/var/lib/siaa-retencao/prova-93-20261217/`, com `SHA256SUMS`.
+
+### Fase 3 — Implantação (horários em UTC)
+
+| Hora | Passo | Resultado |
+|---|---|---|
+| 11:46 | Backup `/var/lib/siaa-retencao/pre-exec-93-20261217/` | Imagem `188f394a` marcada `siaa-executor-linux:pre-93-20261217` e salva em `executor.tar.gz` (826 MB, `gzip -t` ok). Também: montagens, flags, hostconfig, hashes, `compose.yml`, `code-HEAD` (`c67a769`), estados da renovação, dos alertas e da conexão, `SHA256SUMS`. |
+| 11:48:38 | Renovação suspensa | v79 → v80, trava livre, sem `atual.json`. |
+| 11:48:50 | Merge do #93 com `--match-head-commit 4e95ae4` | `feat/executor-linux` = `e1bce468324f7966f8eca2cfc17ef5736dd06265` (pais `c67a769` e `4e95ae4`). Árvore `1ba7df4`, **idêntica à testada**. |
+| 11:48:59 | Deploy único (`deployService`, por túnel temporário) | O cliente esgotou o tempo, como no #82 e no #86; o deploy **não foi repetido**. Contêiner novo às 11:51:25Z, imagem `fcf6414f`, RestartCount 0, checkout em `e1bce46`. Túnel fechado. |
+| 11:51–11:52 | Verificações | 0 divergências entre o contêiner e o merge (41 arquivos). Em relação ao backup, só `collect_flow.py` mudou e `menu_arvore.py` é novo. Montagens, flags e hostconfig iguais. CDP Chrome/158; Xvfb, websockify, renovador e `sessao_virtual.sh` em execução. Uma aba do Windows App. Única porta publicada: 6080, presa a 127.0.0.1. |
+| 11:52:24 | Renovação retomada | v81 (`ativa=true`, `suspensa=false`), igual à v79. |
+
+### Fase 4 — Recuperação `rn-efd5a9c4`
+- **Pedido:** 11:52:36Z, "Renovar agora" manual com alvos `["academico","financeiro"]`, HTTP 201. Executada de 11:52:59Z a 11:59:25Z.
+- **Resultado:** `concluida` / `completo`, `login=ok`, com **autenticação nova**.
+  - Remoto: senha às 11:54:07Z e TOTP às 11:54:32Z. Desta vez também passou pelo método alternativo.
+  - SIAA autenticado em t = 97 s, com 7 ações.
+- **Acadêmico:**
+  - Rede com 7 e depois 8 divisores;
+  - coleta 200, consulta 200 com 4 iframes;
+  - **publicação ok**, sessão validada.
+- **Financeiro:**
+  - menu aberto pela árvore com o Acadêmico já aberto;
+  - Rede com 8 divisores;
+  - coleta 200, consulta 200;
+  - **publicação ok** (`vinculo=sonda_da_publicacao`), sessão validada.
+- **Episódio `ep-8e3b6db2667b`:** **encerrado**, com estado `concluida` e sem episódio aberto.
+- **Alerta:** "Renovação SIAA bloqueada" (`4bd6fe59…`) **recuperado** às 11:59:40Z. Nenhum incidente aberto.
+- **Pings:** dois HTTP 200 seguidos em cada módulo, às 11:59:55Z (`visao_aberta`) e às 12:05:05Z (`ping_ok`). `conexao/status`: os dois `valida`.
+- **Preservação:** `/var/lib/siaa-retencao/recuperacao-20261217-rn-efd5a9c4/` (log, `renovador.log`, estados, `SHA256SUMS`). O observador de 72 h segue ativo (PID 1216088), com a intervenção anotada em `NOTA.txt`.
+
+### Rollback
+1. Revert do merge `e1bce46` em `feat/executor-linux` e um deploy único do executor.
+2. Alternativa imediata: `docker load` de `pre-exec-93-20261217/executor.tar.gz` (imagem `siaa-executor-linux:pre-93-20261217`).
+
+### Pendências (sem autorização)
+- Corrigir a exportação JSON do painel para incluir os campos do diagnóstico.
+- Correção C1 do renovador; alertas de episódio aberto e de executor preso; #92 com A1/A2.
