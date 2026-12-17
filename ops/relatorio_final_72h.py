@@ -28,6 +28,10 @@ CAMPOS_90 = ("ping_marca", "ping_familia", "ping_caminho", "ping_vs_formato",
              "get_marca", "get_familia", "get_caminho", "queda_sinal", "retorno", "queda_s")
 CASAMENTO_S = 120          # ping do histórico x evento da API do mesmo módulo
 LACUNA_S = 15 * 60         # intervalo máximo esperado é 480 s; acima de 15 min é lacuna
+# Janela operacional (necessidade real): 08:30–22:30 em São Paulo (UTC-3, sem horário de verão), seg–sáb.
+BRT = timezone(timedelta(hours=-3))
+JANELA_INI, JANELA_FIM = (8, 30), (22, 30)
+DIAS_UTEIS = (0, 1, 2, 3, 4, 5)
 # Agenda fechada (São Paulo 23:51–07:30) em UTC: 02:51–10:30.
 NOITE_INI, NOITE_FIM = (2, 51), (10, 30)
 
@@ -232,6 +236,98 @@ def secao_outros(obs_evs, corte) -> dict:
     return {"tipos": {p: dict(c) for p, c in cont.items()}, "publicacoes": pubs}
 
 
+def _janelas(inicio: datetime, fim: datetime):
+    """(dia local, início UTC, fim UTC) das janelas operacionais que tocam [inicio, fim]."""
+    d = inicio.astimezone(BRT).date() - timedelta(days=1)
+    while d <= fim.astimezone(BRT).date():
+        if d.weekday() in DIAS_UTEIS:
+            a = datetime(d.year, d.month, d.day, *JANELA_INI, tzinfo=BRT).astimezone(timezone.utc)
+            b = datetime(d.year, d.month, d.day, *JANELA_FIM, tzinfo=BRT).astimezone(timezone.utc)
+            if b > inicio and a < fim:
+                yield d, a, b
+        d += timedelta(days=1)
+
+
+def _trechos(serie, a: datetime, b: datetime):
+    """Trechos (de, até, estado) dentro de [a, b]: o estado de um ping vale até o próximo; lacuna
+    acima de LACUNA_S, ou antes do 1º ping, é ``desconhecido``."""
+    saida = []
+    ant = None
+    for dt, est in serie:
+        if ant is not None:
+            de, ate = max(ant[0], a), min(dt, b)
+            if ate > de:
+                estado = ant[1] if (dt - ant[0]).total_seconds() <= LACUNA_S else "desconhecido"
+                saida.append((de, ate, estado))
+        ant = (dt, est)
+    if ant is not None and ant[0] < b:
+        de = max(ant[0], a)
+        ate = min(b, ant[0] + timedelta(seconds=LACUNA_S))
+        if ate > de:
+            saida.append((de, ate, ant[1]))
+    return saida
+
+
+def _recuperacao(api_execs: list[dict] | None, m: str, queda: datetime, volta: datetime) -> str:
+    """Quem trouxe o módulo de volta: publicação ok entre a queda e a volta."""
+    achadas = []
+    for e in api_execs or []:
+        fim = ts(e.get("fim"))
+        dados = ((e.get("modulos") or {}).get(m) or {})
+        if fim and queda <= fim <= volta + timedelta(seconds=CASAMENTO_S) and dados.get("publicacao") == "ok":
+            achadas.append(e.get("tipo"))
+    if "manual" in achadas:
+        return "humana"
+    if "automatica" in achadas:
+        return "automatica"
+    return "desconhecida" if api_execs is None else "sem_publicacao"
+
+
+def secao_janela(pings, api_execs) -> dict:
+    """Indicadores na janela operacional 08:30–22:30, por módulo: disponibilidade (só com tempo
+    conhecido), prontidão às 08:30 e recuperação sem intervenção humana."""
+    if not pings:
+        return {m: {"dias": []} for m in MODULOS}
+    inicio, fim = min(p[0] for p in pings), max(p[0] for p in pings)
+    saida = {}
+    for m in MODULOS:
+        serie = sorted({(dt, est) for dt, mm, _h, est in pings if mm == m})
+        dias, quedas = [], []
+        for d, a, b in _janelas(inicio, fim):
+            tr = _trechos(serie, a, b)
+            disp = sum((t2 - t1).total_seconds() for t1, t2, e in tr if e == "disponivel")
+            conhecido = sum((t2 - t1).total_seconds() for t1, t2, e in tr if e != "desconhecido")
+            no_inicio = next((e for t1, t2, e in tr if t1 <= a < t2), "desconhecido")
+            primeiro_ok = next((t1 for t1, t2, e in tr if e == "disponivel"), None)
+            dias.append({"dia": d.isoformat(), "fim_parcial": b > fim,
+                         "disponibilidade": round(disp / conhecido, 4) if conhecido else None,
+                         "cobertura": round(conhecido / (b - a).total_seconds(), 4),
+                         "pronto_0830": None if no_inicio == "desconhecido" else no_inicio == "disponivel",
+                         "min_ate_disponivel": None if no_inicio == "disponivel" or primeiro_ok is None
+                         else round((primeiro_ok - a).total_seconds() / 60, 1)})
+            for (t1, t2, e), prox in zip(tr, tr[1:] + [None]):
+                if e == "disponivel" and prox is not None and prox[2] not in ("disponivel", "desconhecido"):
+                    volta = next((x[0] for x in tr if x[0] > prox[0] and x[2] == "disponivel"), None)
+                    quedas.append({"em": iso(prox[0]), "volta": iso(volta),
+                                   "min": round((volta - prox[0]).total_seconds() / 60, 1) if volta else None,
+                                   "por": _recuperacao(api_execs, m, prox[0], volta) if volta else "nao_voltou"})
+        validos = [x["disponibilidade"] for x in dias if x["disponibilidade"] is not None]
+        prontos = [x["pronto_0830"] for x in dias if x["pronto_0830"] is not None]
+        por = Counter(q["por"] for q in quedas)
+        voltaram = [q for q in quedas if q["volta"]]
+        saida[m] = {
+            "dias": dias,
+            "disponibilidade_media": round(sum(validos) / len(validos), 4) if validos else None,
+            "prontos_0830": f"{sum(prontos)}/{len(prontos)}",
+            "quedas_na_janela": len(quedas),
+            "recuperacao_por": dict(por),
+            "sem_intervencao_humana": f"{por.get('automatica', 0) + por.get('sem_publicacao', 0)}/{len(voltaram)}",
+            "min_recuperacao_mediana": sorted(q["min"] for q in voltaram)[len(voltaram) // 2] if voltaram else None,
+            "quedas": quedas,
+        }
+    return saida
+
+
 # ---------------------------------------------------------------------------
 
 def consolidar(observador: Path, eventos: Path, execucoes: Path | None, corte: datetime) -> dict:
@@ -253,6 +349,7 @@ def consolidar(observador: Path, eventos: Path, execucoes: Path | None, corte: d
                               fim + timedelta(seconds=CASAMENTO_S)),
         "execucoes": secao_execucoes(obs_evs, api_execs, corte),
         "outros": secao_outros(obs_evs, corte),
+        "janela_operacional": secao_janela(pings, api_execs if execucoes is not None else None),
     }
 
 
@@ -295,6 +392,19 @@ def texto(r: dict) -> str:
     L += ["", "5. Outros eventos do observador", f"   antes={o['tipos'].get('antes')}", f"   depois={o['tipos'].get('depois')}"]
     for x in o["publicacoes"]:
         L.append(f"   publicação {x['em']} {x['modulo']} [{x['periodo']}] origem={x['origem']}")
+    j = r["janela_operacional"]
+    L += ["", "6. Janela operacional 08:30–22:30 (Acadêmico crítico, Financeiro secundário)"]
+    for m in MODULOS:
+        x = j[m]
+        if not x["dias"]:
+            continue
+        L.append(f"   {m:10s} disponibilidade média={x['disponibilidade_media']} prontos às 08:30={x['prontos_0830']} "
+                 f"quedas={x['quedas_na_janela']} recuperação={x['recuperacao_por']} "
+                 f"sem intervenção humana={x['sem_intervencao_humana']} mediana={x['min_recuperacao_mediana']} min")
+        for d in x["dias"]:
+            L.append(f"     {d['dia']}{' (parcial)' if d['fim_parcial'] else ''} disp={d['disponibilidade']} "
+                     f"cobertura={d['cobertura']} pronto={d['pronto_0830']} min_ate_disp={d['min_ate_disponivel']}")
+    L.append("   Recuperação: 'sem_publicacao' = voltou sem execução (mesma sessão); conta como sem intervenção.")
     return "\n".join(L) + "\n"
 
 

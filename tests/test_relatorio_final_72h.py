@@ -109,3 +109,56 @@ class RelatorioTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JanelaOperacionalTest(RelatorioTest):
+    """Seção 6: 08:30–22:30 BRT (11:30–01:30 UTC), quarta 16/12/2026."""
+
+    def test_prontidao_disponibilidade_e_recuperacao(self) -> None:
+        a = datetime(2026, 12, 16, 11, 30, tzinfo=timezone.utc)   # 08:30 BRT
+        pings = []
+        # Acadêmico: expirado desde 08:00 até 09:00 BRT; depois disponível; cai às 15:00 e volta às 15:10.
+        for k in range(0, 14 * 60 + 1, 5):
+            t = a - timedelta(minutes=30) + timedelta(minutes=k)
+            ruim = t < a + timedelta(minutes=30) or a + timedelta(hours=6, minutes=30) <= t < a + timedelta(hours=6, minutes=40)
+            pings.append((t, "academico", "302" if ruim else "200", "sessao_expirada" if ruim else "disponivel"))
+            pings.append((t, "financeiro", "200", "disponivel"))
+        execs = [
+            {"id": "rn-1", "tipo": "manual", "fim": z(a + timedelta(minutes=28)),
+             "modulos": {"academico": {"publicacao": "ok"}}},
+            {"id": "rn-2", "tipo": "automatica", "fim": z(a + timedelta(hours=6, minutes=36)),
+             "modulos": {"academico": {"publicacao": "ok"}}},
+        ]
+        r = self.montar(pings, [], [], execs)["janela_operacional"]
+        ac, fi = r["academico"], r["financeiro"]
+        dia = next(d for d in ac["dias"] if d["dia"] == "2026-12-16")
+        self.assertFalse(dia["pronto_0830"])
+        self.assertEqual(dia["min_ate_disponivel"], 30.0)
+        # último ping 22:00 vale até 22:15 (LACUNA_S); 22:15–22:30 é desconhecido
+        self.assertAlmostEqual(dia["disponibilidade"], 1 - 40 / 825, places=3)
+        self.assertEqual(ac["quedas_na_janela"], 1)
+        self.assertEqual(ac["recuperacao_por"], {"automatica": 1})
+        self.assertEqual(ac["sem_intervencao_humana"], "1/1")
+        self.assertEqual(ac["min_recuperacao_mediana"], 10.0)
+        dia_f = next(d for d in fi["dias"] if d["dia"] == "2026-12-16")
+        self.assertTrue(dia_f["pronto_0830"])
+        self.assertEqual(dia_f["disponibilidade"], 1.0)
+
+    def test_lacuna_vira_desconhecido_e_domingo_fica_fora(self) -> None:
+        dom = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)   # domingo
+        seg = datetime(2026, 12, 21, 11, 0, tzinfo=timezone.utc)   # segunda 08:00 BRT
+        pings = self.serie(dom, 3) + self.serie(seg, 3) + self.serie(seg + timedelta(hours=3), 3)
+        r = self.montar(pings, [], [])["janela_operacional"]["academico"]
+        self.assertEqual([d["dia"] for d in r["dias"]], ["2026-12-21"])
+        d = r["dias"][0]
+        self.assertTrue(d["fim_parcial"])
+        self.assertLess(d["cobertura"], 0.2)
+        self.assertEqual(d["disponibilidade"], 1.0)
+
+    def test_volta_sem_execucao_e_sem_publicacao(self) -> None:
+        a = datetime(2026, 12, 16, 15, 0, tzinfo=timezone.utc)
+        pings = self.serie(a, 3) + [(a + timedelta(seconds=1200), "academico", "302", "sessao_expirada")] + \
+            self.serie(a + timedelta(seconds=1600), 3)
+        r = self.montar(pings, [], [], [])["janela_operacional"]["academico"]
+        self.assertEqual(r["recuperacao_por"], {"sem_publicacao": 1})
+        self.assertEqual(r["sem_intervencao_humana"], "1/1")
