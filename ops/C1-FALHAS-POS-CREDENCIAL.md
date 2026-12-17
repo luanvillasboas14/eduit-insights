@@ -51,3 +51,29 @@
   - O executor, por sua vez, nunca reexecuta uma atribuição já iniciada: reentrega, reinício e falha de disco.
 - **Ponto de atenção (política existente, fora do #94):** a coleta 302 com login ok permite 1 repetição por episódio, que é uma segunda autenticação. Ela foi aprovada antes; o limite por queda do #92/#97 é o que a tornaria "uma por queda".
 - **Lacuna:** a prova é offline. A confirmação real exige uma prova supervisionada com publicação 0.
+
+## Validação das quatro situações antes da aprovação (17/12, tarde)
+
+Testes em `mfa_totp_test/test_renovador_situacoes_c1.py` (13). Cinco deles falhavam no código anterior e motivaram as correções.
+
+1. **Credencial enviada e supervisão cai antes de a linha ser processada.**
+   - Linha ainda na fila: o `drenar` a recupera e o resultado é `incerta` com credencial (já funcionava).
+   - **Corrigido:** a linha agora vai para a memória antes da cópia em arquivo, e `_LogDaProva.escrever` tolera qualquer exceção. Antes, uma falha não-`OSError` ao escrever a linha de credencial a apagava do resultado.
+   - **Corrigido:** sem linha nenhuma, já no login e com prova não instrumentada, o resultado é `incerta`, não `falhou`. Com instrumentação, a intenção sai antes de cada envio; a ausência dela mantém `falhou`.
+2. **Falha no encerramento do filho.**
+   - **Corrigido:** se o filho continua vivo depois de SIGINT, SIGTERM e SIGKILL, o resultado é `incerta` e ele fica sob vigilância (`_filho`).
+   - Cada ciclo tenta encerrá-lo de novo e devolve `filho_vivo` **sem chamar `sondar`**. O laço também não o solta.
+   - Segunda barreira, já existente: a prova viva segura `prova.lock` e a API não atribui com a trava ocupada.
+3. **Reinício abrupto com o relato só na memória.**
+   - O `atual.json` com a fase anterior leva ao `interrompida`/`reinicio_executor` e nunca reexecuta.
+   - A reentrega do mesmo id é ignorada.
+   - Sem API, o executor não pede trabalho.
+4. **Acadêmico publicado e falha no Financeiro.**
+   - No executor, o relato traz `incerta`, credencial e Acadêmico `publicacao=ok`.
+   - Na API (`ops/verificar_c1_contra_api.py`):
+     - execução `incerta`/`parcial`;
+     - Acadêmico `resolvido`;
+     - Financeiro bloqueado com `resultado_incerto`;
+     - 0 novas atribuições em 6 h, com e sem repetição.
+   - O episódio fica `episodio_bloqueado`, aguardando ação humana.
+   - Também verificado: a API aceita `incerta` sem credencial e não o repete.

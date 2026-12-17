@@ -860,7 +860,7 @@ class _LogDaProva:
         try:
             self._arquivo.write(texto if texto.endswith("\n") else texto + "\n")
             self._arquivo.flush()
-        except OSError as exc:
+        except Exception as exc:  # noqa: BLE001 - disco, codificação ou arquivo fechado
             self._falhar("escrever", exc)
 
     def fechar(self) -> None:
@@ -978,6 +978,15 @@ class Renovador:
 
     # -- um ciclo ----------------------------------------------------------------------
     def ciclo(self) -> str:
+        if self._filho is not None:
+            # Prova que sobreviveu ao encerramento: tenta de novo; viva, nada de trabalho novo.
+            if self._filho.poll() is None:
+                encerrar_filho(self._filho, ESPERA_SIGINT_SAIDA_S, 0.0, ESPERA_SIGKILL_SAIDA_S)
+            if self._filho.poll() is None:
+                _log("filho_vivo; sem sondar ate a prova anterior terminar")
+                return "filho_vivo"
+            _log("filho anterior encerrado")
+            self._filho = None
         if not self.resolver_pendente():
             return "pendente"
         livre = bool(self.dep.trava_livre())
@@ -1085,9 +1094,10 @@ class Renovador:
                 except queue.Empty:
                     break
                 if resto:
-                    log.escrever(resto)
+                    # Primeiro na memória (vale para o resultado), depois a cópia em arquivo.
                     linhas.append(resto.rstrip("\n"))
                     credenciais = credenciais or credenciais_na_linha(resto)
+                    log.escrever(resto)
 
         fim_saida = False
         try:
@@ -1099,10 +1109,11 @@ class Renovador:
                 if linha is None:
                     fim_saida = True
                 elif linha:
-                    log.escrever(linha)
+                    # Primeiro na memória: uma falha depois disto não apaga a evidência de credencial.
                     linhas.append(linha.rstrip("\n"))
                     if credenciais_na_linha(linha):
                         credenciais = True
+                    log.escrever(linha)
                     etapa = etapa_da_linha(linha)
                     if etapa is not None and etapa_avanca(etapa_atual, etapa):
                         etapa_atual = etapa
@@ -1153,13 +1164,19 @@ class Renovador:
                 except Exception:  # noqa: BLE001
                     pass
         rc = proc.poll()
+        filho_vivo = rc is None and (falha_supervisao is not None or excedeu or abandonada)
+        if filho_vivo:
+            # O encerramento falhou: a prova pode ainda enviar credencial. Fica sob vigilância
+            # (self._filho) e o resultado não afirma nada; enquanto viva, segura prova.lock e o
+            # ciclo não pede trabalho.
+            _log(f"execucao {execucao_id} filho_vivo depois do encerramento; resultado incerto")
         log.escrever(
             f"renovador rc={rc} prazo_excedido={'sim' if excedeu else 'nao'} "
             f"encerrada_na_api={'sim' if encerrada_na_api else 'nao'}"
             + (f" falha_supervisao={falha_supervisao}" if falha_supervisao else "")
         )
         log.fechar()
-        self._filho = None
+        self._filho = proc if filho_vivo else None
         if etapa_atual != "finalizando" and not encerrada_na_api:
             try:
                 dep.api.progresso(execucao_id, "finalizando")
@@ -1179,8 +1196,16 @@ class Renovador:
             resultado.estado, resultado.erro = "cancelada", None
         if falha_supervisao and resultado.estado != "concluida":
             # A prova foi cortada pelo supervisor: nada a afirmar além do que as linhas mostram.
-            resultado.estado = "incerta" if resultado.credenciais_enviadas else "falhou"
+            # Sem a linha de credencial, só vale `falhou` se a prova é instrumentada (a intenção é
+            # impressa antes de cada envio) e já não havia login em curso sem essa marca.
+            instrumentada = any(limpar_linha(t).startswith(_INSTRUMENTADA) for t in linhas)
+            no_login = ETAPAS.index(etapa_atual) >= ETAPAS.index("login_local")
+            duvida = no_login and not instrumentada
+            resultado.estado = "incerta" if resultado.credenciais_enviadas or duvida else "falhou"
             resultado.erro = "saida_inesperada"
+        if filho_vivo and resultado.estado != "concluida":
+            resultado.estado = "incerta"
+            resultado.erro = resultado.erro or "saida_inesperada"
         if resultado.estado == "cancelada" and resultado.credenciais_enviadas:
             resultado.estado = "incerta"
         resultado.duracao_ms = int((dep.agora() - inicio) * 1000)
@@ -1215,6 +1240,9 @@ class Renovador:
         if proc is not None and proc.poll() is None:
             _log("prova sem supervisao encerrada")
             encerrar_filho(proc, ESPERA_SIGINT_SAIDA_S, 0.0, ESPERA_SIGKILL_SAIDA_S)
+            if proc.poll() is None:
+                _log("filho_vivo depois do encerramento sem supervisao")
+                self._filho = proc
 
     # -- laço --------------------------------------------------------------------------
     def rodar(self, intervalo: float = INTERVALO_SONDAGEM_S) -> int:
