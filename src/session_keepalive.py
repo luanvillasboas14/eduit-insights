@@ -604,8 +604,9 @@ def diagnostico_resposta(status, headers, body: str = "", enviados: dict[str, st
         from src import classificacao_quedas
 
         diag.update(classificacao_quedas.sinais_resposta(status, headers, body, module, etapa))
-    except Exception:  # noqa: BLE001 - os sinais novos nunca derrubam os do #85
+    except Exception as exc:  # noqa: BLE001 - os sinais novos nunca derrubam os do #85
         diag["sinais_falha"] = True
+        aviso_diagnostico("sinais", exc)
     return diag
 
 
@@ -647,6 +648,44 @@ def diagnostico_para_evento(diag) -> dict:
         return campos
     except Exception:  # noqa: BLE001
         return {"diag_falha": True}
+
+
+_AVISOS_DIAGNOSTICO: set[str] = set()
+
+
+def aviso_diagnostico(etapa: str, exc: BaseException) -> None:
+    """Registro técnico sanitizado da degradação do diagnóstico: só a etapa e o tipo da exceção (nunca a
+    mensagem, que poderia carregar caminho, cabeçalho ou cookie). Uma vez por etapa e processo."""
+    if etapa in _AVISOS_DIAGNOSTICO:
+        return
+    _AVISOS_DIAGNOSTICO.add(etapa)
+    try:
+        log.warning("diagnostico_quedas indisponivel etapa=%s erro=%s (keepalive segue sem ele)",
+                    etapa, type(exc).__name__)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class RastreadorInerte:
+    """Substituto quando ``classificacao_quedas`` não importa ou não constrói: não observa nada."""
+
+    inerte = True
+
+    def observar(self, *_a, **_k) -> dict:
+        return {}
+
+
+def criar_rastreador():
+    try:
+        from src import classificacao_quedas
+    except Exception as exc:  # noqa: BLE001
+        aviso_diagnostico("import", exc)
+        return RastreadorInerte()
+    try:
+        return classificacao_quedas.Rastreador()
+    except Exception as exc:  # noqa: BLE001
+        aviso_diagnostico("construcao", exc)
+        return RastreadorInerte()
 
 
 def _identidade(module: str, conteudo: str):
@@ -1265,10 +1304,9 @@ class Agendador:
         # nos eventos ou no histórico); a renovação amarra a evidência a ele.
         self.sondas: dict[str, dict] = {}
         self._sem_requisicao = {m: None for m in session_store.TODOS_MODULOS}
-        # X2: falha aberta e retorno por módulo, só em memória (não muda decisão nenhuma).
-        from src import classificacao_quedas
-
-        self._rastreador = classificacao_quedas.Rastreador()
+        # X2: falha aberta e retorno por módulo (não muda decisão nenhuma). Diagnóstico indisponível
+        # (import ou construção) degrada para um rastreador inerte: o keepalive sobe igual.
+        self._rastreador = criar_rastreador()
         self._anexos = 0
         anterior = conexao.ler_status() or {}
         # Agendamento gravado pelo processo anterior: retomado, nunca sorteado de novo.
@@ -1556,8 +1594,9 @@ class Agendador:
             campos_diag = diagnostico_para_evento(r.get("diagnostico"))
             try:
                 transicao = self._rastreador.observar(m, classe, fim, r.get("identidade"), campos_diag)
-            except Exception:  # noqa: BLE001 - classificação passiva nunca derruba o registro
+            except Exception as exc:  # noqa: BLE001 - classificação passiva nunca derruba o registro
                 transicao = {}
+                aviso_diagnostico("observar", exc)
             ev = cx.evento(
                 em=em, modulo=m, classe=classe, motivo=motivo,
                 etapa=r.get("etapa") or "get", modo=modo_usado,

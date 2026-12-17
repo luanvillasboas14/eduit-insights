@@ -224,6 +224,23 @@ _ESTADO_VERSAO = 1
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
+_AVISADOS: set[str] = set()
+
+
+def _avisar(etapa: str, exc: BaseException) -> None:
+    """Registro sanitizado (etapa + tipo da exceção, nunca a mensagem nem o caminho), uma vez por etapa."""
+    if etapa in _AVISADOS:
+        return
+    _AVISADOS.add(etapa)
+    try:
+        import logging
+
+        logging.getLogger("classificacao_quedas").warning(
+            "estado de diagnostico indisponivel etapa=%s erro=%s (seguindo em memoria)", etapa, type(exc).__name__)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class Rastreador:
     """X2: por módulo, a última classe observada e a falha aberta.
 
@@ -269,8 +286,9 @@ class Rastreador:
                     queda[m] = {"em": _quando(q["em"]), "identidade": self._identidade_valida(q.get("identidade")),
                                 "restaurada": True}
             self._sal, self._ultimo, self._queda = sal, ultimo, queda
-        except Exception:  # noqa: BLE001 - estado ilegível: começa vazio (sem atribuição)
+        except Exception as exc:  # noqa: BLE001 - estado ilegível: começa vazio (sem atribuição)
             self._ultimo, self._queda = {}, {}
+            _avisar("leitura", exc)
 
     @staticmethod
     def _identidade_valida(idt) -> dict | None:
@@ -303,8 +321,8 @@ class Rastreador:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump({"versao": _ESTADO_VERSAO, "sal": self._sal, "modulos": mods}, f)
             os.replace(tmp, p)
-        except Exception:  # noqa: BLE001 - gravação é só diagnóstico
-            pass
+        except Exception as exc:  # noqa: BLE001 - gravação é só diagnóstico
+            _avisar("persistencia", exc)
 
     def _selar(self, identidade: dict | None) -> dict | None:
         """Identidade comparável e gravável: hashes com o sal do arquivo, nunca o hash direto."""

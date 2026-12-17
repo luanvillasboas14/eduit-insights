@@ -647,6 +647,17 @@ Arquivos-chave:
 - Alternativa descartada: reabrir ou reenviar o aviso a cada mudança (repetiria a notificação
   no mesmo episódio).
 
+### 2026-12-17 — Diagnóstico de quedas nunca impede o keepalive
+
+- Modelo: Claude Opus 5.5
+- Decisão: `criar_rastreador()` constrói o rastreador do #87.
+  - Se a importação ou a construção falhar, devolve um `RastreadorInerte` (sem observação) e o keepalive sobe igual.
+  - `conexao.evento` passa a validar os campos novos sem depender do import: sem o módulo, eles ficam nulos e o restante do evento é idêntico.
+- Registro técnico: só etapa e tipo da exceção, uma vez por etapa e processo.
+  - Etapas: `import`, `construcao`, `observar`, `sinais`, `leitura`, `persistencia`.
+  - Nunca entram a mensagem nem o caminho.
+- Teste de equivalência: a mesma sequência de pings com e sem o diagnóstico gera as mesmas decisões (`precisa_renovacao`, estado, classe) e os mesmos eventos fora dos campos novos.
+
 ## Convenções
 
 - Responder/registrar em português.

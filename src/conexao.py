@@ -612,17 +612,22 @@ def evento(**campos) -> dict:
                 ev[f"{etapa}_{chave}"] = None
     if ev["diag_falha"] is not True:
         ev["diag_falha"] = None
-    from src import classificacao_quedas as cq
+    try:
+        from src import classificacao_quedas as cq
 
+        listas = {"marca": cq.MARCAS, "familia": cq.FAMILIAS, "caminho": cq.CAMINHOS,
+                  "vs_formato": cq.VS_FORMATOS, "queda_sinal": cq.QUEDA_SINAIS, "retorno": cq.RETORNOS}
+    except Exception:  # noqa: BLE001 - diagnóstico indisponível: campos novos nulos, evento igual
+        listas = {}
     for etapa in ("ping", "get"):
-        for chave, valores in (("marca", cq.MARCAS), ("familia", cq.FAMILIAS), ("caminho", cq.CAMINHOS)):
-            if ev[f"{etapa}_{chave}"] not in valores:
+        for chave in ("marca", "familia", "caminho"):
+            if ev[f"{etapa}_{chave}"] not in listas.get(chave, ()):
                 ev[f"{etapa}_{chave}"] = None
-    if ev["ping_vs_formato"] not in cq.VS_FORMATOS:
+    if ev["ping_vs_formato"] not in listas.get("vs_formato", ()):
         ev["ping_vs_formato"] = None
-    if ev["queda_sinal"] not in cq.QUEDA_SINAIS:
+    if ev["queda_sinal"] not in listas.get("queda_sinal", ()):
         ev["queda_sinal"] = None
-    if ev["retorno"] not in cq.RETORNOS:
+    if ev["retorno"] not in listas.get("retorno", ()):
         ev["retorno"] = None
     if not _inteiro(ev["queda_s"]):
         ev["queda_s"] = None
