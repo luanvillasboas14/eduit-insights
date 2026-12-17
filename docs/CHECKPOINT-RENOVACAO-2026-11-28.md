@@ -830,3 +830,63 @@ ativa e com a trava livre; a configuração anterior foi restaurada depois de ca
 Rollback: desligar as flags (efeito na próxima transação). Voltar o binário da API exige antes
 `python -m src.renovacao_rebaixar --aplicar` se houver classes novas ou `orcamento_esgotado`
 gravados; nunca restaurar backup antigo do estado.
+
+## Rodada noturna 16→17/12 (estabilização; sem deploy, sem merge, sem prova)
+
+**Estado em 17/12 01:17Z (só leitura):**
+- Acadêmico disponível desde a publicação de 16/12 20:59:32Z, cerca de 4 h 15 min, com todos os pings 200.
+- Financeiro em pausa, após 302.
+- Episódio `ep-8e3b6db2667b0a0b` bloqueado, 3/3.
+- Observador de 72 h vivo (PID 1216088), sem alteração.
+
+### Descobertas comprovadas
+
+1. **Reaproveitamento:** das 19 execuções que reaproveitaram o portal, só 1 tem sessão expirada comprovada (probe 302, rn-943c004f).
+   - 7 pararam em falhas de interface ou cópia já corrigidas (#54, #56, #60, #68, #86).
+   - 6 são indeterminadas e 5 publicaram.
+   - A premissa da v1 (P_REUSO 2/19, toda falha tratada como 302) estava errada.
+2. **"formulário ausente" depois do menu:** as duas ocorrências recentes (rn-58fdeaab, Acadêmico; rn-9beb54ba, Financeiro) eram o aviso do SIAA "Funcionalidade indisponível no momento".
+   - A etapa do menu não reconhecia o aviso; só o Buscar reconhecia.
+   - rn-643e1b9e era carregamento lento, já tratado pelo #59.
+3. **Horário:** 28 das 30 quedas do Acadêmico ocorreram entre 10:00 e 19:00 BRT, que concentram 61% das horas vivas.
+   - Das 19:00 às 23:51 foram 2 quedas em 62,8 h vivas.
+   - No contraste pré-definido (expediente 07:30–17:00 contra o resto) não há significância: razão de taxas 1,45, p = 0,36.
+
+### Hipóteses restantes (não comprovadas)
+
+- A concentração das 10h às 19h vem de carga ou política do SIAA/APM, e não da idade da sessão. Ainda não está separado.
+- A reautenticação seletiva (N0 → N1) traria +7 a +15 p.p. no Acadêmico sobre o reaproveitamento cego, com cerca de 30% menos autenticações que "sempre autenticar". **Simulação hipotética.**
+- O aviso "Funcionalidade indisponível" persistente indica que a sessão do módulo morreu e o portal não; o texto do SIAA pede "logoff e logon".
+
+### Correções e propostas preparadas (todas em rascunho, nada implantado)
+
+| PR | Branch @ SHA | Conteúdo | Testes |
+|---|---|---|---|
+| #91 | `fix/menu-aviso-indisponivel` @ `f66a6b6` (base #88) | Aviso depois do menu vira `modulo_indisponivel` e entra na reabertura única existente | 50 + 48 + 13 OK em contêiner sem rede, com Tesseract real sobre os recortes reais |
+| #92 | `proposta/recuperacao-seletiva` @ `bd90266` (base feat/executor-linux) | Máquina de estados N0/N1, só decisão, sem ações reais | 18 OK |
+| — | `analise/renovacao-politicas-20261216` @ `1b8156c` | Simulação v2 + `reaproveitamento_reclassificado.tsv` | 20 repetições × 28 dias |
+| #90 | `candidato/api-87-89` @ `a38d952` (inalterado) | Revisão final OK e roteiro de implantação (não executado) | 170 OK (rodada anterior) |
+| #88, #83, #84 | inalterados | — | — |
+
+### Ordem recomendada de implantação (cada passo exige aval explícito)
+
+1. **#90** (só observação: classificação de quedas e texto do alerta). Risco baixo, rollback trivial. Nit: proteger o import no `__init__` do worker.
+2. **#88 + #91** juntos no executor, com prova supervisionada única, publicação 0.
+3. **#83** (orçamento por módulo, atrás da flag), depois de ver o #87 classificar algumas quedas.
+4. **#92**: só depois de a API enviar motivo e evidência ao executor e de uma prova supervisionada do N1.
+
+### Riscos e contingências
+
+- **#91:** o OCR lê o aviso numa página que não é a do módulo. Contido porque o efeito é só a reabertura única já existente (um ciclo, sem credencial). Rollback: imagem anterior do executor.
+- **#90:** falha de import derruba o keepalive na subida. Detecção: nenhum ciclo em 10 min. Contingência: redeploy da imagem fotografada.
+- **Seletiva (#92):** mais autenticações automáticas por semana (cerca de 15–21, contra cerca de 12 hoje). Isso exige que o teto de 24 h do #83 esteja ativo antes.
+
+### Próximos passos para 99% de disponibilidade
+
+1. Implantar a observação (#90) e medir a causa de cada queda por 1 a 2 semanas.
+2. Eliminar as falhas de interface remanescentes (#88/#91) e acompanhar o Financeiro, que tem 1/5 de sucesso desde o #82.
+3. Separar horário de idade da sessão (modelo de riscos com os eventos de publicação, offline).
+4. Se o horário se confirmar: renovação preventiva antes das 10:00 (exige decisão de política).
+5. Seletiva N0/N1 com o teto de 24 h.
+
+Pelas simulações, 99% não é alcançável só pela política: com p = 95%, o máximo foi cerca de 96%. O ganho restante depende de reduzir a taxa de queda, ou seja, a causa no SIAA, ou o tempo até o humano.
