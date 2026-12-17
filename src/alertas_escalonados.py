@@ -132,7 +132,8 @@ def _janela_livre(inst: dict, agora: datetime) -> bool:
     return aberta and not pausa and disp != "pausa"
 
 
-def avaliar(inst: dict, agora: datetime, cfg: ConfigEscalonada, memoria: dict, condicao) -> Avaliacao:
+def avaliar(inst: dict, agora: datetime, cfg: ConfigEscalonada, memoria: dict, condicao,
+            segurar_modulos: bool = False) -> Avaliacao:
     """``condicao`` é a fábrica ``alertas.Condicao`` (evita import circular). ``memoria`` é mutada."""
     ativas: dict = {}
     congeladas: set = set()
@@ -140,12 +141,14 @@ def avaliar(inst: dict, agora: datetime, cfg: ConfigEscalonada, memoria: dict, c
     if not (cfg.ativo or cfg.observar):
         return Avaliacao(ativas, congeladas, fontes)
     livre = _janela_livre(inst, agora)
-    _modulos(inst, agora, cfg, memoria, condicao, livre, ativas, congeladas, fontes)
+    _modulos(inst, agora, cfg, memoria, condicao, livre, ativas, congeladas, fontes, segurar_modulos)
     _renovacao(inst, agora, cfg, memoria, condicao, livre, ativas, congeladas, fontes)
     return Avaliacao(ativas, congeladas, fontes)
 
 
-def _modulos(inst, agora, cfg, memoria, condicao, livre, ativas, congeladas, fontes) -> None:
+def _modulos(inst, agora, cfg, memoria, condicao, livre, ativas, congeladas, fontes, segurar=False) -> None:
+    """``segurar``: preparação do expediente com a prontidão ligada; o tempo conta, mas
+    ``modulo_indisponivel`` só abre depois (a prontidão é o aviso dessa fase)."""
     st = inst.get("status_publico")
     if not isinstance(st, dict) or not isinstance(st.get("modulos"), dict):
         return  # sem leitura: nada abre e nada fecha (fonte ausente)
@@ -196,7 +199,8 @@ def _modulos(inst, agora, cfg, memoria, condicao, livre, ativas, congeladas, fon
                 ativas[c.chave] = c
                 recorrente = t["recorrente"] = t["alertado"] = True
         # Queda recorrente já avisada (nível acima): não repete como "indisponível" na mesma queda.
-        if cfg.liga("modulo_indisponivel") and not recorrente and t["acumulado_s"] >= cfg.modulo_min * 60:
+        if cfg.liga("modulo_indisponivel") and not recorrente and not segurar \
+                and t["acumulado_s"] >= cfg.modulo_min * 60:
             t["alertado"] = True
             c = condicao("modulo_indisponivel", ref,
                          f"SIAA: {rot} indisponível ({estado}) há {_min(t['acumulado_s'])} min de agenda aberta "
@@ -290,7 +294,7 @@ def _renovacao(inst, agora, cfg, memoria, condicao, livre, ativas, congeladas, f
 
 
 # Mesma causa provável: o alerta coberto não notifica enquanto o que cobre estiver ativo.
-COBERTURA = {"execucao_pendente": ("executor",)}
+COBERTURA = {"execucao_pendente": ("executor",), "modulo_indisponivel": ("prontidao",)}
 
 
 def cobertos(candidatas: dict, ativas_reais: dict) -> dict:
