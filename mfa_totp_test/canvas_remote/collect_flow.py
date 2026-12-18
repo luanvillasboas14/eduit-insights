@@ -858,7 +858,10 @@ def _arvore_inalterada(page, view: View) -> bool:
 
 
 def _arvore_do_menu(view: View):
-    return _menu_arvore.arvore(view.bgr, _regiao_da_arvore(view), shot_w=view.shot_w, shot_h=view.shot_h)
+    from canvas_remote import visao
+
+    return _menu_arvore.arvore(view.bgr, _regiao_da_arvore(view), shot_w=view.shot_w, shot_h=view.shot_h,
+                               ler=visao.leitor_do_menu())  # None (padrão): leitura atual
 
 
 def _decisao_do_menu(view: View, spec: dict):
