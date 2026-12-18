@@ -143,6 +143,38 @@ class SemDuplicarTest(_P):
         self.assertEqual([m["tipo"] for m in self.t.recebidas if m["evento"] == "alerta"], ["modulo_indisponivel"])
 
 
+class IncidentesReaisTest(_P):
+    """Três defeitos achados ao reproduzir 16 a 18/12/2026 minuto a minuto com os dados da API."""
+
+    def test_aviso_da_vespera_nao_vira_recuperacao_falsa_na_abertura(self) -> None:
+        # 16/12 07:31: "Acadêmico disponível — recuperação confirmada", com a sessão ainda expirada.
+        fab = lambda a: _i(a, {"academico": "expirada"})  # noqa: E731
+        self.correr(L(17, 0), 30, fab, cfg=PRONT_ESC)
+        self.assertIn("modulo_indisponivel", [m["tipo"] for m in self.t.recebidas])
+        self.correr(L(7, 30, dia=1), 19, fab, cfg=PRONT_ESC)
+        self.assertEqual([m for m in self.t.recebidas if m["evento"] == "recuperado"], [])
+        self.correr(L(7, 50, dia=1), 5, lambda a: _i(a), cfg=PRONT_ESC)
+        self.assertEqual([m["tipo"] for m in self.t.recebidas if m["evento"] == "recuperado"], ["modulo_indisponivel"])
+
+    def test_nova_queda_do_academico_nao_fica_coberta_pela_prontidao_da_manha(self) -> None:
+        # 16/12: Acadêmico voltou 12:59 e caiu 15:42; o Financeiro seguia fora desde a manhã e escondia o aviso.
+        ruim = {"academico": "expirada", "financeiro": "expirada"}
+        self.correr(L(7, 45), 60, lambda a: _i(a, ruim), cfg=PRONT_ESC)
+        self.correr(L(12, 59), 30, lambda a: _i(a, {"financeiro": "expirada"}), cfg=PRONT_ESC)
+        antes = len(self.t.recebidas)
+        self.correr(L(15, 42), 25, lambda a: _i(a, ruim), cfg=PRONT_ESC)
+        novos = [(m["evento"], m["tipo"]) for m in self.t.recebidas[antes:]]
+        self.assertIn(("alerta", "modulo_indisponivel"), novos)
+        self.assertNotIn("Financeiro indisponível", " ".join(m["texto"] for m in self.t.recebidas[antes:]))
+
+    def test_recuperada_no_expediente_nao_renasce_a_tarde(self) -> None:
+        # 17/12 12:52, 19:28 e 21:24 e 18/12 12:34: "prontidão" crítica em quedas resolvidas em ~7 min.
+        self.correr(L(7, 45), 60, lambda a: _i(a, {"academico": "expirada"}), cfg=PRONT)
+        self.correr(L(9, 0), 5, lambda a: _i(a), cfg=PRONT)
+        self.correr(L(12, 34), 8, lambda a: _i(a, {"academico": "expirada"}), cfg=PRONT)
+        self.assertEqual([m["evento"] for m in self.prontas() if m["evento"] != "escalado"], ["alerta", "recuperado"])
+
+
 class ObservacaoTest(_P):
     def test_observacao_so_no_log(self) -> None:
         saida = io.StringIO()

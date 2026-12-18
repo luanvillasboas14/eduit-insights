@@ -198,6 +198,9 @@ def _modulos(inst, agora, cfg, memoria, condicao, livre, ativas, congeladas, fon
                                     f"{_hora(rec)}.", nivel=1)
                 ativas[c.chave] = c
                 recorrente = t["recorrente"] = t["alertado"] = True
+        if segurar and t.get("alertado"):
+            # Queda já avisada na véspera e ainda aberta: segurar não é recuperação, o aviso só congela.
+            congeladas.add(_chave(condicao, "modulo_indisponivel", ref))
         # Queda recorrente já avisada (nível acima): não repete como "indisponível" na mesma queda.
         if cfg.liga("modulo_indisponivel") and not recorrente and not segurar \
                 and t["acumulado_s"] >= cfg.modulo_min * 60:

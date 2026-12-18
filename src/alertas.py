@@ -457,7 +457,7 @@ def ciclo(inst: dict, agora: datetime, cfg: Config, transporte: Transporte, esta
     if cfg.pront.ativo:
         ativas.update(pativas)
         fontes |= pfontes
-    cobertos = alertas_escalonados.cobertos(ativas, ativas)
+    cobertos = _so_mesma_queda(alertas_escalonados.cobertos(ativas, ativas), ativas, estado)
     if cfg.pront.ativo:
         cobertos.update(_prontidao_coberta(pativas, pcob, ativas))
     enviadas = _processar(ativas, fontes, congeladas, cobertos, agora, cfg, transporte, estado, persistir,
@@ -470,13 +470,20 @@ def ciclo(inst: dict, agora: datetime, cfg: Config, transporte: Transporte, esta
             sativas.update(pativas)
             sfontes |= pfontes
         reais_e_sombra = {**ativas, **sativas}
-        scob = alertas_escalonados.cobertos(sativas, reais_e_sombra)
+        scob = _so_mesma_queda(alertas_escalonados.cobertos(sativas, reais_e_sombra), sativas, estado)
         if cfg.pront.observar:
             scob.update(_prontidao_coberta(pativas, pcob, reais_e_sombra))
         _processar(sativas, sfontes, sombra.congeladas if sombra is not None else set(), scob, agora, cfg,
                    alertas_escalonados.TransporteObservacao(), obs, None,
                    esc_ligado=cfg.esc.ativo or cfg.esc.observar, pront_ligada=cfg.pront.liga)
     return enviadas
+
+
+def _so_mesma_queda(cobertos: dict, ativas: dict, estado: dict) -> dict:
+    """A prontidão só cobre ``modulo_indisponivel`` do módulo que está ruim desde a manhã."""
+    memoria = estado.get("prontidao") or {}
+    return {k: por for k, por in cobertos.items()
+            if por != prontidao.TIPO or prontidao.mesma_queda(memoria, ativas[k].modulo)}
 
 
 def _prontidao_coberta(pativas: dict, pcob: dict, ativas: dict) -> dict:

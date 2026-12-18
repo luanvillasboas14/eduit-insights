@@ -30,7 +30,8 @@ Sem duplicar alertas:
 - cada causa tem o alerta que já a cobre (executor, keepalive, renovacao, renovacao_suspensa). Se todas
   as causas já estiverem em alertas ativos, a prontidão só fica registrada como coberta, sem aviso;
 - da abertura da agenda até o início do expediente, ``modulo_indisponivel`` (#96) não abre: a prontidão
-  é o aviso dessa fase. Depois das 08:30, enquanto a prontidão estiver ativa, ela cobre a mesma queda.
+  é o aviso dessa fase. Depois das 08:30, enquanto a prontidão estiver ativa, ela cobre a mesma queda:
+  a dos módulos ruins sem interrupção desde a preparação. Módulo que voltou e caiu de novo avisa à parte.
 
 O incidente só nasce antes das 08:30 e acompanha o problema até a recuperação confirmada (mensagem de
 recuperação) ou até o fim da janela (22:30), quando sai sem aviso. No dia seguinte é outro incidente.
@@ -223,9 +224,16 @@ def avaliar(inst: dict, agora: datetime, cfg: ConfigProntidao, memoria: dict, co
         return ativas, fontes  # depois do início do expediente a prontidão não nasce
     lista = causas(inst, agora, et, executor_max_s, keepalive_max_s)
     if not lista:
+        if not antes and "status_publico" in fontes:
+            memoria.pop("dia", None)  # recuperada com o expediente aberto: não renasce à tarde
+            memoria.pop("ruins", None)
         return ativas, fontes
-    memoria["dia"] = hoje
     mods = st.get("modulos") if isinstance(st.get("modulos"), dict) else {}
+    # Módulos ruins sem interrupção desde a preparação: só a queda deles é a mesma da prontidão.
+    ruins = [m for m in ("academico", "financeiro") if not legivel(mods.get(m)) or mods[m]["estado"] != "valida"]
+    if not antes:
+        ruins = [m for m in ruins if m in (memoria.get("ruins") or [])]
+    memoria.update(dia=hoje, ruins=ruins)
     nv = nivel(et, lista, mods)
     estados = "; ".join(f"{_ROTULO[m]}: {mods[m]['estado'] if legivel(mods.get(m)) else 'sem leitura'}"
                         for m in ("academico", "financeiro"))
@@ -248,6 +256,12 @@ def coberta(cobertura: tuple, tipos_ativos: set) -> str | None:
     if cobertura and None not in cobertura and set(cobertura) <= tipos_ativos:
         return ",".join(cobertura)
     return None
+
+
+def mesma_queda(memoria: dict, modulo) -> bool:
+    """A queda deste módulo (rótulo do alerta) é a que a prontidão já avisou? Módulo que voltou e caiu de
+    novo é outra queda e tem o alerta dele."""
+    return any(_ROTULO.get(m) == modulo for m in memoria.get("ruins") or [])
 
 
 def texto_recuperado(inc: dict, agora: datetime) -> str | None:

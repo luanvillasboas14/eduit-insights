@@ -32,7 +32,7 @@ As mesmas em cada horário:
 | 08:20 | crítico | atenção |
 
 **Ciclo de vida do incidente:**
-- só nasce antes das 08:30;
+- só nasce antes das 08:30 e, depois de recuperado com o expediente aberto, não renasce no mesmo dia;
 - segue até a recuperação confirmada, que gera uma mensagem;
 - ou sai sem aviso às 22:30 ou na virada do dia.
 
@@ -41,5 +41,6 @@ As mesmas em cada horário:
 - **Causa já avisada:** cada causa tem o alerta que já a cobre: `executor`, `keepalive`, `renovacao` (bloqueio e falha) e `renovacao_suspensa`. Se **todas** as causas estiverem em alertas ativos, a prontidão fica só como `coberto_por` em `GET /alertas`, sem aviso.
 - **Módulo indisponível:** não tem outro alerta nessa fase e sempre avisa.
 - **Antes das 08:30:** `modulo_indisponivel` (#96) não abre com a prontidão ligada no mesmo canal.
-- **Depois das 08:30:** enquanto a prontidão estiver ativa, ela cobre a mesma queda (`COBERTURA`).
+- **Depois das 08:30:** enquanto a prontidão estiver ativa, ela cobre a mesma queda (`COBERTURA`), isto é, a dos módulos ruins sem interrupção desde a preparação. Módulo que voltou e caiu de novo tem o aviso dele.
+- **Aviso aberto na véspera:** fica congelado até o fim da preparação; segurar o aviso não é recuperação.
 - **Ajuste no #96 incluído aqui:** no modo `observar`, o status dos módulos (`status_publico`) passa a ser lido. Antes, o `observar` do #96 não avaliava `modulo_indisponivel`.
