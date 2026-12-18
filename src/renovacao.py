@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from src import conexao, session_store
+from src import conexao, renovacao_abertura, session_store
 
 # ---------------------------------------------------------------------------
 # Constantes do contrato
@@ -1155,6 +1155,7 @@ def _reabrir_reexpirados(me: dict, mods: dict, expirados: dict, agora: datetime)
 
 def _manter(estado: dict, obs: dict, agora: datetime) -> None:
     _expirar(estado, obs, agora)
+    renovacao_abertura.reavaliar(estado, obs, agora)  # desligado por padrão
     _atualizar_episodio(estado, obs, agora)
 
 
