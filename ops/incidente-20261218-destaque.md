@@ -55,8 +55,10 @@ O ponto comum é o destaque azul. A detecção de cor já existente é reaprovei
    - Folhas não destacadas não mudam.
 2. **Rede, seleção de texto** (`rede_limpa.py`).
    - Recusas de leitura (`nome_nao_exato`, `nome_ambiguo`, `leitura_contraditoria`, `sem_200`, `lista_ilegivel`) com seleção azul detectada na lista ganham **uma** desseleção por espera: um clique numa área branca da lista (`collect_flow._remover_selecao`, que já existia). Sem tecla, sem mudar o filtro, sem nova consulta.
-   - Depois dela, a confirmação recomeça (duas capturas seguidas iguais).
+   - Imediatamente antes do clique, uma captura nova (só pixels) precisa mostrar a seleção ainda presente e o bloco de 60x24 px ainda branco; senão, nenhum clique.
+   - Depois dela, a confirmação recomeça (duas capturas novas e iguais). A espera ganha 25 s uma única vez, limitada pelo prazo global (a espera normal de 20 s não comportava a desseleção e as duas leituras).
    - Sem seleção detectada, nada é clicado. Tráfego concorrente não aciona a desseleção.
+3. **Contradição no menu:** na folha destacada, todas as variantes de leitura são lidas. Folhas conhecidas diferentes entre elas deixam a linha ilegível, e a decisão espera.
 
 ### Testes (`test_destaque_20261218.py`, capturas reais, Tesseract real, na imagem implantada)
 
