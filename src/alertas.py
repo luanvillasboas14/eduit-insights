@@ -44,8 +44,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Protocol
 
-from src import alertas_escalonados, conexao, renovacao, session_store
+from src import alertas_escalonados, conexao, prontidao, renovacao, session_store
 from src.alertas_escalonados import ConfigEscalonada
+from src.prontidao import ConfigProntidao
 
 FALHAS = ("falhou", "incerta", "interrompida")
 EXECUTOR_MAX_PADRAO_S = 180   # ~6 sondas perdidas (o renovador sonda a cada 30 s)
@@ -121,7 +122,9 @@ def motivo_txt(codigo) -> str:
     return _MOTIVO.get(str(codigo), str(codigo).replace("_", " "))
 # Fonte de dados de cada tipo de incidente: sem leitura da fonte, o incidente não abre nem fecha.
 FONTE = {"renovacao": "renovacao", "executor": "renovacao", "estado_ilegivel": "renovacao",
-         "keepalive": "status", "status_ilegivel": "status", **alertas_escalonados.FONTE}
+         "keepalive": "status", "status_ilegivel": "status", **alertas_escalonados.FONTE, **prontidao.FONTE}
+# Tipos com nível (aviso/atenção/crítico): os escalonados (#96) e a prontidão matinal.
+TIPOS_NIVEL = alertas_escalonados.TIPOS + (prontidao.TIPO,)
 
 
 @dataclass(frozen=True)
@@ -130,6 +133,7 @@ class Config:
     keepalive_max_s: int = KEEPALIVE_MAX_PADRAO_S
     intervalo_s: int = INTERVALO_PADRAO_S
     esc: ConfigEscalonada = ConfigEscalonada()  # alertas escalonados: desligados por padrão
+    pront: ConfigProntidao = ConfigProntidao()  # prontidão matinal: desligada por padrão
 
     @classmethod
     def do_ambiente(cls) -> "Config":
@@ -144,6 +148,7 @@ class Config:
             keepalive_max_s=inteiro("SIAA_ALERTA_KEEPALIVE_MAX_S", KEEPALIVE_MAX_PADRAO_S, 60),
             intervalo_s=inteiro("SIAA_ALERTAS_INTERVALO_S", INTERVALO_PADRAO_S, 15),
             esc=ConfigEscalonada.do_ambiente(),
+            pront=ConfigProntidao.do_ambiente(),
         )
 
 
@@ -430,30 +435,71 @@ def ciclo(inst: dict, agora: datetime, cfg: Config, transporte: Transporte, esta
     ativas, fontes = condicoes(inst, agora, cfg)
     congeladas: set = set()
     sombra = None
+    preparo = prontidao.em_preparacao(agora, cfg.pront, inst.get("agenda"))
     if cfg.esc.ativo or cfg.esc.observar:
         memoria = estado.setdefault("escalonados", {})
         memoria["intervalo_s"] = cfg.intervalo_s
-        av = alertas_escalonados.avaliar(inst, agora, cfg.esc, memoria, Condicao)
+        # Na preparação do expediente, modulo_indisponivel espera a prontidão do mesmo canal.
+        segurar = preparo and (cfg.pront.ativo if cfg.esc.ativo else cfg.pront.liga)
+        av = alertas_escalonados.avaliar(inst, agora, cfg.esc, memoria, Condicao, segurar_modulos=segurar)
         if cfg.esc.ativo:
             ativas.update(av.ativas)
             fontes |= av.fontes
             congeladas = av.congeladas
         else:
             sombra = av
-    cobertos = alertas_escalonados.cobertos(ativas, ativas)
+    pativas, pfontes, pcob = {}, set(), {}
+    if cfg.pront.liga:
+        pr, pfontes = prontidao.avaliar(inst, agora, cfg.pront, estado.setdefault("prontidao", {}), Condicao,
+                                        cfg.executor_max_s, cfg.keepalive_max_s)
+        pativas = {k: c for k, (c, _) in pr.items()}
+        pcob = {k: cob for k, (_, cob) in pr.items()}
+    if cfg.pront.ativo:
+        ativas.update(pativas)
+        fontes |= pfontes
+    cobertos = _so_mesma_queda(alertas_escalonados.cobertos(ativas, ativas), ativas, estado)
+    if cfg.pront.ativo:
+        cobertos.update(_prontidao_coberta(pativas, pcob, ativas))
     enviadas = _processar(ativas, fontes, congeladas, cobertos, agora, cfg, transporte, estado, persistir,
-                          esc_ligado=cfg.esc.ativo)
-    if sombra is not None:
+                          esc_ligado=cfg.esc.ativo, pront_ligada=cfg.pront.ativo)
+    if sombra is not None or (cfg.pront.observar and not cfg.pront.ativo):
         obs = estado.setdefault("escalonados_observacao", {})
-        sativas = dict(sombra.ativas)
-        _processar(sativas, fontes | sombra.fontes, sombra.congeladas,
-                   alertas_escalonados.cobertos(sativas, ativas), agora, cfg,
-                   alertas_escalonados.TransporteObservacao(), obs, None, esc_ligado=True)
+        sativas = dict(sombra.ativas) if sombra is not None else {}
+        sfontes = fontes | (sombra.fontes if sombra is not None else set())
+        if cfg.pront.observar:
+            sativas.update(pativas)
+            sfontes |= pfontes
+        reais_e_sombra = {**ativas, **sativas}
+        scob = _so_mesma_queda(alertas_escalonados.cobertos(sativas, reais_e_sombra), sativas, estado)
+        if cfg.pront.observar:
+            scob.update(_prontidao_coberta(pativas, pcob, reais_e_sombra))
+        _processar(sativas, sfontes, sombra.congeladas if sombra is not None else set(), scob, agora, cfg,
+                   alertas_escalonados.TransporteObservacao(), obs, None,
+                   esc_ligado=cfg.esc.ativo or cfg.esc.observar, pront_ligada=cfg.pront.liga)
     return enviadas
 
 
+def _so_mesma_queda(cobertos: dict, ativas: dict, estado: dict) -> dict:
+    """A prontidão só cobre ``modulo_indisponivel`` do módulo que está ruim desde a manhã."""
+    memoria = estado.get("prontidao") or {}
+    return {k: por for k, por in cobertos.items()
+            if por != prontidao.TIPO or prontidao.mesma_queda(memoria, ativas[k].modulo)}
+
+
+def _prontidao_coberta(pativas: dict, pcob: dict, ativas: dict) -> dict:
+    """Prontidão coberta só quando todas as causas já têm alerta ativo (a própria não conta)."""
+    tipos = {c.tipo for c in ativas.values() if c.tipo != prontidao.TIPO}
+    saida = {}
+    for chave in pativas:
+        por = prontidao.coberta(pcob.get(chave, ()), tipos)
+        if por:
+            saida[chave] = por
+    return saida
+
+
 def _processar(ativas: dict, fontes: set, congeladas: set, cobertos: dict, agora: datetime, cfg: Config,
-               transporte: Transporte, estado: dict, persistir, *, esc_ligado: bool) -> list[dict]:
+               transporte: Transporte, estado: dict, persistir, *, esc_ligado: bool,
+               pront_ligada: bool = False) -> list[dict]:
     incidentes: dict = estado.setdefault("incidentes", {})
     enviadas: list[dict] = []
     for chave, cond in ativas.items():
@@ -490,7 +536,7 @@ def _processar(ativas: dict, fontes: set, congeladas: set, cobertos: dict, agora
             inc["coberto_por"] = cobertos[chave]
             continue
         inc.pop("coberto_por", None)
-        escalonado = cond.tipo in alertas_escalonados.TIPOS
+        escalonado = cond.tipo in TIPOS_NIVEL
         if not inc["avisado"]:
             msg = {"evento": "alerta", "tipo": cond.tipo, "texto": cond.texto, "em": conexao.iso(agora),
                    "id_entrega": id_entrega(cond.tipo, inc["referencia"], "alerta")}
@@ -515,9 +561,13 @@ def _processar(ativas: dict, fontes: set, congeladas: set, cobertos: dict, agora
                     persistir(estado)
     for chave in [k for k in incidentes if k not in ativas]:
         inc = incidentes[chave]
-        escalonado = inc.get("tipo") in alertas_escalonados.TIPOS
-        if escalonado and not esc_ligado:
+        escalonado = inc.get("tipo") in TIPOS_NIVEL
+        ligado = pront_ligada if inc.get("tipo") == prontidao.TIPO else esc_ligado
+        if escalonado and not ligado:
             del incidentes[chave]  # proposta desligada: some sem aviso (nada a confirmar)
+            continue
+        if prontidao.descartar(inc, agora, cfg.pront):
+            del incidentes[chave]  # outro dia ou fim do expediente: sai sem aviso
             continue
         if chave in congeladas:
             continue  # estado neutro (agenda fechada, pausa, sem dados): nem fecha nem recupera
@@ -530,6 +580,7 @@ def _processar(ativas: dict, fontes: set, congeladas: set, cobertos: dict, agora
         msg = {"evento": "recuperado", "tipo": inc.get("tipo"), "em": conexao.iso(agora),
                "id_entrega": id_entrega(str(inc.get("tipo")), str(inc.get("referencia")), "recuperado"),
                "texto": alertas_escalonados.texto_recuperado(inc, agora)
+               or prontidao.texto_recuperado(inc, agora)
                or f"SIAA: {inc.get('rotulo', chave)} normalizado às {_hora(agora)} "
                   f"(incidente aberto em {_hora(aberto)})."}
         if _enviar(transporte, msg):
@@ -551,7 +602,7 @@ def executar_uma_vez(cfg: Config, transporte: Transporte, agora: datetime | None
     path = path or estado_path()
     agora = agora or datetime.now(timezone.utc)
     estado = ler_incidentes(path)
-    enviadas = ciclo(coletar(cfg.esc.ativo), agora, cfg, transporte, estado,
+    enviadas = ciclo(coletar(cfg.esc.ativo or cfg.esc.observar or cfg.pront.liga), agora, cfg, transporte, estado,
                      persistir=lambda e: conexao.gravar_json_atomico(path, e))
     estado["avaliado_em"] = conexao.iso(agora)
     estado["intervalo_s"] = cfg.intervalo_s
@@ -578,7 +629,7 @@ def publico(path: Path | None = None) -> tuple[dict, int]:
         return {"ok": False, "erro": "estado_ilegivel"}, 503
     abertos = [{k: inc.get(k) for k in _CAMPOS_ABERTO}
                | ({"nivel": alertas_escalonados.NIVEIS.get(inc.get("nivel"), "aviso")}
-                  if inc.get("tipo") in alertas_escalonados.TIPOS else {})
+                  if inc.get("tipo") in TIPOS_NIVEL else {})
                for inc in dados["incidentes"].values()
                if isinstance(inc, dict) and inc.get("avisado") and inc.get("ocorrencia")]
     abertos.sort(key=lambda x: str(x.get("aberto_em") or ""))
@@ -603,7 +654,8 @@ def main(argv: list[str] | None = None) -> int:
     transporte = TransporteRegistro()
     print(f"[alertas] destino=painel (GET /alertas) executor_max_s={cfg.executor_max_s} "
           f"keepalive_max_s={cfg.keepalive_max_s} intervalo_s={cfg.intervalo_s} "
-          f"escalonados={'ligados' if cfg.esc.ativo else 'observacao' if cfg.esc.observar else 'desligados'}",
+          f"escalonados={'ligados' if cfg.esc.ativo else 'observacao' if cfg.esc.observar else 'desligados'} "
+          f"prontidao={'ligada' if cfg.pront.ativo else 'observacao' if cfg.pront.observar else 'desligada'}",
           flush=True)
     while True:
         try:
