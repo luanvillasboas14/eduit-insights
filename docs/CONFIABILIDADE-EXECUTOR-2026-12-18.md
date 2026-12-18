@@ -28,7 +28,8 @@ Acadêmico é crítico, Financeiro é secundário e Inscrições fica fora da re
    errados em 70 células parecidas com o alvo (ex.: `206` e `208` lidos como `200`).
 4. **R3 e R4 cobrem pouco do histórico:** R3 entraria em 11 de 46 falhas e R4 em 2 de 46. Para 33 das 46, nada
    desta rodada se aplica: 16 são de login ou prazo, e as outras são 302, filtro da Rede ou causas antigas.
-5. **O maior ganho provável não é visual.** Todas as 52 falhas terminaram esperando uma pessoa. O próximo passo
+5. **O maior ganho provável não é visual: é a abertura do dia**, que concentrou 72 % do tempo perdido do Acadêmico na
+   observação de 72 h. Todas as 52 falhas terminaram esperando uma pessoa. O próximo passo
    com mais efeito é recuperar e avisar mais cedo, começando por medir em sombra o que R3 e R4 fariam.
 
 ## 1. Comparação dos motores
@@ -179,28 +180,43 @@ Em 18/12 a sessão só voltou às 10:48. Estar pronto às 08:30 seria **possíve
 **Comparação das versões:** nas capturas existentes, OCR otimizado e híbrido empatam com o #103. A recuperação técnica
 abre novas tentativas em 11 falhas, e a combinação não aumenta esse número.
 
-## 9. Observação de 72 h (prévia)
+## 9. Observação de 72 h (definitiva)
 
-A observação termina às 15:58 BRT de 18/12. A prévia foi feita em cópias dos dados até 13:41 BRT.
+De 15/12 15:58 a 18/12 15:58 BRT: 912 pings, sem duplicados, sem linha ilegível e sem lacuna durante o dia. Disponibilidade é
+o tempo com sessão válida dentro da janela.
 
-| Janela 08:30–22:30 | Acadêmico | Financeiro |
-|---|---|---|
-| 16/12 (antes do #93) | 51,0 % | 0 % |
-| 17/12 (#93) | 94,2 % | 95,5 % |
-| 18/12, parcial (#93 até 10:37, depois #103) | 55,2 % | 57,5 % |
-| Pronto às 08:30 | 0 de 3 dias | 0 de 3 dias |
+| Janela 08:30–22:30 | Acadêmico | Financeiro | Espera desde 08:30 |
+|---|---|---|---|
+| 15/12, só o fim da tarde | 11,1 % | 13,0 % | — |
+| 16/12 (antes do #93) | 51,0 % | 0 % | Acadêmico 270 min; Financeiro não voltou |
+| 17/12 (#93 desde 08:51) | 94,2 % | 95,5 % | 30 min |
+| 18/12 até 15:58 (#103 desde 10:37) | 68,4 % | 70,0 % | 139 min |
 
-Depois do #103 (10:37 BRT): Acadêmico com uma queda às 12:33, recuperada sozinha em 7,5 min. Financeiro sem queda.
-São ~3 h de dados: não sustentam comparação com o período anterior.
+| Execuções por versão | Concluídas |
+|---|---|
+| Antes do #93 | 1 de 6 |
+| #93 | 3 de 5 |
+| #103 | 2 de 2 |
+
+**O que os dados mostram:**
+- **A abertura é o maior problema.** De 16 a 18/12, o Acadêmico ficou ~607 min sem sessão na janela, e ~438 min (72 %) foram
+  antes da primeira sessão do dia. Em nenhum dos 3 dias ele estava pronto às 08:30.
+- **Durante o dia a recuperação melhorou.** Nas quatro quedas do Acadêmico dentro da janela com retorno registrado, três
+  voltaram sem intervenção humana: duas por renovação automática e uma com a mesma sessão. O retorno mediano foi de
+  12,4 min.
+- **Depois do #103:** uma queda do Acadêmico às 12:33, recuperada sozinha em 7,5 min. O Financeiro não caiu em 5 h 09.
+- Desde 17/12 há sinal registrado para cada queda, somando os dois módulos: seis de sessão expirada e uma de SIAA fora do ar.
+
+**Limite:** são dois dias e meio úteis, com três versões diferentes. A melhora coincide com as versões, mas não prova que elas
+sejam a única causa.
 
 ## 10. Riscos e limites
 
-- **Tesseract local 5.4; servidor 5.3.** 23 casos de teste de leitura falham nesta máquina também no código
-  implantado, sem alteração. As branches precisam rodar na imagem do executor antes de qualquer merge.
+- **As 23 falhas de teste estão explicadas** (seção 12). Nenhuma é defeito do executor.
 - O #103 foi desenvolvido sobre parte destas capturas, o que favorece a linha de base.
 - A validação da Rede é pequena: 21 células claras e 6 selecionadas.
 - As duas leituras do Paddle vêm do mesmo modelo; não são independentes.
-- R3, R4 e independência nunca rodaram na tela real.
+- R3 e R4 foram validados em ambiente controlado (seção 13), **nunca no Windows App**.
 - A imagem do executor passaria de 1,96 GB para ~2,9 GB com o Paddle [estimativa].
 
 ## 11. Ordem recomendada
@@ -215,3 +231,101 @@ Cada passo exige autorização própria. Confirmar o resultado antes do seguinte
 6. Paddle só se a sombra mostrar recusas que ele resolveria. Prazo maior só com as métricas em mãos.
 
 #83, #94, #99 e #102 continuam propostas separadas. O #94 corrige um travamento do renovador e pode ir antes de tudo.
+
+## 12. Testes na imagem do executor (Tesseract 5.3)
+
+Contêiner descartável da imagem `313671c5`, sem rede, sem segredos e sem volumes de produção. Foram comparados o código
+implantado e as três branches do executor juntas. Os conflitos entre elas são só de linhas vizinhas.
+
+**Resultado:** 70 suítes, 1.131 testes. Passaram direto 64 suítes. As outras 6 têm causa no ambiente de teste ou no
+próprio teste, e todas passaram depois de corrigida a condição. **Nenhuma regressão das branches.**
+
+| Suíte | Por que falhou na imagem | Código implantado na imagem | Com a condição corrigida |
+|---|---|---|---|
+| `test_destaque_20261218` | depende da velocidade | mesma falha | 14/14 na imagem |
+| `test_ciclo_vida_executor` | faltava `--init`, que a produção usa | mesma falha | 3/3 na imagem, código implantado |
+| `test_canvas_login_actions` | usa a fonte Arial do Windows | mesma falha | 69/69 no Windows |
+| `test_probe_origin` | a pasta `lab/` não vai na imagem | mesma falha | 7/7 no Windows |
+| `test_prova_producao` | os scripts `.ps1` não vão na imagem | mesma falha | 2/2 no Windows |
+| `test_sanitizacao_logon` | montagem somente leitura | passa | 11/11 na imagem |
+
+**Causa das 23 falhas locais:**
+
+| Falhas | Causa | Situação |
+|---|---|---|
+| 21 | Tesseract 5.4 na máquina local; com o 5.3 da imagem, passam | nada a corrigir no produto |
+| 2 (`test_destaque_20261218`) | a mesma, e também falham na imagem porque dependiam da velocidade da máquina | corrigido em `fix/testes-dependentes-de-tempo`: 14 de 14 na imagem |
+
+Os dois testes conferem que o clique é cancelado quando a tela muda. Eles supunham que só caberia uma leitura em 5 s.
+Com leitura rápida cabe uma segunda, que confirma a seleção em captura nova e faz um único clique, como previsto. O
+cancelamento funcionou nos dois.
+
+## 13. Validação de R3 e R4 em ambiente controlado
+
+**R4 [fato: 13 de 13 cenários]** — a API e o renovador reais conversaram por HTTP local, com relógio virtual. Só a prova
+(navegador e SIAA) foi simulada.
+
+| Cenário | Resultado |
+|---|---|
+| API nova e executor novo | a segunda execução sai após a espera, **sem login**, e conclui |
+| Só um dos lados atualizado, ou opção desligada em um deles | bloqueio igual ao de hoje |
+| API volta à versão atual no meio | bloqueio igual ao de hoje |
+| API reiniciada; resposta perdida e reentregue | uma única execução |
+| Executor cai no meio | `interrompida`, sem repetir |
+| Mesma falha duas vezes; portal perdido | para e espera uma pessoa |
+| Oito sondagens ao mesmo tempo | uma só recebe trabalho |
+| Motivos diferentes | no máximo 3 execuções, um único login |
+
+**R3 [fato: 4 de 4]** — sobre a captura real com as duas consultas abertas, com OCR verdadeiro e a tela reagindo aos
+cliques. As abas fecham com um clique cada, nenhum clique cai fora do “×” e o estado final é reconhecido. Uma aba que não
+responde recebe um clique só e o fluxo para.
+
+**Limites encontrados:**
+- A página do Financeiro tem um **botão** “Consulta Acadêmica” na faixa onde o código procura abas. Desabilitado, não é
+  lido. Habilitado, o R3 para sem clicar. O fluxo busca com o campo vazio, então o botão fica desabilitado.
+- Uma dica flutuante do Windows sobre o menu deixa a árvore “incerta”. R4 espera até 5 leituras; se ela não sumir, para.
+- Nenhuma das telas de login testadas foi confundida com o portal autenticado.
+
+## 14. As 16 falhas de login ou prazo
+
+**Antes do #82 (15/12): 16 falhas em 79 execuções. Depois: 13 logins, 13 certos.** A amostra ainda é pequena: com a taxa
+antiga, 13 acertos seguidos ocorreriam por acaso em cerca de 5 % das vezes.
+
+| Execução | Causa | Evidência | Correção implantada |
+|---|---|---|---|
+| `rn-1b029e27` (17/11) | o canvas foi recriado durante a leitura | comprovada | sim |
+| `rn-15126860` (20/11) | a sessão local expirou ao conectar | comprovada | sim (#29) |
+| `rn-5da0629e` (20/11) | página de login aberta havia ~9 h | comprovada | sim (#28, #30) |
+| `rn-a27eeaaf` (26/11) | portal autenticado sem o endereço lido | hipótese | provável (#68) |
+| `rn-8905d8fb` (26/11) | janela do Edge pequena | hipótese, captura perdida | provável (#40, #41) |
+| `rn-e5d0405a`, `rn-87dafc3e` (27/11) | janela do Edge pequena | comprovada | sim (#40, #41) |
+| `rn-ea35641e` (27/11) | regressão do #40 na tela de logon | comprovada | sim (#41) |
+| `rn-280df26f` (02/12) | sessão remota desconectada | causa da queda desconhecida | parcial (#80, #81) |
+| `rn-51a21e23` (07/12) | portal autenticado sem o endereço lido | forte | sim (#68) |
+| `rn-f1dc7cff` (10/12) | Edge remoto em branco por mais de 20 s | comprovada | **não** |
+| `rn-f85bf395` (10/12) | Windows App ainda carregando | comprovada | sim (#73) |
+| `rn-c42bcd7f` (14/12) | parada na lista de dispositivos | forte | sim (#74) |
+| `rn-21f9433a`, `rn-94e52173`, `rn-8c60e3d0` (14/12) | leitura do canvas errado | forte; nunca reproduzida | provável (#78, no #82) |
+
+**Padrão encontrado:** `rn-280df26f`, `rn-f1dc7cff` e `rn-f85bf395` foram pedidas entre 46 e 70 s depois de reiniciar o
+executor. Pedidos feitos 2 min 35 s, 10 min e 13 min após o reinício funcionaram. A causa não está provada, mas a regra é
+barata: **esperar pelo menos 5 min após um deploy ou reinício antes de renovar.**
+
+**Risco que continua:** a tela desconhecida tem limite de 20 s. Nas últimas execuções o reconhecimento levou até 17,4 s
+(`rn-efd5a9c4`). Proposta para decisão: dar espera própria, sem clique e sem credencial, ao Edge em branco, como já existe
+para “carregando aplicativo”. Não foi implementada.
+
+## 15. Threads do OCR
+
+O Tesseract usa 4 threads por leitura. Medição na imagem, com a mesma captura e o mesmo texto lido nos dois casos:
+
+| Leitura da lista da Rede | 1 thread | 4 threads (atual) |
+|---|---|---|
+| Medianas de cada rodada | 2,7 a 3,3 s | 3,0 a 6,9 s |
+| Pior caso | 3,4 s | 7,9 s |
+
+- Em produção, a mediana por execução ficou entre 4,4 e 8,4 s na maioria dos casos.
+- Com pouca CPU a diferença cresce: a leitura do menu passou de 0,85 s para 28 s no contêiner de baixa prioridade.
+- O provedor retém de 11 a 16 % da CPU do servidor das 8h às 17h. **Não** houve correlação entre essa retenção e o tempo
+  de leitura (r = 0,02).
+- Opção `SIAA_OCR_UMA_THREAD=1`, desligada por padrão, em `perf/ocr-uma-thread`. O ganho em execução real é **estimado**.

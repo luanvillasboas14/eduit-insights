@@ -1428,6 +1428,16 @@ Trocar o motor não se justifica agora. R3 entraria em 11 de 46 falhas do histó
 | `feat/camada-visual` | leitura centralizada de menu e Rede | `feat/executor-linux` |
 | `analise/base-visual-ocr` | base rotulada, comparação e simulador | `feat/camada-visual` |
 
-**Pendente:**
-- **Testes na imagem do executor** (Tesseract 5.3), antes de qualquer merge.
-- **Relatório final das 72 h:** a observação termina às 18:58:47Z de 18/12. Só a prévia foi feita.
+**Concluído em 18/12, à tarde:**
+- **Imagem do executor:** 70 suítes e 1.131 testes com #104, #106 e #107 juntos, sem regressão. As 23 falhas locais vêm do
+  Tesseract 5.4. Dois desses testes também dependiam da velocidade da máquina (corrigidos no #109).
+- **R4:** 13 de 13 cenários com API e renovador reais e SIAA simulado. **R3:** 4 de 4 sobre captura real. Nada no Windows App.
+- **16 falhas de login ou prazo:** todas anteriores ao #82. Depois dele, 13 logins certos em 13. Continua aberto só o Edge
+  remoto em branco (`rn-f1dc7cff`).
+- **72 h:** relatório definitivo na seção 9. A abertura do dia concentrou 72 % do tempo perdido do Acadêmico.
+- **PRs novos, em rascunho:** #109 (teste) e #110 (`SIAA_OCR_UMA_THREAD`, desligada).
+
+**Regra operacional sugerida:** esperar pelo menos 5 min após reiniciar o executor antes de renovar.
+
+**Pendente (cada item exige autorização):** merges, implantação desligada, prova assistida do R3 e decisão sobre a espera do
+Edge em branco.
