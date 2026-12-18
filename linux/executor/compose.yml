@@ -30,6 +30,8 @@ services:
       SIAA_PRONTIDAO_EXECUTOR: ${SIAA_PRONTIDAO_EXECUTOR:-}
       # Tesseract com uma thread (mesmo texto; não degrada quando falta CPU). Vazio (padrão) = como hoje.
       SIAA_OCR_UMA_THREAD: ${SIAA_OCR_UMA_THREAD:-}
+      # Segunda leitura da Rede quando a primeira, válida, tomou a janela inteira. Vazio = como hoje.
+      SIAA_REDE_CONFIRMACAO_LENTA: ${SIAA_REDE_CONFIRMACAO_LENTA:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos
