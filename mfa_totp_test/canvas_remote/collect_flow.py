@@ -2129,11 +2129,16 @@ def _ponto_vazio(view: View, layout) -> tuple[float, float] | None:
     return None
 
 
-def _remover_selecao(page, view: View, spec: dict, log: RunLog, deadline: float | None) -> View | None:
+def _remover_selecao(page, view: View, spec: dict, log: RunLog, deadline: float | None,
+                     confirmar_antes: bool = False) -> View | None:
     """Um clique numa área vazia da lista, só se o texto da lista estiver selecionado.
 
     Devolve a nova captura, ou None se não houve seleção, área vazia segura ou
     clique. Não fecha a Rede, não muda o filtro e não aperta tecla.
+
+    ``confirmar_antes``: imediatamente antes do clique, uma captura nova (só pixels, sem OCR) precisa
+    mostrar a mesma seleção azul na caixa da lista e o bloco do clique ainda inteiramente branco;
+    senão, nenhum clique (uma linha nova pode ter chegado ali e o clique abriria os detalhes).
     """
     rede = _rede(view)
     if rede is None:
@@ -2151,6 +2156,20 @@ def _remover_selecao(page, view: View, spec: dict, log: RunLog, deadline: float 
     if ponto is None:
         log.diagnostics.append(f"selecao na lista ({antes}) sem area vazia para desselecionar")
         return None
+    if confirmar_antes:
+        import numpy as np
+
+        fresca = refresh(page)
+        largura, altura = _AREA_VAZIA
+        x0, y0 = int(ponto[0] - largura / 2), int(ponto[1] - altura / 2)
+        bloco = fresca.bgr[y0:y0 + altura, x0:x0 + largura]
+        branco = bloco.shape[:2] == (altura, largura) and int(np.min(bloco)) >= 235
+        ainda = _regioes_selecionadas(fresca.bgr, caixa)
+        if not branco or not ainda or (fresca.shot_w, fresca.shot_h) != (view.shot_w, view.shot_h):
+            log.diagnostics.append(f"desselecao cancelada antes do clique branco={'sim' if branco else 'nao'} "
+                                   f"selecao={ainda}")
+            return None
+        view = fresca
     click_shot(view, ponto[0], ponto[1])
     _pause(0.4, deadline)
     nova = refresh(page)

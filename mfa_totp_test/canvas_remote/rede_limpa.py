@@ -811,6 +811,10 @@ def _parar_com_recorte(view, spec: dict, log, motivo: str, **contagens) -> None:
 # tecla, sem mudar o filtro, sem nova consulta). Depois dela a confirmação recomeça (duas capturas
 # seguidas iguais). Nenhuma regra de aceitação muda; sem seleção detectada, nada é clicado.
 RECUSAS_DE_LEITURA = ("nome_nao_exato", "nome_ambiguo", "leitura_contraditoria", "sem_200", "lista_ilegivel")
+# Depois da desseleção, a espera ganha este acréscimo (uma vez, sempre limitado pelo prazo global): a
+# desseleção (~8 s) e as duas leituras novas não cabem nos 20 s da espera normal (às 07:30 de 18/12 as
+# 3 leituras levaram ~24 s).
+ESPERA_APOS_DESSELECAO_S = 25.0
 
 
 def _desselecionar_se_preciso(page, view, spec: dict, log, motivo: str, usada: bool,
@@ -820,7 +824,7 @@ def _desselecionar_se_preciso(page, view, spec: dict, log, motivo: str, usada: b
 
     if usada or motivo not in RECUSAS_DE_LEITURA or view is None:
         return False
-    nova = cf._remover_selecao(page, view, spec, log, deadline)
+    nova = cf._remover_selecao(page, view, spec, log, deadline, confirmar_antes=True)
     if nova is None:
         return False
     nota = f"rede_limpa modulo={spec['modulo']} desselecao=feita motivo_antes={motivo}"
@@ -858,6 +862,9 @@ def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova
             break  # linhas não somem da lista: esperar não resolve
         if _desselecionar_se_preciso(page, view, spec, log, motivo, desselecao, deadline):
             desselecao, anteriores = True, ()
+            limite = time.perf_counter() + ESPERA_APOS_DESSELECAO_S
+            if deadline is not None:
+                limite = min(limite, deadline)
             continue
         if ys and _mesmas_posicoes(ys, anteriores):
             nota = (f"rede_limpa modulo={spec['modulo']} linhas_depois={total} "
@@ -1137,6 +1144,9 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
             break  # linhas não somem da lista: esperar não resolve
         if _desselecionar_se_preciso(page, view, spec, log, motivo, desselecao, deadline):
             desselecao, anterior = True, None
+            limite = time.perf_counter() + ESPERA_APOS_DESSELECAO_S
+            if deadline is not None:
+                limite = min(limite, deadline)
             continue
         if y is not None and anterior is not None and abs(y - anterior) <= TOL_LINHA:
             nota = f"rede_limpa modulo={spec['modulo']} linhas_depois={total} requisicao_nova=confirmada"

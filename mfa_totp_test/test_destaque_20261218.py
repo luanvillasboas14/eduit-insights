@@ -95,6 +95,46 @@ class MenuFolhaDestacadaTest(unittest.TestCase):
         self.assertTrue(all(i.texto and "academica" not in i.texto for i in outras))
 
 
+class MenuContradicaoTest(unittest.TestCase):
+    """Folha destacada: variantes que leem folhas conhecidas diferentes deixam a linha ilegível."""
+
+    def _folha(self):
+        bgr = _tela("menu_linux", _MENUS[0], (0, 167), 322)
+        arv = ma.arvore(bgr, _REGIAO, shot_w=_W, shot_h=_H)
+        return bgr, next(i for i in arv.itens if i.selecionado and i.nivel == 2)
+
+    def _ler(self, textos):
+        from remoteapp_ocr import OcrLine
+
+        fila = list(textos)
+
+        def ocr(_img, *_a, **_k):
+            t = fila.pop(0) if len(fila) > 1 else fila[0]
+            return [OcrLine(t, 20.0, 6.0, 40, 12, 0.0, 0.0, 40.0, 12.0)]
+
+        bgr, folha = self._folha()
+        with patch("remoteapp_ocr.ocr_lines_from_bgr_crop", side_effect=ocr):
+            return ma.ler_rotulo_tesseract(bgr, folha, 322, _W, _H, ma.FOLHAS_CONHECIDAS)
+
+    def test_variantes_contraditorias_ficam_ilegiveis(self) -> None:
+        texto, ponto = self._ler(["Consulta Acadêmica", "Consulta Envio De Dados Para O Campus V"])
+        self.assertEqual((texto, ponto), (None, None))
+
+    def test_variantes_coerentes_e_prefixo_valem(self) -> None:
+        texto, _ponto = self._ler(["Consulta", "Consulta Acadêmica", "Consulta Academica"])
+        self.assertEqual(texto, "consulta academica")
+
+    def test_linha_ilegivel_faz_a_decisao_esperar(self) -> None:
+        def ler(bgr, item, x_fim, sw, sh, conhecidos=()):
+            if item.selecionado and item.nivel == 2:
+                return None, None
+            return ma.ler_rotulo_tesseract(bgr, item, x_fim, sw, sh, conhecidos)
+
+        arv = ma.arvore(_tela("menu_linux", _MENUS[0], (0, 167), 322), _REGIAO, shot_w=_W, shot_h=_H, ler=ler)
+        d = _decidir(arv, "academico")
+        self.assertEqual((d.acao, d.motivo), ("aguardar", "item de consulta ilegivel"))
+
+
 class RedeSelecaoRealTest(unittest.TestCase):
     def test_selecao_explica_a_recusa(self) -> None:
         sel, des = _vista(_SEL), _vista(_DES)
@@ -102,13 +142,14 @@ class RedeSelecaoRealTest(unittest.TestCase):
         ys, motivo = rl.avaliar_requisicoes_buscar(rl.ler_lista(des, ACAD), ACAD)
         self.assertEqual((motivo, len(ys)), ("ok", 2))
 
-    def _aguardar(self, telas: list[str], avaliar=None, espera: float = 5.0):
+    def _aguardar(self, telas: list, avaliar=None, espera: float = 5.0):
+        """``telas``: nomes de fixture ou funções que devolvem a View (para capturas alteradas)."""
         fila = list(telas)
         cliques: list[tuple[float, float]] = []
 
         def proxima(_p):
-            nome = fila.pop(0) if len(fila) > 1 else fila[0]
-            return _vista(nome)
+            item = fila.pop(0) if len(fila) > 1 else fila[0]
+            return item() if callable(item) else _vista(item)
 
         log = RunLog()
         extras = [patch.object(rl, "avaliar_requisicoes_buscar", side_effect=avaliar)] if avaliar else []
@@ -126,7 +167,9 @@ class RedeSelecaoRealTest(unittest.TestCase):
                     p.stop()
 
     def test_uma_desselecao_e_a_confirmacao_recomeca(self) -> None:
-        linha, cliques, log = self._aguardar([_SEL, _DES, _DES, _DES], espera=900.0)
+        # leitura recusada, captura de confirmação (ainda selecionada), captura depois do clique e duas
+        # leituras novas. Espera normal de 1 s: só cabe porque a desseleção estende a espera uma vez.
+        linha, cliques, log = self._aguardar([_SEL, _SEL, _DES, _DES, _DES], espera=1.0)
         self.assertIsInstance(linha, rl.LinhaNova)
         self.assertEqual(len(linha.posicoes), 2)
         self.assertEqual(len(cliques), 1)
@@ -134,6 +177,23 @@ class RedeSelecaoRealTest(unittest.TestCase):
         self.assertGreater(y, 110 + 280)  # canvas: linhas em y ~ 300–320  # área branca abaixo das linhas, dentro da lista
         self.assertTrue(any("desselecao=feita motivo_antes=nome_nao_exato" in d for d in log.diagnostics))
         self.assertTrue(any("selecao do texto da lista removida" in r for r in log.recoveries))
+
+    def test_area_que_mudou_antes_do_clique_cancela(self) -> None:
+        """A captura de confirmação mostra a área de clique ocupada: nenhum clique."""
+        def ocupada():
+            v = _vista(_SEL)
+            v.bgr[400:800, 1447:1900] = 128  # uma "linha" cobrindo a área branca da lista
+            return v
+
+        res, cliques, log = self._aguardar([_SEL, ocupada, _SEL])
+        self.assertEqual(res, "rede limpa nome nao exato")
+        self.assertEqual(cliques, [])
+        self.assertTrue(any("desselecao cancelada antes do clique branco=nao" in d for d in log.diagnostics))
+
+    def test_selecao_que_sumiu_antes_do_clique_cancela(self) -> None:
+        res, cliques, log = self._aguardar([_SEL, _DES, _SEL], avaliar=None)
+        self.assertEqual(cliques, [])
+        self.assertTrue(any("desselecao cancelada antes do clique" in d for d in log.diagnostics))
 
     def test_selecao_que_persiste_para_com_um_unico_clique(self) -> None:
         res, cliques, log = self._aguardar([_SEL])

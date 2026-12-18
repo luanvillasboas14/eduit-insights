@@ -292,6 +292,10 @@ def ler_rotulo_tesseract(bgr, item: ItemMenu, x_fim: int, shot_w: int, shot_h: i
                 a, b = max(0, bx0 - margem), min(shot_w, bx1 + margem)
                 variantes.append((invertida[max(0, item.topo - margem):min(shot_h, item.base + 1 + margem), a:b], a, escala))
     variantes += [(binario, x0, 3.0), (binario, x0, 4.0), (original, x0, 2.0)]
+    # Folha destacada: todas as variantes são lidas; duas folhas conhecidas DIFERENTES entre elas é
+    # contradição e a linha fica ilegível (a decisão espera, nunca escolhe).
+    todas = item.selecionado and item.nivel == 2 and bool(conhecidos)
+    achadas: dict[str, tuple] = {}
     primeira = (None, None)
     for imagem, deslocamento, escala in variantes:
         h, w = imagem.shape[:2]
@@ -307,11 +311,23 @@ def ler_rotulo_tesseract(bgr, item: ItemMenu, x_fim: int, shot_w: int, shot_h: i
             esquerda = deslocamento + min(linha.box_left for linha in lidas)
             direita = deslocamento + max(linha.box_right for linha in lidas)
             lido = (texto, ((esquerda + direita) / 2, item.cy))
-            if not conhecidos or not _desconhecido(texto, conhecidos):
+            if todas:
+                canonica = _folha_canonica(texto, conhecidos)
+                if canonica is not None:
+                    achadas.setdefault(canonica, lido)
+            elif not conhecidos or not _desconhecido(texto, conhecidos):
                 return lido
             if primeira[0] is None:
                 primeira = lido
+    if todas and achadas:
+        return next(iter(achadas.values())) if len(achadas) == 1 else (None, None)
     return primeira
+
+
+def _folha_canonica(texto: str, conhecidos: tuple[str, ...]) -> str | None:
+    """Letras da folha conhecida com que ``texto`` se parece (variações de pontuação são a mesma)."""
+    parecidas = {re.sub(r"[^a-z]", "", c) for c in conhecidos if not _desconhecido(texto, (c,))}
+    return next(iter(parecidas)) if len(parecidas) == 1 else ("ambigua" if parecidas else None)
 
 
 def arvore(bgr, regiao: tuple[int, int, int, int], *, shot_w: int, shot_h: int, ler=None) -> Arvore:
