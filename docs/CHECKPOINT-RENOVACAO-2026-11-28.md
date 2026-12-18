@@ -1378,14 +1378,36 @@ Detalhes, reproduções, fases 3 a 7 e frente nova: `ops/incidente-20261218-dest
 | Sem a herdada (29,9 min) | 97,7 % | 99,1 % |
 | Outras perdas | 503 das 19:27 BRT: 12,4 min (voltou sozinho); automática das 21:23 BRT: 6,4 min | automática das 12:51 BRT: 7,5 min |
 
+### Implantação do #103 e recuperação (horários em UTC)
+
+| Hora | Passo | Resultado |
+|---|---|---|
+| 13:30–13:33 | Backup `/var/lib/siaa-retencao/pre-exec-103-20261218/` | Imagem `fcf6414f` marcada `siaa-executor-linux:pre-103-20261218` e salva em `executor.tar.gz` (`gzip -t` ok). Também: montagens, hostconfig, nomes das variáveis, flags, hashes de 119 `.py`, `compose.yml`, estados da renovação, alertas e conexão, `SHA256SUMS`. |
+| 13:35:01 | Renovação suspensa | v81 → v82. Sem `execucao_atual`, sem `atual.json`, trava livre, nenhuma prova em execução. |
+| 13:35 | Merge do #103 com `--match-head-commit 56eff35` | `feat/executor-linux` = `9039eae` (pais `e1bce46` e `56eff35`). Árvore `31705fa`, **idêntica à testada**. |
+| 13:35:29 | Deploy único (`deployService`, por túnel temporário) | O cliente esgotou o tempo, como antes; **não repetido**. Contêiner novo às 13:37:54Z, imagem `313671c5`, RestartCount 0, checkout em `9039eae`. Túnel fechado. |
+| 13:38–13:40 | Verificações | 120 `.py` sem divergência em relação ao checkout do merge. Em relação ao backup, só `collect_flow.py`, `rede_limpa.py` e `menu_arvore.py` mudaram, e o teste novo foi incluído. Montagens e binds iguais (só a ordem mudou); nomes das variáveis e flags iguais (`SIAA_RENOVACAO=1`, publicação 0). Única porta publicada: 6080, em 127.0.0.1. CDP Chrome/158, Xvfb, VNC, websockify, renovador e `sessao_virtual.sh` ativos; uma aba do Windows App. |
+| 13:40:17 | Renovação retomada | v83 (`ativa=true`, `suspensa=false`), igual à v81. |
+| 13:40:28 | Renovar agora único `rn-a505dae2`, `[academico, financeiro]`, HTTP 201 | `concluida` / `completo`. Detalhes abaixo. |
+
+- **Login:** autenticação nova com TOTP remoto; login concluído em t = 100,6 s.
+- **Acadêmico:**
+  - menu de 50,6 s, com a árvore lendo a folha destacada (`consulta_academica:folha*`);
+  - coleta 200, consulta 200 com 4 iframes, **publicação ok**.
+- **Financeiro:** coleta 200; consulta 200 com 0 vencidos, 1 a vencer e 30 pagos; **publicação ok** (`vinculo=sonda_da_publicacao`).
+- **Coleta total:** 437 s.
+- **Desseleção na Rede:** não foi exercitada (a seleção não ocorreu).
+- **Episódio `ep-4a39a1f07a3d`:** encerrado. O alerta "Renovação SIAA bloqueada" foi recuperado às 13:49:06Z; nenhum incidente aberto.
+- **Pings:** 200 nos dois módulos às 13:48:44Z (`visao_aberta`) e às 13:56:15Z (`ping_ok`). Inscrições continua 302, fora da renovação, como antes.
+- **Preservação:** `/var/lib/siaa-retencao/recuperacao-20261218-rn-a505dae2/` (log, `renovador.log`, estados, pings, `SHA256SUMS`). Intervenções anotadas em `observacao-72h-20261215/NOTA.txt`; o observador continua ativo (PID 1216088).
+
+### Rollback do #103
+
+1. Revert do merge `9039eae` em `feat/executor-linux` e um deploy único do executor.
+2. Alternativa imediata: `docker load` de `pre-exec-103-20261218/executor.tar.gz` (imagem `siaa-executor-linux:pre-103-20261218`).
+
 ### Estado ao encerrar
 
-- Acadêmico e Financeiro sem sessão.
-- Episódio bloqueado (orçamento 1 de 3), alerta de renovação aberto.
-- Tela remota: menu recolhido, sem seleção na Rede, nó ainda destacado e portal autenticado.
-- Observador de 72 h ativo.
-- **Intervenção registrada:** a prova do #103 atravessou a tela residual sem normalização prévia. Ela não publicou, então a sessão de produção continua sem cookies novos.
-- **Recuperação pendente de decisão:**
-  - semeadura manual;
-  - recarregar `home.jsf` remoto (não autorizado);
-  - a correção implantada (exige prova e deploy).
+- Acadêmico e Financeiro com sessão publicada e pings 200.
+- Sem episódio e sem alerta aberto. Renovação ativa (v83), agenda, política e keepalive inalterados.
+- Executor no #103 (`9039eae`, imagem `313671c5`). Observador de 72 h ativo.
