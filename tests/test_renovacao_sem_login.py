@@ -120,6 +120,26 @@ class LigadaTest(_SemLogin):
         self.assertEqual(r["acao"], "renovar")
         self.assertNotIn("sem_autenticacao", r)
 
+    def test_falha_na_repeticao_sem_login_nunca_libera_execucao_com_login(self) -> None:
+        """O módulo já estava bloqueado. Um 302 na repetição não pode abrir um login que hoje não existiria."""
+        casos = (
+            dict(erro="coleta_falhou", login="ok", mods=_mods(("academico", "financeiro"), academico=_C302)),
+            dict(erro="canvas_indisponivel", login="nao_executado", mods=_mods(("academico", "financeiro"))),
+        )
+        for caso in casos:
+            with self.subTest(erro=caso["erro"]):
+                self._novo_dir()
+                self.ativar()
+                self.parar_visual(T0, falha())
+                r = self.depois(7)
+                self.assertTrue(r["sem_autenticacao"])
+                ev = {"credencial_na_etapa": "nao", "etapa": "login_local"}
+                self.falhar(r["execucao_id"], T0 + 8 * MIN, caso["erro"], evidencia=ev, login=caso["login"],
+                            mods=caso["mods"], cred=False)
+                for cap in (CAP, None):
+                    self.assertEqual(self.depois(40, cap=cap)["acao"], "nenhuma")
+                self.assertTrue(self.ep(T0 + 41 * MIN)["bloqueado"])
+
     def test_mesma_falha_de_novo_encerra(self) -> None:
         self.parar_visual(T0, falha())
         r = self.depois(7)

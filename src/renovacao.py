@@ -847,7 +847,10 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
             if _modulo_ok(dados):
                 me[m].update(resolvido=True, resolvido_em=iso(agora, ms=True), bloqueado=False, bloqueio_motivo=None,
                              reexpirado_em=None)
-            elif novo in ESTADOS_BLOQUEIAM and _repetir_modulo(ep, ex, m, dados, agora, reservas):
+            elif (novo in ESTADOS_BLOQUEIAM and not ex.get("_sem_autenticacao")
+                    and _repetir_modulo(ep, ex, m, dados, agora, reservas)):
+                # A repetição sem login (R4) parte de um módulo já bloqueado: nenhum resultado dela pode
+                # trocar esse bloqueio por uma execução comum, que faria um login que hoje não existiria.
                 pass  # fica pendente, sem bloqueio, aguardando a repetição prevista no orçamento
             elif novo in ESTADOS_BLOQUEIAM:
                 motivo = "resultado_incerto" if dados.get("publicacao") in PUBLICACAO_INCERTA else _motivo_bloqueio(ex)
