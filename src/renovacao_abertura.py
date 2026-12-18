@@ -11,7 +11,9 @@ Não zera limites: o episódio herdado é arquivado e um novo nasce da evidênci
 ``MAX_SEM_SUCESSO`` aberturas seguidas sem recuperação. Condições, todas necessárias:
 
 - renovação ativa, sem suspensão, sem pausa, agenda aberta e nenhuma execução em andamento;
-- o episódio começou antes da abertura de hoje e tem módulo parado (bloqueado, tentativa gasta ou sem saldo);
+- o episódio começou antes da abertura de hoje e já gastou tentativa (ou tem módulo bloqueado);
+- nenhuma execução desse episódio hoje: a reavaliação vem antes da primeira tentativa do dia, nunca depois
+  de uma falha do próprio dia;
 - sonda de hoje, depois da abertura, provando a expiração do cookie **atual** (a mesma evidência de sempre);
 - nenhuma falha de autenticação em aberto: recusa de credencial, conta, código ou política, ou falha de
   login em que a credencial pode ter saído. Essas continuam esperando uma pessoa. Um login certo posterior,
@@ -102,7 +104,8 @@ def reavaliar(estado: dict, obs: dict, agora: datetime) -> bool:
         return False
     me = ep["modulos_estado"]
     pendentes = [m for m in r.modulos_ativos() if m in me and not me[m]["resolvido"]]
-    if not any(_parado(ep, me[m]) for m in pendentes):
+    parado = any(_parado(ep, me[m]) for m in pendentes)
+    if not parado and not (pendentes and ep["orcamento"]["execucoes"] > 0):
         return False
     anterior = ep.get("reavaliado") or {}
     vezes = int(anterior.get("vezes") or 0) + 1
@@ -113,7 +116,8 @@ def reavaliar(estado: dict, obs: dict, agora: datetime) -> bool:
         em = (obs["modulos"].get(m) or {}).get("em")
         return em is not None and em >= inicio
 
-    if not all(sondado(m) for m in pendentes) and agora < inicio + timedelta(seconds=ESPERA_SONDAS_S):
+    # Com repetição ainda liberada na política comum não se espera: ela começaria antes da reavaliação.
+    if parado and not all(sondado(m) for m in pendentes) and agora < inicio + timedelta(seconds=ESPERA_SONDAS_S):
         return False  # um módulo ainda não foi sondado hoje: esperar junta os dois num login só
     if any(me[m].get("recuperacao_vista_em") for m in pendentes):
         return False  # recuperação em confirmação
@@ -127,6 +131,8 @@ def reavaliar(estado: dict, obs: dict, agora: datetime) -> bool:
     execucoes = _execucoes_do_episodio(estado, ep)
     if ep["orcamento"]["execucoes"] > 0 and not execucoes:
         return False  # histórico do episódio não encontrado: não há como afastar falha de autenticação
+    if any(e.get("estado") != "cancelada" and (parse_iso(e.get("criada_em")) or agora) >= inicio for e in execucoes):
+        return False  # o dia já teve a sua tentativa: vale o resultado dela
     if autenticacao_em_aberto(execucoes):
         return False
     desde = min(expirados.values())
