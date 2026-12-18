@@ -174,6 +174,9 @@ class RunTest(unittest.TestCase):
             rc, feitas, pub, s = self.rodar({"academico": [self.visual()], "financeiro": ["ok"]}, [self.ruim, self.ruim])
         self.assertEqual((rc, feitas, pub), (1, ["academico"], []))
         self.assertIn("seguir=nao motivo=estado_aba_aberta", s)
+        # A etapa relatada é a da falha, não "reabertura": a API compara falhas iguais por ela.
+        self.assertIn("etapa_interrompida academico_busca", s)
+        self.assertIn("falha_coleta modulo=academico etapa=busca", s)
 
     def test_falha_do_financeiro_nao_invalida_o_academico_publicado(self):
         with env(SIAA_RECUPERACAO="1"):
@@ -227,6 +230,39 @@ class SemLoginTest(unittest.TestCase):
             for ler in (login_password_store.load_password_utf8, protected_store.load_secret_bytes):
                 with self.assertRaises(PermissionError):
                     ler()
+
+    def test_envio_proibido_mesmo_com_a_senha_ja_preenchida(self):
+        """O navegador pode trazer a senha preenchida: os cofres não bastam, o envio também para."""
+        import re
+        from pathlib import Path
+
+        with env(SIAA_PROIBIR_LOGIN="1"):
+            with self.assertRaises(RuntimeError):
+                sem_login.exigir_envio_permitido()
+        with env():
+            sem_login.exigir_envio_permitido()
+        pontos = 0
+        for nome in ("local_microsoft", "login_actions", "resource_connect"):
+            linhas = Path(sem_login.__file__).with_name(nome + ".py").read_text(encoding="utf-8").splitlines()
+            for i, linha in enumerate(linhas):
+                if re.search(r'mark\(f?"intencao credencial', linha):
+                    pontos += 1
+                    self.assertIn("exigir_envio_permitido()", "\n".join(linhas[max(0, i - 8):i]), f"{nome}:{i + 1}")
+        self.assertEqual(pontos, 4)
+
+    def test_coleta_nao_alcanca_o_login(self):
+        """Nenhum módulo da coleta importa funções de login (só a ocultação de captura)."""
+        import re
+        from pathlib import Path
+
+        pasta = Path(sem_login.__file__).parent
+        for nome in ("collect_flow", "rede_limpa", "menu_arvore", "recuperacao", "sem_login", "screen_nav"):
+            texto = (pasta / f"{nome}.py").read_text(encoding="utf-8")
+            for modulo, nomes in re.findall(
+                    r"from canvas_remote\.(login_actions|local_microsoft|resource_connect|password_fill|login_gate) "
+                    r"import ([^\n]+)", texto):
+                self.assertLessEqual(set(re.split(r"[,\s]+", nomes.strip())), {"_ocultar_captura", "CapturaInsegura"},
+                                     f"{nome} importa {modulo}")
 
     def conduzir(self, portal, proibir="1", modulos=("academico",)):
         chamadas, marcas = [], []

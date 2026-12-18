@@ -3017,7 +3017,7 @@ def run(
                     else:
                         classe = "falha_coleta"
                     validations.append(_blank(modulo, classe))
-                stop_stage = log.stages[-1][0] if log.stages else modulo
+                stop_stage = getattr(log, "etapa_da_falha", None) or (log.stages[-1][0] if log.stages else modulo)
                 if isinstance(exc, SessionExpired):
                     failed = "sessao expirada"
                 elif isinstance(exc, ModuloIndisponivel):

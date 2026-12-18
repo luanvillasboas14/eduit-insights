@@ -8,7 +8,8 @@ A API pede ``sem_autenticacao=true`` só a quem anunciou ``CAPACIDADE`` na sonda
 4. qualquer outra situação encerra com ``exige_login``, antes de qualquer ação.
 
 Segunda trava: com ``SIAA_PROIBIR_LOGIN=1`` no processo, os cofres de senha e de TOTP recusam a leitura.
-Mesmo com um erro no fluxo, não há credencial para enviar.
+Terceira trava: os pontos de envio (login local, recurso e remoto) param antes de qualquer tecla ou clique,
+mesmo com a senha já preenchida pelo navegador.
 """
 
 from __future__ import annotations
@@ -60,3 +61,10 @@ def confirmar_portal(cdp_url: str, mark, deadline: float, *, conectar=None, capt
 
 def proibido() -> bool:
     return os.environ.get(PROIBIR_ENV, "").strip() == "1"
+
+
+def exigir_envio_permitido() -> None:
+    """Terceira trava, logo antes de cada envio. Os cofres não cobrem a senha que o navegador já traz
+    preenchida: ali bastaria um clique em Entrar."""
+    if proibido():
+        raise RuntimeError("envio de credencial proibido nesta execucao")

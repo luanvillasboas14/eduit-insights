@@ -1315,6 +1315,9 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                 )
                 confirmar_acao(step, atual)
                 if step.kind in _ENVIA_CREDENCIAL:
+                    from canvas_remote.sem_login import exigir_envio_permitido
+
+                    exigir_envio_permitido()
                     # Instrumentação: intenção antes do envio (ver renovador.evidencia_da_etapa).
                     holder["credencial_remota"] = True  # antes do envio: na dúvida, conta como enviada
                     mark(f"intencao credencial {step.kind} remoto")

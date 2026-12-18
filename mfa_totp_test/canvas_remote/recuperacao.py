@@ -243,7 +243,8 @@ def coletar_com_recuperacao(page, spec: dict, log, deadline: float, coletar, maq
         try:
             return coletar()
         except Exception as exc:
-            etapa = etapa_curta(log.stages[-1][0] if log.stages else None)
+            onde = log.stages[-1][0] if log.stages else None
+            etapa = etapa_curta(onde)
             classe, motivo = _da_excecao(exc, cf)
             try:
                 sinal = assinatura_da_tela(cf.refresh(page))
@@ -263,6 +264,8 @@ def coletar_com_recuperacao(page, spec: dict, log, deadline: float, coletar, maq
                       f"motivo={estado.motivo} tela_mudou={'sim' if estado.assinatura != sinal else 'nao'} "
                       f"dur={agora() - inicio:.1f}s")
             if not estado.conhecido:
+                # A causa é a da falha original: "reabertura" aqui faria a API ver uma falha nova.
+                log.etapa_da_falha = onde
                 raise
 
 
