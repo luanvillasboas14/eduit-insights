@@ -74,6 +74,7 @@ from canvas_remote.screen_nav import (
 )
 from canvas_remote import inscricoes_flow as _inscricoes
 from canvas_remote import menu_arvore as _menu_arvore
+from canvas_remote import recuperacao as _recuperacao
 from canvas_remote.session_publish import (
     PublishConfig,
     candidatos_publicaveis,
@@ -2873,6 +2874,33 @@ def modulos_pedidos(modulos) -> tuple[str, ...]:
     return pedidos
 
 
+def _seguir_depois_da_falha(page, log: RunLog, deadline: float, alvo, spec: dict, falha: str | None,
+                            etapa: str | None, independencia: bool) -> bool:
+    """Registra a falha para a API e decide se o módulo seguinte pode começar. Na dúvida, não."""
+    rec, modulo = _recuperacao, spec["modulo"]
+    restantes = alvo[alvo.index(spec) + 1:]
+    classe, _motivo = rec.classificar(falha or "")
+    estado = rec.Estado(False, False, "nao_observado")
+    if classe in rec.RECONSTRUTIVEIS | {rec.MODULO_INDISPONIVEL}:
+        try:
+            if independencia and restantes:
+                estado = rec.reconstruir(page, restantes[0], log, deadline)
+            else:
+                estado = rec.observar_estado(refresh(page), spec)
+        except Exception as exc:  # noqa: BLE001 - observar não pode mudar a falha relatada
+            estado = rec.Estado(False, False, f"erro_{type(exc).__name__}")
+    rec.nota(log, rec.linha_da_falha(modulo, etapa, falha or "", estado.autenticado))
+    if not restantes:
+        return False
+    seguir, motivo = rec.pode_seguir(classe, deadline - time.perf_counter(), estado.conhecido, estado.autenticado,
+                                     independencia)
+    if motivo == "estado_desconhecido":
+        motivo = f"estado_{estado.motivo}"
+    rec.nota(log, f"independencia depois_de={modulo} proximo={restantes[0]['modulo']} "
+                  f"seguir={'sim' if seguir else 'nao'} motivo={motivo}")
+    return seguir
+
+
 def run(
     cdp_url: str,
     *,
@@ -2910,6 +2938,8 @@ def run(
     failed: str | None = None
     stop_stage: str | None = None
     deadline = time.perf_counter() + timeout_sec
+    recuperar = _recuperacao.ligada()  # desligado por padrão: para na primeira falha, como sempre
+    maquina = _recuperacao.Maquina()
 
     def publicar(modulo: str, guardado: str) -> None:
         if not config.enabled:
@@ -2937,7 +2967,12 @@ def run(
                 break
             header = ""
             try:
-                item, header = _coletar_modulo(page, spec, log, deadline, ate=ate)
+                if recuperar and ate is None:
+                    item, header = _recuperacao.coletar_com_recuperacao(
+                        page, spec, log, deadline,
+                        lambda spec=spec: _coletar_modulo(page, spec, log, deadline), maquina)
+                else:
+                    item, header = _coletar_modulo(page, spec, log, deadline, ate=ate)
                 if ate == "rede":
                     print("parado antes da busca", flush=True)
                     return 0
@@ -2970,6 +3005,7 @@ def run(
                     aceitos[modulo] = guardado
                 guardado = ""
             except Exception as exc:  # noqa: BLE001
+                primeira = (failed, stop_stage)
                 if not validations or validations[-1]["modulo"] != modulo:
                     # Classe fixa: nunca texto de exceção (pode repetir valores ou quebrar o parser).
                     if isinstance(exc, SessionExpired):
@@ -2981,7 +3017,7 @@ def run(
                     else:
                         classe = "falha_coleta"
                     validations.append(_blank(modulo, classe))
-                stop_stage = log.stages[-1][0] if log.stages else modulo
+                stop_stage = getattr(log, "etapa_da_falha", None) or (log.stages[-1][0] if log.stages else modulo)
                 if isinstance(exc, SessionExpired):
                     failed = "sessao expirada"
                 elif isinstance(exc, ModuloIndisponivel):
@@ -2992,7 +3028,14 @@ def run(
                     failed = failed or _safe_failure(exc)
                 # Qualquer falha encerra a coleta (sem seguir para o próximo módulo). O que já
                 # foi validado e publicado na renovação seletiva fica preservado.
-                break
+                if primeira[0] is not None:
+                    failed, stop_stage = primeira  # a causa relatada é sempre a primeira falha
+                    break
+                if not (recuperar or _recuperacao.sem_login_ligado()) or ate is not None:
+                    break
+                if not _seguir_depois_da_falha(page, log, deadline, alvo, spec, failed, stop_stage,
+                                               recuperar and seletiva):
+                    break
             finally:
                 header = ""
                 log.held_cookie = ""

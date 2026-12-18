@@ -31,6 +31,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
 
+from canvas_remote.recuperacao import ler_linha_da_falha, sem_login_ligado
+from canvas_remote.sem_login import CAPACIDADE, PROIBIR_ENV
+
 MODULOS = ("academico", "financeiro", "inscricoes")
 # Sempre relatados no `concluir` (como antes). Inscrições só vai quando a API a pediu: a API
 # anterior recusa o nome no relato.
@@ -246,12 +249,18 @@ class ApiRenovacao:
             return None
         return corpo if isinstance(corpo, dict) else None
 
-    def sondar(self, executor_id: str, trava_livre: bool) -> dict | None:
-        r = self._enviar(
-            "/renovacao/executor/sondar",
-            {"executor_id": executor_id, "trava_livre": bool(trava_livre)},
-            "sondar",
-        )
+    _api_sem_capacidades = False  # a API recusou o campo: não é enviado de novo neste processo
+
+    def sondar(self, executor_id: str, trava_livre: bool, capacidades: tuple[str, ...] = ()) -> dict | None:
+        base = {"executor_id": executor_id, "trava_livre": bool(trava_livre)}
+        anuncia = bool(capacidades) and not self._api_sem_capacidades
+        r = self._enviar("/renovacao/executor/sondar",
+                         {**base, "capacidades": list(capacidades)} if anuncia else base, "sondar")
+        if r is not None and r[0] == 400 and anuncia:
+            # API anterior ao campo: a sondagem comum não pode parar por causa dele.
+            self._api_sem_capacidades, anuncia = True, False
+            _log("api sondar sem suporte a capacidades; campo retirado")
+            r = self._enviar("/renovacao/executor/sondar", base, "sondar")
         if r is None:
             return None
         codigo, resposta = r
@@ -269,6 +278,12 @@ class ApiRenovacao:
             # Lista fora do contrato: não roda (nunca coleta além do pedido).
             _log("api sondar modulos_invalidos")
             return None
+        if corpo["acao"] == "renovar" and "sem_autenticacao" in corpo:
+            # Só ``true``, só para quem anunciou e só com módulos. Qualquer outra coisa não roda:
+            # nunca vira uma execução com login.
+            if corpo["sem_autenticacao"] is not True or not anuncia or "modulos" not in corpo:
+                _log("api sondar sem_autenticacao_invalido")
+                return None
         return corpo
 
     def progresso(self, execucao_id: str, etapa: str) -> str:
@@ -322,6 +337,11 @@ class ApiRenovacao:
         # #43 recusando o campo ``evidencia``). Outro 400 (erro de validação), timeout, rede ou
         # 5xx nunca são mascarados.
         erro = (self._json(r[1]) or {}).get("error")
+        if codigo == 400 and erro == _INCOMPATIBILIDADE_CONTRATO and "falha_coleta" in (corpo.get("evidencia") or {}):
+            # API anterior ao campo: reenvia sem ele, mantendo a evidência que ela já conhece.
+            _log("api concluir sem suporte a falha_coleta; campo retirado")
+            return self.concluir(execucao_id, {**corpo, "evidencia": {
+                k: v for k, v in corpo["evidencia"].items() if k != "falha_coleta"}})
         if codigo == 400 and erro == _INCOMPATIBILIDADE_CONTRATO and "evidencia" in corpo:
             _log("api concluir incompatibilidade de contrato; reenvio no contrato anterior")
             return self._final(rota, corpo_compativel(corpo), "concluir_anterior")
@@ -706,6 +726,9 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
     tela = tela_da_parada(textos) if os.environ.get(EVIDENCIA_TELA_ENV) == "1" else None
     if tela is not None:
         evidencia = {**evidencia, "tela": tela}
+    falha = ler_linha_da_falha(textos) if sem_login_ligado() else None
+    if falha is not None:
+        evidencia = {**evidencia, "falha_coleta": falha}
 
     def r(estado: str, erro: str | None) -> Resultado:
         # Depois de credencial enviada não existe `cancelada`.
@@ -723,6 +746,12 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
 
     if "prova ja ativa" in paradas:
         return r("cancelada", "prova_ja_ativa")
+    if "exige login" in paradas or "sem login nao preparado" in paradas:
+        # Coleta sem login pedida e o portal não está autenticado: encerra, sem tentar login.
+        evidencia = {**evidencia, "falha_coleta": {
+            "modulo": solicitados[0], "etapa": "inicio", "classe": "exige_login", "motivo": "outro",
+            "portal_autenticado": False}}
+        return r("falhou", "preparacao_recusada")
     pub_incerta = any(m["publicacao"] not in ("ok", "nao_publicada", "nao_executada") for m in modulos.values())
     pub_falhou = any(publicacao.get(m, ("ok",))[0] != "ok" for m in publicacao if m in solicitados)
     if any(m not in solicitados for m in publicacao):
@@ -787,10 +816,12 @@ class Dependencias:
     espera_sigkill_s: float = ESPERA_SIGKILL_S
 
 
-def comando_prova(modulos: Iterable[str] | None = None) -> list[str]:
+def comando_prova(modulos: Iterable[str] | None = None, sem_login: bool = False) -> list[str]:
     argv = [sys.executable, "-m", "canvas_remote.prova_sessao", str(PRAZO_PROVA_S)]
     if modulos is not None:
         argv += ["--modulos", ",".join(modulos)]
+    if sem_login:
+        argv.append("--sem-login")
     return argv
 
 
@@ -898,7 +929,10 @@ class Renovador:
         if not self.resolver_pendente():
             return "pendente"
         livre = bool(self.dep.trava_livre())
-        resposta = self.dep.api.sondar(self.dep.executor_id, livre)
+        if sem_login_ligado():
+            resposta = self.dep.api.sondar(self.dep.executor_id, livre, (CAPACIDADE,))
+        else:
+            resposta = self.dep.api.sondar(self.dep.executor_id, livre)
         if resposta is None:
             return "api_indisponivel"
         if resposta.get("acao") != "renovar":
@@ -914,9 +948,11 @@ class Renovador:
             return "reentrega"
         # Sem `modulos` (API antiga): os dois, como antes.
         modulos = modulos_validos(resposta["modulos"]) if "modulos" in resposta else None
+        if resposta.get("sem_autenticacao") is True:
+            return self.executar(execucao_id, modulos, sem_login=True)
         return self.executar(execucao_id, modulos)
 
-    def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None) -> str:
+    def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None, sem_login: bool = False) -> str:
         dep = self.dep
         inicio = dep.agora()
         dep.diretorio.mkdir(parents=True, exist_ok=True)
@@ -943,7 +979,13 @@ class Renovador:
 
         iniciar = dep.iniciar or _iniciar_padrao
         try:
-            proc = iniciar(comando_prova(modulos), ambiente_filho(dep.env_base))
+            env = ambiente_filho(dep.env_base)
+            if sem_login:
+                env[PROIBIR_ENV] = "1"
+                _log(f"execucao {execucao_id} sem login")
+            else:
+                env.pop(PROIBIR_ENV, None)
+            proc = iniciar(comando_prova(modulos, sem_login), env)
         except Exception as exc:  # noqa: BLE001
             _log(f"execucao {execucao_id} filho nao iniciou falha={type(exc).__name__}")
             proc = None

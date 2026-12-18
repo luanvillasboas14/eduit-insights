@@ -6,6 +6,8 @@ import sys
 import time
 from dataclasses import dataclass
 
+from canvas_remote.sem_login import exigir_envio_permitido
+
 # Teto de cada leitura de posição no laço de observação do recurso (ver
 # canvas_actions.OBSERVACAO_CANVAS_MS): elemento sumido/trocado não consome 30 s.
 _OBSERVACAO_MS = 1500
@@ -334,6 +336,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
             if "senha_recurso" in done:
                 _encerrar_senha_vazia(page, snap, mark)
                 return "parado", done, confirmed
+            exigir_envio_permitido()
             mark("intencao credencial senha recurso")
             try:
                 _preencher_senha_recurso(page)
@@ -379,6 +382,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                     return "parado", done, confirmed
             else:
                 if action.state_id == "login_recurso":
+                    exigir_envio_permitido()
                     mark("intencao credencial entrar recurso")
                 click_resource(page, action)
                 clicked.add(action.state_id)

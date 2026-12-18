@@ -73,6 +73,10 @@ def save_secret_bytes(secret: bytes, store_dir: Path | None = None) -> Path:
 
 
 def load_secret_bytes(store_dir: Path | None = None) -> bytes:
+    from canvas_remote.sem_login import proibido
+
+    if proibido():
+        raise PermissionError("credencial proibida nesta execucao")
     if store_dir is None:
         from secret_files import diretorio_segredos
 

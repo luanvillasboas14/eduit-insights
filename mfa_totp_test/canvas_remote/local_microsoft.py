@@ -224,6 +224,9 @@ def complete_local(page, expected: str, deadline: float, *, mark, sent: set[str]
             continue
         chave = "senha" if step.kind == "entrar" else step.kind
         if chave in CREDENCIAIS_LOCAIS:
+            from canvas_remote.sem_login import exigir_envio_permitido
+
+            exigir_envio_permitido()
             # Registrado antes do envio: uma falha no meio (navegação, erro do Playwright) nunca
             # deixa a credencial fora do sinal e, por isso, nunca permite reenviá-la.
             sent.add(chave)

@@ -52,6 +52,10 @@ def save_password_utf8(password: str, store_dir: Path | None = None) -> Path:
 
 
 def load_password_utf8(store_dir: Path | None = None) -> str:
+    from canvas_remote.sem_login import proibido
+
+    if proibido():
+        raise PermissionError("credencial proibida nesta execucao")
     if store_dir is None:
         from secret_files import diretorio_segredos, ler_texto
 
