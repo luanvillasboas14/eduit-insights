@@ -1360,10 +1360,11 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                     return False
                 return preparo.ajustar(vista, obs.state_id not in _OCR_NOISE)
 
+            em_branco = _leitor_em_branco(page)  # None com a opção desligada: chamada igual à de antes
             try:
                 opening = _wait_known_remote(read, deadline, mark, ajustar=ajustar,
                                              diagnosticar=lambda obs: diagnosticar_desconhecida(page, obs, mark),
-                                             em_branco=_leitor_em_branco(page))
+                                             **({"em_branco": em_branco} if em_branco else {}))
                 if opening is None:
                     mark("parado tempo esgotado")
                     mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
