@@ -246,9 +246,9 @@ Arquivos-chave:
 
 - Modelo: Opus 4.8
 - Contexto: concretização do plano de 2026-07-06. O servidor de sessão foi
-  implantado no Easypanel do usuário (host `168.231.99.126:3000`) via serviço
+  implantado no Easypanel do usuário (host `<servidor>:3000`) via serviço
   do tipo **Compose**, buildando do repositório GitHub.
-- Acesso ao repo privado: o repositório foi **transferido** para a conta pessoal
+- Acesso do Easypanel ao repositório: ele foi **transferido** para a conta pessoal
   (`luanvillasboas14/eduit-insights`); o usuário virou admin e cadastrou a
   **deploy key** do Easypanel (SSH). Requisito descoberto: a URL do repositório no
   Easypanel precisa estar em **formato SSH** (`git@github.com:...`) — com URL HTTPS
@@ -261,7 +261,7 @@ Arquivos-chave:
   expõe token de API global em Settings; o gatilho por serviço é o caminho.
 - Exposição da `session-api`: como o painel roda em **outro servidor**, ele precisa
   alcançar a API pela internet. Sem domínio disponível, decidiu-se **publicar a porta
-  no host** (`ports: "5056:5056"`) e consumir via `SIAA_SESSION_URL=http://168.231.99.126:5056`.
+  no host** (`ports: "5056:5056"`) e consumir via `SIAA_SESSION_URL=http://<servidor>:5056`.
   - Alternativa preterida (por ora): `expose` + domínio com HTTPS pelo proxy do
     Easypanel. É o alvo futuro (o token trafega em HTTP puro hoje). O aviso
     "ports ... might cause conflicts" do Easypanel é só alerta; a porta 5056 estava livre.
@@ -315,7 +315,7 @@ Arquivos-chave:
   ~a cada 8h pelo teto do Entra). Bookmarklet foi **descartado**: teste do
   `document.cookie` confirmou que `JSESSIONID`/`INGRESSCOOKIE` são **HttpOnly**
   (só apareceram `TS01*`, `rxVisitor`, `_ga`). Nenhum JS na página lê esses cookies.
-- Diagnóstico do ambiente remoto (RemoteApp, usuário `fabio.boas50`): **sem Python**,
+- Diagnóstico do ambiente remoto (RemoteApp): **sem Python**,
   **sem internet de saída** (TCP ao servidor falha → transporte de volta é só
   clipboard), e o **Cookies DB do Edge existe/está fresco** mas fica **travado**
   (não copiável sem admin/VSS).
@@ -340,7 +340,7 @@ Arquivos-chave:
     sonda sem gravar) e campo **"colar os dois"** (`===ACADEMICO===`/`===FINANCEIRO===`)
     que separa e semeia/testa ambos de uma vez.
 - Fluxo final de re-seed: rodar o `.ps1` no remoto → colar 1x na página
-  (`http://168.231.99.126:5056/?token=...`) → Testar → Semear.
+  (`http://<servidor>:5056/?token=...`) → Testar → Semear.
 
 ### 2026-11-16 — Ping AJAX JSF opcional no keepalive (modo `jsf`, desligado)
 
@@ -604,9 +604,27 @@ Arquivos-chave:
 - Inscrições continua fora (`MODULOS` = acadêmico, financeiro). Prazo global de 480 s inalterado.
 - Ordem de implantação: executor (sem `modulos` coleta os dois, como antes) → API → painel.
 
+### 2026-12-18 — Diretriz de confiabilidade do executor
+
+- Modelo: Claude Opus 5.5
+- Decisão (dono do projeto): toda mudança no executor segue esta ordem: 1) segurança e correção das
+  decisões; 2) sucesso da renovação completa; 3) recuperação sem intervenção humana; 4) disponibilidade;
+  5) desempenho. Execução mais demorada é aceita com ganho comprovado de confiabilidade.
+- Uma captura nova é uma observação independente quando a regra pede confirmação no tempo. Palavra
+  desconhecida nunca vira o termo conhecido mais parecido. Identidade, origem, nome exato, módulo,
+  status, tipo e ambiguidade não são flexibilizados.
+- Janela prioritária: 08:30–22:30 BRT; agenda a partir das 07:30. Acadêmico crítico, Financeiro
+  secundário, Inscrições fora da renovação automática.
+- Alternativa descartada: vocabulário aproximado no OCR (25 valores errados aceitos em 70 células
+  parecidas com o alvo).
+- Evidência e protótipos (desligados): `docs/CONFIABILIDADE-EXECUTOR-2026-12-18.md`.
+
 ## Convenções
 
 - Responder/registrar em português.
+- **O repositório é público, por decisão do dono, e continuará público.** Antes de cada push, revisar o
+  diff e as mensagens de commit: nada de credencial, token, IP ou endereço da infraestrutura, dado
+  pessoal, dado de aluno ou captura sem sanitização. Usar `<servidor>` no lugar de endereços.
 - Não commitar `.env`, `cookies/` nem `.siaa_profile/` (já no `.gitignore`).
 - Cookies de sessão são sensíveis: nunca logar seus valores.
 

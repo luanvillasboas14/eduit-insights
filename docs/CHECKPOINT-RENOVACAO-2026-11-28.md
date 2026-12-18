@@ -1411,3 +1411,23 @@ Detalhes, reproduções, fases 3 a 7 e frente nova: `ops/incidente-20261218-dest
 - Acadêmico e Financeiro com sessão publicada e pings 200.
 - Sem episódio e sem alerta aberto. Renovação ativa (v83), agenda, política e keepalive inalterados.
 - Executor no #103 (`9039eae`, imagem `313671c5`). Observador de 72 h ativo.
+
+## Rodada offline de confiabilidade (18/12/2026, tarde; nada implantado)
+
+Relatório completo: `docs/CONFIABILIDADE-EXECUTOR-2026-12-18.md`. Produção igual: executor `9039eae`, renovação
+ativa, agenda, política e keepalive sem mudança. Nenhuma prova, nenhum Renovar agora, nenhum Liberar.
+
+**Resultado:** nas listas inteiras da Rede, o #103 empata com Tesseract+Paddle (9/10 válidas aceitas, 0/30 inválidas).
+Trocar o motor não se justifica agora. R3 entraria em 11 de 46 falhas do histórico e R4 em 2.
+
+| Branch (PR em rascunho) | Conteúdo | Base |
+|---|---|---|
+| `feat/metricas-ocr` | tempo por componente e etapa | `feat/executor-linux` |
+| `feat/repeticao-visual-sem-login` | R4 na API | `main` |
+| `feat/recuperacao-tecnica` | R3, módulos independentes, coleta sem login | `feat/executor-linux` |
+| `feat/camada-visual` | leitura centralizada de menu e Rede | `feat/executor-linux` |
+| `analise/base-visual-ocr` | base rotulada, comparação e simulador | `feat/camada-visual` |
+
+**Pendente:**
+- **Testes na imagem do executor** (Tesseract 5.3), antes de qualquer merge.
+- **Relatório final das 72 h:** a observação termina às 18:58:47Z de 18/12. Só a prévia foi feita.
