@@ -20,7 +20,8 @@ Não zera limites: o episódio herdado é arquivado e um novo nasce da evidênci
   no mesmo episódio, encerra a dúvida.
 
 Resultado incerto e execução interrompida entram só aqui, nunca no mesmo dia: a sonda nova prova que o
-cookie publicado, qualquer que seja, está expirado, então não há publicação boa a preservar.
+cookie publicado, qualquer que seja, está expirado, então não há publicação boa a preservar. Se a credencial
+saiu e o login não foi confirmado, não entram: a dúvida é de autenticação e espera uma pessoa.
 """
 
 from __future__ import annotations
@@ -70,6 +71,8 @@ def autenticacao_em_aberto(execucoes: list[dict]) -> bool:
             pendente = True
         elif ex.get("login") == "ok":
             pendente = False
+        elif ex.get("estado") in ("interrompida", "incerta") and ex.get("credenciais_enviadas"):
+            pendente = True
         elif falha_login and ex.get("credenciais_enviadas") and not (
                 ev.get("credencial_na_etapa") == "nao" and ev.get("etapa") in ("login_local", "login_remoto")):
             pendente = True

@@ -96,6 +96,17 @@ class LigadaTest(_Tecnica):
                 self.parar(T0, **kw)
                 self.assertTrue(self.ep(T0 + MIN)["modulos_estado"]["academico"]["bloqueado"])
 
+    def test_500_nao_dispara_financeiro_nao_executado(self):
+        self.parar(T0, academico={"coleta": "falhou", "http": 500})
+        self.expira(*AMBOS, em=T0 + 7 * MIN)
+        self.assertEqual(self.sondar(T0 + 8 * MIN)["acao"], "nenhuma")
+
+    def test_302_conjunto_nao_gasta_repeticao_tecnica(self):
+        self.parar(T0, academico=_C302)
+        orc = self.ep(T0 + MIN)["orcamento"]
+        self.assertEqual(orc["coleta_302"], 1)
+        self.assertNotIn("falhas_tecnicas", orc)
+
     def test_302_segue_a_regra_propria(self) -> None:
         self.parar(T0, pedir=("financeiro",), financeiro=_C302)
         orc = self.ep(T0 + MIN)["orcamento"]

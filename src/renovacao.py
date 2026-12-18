@@ -925,11 +925,16 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
 
 def _falha_tecnica_de_coleta(ex: dict, dados: dict) -> bool:
     """A coleta parou por motivo técnico com o login já certo: a credencial foi aceita ou nem precisou
-    sair. Fica de fora tudo que envolve resposta HTTP (302 tem regra própria), publicação ou coleta boa."""
+    sair. Fica de fora tudo que envolve resposta HTTP (302 tem regra própria), publicação ou coleta boa.
+    Módulo não executado só acompanha outro que falhou assim; depois de 302 ou 500, não."""
     if ex.get("erro") != "coleta_falhou" or ex.get("login") != "ok":
         return False
     return (dados.get("http") is None and dados.get("publicacao", "nao_executada") == "nao_executada"
-            and dados.get("coleta", "nao_executada") != "ok")
+            and (dados.get("coleta") == "falhou" or (
+                dados.get("coleta") == "nao_executada" and any(
+                    m.get("coleta") == "falhou" and m.get("http") is None
+                    and m.get("publicacao") == "nao_executada"
+                    for m in ex["modulos"].values()))))
 
 
 def _assinatura_tecnica(ex: dict) -> str:

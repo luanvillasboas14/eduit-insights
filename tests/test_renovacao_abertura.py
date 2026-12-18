@@ -126,6 +126,14 @@ class ReavaliacaoTest(_Abertura):
         self.abre(17, h=7, m=40)
         self.assertEqual(self.sondar(L(17, 7, 41))["acao"], "nenhuma")
 
+    def test_reinicio_com_envio_sem_confirmacao_nao_reabre(self):
+        self.expira(*AMBOS, em=L(16, 20), ativo_desde=L(16, 7, 30))
+        ex = self.sondar(L(16, 20) + S5)["execucao_id"]
+        renovacao.progresso(ex, {"etapa": "credenciais_enviadas"}, L(16, 20) + 2 * S5)
+        renovacao.interrompida(ex, {"motivo": "reinicio_executor"}, L(16, 20, 1))
+        self.abre(17)
+        self.assertEqual(self.sondar(L(17, 7, 31))["acao"], "nenhuma")
+
     def test_orcamento_esgotado_e_resultado_incerto_entram(self) -> None:
         for caso in ("orcamento", "incerto", "interrompida"):
             with self.subTest(caso=caso):
