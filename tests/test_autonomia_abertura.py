@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from src import conexao, espacamento_pings, renovacao, session_store
 from tests.test_renovacao import EXECUTOR, _Base
@@ -188,6 +189,15 @@ class AberturaTest(_Base):
                 r = self.manha(nome, PROPOSTA, ate=(23, 50))
                 self.assertEqual(r["execs"], execs, r["linha"])
                 self.assertIn(AC, r["bloqueados"])
+
+    def test_todo_dia_tem_as_proprias_tentativas_espacadas(self) -> None:
+        """Véspera com repetição pendente e manhã que também falha: duas tentativas, com espera entre elas."""
+        with_x = (AMBOS, TECNICA, [TECNICA, TECNICA, ok()], None)
+        with patch.dict(CENARIOS, {"x": with_x}):
+            r = self.manha("x", PROPOSTA, ate=(12, 0))
+        inicios = [t for t, o, _ in r["linha"] if o == "inicio"]
+        self.assertEqual(len(inicios), 2, r["linha"])
+        self.assertGreaterEqual(inicios[1] - inicios[0], timedelta(minutes=9))
 
     def test_dia_seguinte(self) -> None:
         """Técnico, 302 e incerto tentam de novo no dia seguinte; credencial rejeitada não."""
