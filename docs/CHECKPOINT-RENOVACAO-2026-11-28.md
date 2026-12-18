@@ -1441,3 +1441,14 @@ Trocar o motor não se justifica agora. R3 entraria em 11 de 46 falhas do histó
 
 **Pendente (cada item exige autorização):** merges, implantação desligada, prova assistida do R3 e decisão sobre a espera do
 Edge em branco.
+
+## Autonomia operacional (18/12/2026, noite; nada implantado)
+
+Relatório: [`AUTONOMIA-OPERACIONAL-2026-12-18.md`](AUTONOMIA-OPERACIONAL-2026-12-18.md).
+
+- Achado: em 13 de 28 aberturas o sistema nem tentou às 07:30, por episódio herdado bloqueado.
+- Rascunhos novos, desligados: #113 (reavaliação na abertura), #114 (repetição técnica no dia), #115 (segunda leitura
+  da Rede). Integração: #116 (API, com #102) e #117 (executor: #94, #109 a #112 e #115).
+- Recomendação: primeiro só a API (#116), depois o executor (#117) em deploy próprio.
+- O #114 torna o R4 (#105) desnecessário: não ligar os dois.
+- Pendente: suíte do executor na imagem; prova supervisionada do portal autenticado com módulo expirado.
