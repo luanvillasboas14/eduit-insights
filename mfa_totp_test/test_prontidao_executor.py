@@ -55,13 +55,50 @@ class MaquinaTest(Base):
         outra = {"faltas": [], "pagina": ["autenticacao_microsoft", 90, 3]}
         self.assertEqual(self.ate_liberar(self.nova([BOA, outra] * 3 + [BOA])), 240)
 
-    def test_falha_permanente_libera_no_limite_e_registra(self):
-        for ruim, api in (({"faltas": ["ocr:ocr_nao_leu"], "pagina": None}, True), (BOA, False)):
-            self.t = 0.0
-            self.assertEqual(self.ate_liberar(self.nova([ruim]), api=api), 300)
-            dados = json.loads((self.dir / "prontidao.json").read_text())
-            self.assertEqual(dados["resultado"], "liberado_no_limite")
-            self.assertTrue(dados["faltam"])
+    def registro(self):
+        return json.loads((self.dir / "prontidao.json").read_text())
+
+    def test_falta_contornavel_libera_no_limite_e_registra(self):
+        """Página ausente ou instável a renovação reabre sozinha; OCR lento ainda lê certo."""
+        outra = {"faltas": [], "pagina": ["desconectada", 90, 3]}
+        for leituras in ([{"faltas": [], "pagina": None}], [{"faltas": ["ocr:ocr_lento"], "pagina": ["catalogo", 9, 1]}],
+                         [{"faltas": ["ocr:ocr_lento"], "pagina": None}], [BOA, outra] * 20):
+            with self.subTest(leituras=leituras[0]):
+                self.t = 0.0
+                self.assertEqual(self.ate_liberar(self.nova(leituras)), 300)
+                self.assertEqual(self.registro()["resultado"], "liberado_no_limite")
+                self.assertTrue(self.registro()["faltam"])
+
+    def test_falha_essencial_nao_libera_no_limite_e_recupera_sozinha(self):
+        for falta in ("preparacao:segredo_ausente", "navegador:cdp_sem_resposta", "ocr:ocr_nao_leu",
+                      "ocr:erro_OSError", "checagem:sem_resposta", "checagem:ilegivel"):
+            for pagina in (None, ["catalogo", 400, 12]):  # sozinha ou junto com a página
+                with self.subTest(falta=falta, pagina=pagina):
+                    self.t = 0.0
+                    ruim = {"faltas": [falta], "pagina": pagina}
+                    p = self.nova([ruim] * 40 + [BOA])
+                    for _ in range(40):
+                        self.assertFalse(p.pronto())
+                        p.api_respondeu = True
+                        self.t += 30
+                    self.assertEqual(self.registro()["resultado"], "aguardando_essencial")
+                    self.assertIn(falta, self.registro()["faltam"])
+                    self.assertTrue(p.pronto())  # já no primeiro ciclo depois do conserto
+
+    def test_api_fora_espera_e_libera_quando_volta(self):
+        p = self.nova([BOA])
+        for _ in range(40):
+            self.assertFalse(p.pronto())
+            self.t += 30
+        self.assertEqual(self.registro()["faltam"], ["api:sem_resposta"])
+        p.api_respondeu = True
+        self.assertTrue(p.pronto())
+        self.assertEqual(self.registro()["resultado"], "pronto")
+
+    def test_ocr_volta_a_ser_testado_enquanto_falha(self):
+        p = self.nova([{"faltas": ["ocr:ocr_nao_leu"], "pagina": ["catalogo", 400, 12]}] * 12 + [BOA])
+        self.ate_liberar(p)
+        self.assertEqual(self.pedidos_ocr, [True] * 13)
 
     def test_liberada_nao_volta(self):
         p = self.nova([BOA])
@@ -124,6 +161,17 @@ class RenovadorTest(Base):
             self.t += 30
         self.assertEqual(resultados, ["preparando"] * 5 + ["nenhuma"] * 2)
         self.assertEqual(sondas, [False] * 5 + [True] * 2)
+
+    def test_falha_essencial_nao_pede_trabalho_ate_se_resolver(self):
+        """Depois do limite a API segue vendo a trava ocupada: nenhuma tentativa é atribuída nem gasta."""
+        r, sondas = self.renovador(self.nova([{"faltas": ["navegador:cdp_sem_resposta"], "pagina": None}] * 20 + [BOA]))
+        resultados = []
+        for _ in range(24):
+            resultados.append(r.ciclo())
+            self.t += 30
+        self.assertEqual(resultados[:20], ["preparando"] * 20)
+        self.assertEqual(resultados[-1], "nenhuma")
+        self.assertEqual(sondas.index(True), resultados.index("nenhuma"))
 
     def test_desligada_aceita_logo(self):
         r, sondas = self.renovador(None)

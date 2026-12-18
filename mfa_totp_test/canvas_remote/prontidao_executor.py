@@ -12,7 +12,10 @@ Por isso a liberação pede as duas coisas:
 
 Só lê: nenhum clique, navegação ou credencial. Enquanto não está pronto, o renovador continua sondando com
 ``trava_livre=false``: a API vê o executor vivo e não atribui nada (contrato atual, sem mudança na API).
-``LIMITE_S`` libera de qualquer forma e registra o que faltou: a verificação atrasa, nunca prende.
+Em ``LIMITE_S`` libera se só falta o que a renovação contorna (``_essencial``): a página, que ela mesma
+reabre pelo link, ou OCR lento, que ainda lê certo. Configuração, navegador, OCR que não lê, checagem travada
+e API continuam segurando: a renovação falharia e gastaria uma tentativa. Essa espera não tem prazo, mas é
+refeita a cada ciclo e libera assim que o problema some; fica em ``prontidao.json`` (``aguardando_essencial``).
 
 Desligada por padrão: ``SIAA_PRONTIDAO_EXECUTOR=1`` liga. Vale uma vez por processo.
 """
@@ -132,6 +135,10 @@ def observar_em_processo(com_ocr: bool = True, *, rodar=subprocess.run) -> dict:
     return {"faltas": ["checagem:ilegivel"], "pagina": None}
 
 
+def _essencial(falta: str) -> bool:
+    return not falta.startswith("pagina:") and falta != "ocr:ocr_lento"
+
+
 @dataclass
 class Prontidao:
     """Avaliada a cada ciclo do renovador (~30 s). Liberada uma vez, não volta atrás."""
@@ -147,6 +154,7 @@ class Prontidao:
     api_respondeu: bool = False
     _paginas: list = field(default_factory=list)
     _ocr_certo: bool = False
+    _essenciais: list = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.inicio = self.agora()
@@ -175,15 +183,22 @@ class Prontidao:
         idade = self.agora() - self.inicio
         if not faltas:
             self._liberar("pronto", idade, faltas)
-        elif idade >= self.limite_s:
+        elif idade >= self.limite_s and not any(map(_essencial, faltas)):
             self._liberar("liberado_no_limite", idade, faltas)
         else:
+            essenciais = [f for f in faltas if _essencial(f)]
+            if idade >= self.limite_s and essenciais != self._essenciais:
+                self._essenciais = essenciais
+                self._gravar("aguardando_essencial", idade, faltas)
             self.registrar(f"prontidao aguardando idade={idade:.0f}s faltam={','.join(faltas)}")
         return self.liberado
 
     def _liberar(self, resultado: str, idade: float, faltas: list[str]) -> None:
         self.liberado = True
         self.registrar(f"prontidao {resultado} idade={idade:.0f}s faltam={','.join(faltas) or 'nada'}")
+        self._gravar(resultado, idade, faltas)
+
+    def _gravar(self, resultado: str, idade: float, faltas: list[str]) -> None:
         try:
             destino = self.diretorio / "prontidao.json"
             tmp = destino.with_suffix(".tmp")

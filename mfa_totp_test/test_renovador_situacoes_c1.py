@@ -162,6 +162,7 @@ class Situacao2FilhoNaoMorreTest(Base):
     def test_prazo_excedido_com_filho_teimoso(self):
         api = ApiFalsa(sondar=_RENOVAR)
         proc = ProcessoTeimoso(_P10_OK[:3], travar=True)
+        self.addCleanup(proc.morrer_de_verdade)  # solta a thread de leitura, mesmo se o teste falhar
         r = self.renovador(api, proc, prazo_total_s=0.2, **_RAPIDO)
         self.assertEqual(r.ciclo(), "incerta")
         self.assertIs(r._filho, proc)
