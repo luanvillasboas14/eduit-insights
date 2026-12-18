@@ -92,3 +92,9 @@ Iniciador, Tamanho e Hora. Sem cabeçalhos HTTP, cookies, cURL nem usuário.
   status, tipo, iniciador, tamanho, hora), sem cabeçalhos de requisição nem dados de aluno. No painel
   inteiro o OCR não lê o rótulo "Iniciador" e a coluna Tipo vai até "Hora" (``tipo_nao_xhr``);
   usados por `test_rede_colunas_divisores.py` (colunas pelos divisores da tabela).
+- Seleção de texto na lista (18/12/2026, `rn-5b4d0346`). Recortes x 1447–1918, y 60–833 da captura
+  1919x838 (só o DevTools, com a barra de abas). Capturas da tela do executor antes e depois do clique
+  autorizado numa área branca da lista.
+  - `rede_academico_selecao_rn_5b4d0346.png`: as duas linhas do Buscar (200, xhr) com o texto do painel
+    inteiro selecionado, até o rodapé. A leitura dá `nome_nao_exato`.
+  - `rede_academico_desselecionada_rn_5b4d0346.png`: os mesmos pixels sem a seleção. A leitura dá `ok`.

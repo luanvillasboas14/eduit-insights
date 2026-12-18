@@ -803,6 +803,32 @@ def _parar_com_recorte(view, spec: dict, log, motivo: str, **contagens) -> None:
     _parar(log, motivo, spec["modulo"], **contagens)
 
 
+# Seleção de texto na lista (18/12/2026, rn-5b4d0346, captura 68): as duas linhas do Buscar estavam na
+# lista com 200 e xhr, mas o texto do painel inteiro estava selecionado (fundo azul, até o rodapé) e o
+# nome não foi lido (``nome_nao_exato`` nas 3 leituras; a releitura da célula também falhou). Os mesmos
+# pixels sem a seleção leem ``ok``. Recusas de leitura com seleção azul detectada na lista ganham UMA
+# desseleção por espera: um clique numa área branca da lista (``collect_flow._remover_selecao``: sem
+# tecla, sem mudar o filtro, sem nova consulta). Depois dela a confirmação recomeça (duas capturas
+# seguidas iguais). Nenhuma regra de aceitação muda; sem seleção detectada, nada é clicado.
+RECUSAS_DE_LEITURA = ("nome_nao_exato", "nome_ambiguo", "leitura_contraditoria", "sem_200", "lista_ilegivel")
+
+
+def _desselecionar_se_preciso(page, view, spec: dict, log, motivo: str, usada: bool,
+                              deadline: float | None) -> bool:
+    """True se a desseleção foi feita agora (o chamador recomeça a confirmação)."""
+    from canvas_remote import collect_flow as cf
+
+    if usada or motivo not in RECUSAS_DE_LEITURA or view is None:
+        return False
+    nova = cf._remover_selecao(page, view, spec, log, deadline)
+    if nova is None:
+        return False
+    nota = f"rede_limpa modulo={spec['modulo']} desselecao=feita motivo_antes={motivo}"
+    log.diagnostics.append(nota)
+    print(nota, flush=True)
+    return True
+
+
 def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova:
     """Linhas novas do Buscar (quantidade validada, todas válidas) nas mesmas posições em duas capturas
     seguidas. Escolha determinística: a primeira de cima (a mais antiga na ordem do DevTools)."""
@@ -813,6 +839,7 @@ def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova
         limite = min(limite, deadline)
     anteriores: tuple[float, ...] = ()
     motivo, total, n, inicio, view = "sem_requisicao", 0, 0, time.perf_counter(), None
+    desselecao = False
     while True:
         cf.ensure_deadline(deadline)
         n += 1
@@ -829,6 +856,9 @@ def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova
         print(nota, flush=True)
         if motivo == "trafego_concorrente":
             break  # linhas não somem da lista: esperar não resolve
+        if _desselecionar_se_preciso(page, view, spec, log, motivo, desselecao, deadline):
+            desselecao, anteriores = True, ()
+            continue
         if ys and _mesmas_posicoes(ys, anteriores):
             nota = (f"rede_limpa modulo={spec['modulo']} linhas_depois={total} "
                     f"requisicao_nova=confirmada escolhida=1_de_{len(ys)}")
@@ -1088,11 +1118,13 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
         limite = min(limite, deadline)
     anterior: float | None = None
     motivo, total, n, inicio = "sem_requisicao", 0, 0, time.perf_counter()
+    desselecao = False
     while True:
         cf.ensure_deadline(deadline)
         n += 1
         t0 = time.perf_counter()
-        leitura = ler_lista(cf.refresh(page), spec)
+        view = cf.refresh(page)
+        leitura = ler_lista(view, spec)
         if leitura is not None:
             total = len(leitura.modulo)
         y, motivo = avaliar_requisicao_unica(leitura, _regra(spec)[1])
@@ -1103,6 +1135,9 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
         print(nota, flush=True)
         if motivo == "trafego_concorrente":
             break  # linhas não somem da lista: esperar não resolve
+        if _desselecionar_se_preciso(page, view, spec, log, motivo, desselecao, deadline):
+            desselecao, anterior = True, None
+            continue
         if y is not None and anterior is not None and abs(y - anterior) <= TOL_LINHA:
             nota = f"rede_limpa modulo={spec['modulo']} linhas_depois={total} requisicao_nova=confirmada"
             log.diagnostics.append(nota)

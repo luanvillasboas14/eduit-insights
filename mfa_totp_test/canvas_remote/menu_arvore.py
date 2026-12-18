@@ -60,6 +60,15 @@ GRUPOS_CONHECIDOS = (
     "consultas", "relatorios", "rotinas eventuais", "contratos descontos", "gestao de repasse dos polos",
     "cadastros", "rotinas diarias", "campanha descontos",
 )
+# Folhas (nível 2) já vistas sob "Consultas". Só servem para escolher entre as variantes de leitura de
+# uma folha DESTACADA (texto claro na faixa azul): 18/12/2026, rn-16fbe511, a primeira variante leu
+# "Consulta Acadêmica" destacada como "consulta" e o item foi dado como ausente; a faixa azul invertida
+# lia o rótulo inteiro. A decisão continua exigindo o padrão exato do filho; uma folha que não se parece
+# com nenhuma destas mantém a primeira leitura com letras (comportamento anterior).
+FOLHAS_CONHECIDAS = (
+    "consulta academica", "consulta alunos - caf", "consulta alunos caf", "consulta de candidatos",
+    "acesso ao novo portal do aluno", "consulta envio de dados para o campus",
+)
 
 
 @dataclass(frozen=True)
@@ -322,7 +331,8 @@ def arvore(bgr, regiao: tuple[int, int, int, int], *, shot_w: int, shot_h: int, 
     incerta = incerta or motivo
     lidos = []
     for item in com_nivel:
-        conhecidos = RAIZES_CONHECIDAS if item.nivel == 0 else GRUPOS_CONHECIDOS if item.nivel == 1 else ()
+        conhecidos = (RAIZES_CONHECIDAS if item.nivel == 0 else GRUPOS_CONHECIDOS if item.nivel == 1
+                      else FOLHAS_CONHECIDAS if item.selecionado else ())
         texto, ponto = ler(bgr, item, x_fim, shot_w, shot_h, conhecidos)
         lidos.append(replace(item, texto=texto, ponto=ponto))
     return Arvore(tuple(lidos), incerta, regiao)
