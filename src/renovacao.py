@@ -1691,7 +1691,6 @@ def liberar(corpo, agora: datetime | None = None) -> dict:
             "em": iso(agora), "versao_config": cfg["versao"], "modulos": liberados,
             "execucoes_antes": orc["execucoes"], "ultima_falha": orc["ultima_falha"],
         }])[-LIBERACOES_MAX:]
-        orc.update(execucoes=0, coleta_302=0, totp=0, proxima_em=None)
         orc.pop("falhas_tecnicas", None)
         orc.update(execucoes=0, coleta_302=0, totp=0, proxima_em=None, so_secundario=0)
         for m in liberados:
