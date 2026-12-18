@@ -24,6 +24,9 @@ services:
       # continua 0 no serviço; o renovador liga publicação e URL de produção só no processo
       # filho da prova. O token vem de /segredos/session_token, nunca do Environment.
       SIAA_RENOVACAO: ${SIAA_RENOVACAO:-}
+      # Protótipos de recuperação (canvas_remote/recuperacao.py e sem_login.py). Desligados por padrão.
+      SIAA_RECUPERACAO: ${SIAA_RECUPERACAO:-}
+      SIAA_COLETA_SEM_LOGIN: ${SIAA_COLETA_SEM_LOGIN:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos

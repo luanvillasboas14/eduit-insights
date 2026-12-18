@@ -40,6 +40,9 @@ def argumentos_prova(argv: list[str]) -> tuple[float, str | None]:
     indice = 0
     while indice < len(argv):
         item = argv[indice]
+        if item == "--sem-login":
+            indice += 1  # lido em ``main``
+            continue
         if item == "--modulos":
             # Lido por ``modulos_da_prova``; aqui só é pulado.
             if indice + 1 >= len(argv):
@@ -235,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with prova_exclusiva():
+            if "--sem-login" in args:
+                return _conduzir_sem_login(config, timeout_sec, mark, modulos)
             return _conduzir_prova(config, timeout_sec, ate, mark, modulos)
     except RuntimeError as exc:
         if str(exc) == "prova ja ativa":
@@ -242,6 +247,51 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         mark(f"parado {exc}")
         return 1
+
+
+def _parada_por_disponibilidade(config) -> str:
+    """Motivo de parada pela disponibilidade informada pela API, ou vazio."""
+    if not (config.url and config.token):
+        return ""
+    from canvas_remote.availability import consultar_availability
+
+    situacao = consultar_availability(config.url, config.token)
+    estado = str(situacao.get("estado") or "")
+    motivo = str(situacao.get("motivo") or "")
+    if estado == "desconhecido":
+        return "parado disponibilidade desconhecida"
+    if estado == "pausa":
+        return "parado pausa do siaa" if motivo == "indisponivel_siaa" else "parado pausa controlada"
+    return ""
+
+
+def _conduzir_sem_login(config, timeout_sec: float, mark, modulos) -> int:
+    """Só a coleta, no portal já autenticado. Não abre navegador nem link e não chama o login."""
+    from canvas_remote import sem_login
+    from canvas_remote.collect_flow import run as collect_run
+
+    if not sem_login.proibido() or modulos is None:
+        # Sem a trava dos cofres no processo, ou sem módulos pedidos, este modo não roda.
+        mark("parado sem login nao preparado")
+        return 1
+    parada = _preparacao_recusada() or config.erro
+    if parada:
+        mark(f"parado {parada}")
+        return 1
+    parada = _parada_por_disponibilidade(config)
+    if parada:
+        mark(parada)
+        return 1
+    fim = time.monotonic() + timeout_sec
+    if not cdp_available() or not sem_login.confirmar_portal(CDP_URL, mark, min(fim, time.monotonic() + 60.0)):
+        mark("parado exige login")
+        return 1
+    mark("sem_login portal autenticado")
+    mark("login concluido")
+    mark("coleta e consultas")
+    code = collect_run(CDP_URL, timeout_sec=max(0.0, fim - time.monotonic()), publish_config=config, modulos=modulos)
+    mark("coleta concluida" if code == 0 else "parado coleta nao concluida")
+    return code
 
 
 def _conduzir_prova(config, timeout_sec: float, ate: str | None, mark, modulos=None) -> int:
@@ -260,19 +310,10 @@ def _conduzir_prova(config, timeout_sec: float, ate: str | None, mark, modulos=N
         mark(f"parado {config.erro}")
         return 1
 
-    if config.url and config.token:
-        from canvas_remote.availability import consultar_availability
-
-        situacao = consultar_availability(config.url, config.token)
-        estado = str(situacao.get("estado") or "")
-        motivo = str(situacao.get("motivo") or "")
-        if estado == "desconhecido":
-            mark("parado disponibilidade desconhecida")
-            return 1
-        if estado == "pausa":
-            texto = "parado pausa do siaa" if motivo == "indisponivel_siaa" else "parado pausa controlada"
-            mark(texto)
-            return 1
+    parada = _parada_por_disponibilidade(config)
+    if parada:
+        mark(parada)
+        return 1
 
     def launch() -> None:
         mark("abrindo chrome dedicado")
