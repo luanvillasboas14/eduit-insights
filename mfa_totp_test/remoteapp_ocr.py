@@ -69,6 +69,13 @@ def dedupe_hits(hits: list, min_dist: float = 12.0) -> list:
     return kept
 
 
+def _ponto(tipo: str):
+    """Medição de tempo (``canvas_remote.metricas_ocr``); sem efeito quando desligada."""
+    from canvas_remote.metricas_ocr import ponto
+
+    return ponto(tipo)
+
+
 def _tesseract_lang() -> str:
     from tesseract_paths import configure_pytesseract
 
@@ -100,12 +107,13 @@ def _ocr_from_tesseract_gray(
     lang = _tesseract_lang()
     # DPI declarado evita o redimensionamento interno do Tesseract, que
     # devolveria caixas fora do recorte ampliado. Sem deslocamento extra.
-    data = pytesseract.image_to_data(
-        gray,
-        lang=lang,
-        output_type=Output.DICT,
-        config=f"--psm {psm} -c user_defined_dpi=300",
-    )
+    with _ponto("ocr"):
+        data = pytesseract.image_to_data(
+            gray,
+            lang=lang,
+            output_type=Output.DICT,
+            config=f"--psm {psm} -c user_defined_dpi=300",
+        )
 
     by_line: dict[tuple[int, int, int, int], list[tuple[str, int, int, int, int, float]]] = {}
     n = len(data["text"])
@@ -206,11 +214,12 @@ def ocr_lines_from_bgr_crop(
     if crop.size == 0:
         return []
 
-    enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-    gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY)
-    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-    gray = clahe.apply(gray)
-    gray = cv2.convertScaleAbs(gray, alpha=1.35, beta=12)
+    with _ponto("preparo"):
+        enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        gray = clahe.apply(gray)
+        gray = cv2.convertScaleAbs(gray, alpha=1.35, beta=12)
 
     lines, _words = _read_crop_gray(
         gray, page_width, page_height, x0, y0, scale, psm
@@ -249,9 +258,10 @@ def ocr_account_line_plain(
         return []
     enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
     gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY)
-    text = pytesseract.image_to_string(
-        gray, config="--psm 13 -c user_defined_dpi=300"
-    ).strip()
+    with _ponto("ocr"):
+        text = pytesseract.image_to_string(
+            gray, config="--psm 13 -c user_defined_dpi=300"
+        ).strip()
     if not text:
         return []
     return [
@@ -291,11 +301,12 @@ def ocr_region_from_bgr_crop(
     crop = bgr[y0:y1, x0:x1]
     if crop.size == 0:
         return [], []
-    enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-    gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY)
-    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-    gray = clahe.apply(gray)
-    gray = cv2.convertScaleAbs(gray, alpha=1.35, beta=12)
+    with _ponto("preparo"):
+        enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        gray = clahe.apply(gray)
+        gray = cv2.convertScaleAbs(gray, alpha=1.35, beta=12)
     return _read_crop_gray(gray, page_width, page_height, x0, y0, scale, psm)
 
 

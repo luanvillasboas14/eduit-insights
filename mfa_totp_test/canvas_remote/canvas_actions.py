@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from canvas_remote import metricas_ocr
 from canvas_remote.canvas_coords import shot_to_css
 from remoteapp_ocr import OcrLine, normalize_text, ocr_region_from_bgr_crop
 
@@ -55,6 +56,7 @@ class RunLog:
     def stage(self, name: str):
         log = self
         started = time.perf_counter()
+        anterior = metricas_ocr.entrar_etapa(name)
 
         class _Stage:
             def __enter__(self):
@@ -63,6 +65,7 @@ class RunLog:
             def __exit__(self, exc_type, exc, tb):
                 note = "ok" if exc_type is None else type(exc).__name__
                 log.stages.append((name, time.perf_counter() - started, note))
+                metricas_ocr.sair_etapa(name, anterior, time.perf_counter() - started)
                 print(f"etapa {name} {time.perf_counter() - started:.1f}s {note}", flush=True)
                 return False
 
@@ -399,8 +402,9 @@ def refresh(page, *, dormir=time.sleep) -> View:
         escolha += f" leituras={tentativa + 1}"
     box = next(c[2] for c in candidatos if c[1] == index)
     loc = locs.nth(index)
-    png = loc.screenshot(type="png", timeout=15000)
-    bgr = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    with metricas_ocr.ponto("captura"):
+        png = loc.screenshot(type="png", timeout=15000)
+        bgr = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
     if bgr is None:
         raise RuntimeError("captura do canvas invalida")
     global _CAPTURES
@@ -447,6 +451,8 @@ def read_ocr(view: View, box: Box, *, psm: int = 6) -> tuple[list[OcrLine], list
             view.bgr, x0, y0, x1, y1, view.shot_w, view.shot_h, psm=psm
         )
         view.ocr_cache[key] = cached
+    else:
+        metricas_ocr.leitura_em_cache()
     return cached
 
 

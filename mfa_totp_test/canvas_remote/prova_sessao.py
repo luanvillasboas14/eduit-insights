@@ -11,6 +11,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from canvas_remote import metricas_ocr
+
 CDP_URL = "http://127.0.0.1:9222"
 LAUNCHER = Path(__file__).resolve().parents[1] / "abrir_chrome_cdp_inspect.ps1"
 
@@ -235,7 +237,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with prova_exclusiva():
-            return _conduzir_prova(config, timeout_sec, ate, mark, modulos)
+            metricas_ocr.iniciar()  # só mede com SIAA_METRICAS_OCR=1
+            try:
+                return _conduzir_prova(config, timeout_sec, ate, mark, modulos)
+            finally:
+                metricas_ocr.relatar(lambda linha: print(linha, flush=True))
     except RuntimeError as exc:
         if str(exc) == "prova ja ativa":
             mark("parado prova ja ativa")
@@ -285,7 +291,11 @@ def _conduzir_prova(config, timeout_sec: float, ate: str | None, mark, modulos=N
 
     def login(timeout_sec: float) -> int:
         mark("login remoto")
-        return execute(CDP_URL, timeout_sec=timeout_sec)
+        inicio, anterior = time.perf_counter(), metricas_ocr.entrar_etapa("login")
+        try:
+            return execute(CDP_URL, timeout_sec=timeout_sec)
+        finally:
+            metricas_ocr.sair_etapa("login", anterior, time.perf_counter() - inicio)
 
     if ate == "autenticado":
         from canvas_remote.session_publish import effective_publish_flag
