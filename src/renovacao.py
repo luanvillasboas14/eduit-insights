@@ -134,9 +134,19 @@ REPETIVEIS_SEM_CREDENCIAL = ("tela_desconhecida", "desafio_expirado", "transacao
                              "canvas_indisponivel", "navegador_falhou")
 LIBERACOES_MAX = 20
 
+# Falha técnica de coleta depois de login certo (desligada por padrão; só vale com a repetição ligada).
+# Usa o orçamento e as esperas que já existem: nenhum limite de autenticação muda. O mesmo módulo
+# falhando duas vezes encerra, porque repetir sem progresso não ajuda.
+REPETICAO_TECNICA_ENV = "SIAA_RENOVACAO_REPETICAO_TECNICA"
+LIMITE_COLETA_TECNICA = 2
+
 
 def repeticao_ativa() -> bool:
     return os.environ.get(REPETICAO_ENV, "").strip() == "1"
+
+
+def repeticao_tecnica_ativa() -> bool:
+    return repeticao_ativa() and os.environ.get(REPETICAO_TECNICA_ENV, "").strip() == "1"
 
 
 def _orcamento_vazio() -> dict:
@@ -889,6 +899,22 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
         _encerrar_episodio(estado, agora)
 
 
+def _falha_tecnica_de_coleta(ex: dict, dados: dict) -> bool:
+    """A coleta parou por motivo técnico com o login já certo: a credencial foi aceita ou nem precisou
+    sair. Fica de fora tudo que envolve resposta HTTP (302 tem regra própria), publicação ou coleta boa."""
+    if ex.get("erro") != "coleta_falhou" or ex.get("login") != "ok":
+        return False
+    return (dados.get("http") is None and dados.get("publicacao", "nao_executada") == "nao_executada"
+            and dados.get("coleta", "nao_executada") != "ok")
+
+
+def _assinatura_tecnica(ex: dict) -> str:
+    """Módulo(s) em que a coleta parou. A etapa relatada fica de fora: varia entre "coleta" e
+    "finalizando" na mesma falha e abriria uma repetição a mais."""
+    falhos = [m for m in _solicitados(ex) if (ex["modulos"].get(m) or {}).get("coleta") == "falhou"]
+    return "+".join(falhos) or "antes_da_coleta"
+
+
 def _classe_repeticao(ex: dict, dados: dict) -> str | None:
     """Classe que permite repetir (política ativa), ou None. Sem presumir: erro genérico, resultado
     incerto, interrupção, recusa explícita e falta de evidência nunca repetem."""
@@ -904,6 +930,8 @@ def _classe_repeticao(ex: dict, dados: dict) -> str | None:
     if (erro == "coleta_falhou" and ex.get("login") == "ok" and dados.get("coleta") == "falhou"
             and dados.get("http") == 302):
         return "coleta_302"
+    if repeticao_tecnica_ativa() and _falha_tecnica_de_coleta(ex, dados):
+        return "coleta_tecnica"
     if (erro == "codigo_rejeitado" and TOTP_REPETICAO_HABILITADA and ev.get("relogio_verificado") is True
             and ev.get("codigo_novo") is True):
         return "totp"
@@ -928,6 +956,12 @@ def _repetir_modulo(ep: dict, ex: dict, m: str, dados: dict, agora: datetime, re
             reservas["sem_orcamento"] = True
             return False
         orc[classe] += 1
+        reservas[classe] = True
+    if classe == "coleta_tecnica" and classe not in reservas:
+        vistas, atual = orc.get("falhas_tecnicas") or [], _assinatura_tecnica(ex)
+        if atual in vistas or len(vistas) >= LIMITE_COLETA_TECNICA:
+            return False  # sem progresso: fica o bloqueio de sempre (falha_execucao)
+        orc["falhas_tecnicas"] = vistas + [atual]
         reservas[classe] = True
     orc["ultima_falha"] = ex.get("erro")
     ep["modulos_estado"][m].update(repetir=True, bloqueado=False, bloqueio_motivo=None)
@@ -1627,6 +1661,7 @@ def liberar(corpo, agora: datetime | None = None) -> dict:
             "execucoes_antes": orc["execucoes"], "ultima_falha": orc["ultima_falha"],
         }])[-LIBERACOES_MAX:]
         orc.update(execucoes=0, coleta_302=0, totp=0, proxima_em=None)
+        orc.pop("falhas_tecnicas", None)
         for m in liberados:
             ep["modulos_estado"][m]["repetir"] = False
         _derivar_episodio(ep)
