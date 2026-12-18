@@ -1307,3 +1307,57 @@ Nada em produção mudou: sem deploy, merge, prova, Renovar agora, Liberar, logo
 - observador `siaa-observacao-72h` ativo (PID 1216088).
 
 Rodada encerrada: sem deploy, merge, interação com o SIAA ou mudança em produção.
+
+## Incidente da abertura de 18/12/2026 (texto destacado na tela remota)
+
+Detalhes, reproduções, fases 3 a 7 e frente nova: `ops/incidente-20261218-destaque.md`, no PR da correção.
+
+### Linha do tempo (UTC)
+
+| Hora | Fato |
+|---|---|
+| 10:30:08 | Os dois módulos expirados; episódio `ep-4a39a1f0…` aberto |
+| 10:30:09–10:34:10 | Automática `rn-5b4d0346`: login completo ok. Acadêmico parou em `academico_busca` (`nome_nao_exato`, texto da Rede todo selecionado). Financeiro não executado. Episódio bloqueado com 1 de 3 |
+| 11:30:26 | Evidências preservadas em `/var/lib/siaa-retencao/incidente-20261218-113026Z/` |
+| 11:35:29 | Manual autorizada `rn-16fbe511`: portal reaproveitado (0 ações), parada em `academico_menu` (`item de consulta ausente`, nó "Consulta Acadêmica" destacado desde as 07:30). Não repetida |
+| ~11:50 | noVNC autorizado, sob a trava: a seleção da Rede foi removida (1 clique); recolher e reabrir o menu não tirou o destaque |
+| ~12:00 | Botão Início (1 clique autorizado): 1 requisição; a aba e o destaque continuaram. Parado sem renovar |
+
+### Comprovado
+
+- **SIAA disponível:** pings 302 sem 503, e consultas do Buscar com 200.
+- **Duas causas distintas**, as duas de texto claro sobre azul:
+  - Rede: seleção de texto do documento do DevTools;
+  - menu: nó selecionado da árvore.
+- **Reprodução na imagem implantada:**
+  - Rede selecionada dá `nome_nao_exato`; desselecionada dá `ok`;
+  - menu com a folha destacada lida como "consulta" dá `item de consulta ausente`.
+- **Política:** `coleta_falhou` sem HTTP 302 não é repetível na política implantada, no #83 nem no #102. O bloqueio do Financeiro (`nao_executado`) é conservador.
+
+### Hipótese
+
+`Control+A` com o foco fora do campo do filtro selecionou o documento do DevTools. O filtro já tinha o mesmo texto, então a releitura passou.
+
+### PR em rascunho
+
+- `fix/leitura-destaque`, base `feat/executor-linux`: leitura de folha destacada no menu e uma desseleção por espera na Rede.
+- 9 testes novos com capturas reais, rodados na imagem implantada. Os testes centrais falham sem a correção.
+
+### Indicadores de 17/12 (08:30–22:30)
+
+| | Acadêmico | Financeiro |
+|---|---|---|
+| Disponibilidade | 94,2 % | 95,5 % |
+| Sem a herdada (29,9 min) | 97,7 % | 99,1 % |
+| Outras perdas | 503 das 19:27 BRT: 12,4 min (voltou sozinho); automática das 21:23 BRT: 6,4 min | automática das 12:51 BRT: 7,5 min |
+
+### Estado ao encerrar
+
+- Acadêmico e Financeiro sem sessão.
+- Episódio bloqueado (orçamento 1 de 3), alerta de renovação aberto.
+- Tela remota: menu recolhido, sem seleção na Rede, nó ainda destacado e portal autenticado.
+- Observador de 72 h ativo.
+- **Recuperação pendente de decisão:**
+  - semeadura manual;
+  - recarregar `home.jsf` remoto (não autorizado);
+  - a correção implantada (exige prova e deploy).
