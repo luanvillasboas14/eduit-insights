@@ -119,7 +119,7 @@ class ReavaliacaoTest(_Abertura):
         """Execução de hoje ainda no episódio da véspera (manual, antes da sonda): o bloqueio dela vale hoje."""
         self.vespera()
         self.expira(*AMBOS, em=L(16, 23), ativo_desde=L(17, 7, 30))
-        renovacao.solicitar({"pedido_id": PEDIDO, "confirmacao": True, "modulos": list(AMBOS)}, L(17, 7, 30) + S5)
+        renovacao.solicitar({"pedido_id": PEDIDO, "confirmacao": "substituir_sessoes", "modulos": list(AMBOS)}, L(17, 7, 30) + S5)
         r = self.sondar(L(17, 7, 30) + 2 * S5)
         self.assertEqual(r["acao"], "renovar")
         self.falhar(r["execucao_id"], L(17, 7, 31), "coleta_falhou", login="ok", mods=_mods(AMBOS, academico=FALHOU))
