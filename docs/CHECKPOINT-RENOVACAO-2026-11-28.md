@@ -1340,8 +1340,35 @@ Detalhes, reproduções, fases 3 a 7 e frente nova: `ops/incidente-20261218-dest
 
 ### PR em rascunho
 
-- `fix/leitura-destaque`, base `feat/executor-linux`: leitura de folha destacada no menu e uma desseleção por espera na Rede.
-- 9 testes novos com capturas reais, rodados na imagem implantada. Os testes centrais falham sem a correção.
+- #103 (`fix/leitura-destaque`, base `feat/executor-linux`, SHA `56eff35`): leitura de folha destacada no menu e uma desseleção por espera na Rede.
+  - Antes do clique, uma captura nova confirma a seleção e o bloco branco.
+  - Depois da desseleção, a espera ganha 25 s uma única vez, dentro do prazo global.
+  - Variantes contraditórias no menu deixam a linha ilegível.
+- 14 testes com capturas reais, rodados na imagem implantada. Os testes centrais falham sem a correção.
+- Suíte completa na imagem: candidato com 1078 testes, base com 1064. As mesmas 10 falhas de ambiente nas duas, nenhuma nova.
+
+### Prova isolada do #103 (13:19:17–13:26:07Z, rc 0, publicação 0)
+
+- **Autorização:** do usuário, uma única prova, sem normalizar a tela.
+- **Pré-condições:** sem `execucao_atual` e sem `atual.json`, `prova.lock` livre, `SIAA_SESSION_PUBLISH=0`, observador ativo. Cópia isolada em `/tmp/cand-103`, com hashes iguais aos do PR; removida no fim.
+- **Estado inicial (residual):**
+  - sessão do Windows App ativa e portal autenticado (login em 0 ações, 14 s);
+  - menu recolhido, nó "Consulta Acadêmica" destacado;
+  - aba de consulta acadêmica antiga aberta, DevTools aberto sem seleção.
+- **Acadêmico:**
+  - a primeira abertura pelo menu recolhido chegou ao módulo, mas a requisição foi redirecionada (`modulo_indisponivel`);
+  - a recuperação existente voltou ao Início;
+  - a segunda abertura leu a árvore com a folha destacada (`2:consulta_academica:folha*`) e decidiu `clicar_filho`;
+  - Rede: `sem_200` com `releitura_celulas` e depois `ok` em 2 leituras;
+  - consulta encontrada e carregada, HTTP 200, 4 iframes.
+- **Financeiro:** menu em 50,2 s, Rede `ok` em 2 leituras; HTTP 200, sem login, 0 vencidos, 1 a vencer, 30 pagos.
+- **Coletas:** os dois com HTTP 200, `provavel_vivo_200_jsf`. Nenhuma publicação.
+- **Tempo:** 410 s, dentro do limite de 480 s.
+- **Caminhos da correção exercitados ao vivo:**
+  - leitura da folha destacada no menu: **sim**, na segunda abertura do Acadêmico;
+  - rejeição de variantes contraditórias: não (nenhuma linha ilegível);
+  - desseleção na Rede: não (a seleção não se repetiu); o cancelamento antes do clique também não.
+- **Preservação:** `/var/lib/siaa-retencao/prova-103-20261218/`, com `SHA256SUMS`.
 
 ### Indicadores de 17/12 (08:30–22:30)
 
@@ -1357,6 +1384,7 @@ Detalhes, reproduções, fases 3 a 7 e frente nova: `ops/incidente-20261218-dest
 - Episódio bloqueado (orçamento 1 de 3), alerta de renovação aberto.
 - Tela remota: menu recolhido, sem seleção na Rede, nó ainda destacado e portal autenticado.
 - Observador de 72 h ativo.
+- **Intervenção registrada:** a prova do #103 atravessou a tela residual sem normalização prévia. Ela não publicou, então a sessão de produção continua sem cookies novos.
 - **Recuperação pendente de decisão:**
   - semeadura manual;
   - recarregar `home.jsf` remoto (não autorizado);
