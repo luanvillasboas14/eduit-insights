@@ -135,6 +135,11 @@ class MenuContradicaoTest(unittest.TestCase):
         self.assertEqual((d.acao, d.motivo), ("aguardar", "item de consulta ilegivel"))
 
 
+# Espera menor que uma leitura: só a primeira acontece. Com 5 s, numa máquina rápida cabia uma segunda
+# leitura, que confirmava a seleção de novo e clicava (correto no produto), e o teste falhava.
+_UMA_LEITURA_S = 0.1
+
+
 class RedeSelecaoRealTest(unittest.TestCase):
     def test_selecao_explica_a_recusa(self) -> None:
         sel, des = _vista(_SEL), _vista(_DES)
@@ -185,13 +190,13 @@ class RedeSelecaoRealTest(unittest.TestCase):
             v.bgr[400:800, 1447:1900] = 128  # uma "linha" cobrindo a área branca da lista
             return v
 
-        res, cliques, log = self._aguardar([_SEL, ocupada, _SEL])
+        res, cliques, log = self._aguardar([_SEL, ocupada, _SEL], espera=_UMA_LEITURA_S)
         self.assertEqual(res, "rede limpa nome nao exato")
         self.assertEqual(cliques, [])
         self.assertTrue(any("desselecao cancelada antes do clique branco=nao" in d for d in log.diagnostics))
 
     def test_selecao_que_sumiu_antes_do_clique_cancela(self) -> None:
-        res, cliques, log = self._aguardar([_SEL, _DES, _SEL], avaliar=None)
+        res, cliques, log = self._aguardar([_SEL, _DES, _SEL], espera=_UMA_LEITURA_S)
         self.assertEqual(cliques, [])
         self.assertTrue(any("desselecao cancelada antes do clique" in d for d in log.diagnostics))
 
