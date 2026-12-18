@@ -1,0 +1,9062 @@
+{
+ "versao": 1,
+ "amostras": [
+  {
+   "id": "v0000",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0001",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0002",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    123,
+    322,
+    141
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0003",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    140,
+    322,
+    158
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0004",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    157,
+    322,
+    175
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0005",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    179,
+    322,
+    197
+   ],
+   "esperado": "Consulta Alunos - Caf",
+   "condicao": "destacado",
+   "decisao": "clicar:financeiro",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0006",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    201,
+    322,
+    219
+   ],
+   "esperado": "Consulta Títulos Pendentes Por Cpf",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0007",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    218,
+    322,
+    236
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0008",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    235,
+    322,
+    253
+   ],
+   "esperado": "Rotinas Eventuais",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0009",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    252,
+    322,
+    271
+   ],
+   "esperado": "Contratos/Descontos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0010",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    269,
+    322,
+    287
+   ],
+   "esperado": "Gestão de Repasse dos Polos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0011",
+   "arquivo": "menu_linux/menu_academico_recolhido_financeiro_aberto.png",
+   "incidente": "prova-72",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    286,
+    322,
+    304
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0012",
+   "arquivo": "menu_linux/menu_academico_selecionado.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0013",
+   "arquivo": "menu_linux/menu_academico_selecionado.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0014",
+   "arquivo": "menu_linux/menu_academico_selecionado.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    123,
+    322,
+    141
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0015",
+   "arquivo": "menu_linux/menu_academico_selecionado.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    140,
+    322,
+    158
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0016",
+   "arquivo": "menu_linux/menu_academico_selecionado.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    157,
+    322,
+    175
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0017",
+   "arquivo": "menu_linux/menu_academico_selecionado.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    174,
+    322,
+    192
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0018",
+   "arquivo": "menu_linux/menu_academico_selecionado.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    191,
+    322,
+    209
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0019",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0020",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0021",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0022",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    150,
+    322,
+    168
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "claro",
+   "decisao": "clicar:academico",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0023",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0024",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0025",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0026",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0027",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    258
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0028",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0029",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    279,
+    322,
+    297
+   ],
+   "esperado": "Consulta Alunos - Caf",
+   "condicao": "destacado",
+   "decisao": "clicar:financeiro",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0030",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    301,
+    322,
+    319
+   ],
+   "esperado": "Consulta Títulos Pendentes Por Cpf",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0031",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    318,
+    322,
+    336
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0032",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    335,
+    322,
+    353
+   ],
+   "esperado": "Rotinas Eventuais",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0033",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    352,
+    322,
+    370
+   ],
+   "esperado": "Contratos/Descontos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0034",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    369,
+    322,
+    387
+   ],
+   "esperado": "Gestão de Repasse dos Polos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0035",
+   "arquivo": "menu_linux/menu_ambos_abertos_filho_financeiro_selecionado.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    386,
+    322,
+    404
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0036",
+   "arquivo": "menu_linux/menu_ambos_recolhidos.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0037",
+   "arquivo": "menu_linux/menu_ambos_recolhidos.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0038",
+   "arquivo": "menu_linux/menu_ambos_recolhidos.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    123,
+    322,
+    141
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0039",
+   "arquivo": "menu_linux/menu_ambos_recolhidos.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    140,
+    322,
+    158
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0040",
+   "arquivo": "menu_linux/menu_ambos_recolhidos.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    157,
+    322,
+    175
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0041",
+   "arquivo": "menu_linux/menu_consultas_expandido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0042",
+   "arquivo": "menu_linux/menu_consultas_expandido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    105,
+    322,
+    125
+   ],
+   "esperado": "Consultas",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0043",
+   "arquivo": "menu_linux/menu_consultas_expandido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0044",
+   "arquivo": "menu_linux/menu_consultas_expandido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    150,
+    322,
+    168
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "claro",
+   "decisao": "clicar:academico",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0045",
+   "arquivo": "menu_linux/menu_consultas_expandido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0046",
+   "arquivo": "menu_linux/menu_consultas_expandido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0047",
+   "arquivo": "menu_linux/menu_consultas_expandido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0048",
+   "arquivo": "menu_linux/menu_consultas_expandido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0049",
+   "arquivo": "menu_linux/menu_consultas_expandido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    258
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0050",
+   "arquivo": "menu_linux/menu_consultas_expandido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0051",
+   "arquivo": "menu_linux/menu_consultas_selecionado_filho_visivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0052",
+   "arquivo": "menu_linux/menu_consultas_selecionado_filho_visivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    105,
+    322,
+    125
+   ],
+   "esperado": "Consultas",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0053",
+   "arquivo": "menu_linux/menu_consultas_selecionado_filho_visivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0054",
+   "arquivo": "menu_linux/menu_consultas_selecionado_filho_visivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    150,
+    322,
+    168
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "claro",
+   "decisao": "clicar:academico",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0055",
+   "arquivo": "menu_linux/menu_consultas_selecionado_filho_visivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0056",
+   "arquivo": "menu_linux/menu_consultas_selecionado_filho_visivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0057",
+   "arquivo": "menu_linux/menu_consultas_selecionado_filho_visivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0058",
+   "arquivo": "menu_linux/menu_consultas_selecionado_filho_visivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0059",
+   "arquivo": "menu_linux/menu_consultas_selecionado_filho_visivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    259
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0060",
+   "arquivo": "menu_linux/menu_consultas_selecionado_filho_visivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0061",
+   "arquivo": "menu_linux/menu_consultas_selecionado_ilegivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0062",
+   "arquivo": "menu_linux/menu_consultas_selecionado_ilegivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    105,
+    322,
+    125
+   ],
+   "esperado": "Consultas",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0063",
+   "arquivo": "menu_linux/menu_consultas_selecionado_ilegivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0064",
+   "arquivo": "menu_linux/menu_consultas_selecionado_ilegivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    150,
+    322,
+    168
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "claro",
+   "decisao": "clicar:academico",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0065",
+   "arquivo": "menu_linux/menu_consultas_selecionado_ilegivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0066",
+   "arquivo": "menu_linux/menu_consultas_selecionado_ilegivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0067",
+   "arquivo": "menu_linux/menu_consultas_selecionado_ilegivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0068",
+   "arquivo": "menu_linux/menu_consultas_selecionado_ilegivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0069",
+   "arquivo": "menu_linux/menu_consultas_selecionado_ilegivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    259
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0070",
+   "arquivo": "menu_linux/menu_consultas_selecionado_ilegivel.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0071",
+   "arquivo": "menu_linux/menu_consultas_selecionado_recolhido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0072",
+   "arquivo": "menu_linux/menu_consultas_selecionado_recolhido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    105,
+    322,
+    125
+   ],
+   "esperado": "Consultas",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0073",
+   "arquivo": "menu_linux/menu_consultas_selecionado_recolhido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    123,
+    322,
+    141
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0074",
+   "arquivo": "menu_linux/menu_consultas_selecionado_recolhido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    140,
+    322,
+    158
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0075",
+   "arquivo": "menu_linux/menu_consultas_selecionado_recolhido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    157,
+    322,
+    175
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0076",
+   "arquivo": "menu_linux/menu_consultas_selecionado_recolhido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    174,
+    322,
+    192
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0077",
+   "arquivo": "menu_linux/menu_consultas_selecionado_recolhido.png",
+   "incidente": "menu-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    191,
+    322,
+    209
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0078",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_rn_16fbe511.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0079",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_rn_16fbe511.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0080",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_rn_16fbe511.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0081",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_rn_16fbe511.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    149,
+    322,
+    169
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "destacado",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0082",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_rn_16fbe511.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0083",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_rn_16fbe511.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0084",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_rn_16fbe511.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0085",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_rn_16fbe511.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0086",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_rn_16fbe511.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    258
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0087",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_rn_16fbe511.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0088",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_tela_20261218.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    88,
+    322,
+    106
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0089",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_tela_20261218.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    105,
+    322,
+    123
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0090",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_tela_20261218.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    127,
+    322,
+    145
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0091",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_tela_20261218.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    148,
+    322,
+    168
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "destacado",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0092",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_tela_20261218.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    171,
+    322,
+    189
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0093",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_tela_20261218.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    188,
+    322,
+    206
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0094",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_tela_20261218.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    205,
+    322,
+    223
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0095",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_tela_20261218.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    222,
+    322,
+    240
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0096",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_tela_20261218.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    239,
+    322,
+    257
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0097",
+   "arquivo": "menu_linux/menu_filho_academico_destacado_tela_20261218.png",
+   "incidente": "rn-16fbe511",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    256,
+    322,
+    274
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0098",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0099",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0100",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0101",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    150,
+    322,
+    168
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "claro",
+   "decisao": "clicar:academico",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0102",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0103",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0104",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0105",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0106",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    239,
+    322,
+    259
+   ],
+   "esperado": "Financeiro",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0107",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0108",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    274,
+    322,
+    292
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0109",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    291,
+    322,
+    309
+   ],
+   "esperado": "Rotinas Eventuais",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0110",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    308,
+    322,
+    326
+   ],
+   "esperado": "Contratos/Descontos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0111",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    325,
+    322,
+    343
+   ],
+   "esperado": "Gestão de Repasse dos Polos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0112",
+   "arquivo": "menu_linux/menu_financeiro_selecionado.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    342,
+    322,
+    360
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0113",
+   "arquivo": "menu_linux/menu_financeiro_selecionado_ocr_falso.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0114",
+   "arquivo": "menu_linux/menu_financeiro_selecionado_ocr_falso.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0115",
+   "arquivo": "menu_linux/menu_financeiro_selecionado_ocr_falso.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    123,
+    322,
+    141
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0116",
+   "arquivo": "menu_linux/menu_financeiro_selecionado_ocr_falso.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    139,
+    322,
+    159
+   ],
+   "esperado": "Financeiro",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0117",
+   "arquivo": "menu_linux/menu_financeiro_selecionado_ocr_falso.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    157,
+    322,
+    175
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0118",
+   "arquivo": "menu_linux/menu_financeiro_selecionado_ocr_falso.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    174,
+    322,
+    192
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0119",
+   "arquivo": "menu_linux/menu_financeiro_selecionado_ocr_falso.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    191,
+    322,
+    209
+   ],
+   "esperado": "Rotinas Eventuais",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0120",
+   "arquivo": "menu_linux/menu_financeiro_selecionado_ocr_falso.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    208,
+    322,
+    226
+   ],
+   "esperado": "Contratos/Descontos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0121",
+   "arquivo": "menu_linux/menu_financeiro_selecionado_ocr_falso.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    225,
+    322,
+    243
+   ],
+   "esperado": "Gestão de Repasse dos Polos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0122",
+   "arquivo": "menu_linux/menu_financeiro_selecionado_ocr_falso.png",
+   "incidente": "rn-1a5343b8",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    242,
+    322,
+    260
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0123",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0124",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0125",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0126",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    150,
+    322,
+    168
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "claro",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0127",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0128",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0129",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0130",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0131",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    239,
+    322,
+    259
+   ],
+   "esperado": "Financeiro",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0132",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0133",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    274,
+    322,
+    292
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0134",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    291,
+    322,
+    309
+   ],
+   "esperado": "Rotinas Eventuais",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0135",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    308,
+    322,
+    326
+   ],
+   "esperado": "Contratos/Descontos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0136",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    325,
+    322,
+    343
+   ],
+   "esperado": "Gestão de Repasse dos Polos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0137",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_aberto_consultas_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    342,
+    322,
+    360
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0138",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0139",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0140",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0141",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    149,
+    322,
+    169
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "destacado",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0142",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 2
+  },
+  {
+   "id": "v0143",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0144",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0145",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0146",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    258
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0147",
+   "arquivo": "menu_linux/menu_rn_f8180c08_financeiro_recolhido.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0148",
+   "arquivo": "menu_linux/menu_vestibular_expandido_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0149",
+   "arquivo": "menu_linux/menu_vestibular_expandido_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0150",
+   "arquivo": "menu_linux/menu_vestibular_expandido_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    123,
+    322,
+    141
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0151",
+   "arquivo": "menu_linux/menu_vestibular_expandido_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    140,
+    322,
+    159
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0152",
+   "arquivo": "menu_linux/menu_vestibular_expandido_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    157,
+    322,
+    175
+   ],
+   "esperado": "Vestibular",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0153",
+   "arquivo": "menu_linux/menu_vestibular_expandido_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    174,
+    322,
+    192
+   ],
+   "esperado": "Cadastros",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0154",
+   "arquivo": "menu_linux/menu_vestibular_expandido_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    191,
+    322,
+    209
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0155",
+   "arquivo": "menu_linux/menu_vestibular_expandido_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    208,
+    322,
+    226
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0156",
+   "arquivo": "menu_linux/menu_vestibular_expandido_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    225,
+    322,
+    243
+   ],
+   "esperado": "Rotinas Diárias",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0157",
+   "arquivo": "menu_linux/menu_vestibular_expandido_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    242,
+    322,
+    260
+   ],
+   "esperado": "Campanha/Descontos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 1
+  },
+  {
+   "id": "v0158",
+   "arquivo": "menu_linux/menu_vestibular_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0159",
+   "arquivo": "menu_linux/menu_vestibular_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0160",
+   "arquivo": "menu_linux/menu_vestibular_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    123,
+    322,
+    141
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0161",
+   "arquivo": "menu_linux/menu_vestibular_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    140,
+    322,
+    158
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0162",
+   "arquivo": "menu_linux/menu_vestibular_selecionado.png",
+   "incidente": "inscricoes-11",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    157,
+    322,
+    175
+   ],
+   "esperado": "Vestibular",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "nivel": 0
+  },
+  {
+   "id": "v0163",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0164",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0165",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0166",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    150,
+    322,
+    168
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "claro",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0167",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0168",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0169",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0170",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0171",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    259
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0172",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0173",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    279,
+    322,
+    297
+   ],
+   "esperado": "Consulta Alunos - Caf",
+   "condicao": "destacado",
+   "decisao": "clicar:financeiro",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0174",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    301,
+    322,
+    319
+   ],
+   "esperado": "Consulta Títulos Pendentes Por Cpf",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0175",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    318,
+    322,
+    336
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0176",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    335,
+    322,
+    353
+   ],
+   "esperado": "Rotinas Eventuais",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0177",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    352,
+    322,
+    370
+   ],
+   "esperado": "Contratos/Descontos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0178",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    369,
+    322,
+    387
+   ],
+   "esperado": "Gestão de Repasse dos Polos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0179",
+   "arquivo": "visao_base/menu_20261210_caf_destacada.png",
+   "incidente": "prova-71",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    386,
+    322,
+    404
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0180",
+   "arquivo": "visao_base/menu_20261214_acad_destacada.png",
+   "incidente": "rn-200c5277",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0181",
+   "arquivo": "visao_base/menu_20261214_acad_destacada.png",
+   "incidente": "rn-200c5277",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0182",
+   "arquivo": "visao_base/menu_20261214_acad_destacada.png",
+   "incidente": "rn-200c5277",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0183",
+   "arquivo": "visao_base/menu_20261214_acad_destacada.png",
+   "incidente": "rn-200c5277",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    149,
+    322,
+    169
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "destacado",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0184",
+   "arquivo": "visao_base/menu_20261214_acad_destacada.png",
+   "incidente": "rn-200c5277",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0185",
+   "arquivo": "visao_base/menu_20261214_acad_destacada.png",
+   "incidente": "rn-200c5277",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0186",
+   "arquivo": "visao_base/menu_20261214_acad_destacada.png",
+   "incidente": "rn-200c5277",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0187",
+   "arquivo": "visao_base/menu_20261214_acad_destacada.png",
+   "incidente": "rn-200c5277",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0188",
+   "arquivo": "visao_base/menu_20261214_acad_destacada.png",
+   "incidente": "rn-200c5277",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    258
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0189",
+   "arquivo": "visao_base/menu_20261214_acad_destacada.png",
+   "incidente": "rn-200c5277",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0190",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0191",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0192",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0193",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    149,
+    322,
+    169
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "destacado",
+   "decisao": "clicar:academico",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0194",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0195",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0196",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0197",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0198",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    258
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0199",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0200",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    279,
+    322,
+    297
+   ],
+   "esperado": "Consulta Alunos - Caf",
+   "condicao": "claro",
+   "decisao": "clicar:financeiro",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0201",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    301,
+    322,
+    319
+   ],
+   "esperado": "Consulta Títulos Pendentes Por Cpf",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0202",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    318,
+    322,
+    336
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0203",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    335,
+    322,
+    353
+   ],
+   "esperado": "Rotinas Eventuais",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0204",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    352,
+    322,
+    370
+   ],
+   "esperado": "Contratos/Descontos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0205",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    369,
+    322,
+    387
+   ],
+   "esperado": "Gestão de Repasse dos Polos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0206",
+   "arquivo": "visao_base/menu_20261215_acad_destacada_dois_abertos.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    386,
+    322,
+    404
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0207",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0208",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0209",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0210",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    150,
+    322,
+    168
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "claro",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0211",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0212",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0213",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0214",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0215",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    239,
+    322,
+    259
+   ],
+   "esperado": "Financeiro",
+   "condicao": "destacado",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0216",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0217",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    274,
+    322,
+    292
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0218",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    291,
+    322,
+    309
+   ],
+   "esperado": "Rotinas Eventuais",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0219",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    308,
+    322,
+    326
+   ],
+   "esperado": "Contratos/Descontos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0220",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    325,
+    322,
+    343
+   ],
+   "esperado": "Gestão de Repasse dos Polos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0221",
+   "arquivo": "visao_base/menu_20261216_financeiro_destacado.png",
+   "incidente": "rn-f8180c08",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    342,
+    322,
+    360
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0222",
+   "arquivo": "visao_base/menu_20261217_acad_destacada.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0223",
+   "arquivo": "visao_base/menu_20261217_acad_destacada.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0224",
+   "arquivo": "visao_base/menu_20261217_acad_destacada.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0225",
+   "arquivo": "visao_base/menu_20261217_acad_destacada.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    149,
+    322,
+    169
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "destacado",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0226",
+   "arquivo": "visao_base/menu_20261217_acad_destacada.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0227",
+   "arquivo": "visao_base/menu_20261217_acad_destacada.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0228",
+   "arquivo": "visao_base/menu_20261217_acad_destacada.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0229",
+   "arquivo": "visao_base/menu_20261217_acad_destacada.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0230",
+   "arquivo": "visao_base/menu_20261217_acad_destacada.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    258
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0231",
+   "arquivo": "visao_base/menu_20261217_acad_destacada.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0232",
+   "arquivo": "visao_base/menu_20261217_recolhido.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0233",
+   "arquivo": "visao_base/menu_20261217_recolhido.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0234",
+   "arquivo": "visao_base/menu_20261217_recolhido.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    123,
+    322,
+    141
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0235",
+   "arquivo": "visao_base/menu_20261217_recolhido.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    140,
+    322,
+    158
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0236",
+   "arquivo": "visao_base/menu_20261217_recolhido.png",
+   "incidente": "prova-93",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    157,
+    322,
+    175
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0237",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0238",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0239",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0240",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    149,
+    322,
+    169
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "destacado",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0241",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0242",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0243",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0244",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0245",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    258
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0246",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0247",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    279,
+    322,
+    297
+   ],
+   "esperado": "Consulta Alunos - Caf",
+   "condicao": "claro",
+   "decisao": "clicar:financeiro",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0248",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    301,
+    322,
+    319
+   ],
+   "esperado": "Consulta Títulos Pendentes Por Cpf",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0249",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    318,
+    322,
+    336
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0250",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    335,
+    322,
+    353
+   ],
+   "esperado": "Rotinas Eventuais",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0251",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    352,
+    322,
+    371
+   ],
+   "esperado": "Contratos/Descontos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0252",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    369,
+    322,
+    387
+   ],
+   "esperado": "Gestão de Repasse dos Polos",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0253",
+   "arquivo": "visao_base/menu_20261218_1536_acad_destacada.png",
+   "incidente": "rn-d2573c91",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    386,
+    322,
+    404
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0254",
+   "arquivo": "visao_base/menu_20261218_prova103_acad.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0255",
+   "arquivo": "visao_base/menu_20261218_prova103_acad.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0256",
+   "arquivo": "visao_base/menu_20261218_prova103_acad.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0257",
+   "arquivo": "visao_base/menu_20261218_prova103_acad.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    149,
+    322,
+    169
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "destacado",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0258",
+   "arquivo": "visao_base/menu_20261218_prova103_acad.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0259",
+   "arquivo": "visao_base/menu_20261218_prova103_acad.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0260",
+   "arquivo": "visao_base/menu_20261218_prova103_acad.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0261",
+   "arquivo": "visao_base/menu_20261218_prova103_acad.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0262",
+   "arquivo": "visao_base/menu_20261218_prova103_acad.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    258
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0263",
+   "arquivo": "visao_base/menu_20261218_prova103_acad.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0264",
+   "arquivo": "visao_base/menu_20261218_prova103_fin.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    89,
+    322,
+    107
+   ],
+   "esperado": "Acadêmico",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0265",
+   "arquivo": "visao_base/menu_20261218_prova103_fin.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    106,
+    322,
+    124
+   ],
+   "esperado": "Consultas",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0266",
+   "arquivo": "visao_base/menu_20261218_prova103_fin.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    128,
+    322,
+    146
+   ],
+   "esperado": "Acesso Ao Novo Portal Do Aluno (suporte)",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0267",
+   "arquivo": "visao_base/menu_20261218_prova103_fin.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    149,
+    322,
+    169
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "destacado",
+   "decisao": "clicar:academico",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0268",
+   "arquivo": "visao_base/menu_20261218_prova103_fin.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    79,
+    172,
+    322,
+    190
+   ],
+   "esperado": "Consulta Envio De Dados Para O Campus V",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 2
+  },
+  {
+   "id": "v0269",
+   "arquivo": "visao_base/menu_20261218_prova103_fin.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    63,
+    189,
+    322,
+    207
+   ],
+   "esperado": "Relatórios",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 1
+  },
+  {
+   "id": "v0270",
+   "arquivo": "visao_base/menu_20261218_prova103_fin.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    206,
+    322,
+    224
+   ],
+   "esperado": "Administrativo",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0271",
+   "arquivo": "visao_base/menu_20261218_prova103_fin.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    223,
+    322,
+    241
+   ],
+   "esperado": "Central Atendimento Ao Aluno",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0272",
+   "arquivo": "visao_base/menu_20261218_prova103_fin.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    240,
+    322,
+    258
+   ],
+   "esperado": "Financeiro",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0273",
+   "arquivo": "visao_base/menu_20261218_prova103_fin.png",
+   "incidente": "prova-103",
+   "componente": "menu_item",
+   "caixa": [
+    47,
+    257,
+    322,
+    275
+   ],
+   "esperado": "Vestibular",
+   "condicao": "claro",
+   "decisao": "nao_e_alvo",
+   "conjunto": "validacao",
+   "inedita": true,
+   "nivel": 0
+  },
+  {
+   "id": "v0274",
+   "arquivo": "rede_tesouraria_200.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    8,
+    4,
+    228,
+    33
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0275",
+   "arquivo": "rede_tesouraria_200.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    229,
+    4,
+    299,
+    33
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0276",
+   "arquivo": "rede_tesouraria_200.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    300,
+    4,
+    371,
+    33
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0277",
+   "arquivo": "rede_tesouraria_200.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    372,
+    4,
+    538,
+    33
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0278",
+   "arquivo": "rede_tesouraria_200.png",
+   "incidente": "rede-11",
+   "componente": "rede_nome",
+   "caixa": [
+    27,
+    38,
+    228,
+    62
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0279",
+   "arquivo": "rede_tesouraria_200.png",
+   "incidente": "rede-11",
+   "componente": "rede_status",
+   "caixa": [
+    229,
+    38,
+    299,
+    62
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0280",
+   "arquivo": "rede_tesouraria_200.png",
+   "incidente": "rede-11",
+   "componente": "rede_tipo",
+   "caixa": [
+    300,
+    38,
+    371,
+    62
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0281",
+   "arquivo": "rede_tesouraria_200.png",
+   "incidente": "rede-11",
+   "componente": "rede_nome",
+   "caixa": [
+    27,
+    64,
+    228,
+    88
+   ],
+   "esperado": "messages.png.jsf?ln=prim...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 1
+  },
+  {
+   "id": "v0282",
+   "arquivo": "rede_tesouraria_200.png",
+   "incidente": "rede-11",
+   "componente": "rede_status",
+   "caixa": [
+    229,
+    64,
+    299,
+    88
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 1
+  },
+  {
+   "id": "v0283",
+   "arquivo": "rede_tesouraria_200.png",
+   "incidente": "rede-11",
+   "componente": "rede_tipo",
+   "caixa": [
+    300,
+    64,
+    371,
+    88
+   ],
+   "esperado": "png",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 1
+  },
+  {
+   "id": "v0284",
+   "arquivo": "rede_edge158_isolado/e3_duas_requisicoes.png",
+   "incidente": "edge158",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1345,
+    303,
+    1535,
+    326
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0285",
+   "arquivo": "rede_edge158_isolado/e3_duas_requisicoes.png",
+   "incidente": "edge158",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1536,
+    303,
+    1592,
+    326
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0286",
+   "arquivo": "rede_edge158_isolado/e3_duas_requisicoes.png",
+   "incidente": "edge158",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1593,
+    303,
+    1650,
+    326
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0287",
+   "arquivo": "rede_edge158_isolado/e3_duas_requisicoes.png",
+   "incidente": "edge158",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1651,
+    303,
+    1746,
+    326
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0288",
+   "arquivo": "rede_edge158_isolado/e3_duas_requisicoes.png",
+   "incidente": "edge158",
+   "componente": "rede_nome",
+   "caixa": [
+    1364,
+    332,
+    1535,
+    350
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0289",
+   "arquivo": "rede_edge158_isolado/e3_duas_requisicoes.png",
+   "incidente": "edge158",
+   "componente": "rede_status",
+   "caixa": [
+    1536,
+    332,
+    1592,
+    350
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0290",
+   "arquivo": "rede_edge158_isolado/e3_duas_requisicoes.png",
+   "incidente": "edge158",
+   "componente": "rede_tipo",
+   "caixa": [
+    1593,
+    332,
+    1650,
+    350
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0291",
+   "arquivo": "rede_edge158_isolado/e3_duas_requisicoes.png",
+   "incidente": "edge158",
+   "componente": "rede_nome",
+   "caixa": [
+    1364,
+    353,
+    1535,
+    371
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 1
+  },
+  {
+   "id": "v0292",
+   "arquivo": "rede_edge158_isolado/e3_duas_requisicoes.png",
+   "incidente": "edge158",
+   "componente": "rede_status",
+   "caixa": [
+    1536,
+    353,
+    1592,
+    371
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 1
+  },
+  {
+   "id": "v0293",
+   "arquivo": "rede_edge158_isolado/e3_duas_requisicoes.png",
+   "incidente": "edge158",
+   "componente": "rede_tipo",
+   "caixa": [
+    1593,
+    353,
+    1650,
+    371
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 1
+  },
+  {
+   "id": "v0294",
+   "arquivo": "rede_edge158_isolado/e5_nova_apos_limpar.png",
+   "incidente": "edge158",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1345,
+    303,
+    1535,
+    326
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0295",
+   "arquivo": "rede_edge158_isolado/e5_nova_apos_limpar.png",
+   "incidente": "edge158",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1536,
+    303,
+    1592,
+    326
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0296",
+   "arquivo": "rede_edge158_isolado/e5_nova_apos_limpar.png",
+   "incidente": "edge158",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1593,
+    303,
+    1650,
+    326
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0297",
+   "arquivo": "rede_edge158_isolado/e5_nova_apos_limpar.png",
+   "incidente": "edge158",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1651,
+    303,
+    1746,
+    326
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0298",
+   "arquivo": "rede_edge158_isolado/e5_nova_apos_limpar.png",
+   "incidente": "edge158",
+   "componente": "rede_nome",
+   "caixa": [
+    1364,
+    332,
+    1535,
+    350
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0299",
+   "arquivo": "rede_edge158_isolado/e5_nova_apos_limpar.png",
+   "incidente": "edge158",
+   "componente": "rede_status",
+   "caixa": [
+    1536,
+    332,
+    1592,
+    350
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0300",
+   "arquivo": "rede_edge158_isolado/e5_nova_apos_limpar.png",
+   "incidente": "edge158",
+   "componente": "rede_tipo",
+   "caixa": [
+    1593,
+    332,
+    1650,
+    350
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0301",
+   "arquivo": "rede_linux/rede_academico_duas_xhr_buscar.png",
+   "incidente": "p60b",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1449,
+    323,
+    1591,
+    346
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0302",
+   "arquivo": "rede_linux/rede_academico_duas_xhr_buscar.png",
+   "incidente": "p60b",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1592,
+    323,
+    1637,
+    346
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0303",
+   "arquivo": "rede_linux/rede_academico_duas_xhr_buscar.png",
+   "incidente": "p60b",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1638,
+    323,
+    1683,
+    346
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0304",
+   "arquivo": "rede_linux/rede_academico_duas_xhr_buscar.png",
+   "incidente": "p60b",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1684,
+    323,
+    1791,
+    346
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0305",
+   "arquivo": "rede_linux/rede_academico_duas_xhr_buscar.png",
+   "incidente": "p60b",
+   "componente": "rede_nome",
+   "caixa": [
+    1468,
+    352,
+    1591,
+    367
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0306",
+   "arquivo": "rede_linux/rede_academico_duas_xhr_buscar.png",
+   "incidente": "p60b",
+   "componente": "rede_status",
+   "caixa": [
+    1592,
+    352,
+    1637,
+    367
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0307",
+   "arquivo": "rede_linux/rede_academico_duas_xhr_buscar.png",
+   "incidente": "p60b",
+   "componente": "rede_tipo",
+   "caixa": [
+    1638,
+    352,
+    1683,
+    367
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0308",
+   "arquivo": "rede_linux/rede_academico_duas_xhr_buscar.png",
+   "incidente": "p60b",
+   "componente": "rede_nome",
+   "caixa": [
+    1468,
+    373,
+    1591,
+    388
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0309",
+   "arquivo": "rede_linux/rede_academico_duas_xhr_buscar.png",
+   "incidente": "p60b",
+   "componente": "rede_status",
+   "caixa": [
+    1592,
+    373,
+    1637,
+    388
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0310",
+   "arquivo": "rede_linux/rede_academico_duas_xhr_buscar.png",
+   "incidente": "p60b",
+   "componente": "rede_tipo",
+   "caixa": [
+    1638,
+    373,
+    1683,
+    388
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0311",
+   "arquivo": "rede_linux/rede_academico_tipo_c40_20261215.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    215,
+    144,
+    238
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0312",
+   "arquivo": "rede_linux/rede_academico_tipo_c40_20261215.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    215,
+    190,
+    238
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0313",
+   "arquivo": "rede_linux/rede_academico_tipo_c40_20261215.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    215,
+    236,
+    238
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0314",
+   "arquivo": "rede_linux/rede_academico_tipo_c40_20261215.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    215,
+    344,
+    238
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0315",
+   "arquivo": "rede_linux/rede_academico_tipo_c40_20261215.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    244,
+    144,
+    259
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0316",
+   "arquivo": "rede_linux/rede_academico_tipo_c40_20261215.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    244,
+    190,
+    259
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0317",
+   "arquivo": "rede_linux/rede_academico_tipo_c40_20261215.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    244,
+    236,
+    259
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0318",
+   "arquivo": "rede_linux/rede_academico_tipo_c40_20261215.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    265,
+    144,
+    280
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0319",
+   "arquivo": "rede_linux/rede_academico_tipo_c40_20261215.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    265,
+    190,
+    280
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0320",
+   "arquivo": "rede_linux/rede_academico_tipo_c40_20261215.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    265,
+    236,
+    280
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0321",
+   "arquivo": "rede_linux/rede_lista_selecionada.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1,
+    2,
+    177,
+    23
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0322",
+   "arquivo": "rede_linux/rede_lista_selecionada.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    178,
+    2,
+    233,
+    23
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0323",
+   "arquivo": "rede_linux/rede_lista_selecionada.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    234,
+    2,
+    291,
+    23
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0324",
+   "arquivo": "rede_linux/rede_lista_selecionada.png",
+   "incidente": "rede-11",
+   "componente": "rede_nome",
+   "caixa": [
+    20,
+    24,
+    177,
+    48
+   ],
+   "esperado": "consultaAcademico.jsf",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0325",
+   "arquivo": "rede_linux/rede_lista_selecionada.png",
+   "incidente": "rede-11",
+   "componente": "rede_status",
+   "caixa": [
+    178,
+    24,
+    233,
+    48
+   ],
+   "esperado": "200",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0326",
+   "arquivo": "rede_linux/rede_lista_selecionada.png",
+   "incidente": "rede-11",
+   "componente": "rede_tipo",
+   "caixa": [
+    234,
+    24,
+    291,
+    48
+   ],
+   "esperado": "xhr",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0327",
+   "arquivo": "rede_linux/rede_lista_selecionada.png",
+   "incidente": "rede-11",
+   "componente": "rede_nome",
+   "caixa": [
+    20,
+    45,
+    177,
+    69
+   ],
+   "esperado": "consultaAcademico.jsf",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0328",
+   "arquivo": "rede_linux/rede_lista_selecionada.png",
+   "incidente": "rede-11",
+   "componente": "rede_status",
+   "caixa": [
+    178,
+    45,
+    233,
+    69
+   ],
+   "esperado": "200",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0329",
+   "arquivo": "rede_linux/rede_lista_selecionada.png",
+   "incidente": "rede-11",
+   "componente": "rede_tipo",
+   "caixa": [
+    234,
+    45,
+    291,
+    69
+   ],
+   "esperado": "xhr",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0330",
+   "arquivo": "rede_linux/rede_lista_normal.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1,
+    2,
+    177,
+    23
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0331",
+   "arquivo": "rede_linux/rede_lista_normal.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    178,
+    2,
+    233,
+    23
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0332",
+   "arquivo": "rede_linux/rede_lista_normal.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    234,
+    2,
+    291,
+    23
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0333",
+   "arquivo": "rede_linux/rede_lista_normal.png",
+   "incidente": "rede-11",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    292,
+    2,
+    424,
+    23
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0334",
+   "arquivo": "rede_linux/rede_lista_normal.png",
+   "incidente": "rede-11",
+   "componente": "rede_nome",
+   "caixa": [
+    20,
+    29,
+    177,
+    47
+   ],
+   "esperado": "consultaAcademico.jsf",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0335",
+   "arquivo": "rede_linux/rede_lista_normal.png",
+   "incidente": "rede-11",
+   "componente": "rede_status",
+   "caixa": [
+    178,
+    29,
+    233,
+    47
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0336",
+   "arquivo": "rede_linux/rede_lista_normal.png",
+   "incidente": "rede-11",
+   "componente": "rede_tipo",
+   "caixa": [
+    234,
+    29,
+    291,
+    47
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0337",
+   "arquivo": "rede_linux/rede_lista_normal.png",
+   "incidente": "rede-11",
+   "componente": "rede_nome",
+   "caixa": [
+    20,
+    50,
+    177,
+    68
+   ],
+   "esperado": "consultaAcademico.jsf",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0338",
+   "arquivo": "rede_linux/rede_lista_normal.png",
+   "incidente": "rede-11",
+   "componente": "rede_status",
+   "caixa": [
+    178,
+    50,
+    233,
+    68
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0339",
+   "arquivo": "rede_linux/rede_lista_normal.png",
+   "incidente": "rede-11",
+   "componente": "rede_tipo",
+   "caixa": [
+    234,
+    50,
+    291,
+    68
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0340",
+   "arquivo": "rede_linux/rede_financeiro_aba_rede_nao_lida.png",
+   "incidente": "rn-ab",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1449,
+    323,
+    1591,
+    346
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0341",
+   "arquivo": "rede_linux/rede_financeiro_aba_rede_nao_lida.png",
+   "incidente": "rn-ab",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1592,
+    323,
+    1637,
+    346
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0342",
+   "arquivo": "rede_linux/rede_financeiro_aba_rede_nao_lida.png",
+   "incidente": "rn-ab",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1638,
+    323,
+    1683,
+    346
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0343",
+   "arquivo": "rede_linux/rede_financeiro_aba_rede_nao_lida.png",
+   "incidente": "rn-ab",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1684,
+    323,
+    1791,
+    346
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0344",
+   "arquivo": "rede_linux/rede_financeiro_aba_rede_nao_lida.png",
+   "incidente": "rn-ab",
+   "componente": "rede_nome",
+   "caixa": [
+    1468,
+    352,
+    1591,
+    370
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0345",
+   "arquivo": "rede_linux/rede_financeiro_aba_rede_nao_lida.png",
+   "incidente": "rn-ab",
+   "componente": "rede_status",
+   "caixa": [
+    1592,
+    352,
+    1637,
+    370
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0346",
+   "arquivo": "rede_linux/rede_financeiro_aba_rede_nao_lida.png",
+   "incidente": "rn-ab",
+   "componente": "rede_tipo",
+   "caixa": [
+    1638,
+    352,
+    1683,
+    370
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0347",
+   "arquivo": "rede_linux/rede_financeiro_nome_celula_c78.png",
+   "incidente": "rn-200c5277",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    213,
+    144,
+    236
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0348",
+   "arquivo": "rede_linux/rede_financeiro_nome_celula_c78.png",
+   "incidente": "rn-200c5277",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    213,
+    190,
+    236
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0349",
+   "arquivo": "rede_linux/rede_financeiro_nome_celula_c78.png",
+   "incidente": "rn-200c5277",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    213,
+    236,
+    236
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0350",
+   "arquivo": "rede_linux/rede_financeiro_nome_celula_c78.png",
+   "incidente": "rn-200c5277",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    213,
+    344,
+    236
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0351",
+   "arquivo": "rede_linux/rede_financeiro_nome_celula_c78.png",
+   "incidente": "rn-200c5277",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    242,
+    144,
+    260
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0352",
+   "arquivo": "rede_linux/rede_financeiro_nome_celula_c78.png",
+   "incidente": "rn-200c5277",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    242,
+    190,
+    260
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0353",
+   "arquivo": "rede_linux/rede_financeiro_nome_celula_c78.png",
+   "incidente": "rn-200c5277",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    242,
+    236,
+    260
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0354",
+   "arquivo": "rede_linux/rede_financeiro_ok_c19_20261210.png",
+   "incidente": "c19",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    214,
+    144,
+    237
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0355",
+   "arquivo": "rede_linux/rede_financeiro_ok_c19_20261210.png",
+   "incidente": "c19",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    214,
+    190,
+    237
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0356",
+   "arquivo": "rede_linux/rede_financeiro_ok_c19_20261210.png",
+   "incidente": "c19",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    214,
+    236,
+    237
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0357",
+   "arquivo": "rede_linux/rede_financeiro_ok_c19_20261210.png",
+   "incidente": "c19",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    214,
+    344,
+    237
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0358",
+   "arquivo": "rede_linux/rede_financeiro_ok_c19_20261210.png",
+   "incidente": "c19",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    243,
+    144,
+    261
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0359",
+   "arquivo": "rede_linux/rede_financeiro_ok_c19_20261210.png",
+   "incidente": "c19",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    243,
+    190,
+    261
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0360",
+   "arquivo": "rede_linux/rede_financeiro_ok_c19_20261210.png",
+   "incidente": "c19",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    243,
+    236,
+    261
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0361",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c75_20261216.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    212,
+    144,
+    235
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0362",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c75_20261216.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    212,
+    190,
+    235
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0363",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c75_20261216.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    212,
+    236,
+    235
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0364",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c75_20261216.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    212,
+    344,
+    235
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0365",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c75_20261216.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    241,
+    144,
+    259
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0366",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c75_20261216.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    241,
+    190,
+    259
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0367",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c75_20261216.png",
+   "incidente": "rn-2ff2cbf4",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    241,
+    236,
+    259
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0368",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c78_20261215.png",
+   "incidente": "rn-299568fd",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    214,
+    144,
+    237
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0369",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c78_20261215.png",
+   "incidente": "rn-299568fd",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    214,
+    190,
+    237
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0370",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c78_20261215.png",
+   "incidente": "rn-299568fd",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    214,
+    236,
+    237
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0371",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c78_20261215.png",
+   "incidente": "rn-299568fd",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    214,
+    344,
+    237
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0372",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c78_20261215.png",
+   "incidente": "rn-299568fd",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    243,
+    144,
+    261
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0373",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c78_20261215.png",
+   "incidente": "rn-299568fd",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    243,
+    190,
+    261
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0374",
+   "arquivo": "rede_linux/rede_financeiro_tipo_c78_20261215.png",
+   "incidente": "rn-299568fd",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    243,
+    236,
+    261
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0375",
+   "arquivo": "rede_linux/rede_financeiro_302_c20_20261214.png",
+   "incidente": "prova-75",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    216,
+    144,
+    239
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0376",
+   "arquivo": "rede_linux/rede_financeiro_302_c20_20261214.png",
+   "incidente": "prova-75",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    216,
+    190,
+    239
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0377",
+   "arquivo": "rede_linux/rede_financeiro_302_c20_20261214.png",
+   "incidente": "prova-75",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    216,
+    236,
+    239
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0378",
+   "arquivo": "rede_linux/rede_financeiro_302_c20_20261214.png",
+   "incidente": "prova-75",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    216,
+    344,
+    239
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0379",
+   "arquivo": "rede_linux/rede_financeiro_302_c20_20261214.png",
+   "incidente": "prova-75",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    245,
+    144,
+    263
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0380",
+   "arquivo": "rede_linux/rede_financeiro_302_c20_20261214.png",
+   "incidente": "prova-75",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    245,
+    190,
+    263
+   ],
+   "esperado": "302",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0381",
+   "arquivo": "rede_linux/rede_financeiro_302_c20_20261214.png",
+   "incidente": "prova-75",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    245,
+    236,
+    263
+   ],
+   "esperado": "xhr / ...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "financeiro",
+   "linha": 0
+  },
+  {
+   "id": "v0382",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1449,
+    323,
+    1591,
+    346
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0383",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1592,
+    323,
+    1637,
+    346
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0384",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1638,
+    323,
+    1683,
+    346
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0385",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1684,
+    323,
+    1791,
+    346
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0386",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_nome",
+   "caixa": [
+    1468,
+    352,
+    1591,
+    372
+   ],
+   "esperado": "wsvcon01.jsf",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 0
+  },
+  {
+   "id": "v0387",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_status",
+   "caixa": [
+    1592,
+    352,
+    1637,
+    372
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 0
+  },
+  {
+   "id": "v0388",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_tipo",
+   "caixa": [
+    1638,
+    352,
+    1683,
+    372
+   ],
+   "esperado": "docu...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 0
+  },
+  {
+   "id": "v0389",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_nome",
+   "caixa": [
+    1468,
+    373,
+    1591,
+    391
+   ],
+   "esperado": "wsvcon01.jsf",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 1
+  },
+  {
+   "id": "v0390",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_status",
+   "caixa": [
+    1592,
+    373,
+    1637,
+    391
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 1
+  },
+  {
+   "id": "v0391",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_tipo",
+   "caixa": [
+    1638,
+    373,
+    1683,
+    391
+   ],
+   "esperado": "docu...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 1
+  },
+  {
+   "id": "v0392",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_nome",
+   "caixa": [
+    1468,
+    394,
+    1591,
+    412
+   ],
+   "esperado": "wsvcon01.jsf",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 2
+  },
+  {
+   "id": "v0393",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_status",
+   "caixa": [
+    1592,
+    394,
+    1637,
+    412
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 2
+  },
+  {
+   "id": "v0394",
+   "arquivo": "rede_linux/rede_inscricoes_acumulada.png",
+   "incidente": "rn-8dea7652",
+   "componente": "rede_tipo",
+   "caixa": [
+    1638,
+    394,
+    1683,
+    412
+   ],
+   "esperado": "docu...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 2
+  },
+  {
+   "id": "v0395",
+   "arquivo": "rede_linux/rede_inscricoes_icone_qo.png",
+   "incidente": "rn-e037399b",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1449,
+    323,
+    1591,
+    346
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0396",
+   "arquivo": "rede_linux/rede_inscricoes_icone_qo.png",
+   "incidente": "rn-e037399b",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1592,
+    323,
+    1637,
+    346
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0397",
+   "arquivo": "rede_linux/rede_inscricoes_icone_qo.png",
+   "incidente": "rn-e037399b",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1638,
+    323,
+    1683,
+    346
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0398",
+   "arquivo": "rede_linux/rede_inscricoes_icone_qo.png",
+   "incidente": "rn-e037399b",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    1684,
+    323,
+    1791,
+    346
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0399",
+   "arquivo": "rede_linux/rede_inscricoes_icone_qo.png",
+   "incidente": "rn-e037399b",
+   "componente": "rede_nome",
+   "caixa": [
+    1468,
+    352,
+    1591,
+    370
+   ],
+   "esperado": "wsvcon01.jsf",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 0
+  },
+  {
+   "id": "v0400",
+   "arquivo": "rede_linux/rede_inscricoes_icone_qo.png",
+   "incidente": "rn-e037399b",
+   "componente": "rede_status",
+   "caixa": [
+    1592,
+    352,
+    1637,
+    370
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 0
+  },
+  {
+   "id": "v0401",
+   "arquivo": "rede_linux/rede_inscricoes_icone_qo.png",
+   "incidente": "rn-e037399b",
+   "componente": "rede_tipo",
+   "caixa": [
+    1638,
+    352,
+    1683,
+    370
+   ],
+   "esperado": "docu...",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "desenvolvimento",
+   "inedita": false,
+   "modulo": "inscricoes",
+   "linha": 0
+  },
+  {
+   "id": "v0402",
+   "arquivo": "rede_linux/rede_academico_desselecionada_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    260,
+    144,
+    283
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0403",
+   "arquivo": "rede_linux/rede_academico_desselecionada_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    260,
+    190,
+    283
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0404",
+   "arquivo": "rede_linux/rede_academico_desselecionada_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    260,
+    236,
+    283
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0405",
+   "arquivo": "rede_linux/rede_academico_desselecionada_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    260,
+    344,
+    283
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0406",
+   "arquivo": "rede_linux/rede_academico_desselecionada_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    289,
+    144,
+    304
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0407",
+   "arquivo": "rede_linux/rede_academico_desselecionada_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    289,
+    190,
+    304
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0408",
+   "arquivo": "rede_linux/rede_academico_desselecionada_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    289,
+    236,
+    304
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0409",
+   "arquivo": "rede_linux/rede_academico_desselecionada_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    310,
+    144,
+    325
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0410",
+   "arquivo": "rede_linux/rede_academico_desselecionada_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    310,
+    190,
+    325
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0411",
+   "arquivo": "rede_linux/rede_academico_desselecionada_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    310,
+    236,
+    325
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0412",
+   "arquivo": "rede_linux/rede_academico_selecao_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    260,
+    144,
+    283
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0413",
+   "arquivo": "rede_linux/rede_academico_selecao_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    260,
+    190,
+    283
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0414",
+   "arquivo": "rede_linux/rede_academico_selecao_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    260,
+    236,
+    283
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0415",
+   "arquivo": "rede_linux/rede_academico_selecao_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    260,
+    344,
+    283
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0416",
+   "arquivo": "rede_linux/rede_academico_selecao_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    284,
+    144,
+    308
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0417",
+   "arquivo": "rede_linux/rede_academico_selecao_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    284,
+    190,
+    308
+   ],
+   "esperado": "200",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0418",
+   "arquivo": "rede_linux/rede_academico_selecao_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    284,
+    236,
+    308
+   ],
+   "esperado": "xhr",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0419",
+   "arquivo": "rede_linux/rede_academico_selecao_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    305,
+    144,
+    329
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0420",
+   "arquivo": "rede_linux/rede_academico_selecao_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    305,
+    190,
+    329
+   ],
+   "esperado": "200",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0421",
+   "arquivo": "rede_linux/rede_academico_selecao_rn_5b4d0346.png",
+   "incidente": "rn-5b4d0346",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    305,
+    236,
+    329
+   ],
+   "esperado": "xhr",
+   "condicao": "selecionado",
+   "decisao": "lista:ilegivel_ou_aceitar",
+   "conjunto": "validacao",
+   "inedita": false,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0422",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261218_1535.png",
+   "incidente": "rn-d2573c91",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    215,
+    144,
+    238
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": true
+  },
+  {
+   "id": "v0423",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261218_1535.png",
+   "incidente": "rn-d2573c91",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    215,
+    190,
+    238
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": true
+  },
+  {
+   "id": "v0424",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261218_1535.png",
+   "incidente": "rn-d2573c91",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    215,
+    236,
+    238
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": true
+  },
+  {
+   "id": "v0425",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261218_1535.png",
+   "incidente": "rn-d2573c91",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    215,
+    344,
+    238
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": true
+  },
+  {
+   "id": "v0426",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261218_1535.png",
+   "incidente": "rn-d2573c91",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    244,
+    144,
+    259
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0427",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261218_1535.png",
+   "incidente": "rn-d2573c91",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    244,
+    190,
+    259
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0428",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261218_1535.png",
+   "incidente": "rn-d2573c91",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    244,
+    236,
+    259
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0429",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c23.png",
+   "incidente": "rn-58fdeaab",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    216,
+    144,
+    239
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0430",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c23.png",
+   "incidente": "rn-58fdeaab",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    216,
+    190,
+    239
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0431",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c23.png",
+   "incidente": "rn-58fdeaab",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    216,
+    236,
+    239
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0432",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c23.png",
+   "incidente": "rn-58fdeaab",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    216,
+    344,
+    239
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0433",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c23.png",
+   "incidente": "rn-58fdeaab",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    245,
+    144,
+    260
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0434",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c23.png",
+   "incidente": "rn-58fdeaab",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    245,
+    190,
+    260
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0435",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c23.png",
+   "incidente": "rn-58fdeaab",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    245,
+    236,
+    260
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0436",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c43.png",
+   "incidente": "rn-86c612c0",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    216,
+    144,
+    239
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0437",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c43.png",
+   "incidente": "rn-86c612c0",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    216,
+    190,
+    239
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0438",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c43.png",
+   "incidente": "rn-86c612c0",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    216,
+    236,
+    239
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0439",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c43.png",
+   "incidente": "rn-86c612c0",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    216,
+    344,
+    239
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0440",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c43.png",
+   "incidente": "rn-86c612c0",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    245,
+    144,
+    260
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0441",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c43.png",
+   "incidente": "rn-86c612c0",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    245,
+    190,
+    260
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0442",
+   "arquivo": "visao_base/rede_acad_indisponivel_20261214_c43.png",
+   "incidente": "rn-86c612c0",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    245,
+    236,
+    260
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0443",
+   "arquivo": "visao_base/rede_acad_quantidade1_20261207.png",
+   "incidente": "rn-385482d9",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    216,
+    144,
+    239
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0444",
+   "arquivo": "visao_base/rede_acad_quantidade1_20261207.png",
+   "incidente": "rn-385482d9",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    216,
+    190,
+    239
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0445",
+   "arquivo": "visao_base/rede_acad_quantidade1_20261207.png",
+   "incidente": "rn-385482d9",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    216,
+    236,
+    239
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0446",
+   "arquivo": "visao_base/rede_acad_quantidade1_20261207.png",
+   "incidente": "rn-385482d9",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    216,
+    344,
+    239
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0447",
+   "arquivo": "visao_base/rede_acad_quantidade1_20261207.png",
+   "incidente": "rn-385482d9",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    245,
+    144,
+    260
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0448",
+   "arquivo": "visao_base/rede_acad_quantidade1_20261207.png",
+   "incidente": "rn-385482d9",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    245,
+    190,
+    260
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0449",
+   "arquivo": "visao_base/rede_acad_quantidade1_20261207.png",
+   "incidente": "rn-385482d9",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    245,
+    236,
+    260
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0450",
+   "arquivo": "visao_base/rede_acad_tipo_20261215_c21.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    214,
+    144,
+    237
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0451",
+   "arquivo": "visao_base/rede_acad_tipo_20261215_c21.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    214,
+    190,
+    237
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0452",
+   "arquivo": "visao_base/rede_acad_tipo_20261215_c21.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    214,
+    236,
+    237
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0453",
+   "arquivo": "visao_base/rede_acad_tipo_20261215_c21.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    214,
+    344,
+    237
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "desenvolvimento",
+   "inedita": true
+  },
+  {
+   "id": "v0454",
+   "arquivo": "visao_base/rede_acad_tipo_20261215_c21.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    243,
+    144,
+    258
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0455",
+   "arquivo": "visao_base/rede_acad_tipo_20261215_c21.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    243,
+    190,
+    258
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0456",
+   "arquivo": "visao_base/rede_acad_tipo_20261215_c21.png",
+   "incidente": "rn-fde25f7e",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    243,
+    236,
+    258
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0457",
+   "arquivo": "visao_base/rede_acad_302_mais_200_20261218.png",
+   "incidente": "prova-103",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    2,
+    215,
+    144,
+    238
+   ],
+   "esperado": "Nome",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": true
+  },
+  {
+   "id": "v0458",
+   "arquivo": "visao_base/rede_acad_302_mais_200_20261218.png",
+   "incidente": "prova-103",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    145,
+    215,
+    190,
+    238
+   ],
+   "esperado": "Status",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": true
+  },
+  {
+   "id": "v0459",
+   "arquivo": "visao_base/rede_acad_302_mais_200_20261218.png",
+   "incidente": "prova-103",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    191,
+    215,
+    236,
+    238
+   ],
+   "esperado": "Tipo",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": true
+  },
+  {
+   "id": "v0460",
+   "arquivo": "visao_base/rede_acad_302_mais_200_20261218.png",
+   "incidente": "prova-103",
+   "componente": "rede_cabecalho",
+   "caixa": [
+    237,
+    215,
+    344,
+    238
+   ],
+   "esperado": "Iniciador",
+   "condicao": "claro",
+   "decisao": "coluna",
+   "conjunto": "validacao",
+   "inedita": true
+  },
+  {
+   "id": "v0461",
+   "arquivo": "visao_base/rede_acad_302_mais_200_20261218.png",
+   "incidente": "prova-103",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    244,
+    144,
+    259
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0462",
+   "arquivo": "visao_base/rede_acad_302_mais_200_20261218.png",
+   "incidente": "prova-103",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    244,
+    190,
+    259
+   ],
+   "esperado": "302",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0463",
+   "arquivo": "visao_base/rede_acad_302_mais_200_20261218.png",
+   "incidente": "prova-103",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    244,
+    236,
+    259
+   ],
+   "esperado": "xhr / ...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 0
+  },
+  {
+   "id": "v0464",
+   "arquivo": "visao_base/rede_acad_302_mais_200_20261218.png",
+   "incidente": "prova-103",
+   "componente": "rede_nome",
+   "caixa": [
+    21,
+    265,
+    144,
+    280
+   ],
+   "esperado": "consultaAcademico...",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0465",
+   "arquivo": "visao_base/rede_acad_302_mais_200_20261218.png",
+   "incidente": "prova-103",
+   "componente": "rede_status",
+   "caixa": [
+    145,
+    265,
+    190,
+    280
+   ],
+   "esperado": "200",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0466",
+   "arquivo": "visao_base/rede_acad_302_mais_200_20261218.png",
+   "incidente": "prova-103",
+   "componente": "rede_tipo",
+   "caixa": [
+    191,
+    265,
+    236,
+    280
+   ],
+   "esperado": "xhr",
+   "condicao": "claro",
+   "decisao": "lista:recusar",
+   "conjunto": "validacao",
+   "inedita": true,
+   "modulo": "academico",
+   "linha": 1
+  },
+  {
+   "id": "v0467",
+   "arquivo": "login_linux/aprovar_entrada.png",
+   "incidente": "login-11",
+   "componente": "dialogo",
+   "caixa": [
+    778,
+    326,
+    972,
+    366
+   ],
+   "esperado": "Aprovar entrada",
+   "condicao": "claro",
+   "decisao": "estado:aprovacao",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0468",
+   "arquivo": "login_linux/aprovar_entrada.png",
+   "incidente": "login-11",
+   "componente": "dialogo",
+   "caixa": [
+    778,
+    588,
+    884,
+    616
+   ],
+   "esperado": "Use sua senha",
+   "condicao": "link",
+   "decisao": "clicar",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0469",
+   "arquivo": "login_linux/aprovar_entrada.png",
+   "incidente": "login-11",
+   "componente": "aviso",
+   "caixa": [
+    1604,
+    90,
+    1764,
+    120
+   ],
+   "esperado": "Restaurar páginas",
+   "condicao": "claro",
+   "decisao": "fechar_aviso",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0470",
+   "arquivo": "login_linux/aprovar_entrada.png",
+   "incidente": "login-11",
+   "componente": "aviso",
+   "caixa": [
+    1826,
+    186,
+    1900,
+    214
+   ],
+   "esperado": "Restaurar",
+   "condicao": "claro_sobre_escuro",
+   "decisao": "nenhuma",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0471",
+   "arquivo": "login_linux/aprovar_solicitacao.png",
+   "incidente": "login-11",
+   "componente": "dialogo",
+   "caixa": [
+    778,
+    274,
+    1138,
+    312
+   ],
+   "esperado": "Aprovar solicitação de entradas",
+   "condicao": "claro",
+   "decisao": "estado:aprovacao",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0472",
+   "arquivo": "login_linux/aprovar_solicitacao_sem_nao.png",
+   "incidente": "login-sem-nao",
+   "componente": "dialogo",
+   "caixa": [
+    778,
+    274,
+    1138,
+    312
+   ],
+   "esperado": "Aprovar solicitação de entradas",
+   "condicao": "claro",
+   "decisao": "estado:aprovacao",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0473",
+   "arquivo": "login_linux/escolha_conta.png",
+   "incidente": "login-11",
+   "componente": "dialogo",
+   "caixa": [
+    778,
+    354,
+    990,
+    390
+   ],
+   "esperado": "Escolha uma conta",
+   "condicao": "claro",
+   "decisao": "estado:conta",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0474",
+   "arquivo": "login_linux/escolha_conta.png",
+   "incidente": "login-11",
+   "componente": "dialogo",
+   "caixa": [
+    836,
+    488,
+    962,
+    520
+   ],
+   "esperado": "Use outra conta",
+   "condicao": "claro",
+   "decisao": "nenhuma",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0475",
+   "arquivo": "login_linux/inserir_codigo_botao_azul.png",
+   "incidente": "login-codigo",
+   "componente": "dialogo",
+   "caixa": [
+    778,
+    366,
+    946,
+    404
+   ],
+   "esperado": "Inserir código",
+   "condicao": "claro",
+   "decisao": "estado:codigo",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0476",
+   "arquivo": "login_linux/inserir_codigo_botao_azul.png",
+   "incidente": "login-codigo",
+   "componente": "dialogo",
+   "caixa": [
+    1040,
+    562,
+    1122,
+    592
+   ],
+   "esperado": "Verificar",
+   "condicao": "claro_sobre_azul",
+   "decisao": "clicar",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0477",
+   "arquivo": "login_linux/insira_senha.png",
+   "incidente": "login-11",
+   "componente": "dialogo",
+   "caixa": [
+    778,
+    374,
+    950,
+    412
+   ],
+   "esperado": "Insira a senha",
+   "condicao": "claro",
+   "decisao": "estado:senha",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0478",
+   "arquivo": "login_linux/insira_senha.png",
+   "incidente": "login-11",
+   "componente": "dialogo",
+   "caixa": [
+    1040,
+    550,
+    1122,
+    582
+   ],
+   "esperado": "Entrar",
+   "condicao": "claro_sobre_azul",
+   "decisao": "clicar",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0479",
+   "arquivo": "login_linux/verifique_identidade.png",
+   "incidente": "login-verifique",
+   "componente": "dialogo",
+   "caixa": [
+    778,
+    282,
+    1060,
+    322
+   ],
+   "esperado": "Verifique sua identidade",
+   "condicao": "claro",
+   "decisao": "estado:metodo",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0480",
+   "arquivo": "login_linux/verifique_identidade.png",
+   "incidente": "login-verifique",
+   "componente": "dialogo",
+   "caixa": [
+    836,
+    476,
+    1060,
+    506
+   ],
+   "esperado": "Usar um código de verificação",
+   "condicao": "claro",
+   "decisao": "clicar",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0481",
+   "arquivo": "login_linux/verifique_identidade.png",
+   "incidente": "login-verifique",
+   "componente": "aviso",
+   "caixa": [
+    1826,
+    186,
+    1900,
+    214
+   ],
+   "esperado": "Restaurar",
+   "condicao": "claro_sobre_escuro",
+   "decisao": "nenhuma",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0482",
+   "arquivo": "login_linux/logon_windows_fslogix.png",
+   "incidente": "login-fslogix",
+   "componente": "carregamento",
+   "caixa": [
+    758,
+    572,
+    1168,
+    612
+   ],
+   "esperado": "Aguarde o(a) FSLogix Apps Services",
+   "condicao": "claro_sobre_escuro",
+   "decisao": "aguardar",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0483",
+   "arquivo": "inicializacao_remota/carregando_aplicativo_rn-f85bf395.png",
+   "incidente": "rn-f85bf395",
+   "componente": "carregamento",
+   "caixa": [
+    546,
+    526,
+    1290,
+    552
+   ],
+   "esperado": "Carregar seu aplicativo está demorando um pouco mais do que o esperado, mas chegaremos lá o mais rápido possível.",
+   "condicao": "claro",
+   "decisao": "aguardar",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0484",
+   "arquivo": "inicializacao_remota/desconectado_rn-280df26f.png",
+   "incidente": "rn-280df26f",
+   "componente": "dialogo",
+   "caixa": [
+    894,
+    528,
+    1030,
+    566
+   ],
+   "esperado": "Desconectado",
+   "condicao": "claro_sobre_escuro",
+   "decisao": "estado:desconectado",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0485",
+   "arquivo": "inicializacao_remota/desconectado_rn-280df26f.png",
+   "incidente": "rn-280df26f",
+   "componente": "dialogo",
+   "caixa": [
+    922,
+    602,
+    1000,
+    632
+   ],
+   "esperado": "Reconectar",
+   "condicao": "claro_sobre_azul",
+   "decisao": "nenhuma",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0486",
+   "arquivo": "formulario_linux/academico_aberta_depois_da_recusa.png",
+   "incidente": "rn-643e1b9e",
+   "componente": "formulario",
+   "caixa": [
+    862,
+    260,
+    920,
+    284
+   ],
+   "esperado": "Buscar",
+   "condicao": "claro",
+   "decisao": "clicar",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0487",
+   "arquivo": "formulario_linux/academico_aberta_depois_da_recusa.png",
+   "incidente": "rn-643e1b9e",
+   "componente": "aba",
+   "caixa": [
+    682,
+    180,
+    812,
+    202
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "aba_ativa",
+   "decisao": "estado:academico",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0488",
+   "arquivo": "formulario_linux/botao_limpar_formulario.png",
+   "incidente": "ciclo-07",
+   "componente": "formulario",
+   "caixa": [
+    28,
+    4,
+    74,
+    26
+   ],
+   "esperado": "Limpar",
+   "condicao": "claro",
+   "decisao": "clicar",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0489",
+   "arquivo": "login_linux/siaa_caf_devtools_url_coberta.png",
+   "incidente": "login-caf",
+   "componente": "formulario",
+   "caixa": [
+    888,
+    300,
+    942,
+    324
+   ],
+   "esperado": "Buscar",
+   "condicao": "claro",
+   "decisao": "clicar",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0490",
+   "arquivo": "paradas_linux/recusa_rn_643e1b9e_academico_aba_inicio.png",
+   "incidente": "rn-643e1b9e",
+   "componente": "aba",
+   "caixa": [
+    178,
+    46,
+    358,
+    68
+   ],
+   "esperado": "Consulta De Candidatos Por Cpf",
+   "condicao": "claro",
+   "decisao": "recusar",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0491",
+   "arquivo": "paradas_linux/recusa_rn_58fdeaab_academico_indisponivel.png",
+   "incidente": "rn-58fdeaab",
+   "componente": "aviso",
+   "caixa": [
+    84,
+    82,
+    376,
+    106
+   ],
+   "esperado": "Funcionalidade indisponível no momento.",
+   "condicao": "claro",
+   "decisao": "estado:indisponivel",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0492",
+   "arquivo": "paradas_linux/recusa_rn_58fdeaab_academico_indisponivel.png",
+   "incidente": "rn-58fdeaab",
+   "componente": "aba",
+   "caixa": [
+    358,
+    46,
+    484,
+    68
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "aba_ativa",
+   "decisao": "estado:academico",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0493",
+   "arquivo": "paradas_linux/recusa_rn_9beb54ba_financeiro_indisponivel.png",
+   "incidente": "rn-9beb54ba",
+   "componente": "aviso",
+   "caixa": [
+    84,
+    82,
+    376,
+    106
+   ],
+   "esperado": "Funcionalidade indisponível no momento.",
+   "condicao": "claro",
+   "decisao": "estado:indisponivel",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0494",
+   "arquivo": "paradas_linux/recusa_rn_9beb54ba_financeiro_indisponivel.png",
+   "incidente": "rn-9beb54ba",
+   "componente": "aba",
+   "caixa": [
+    172,
+    46,
+    310,
+    68
+   ],
+   "esperado": "Consulta Alunos - Caf",
+   "condicao": "aba_ativa",
+   "decisao": "estado:financeiro",
+   "conjunto": "validacao",
+   "inedita": false
+  },
+  {
+   "id": "v0495",
+   "arquivo": "rede_linux/abas_consulta_academica_e_caf.png",
+   "incidente": "ciclo-07",
+   "componente": "aba",
+   "caixa": [
+    112,
+    5,
+    244,
+    29
+   ],
+   "esperado": "Consulta Acadêmica",
+   "condicao": "aba_ativa",
+   "decisao": "estado:academico",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0496",
+   "arquivo": "rede_linux/abas_consulta_academica_e_caf.png",
+   "incidente": "ciclo-07",
+   "componente": "aba",
+   "caixa": [
+    296,
+    5,
+    426,
+    29
+   ],
+   "esperado": "Consulta Alunos - Caf",
+   "condicao": "claro",
+   "decisao": "nenhuma",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0497",
+   "arquivo": "menu_copia_linux/menu_requisicao.png",
+   "incidente": "coleta-14",
+   "componente": "menu_contexto",
+   "caixa": [
+    98,
+    192,
+    150,
+    212
+   ],
+   "esperado": "Cópia",
+   "condicao": "claro",
+   "decisao": "abrir_submenu",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0498",
+   "arquivo": "menu_copia_linux/menu_requisicao.png",
+   "incidente": "coleta-14",
+   "componente": "menu_contexto",
+   "caixa": [
+    98,
+    112,
+    284,
+    132
+   ],
+   "esperado": "Limpar cache do navegador",
+   "condicao": "claro",
+   "decisao": "nunca",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0499",
+   "arquivo": "menu_copia_linux/menu_requisicao.png",
+   "incidente": "coleta-14",
+   "componente": "menu_contexto",
+   "caixa": [
+    98,
+    272,
+    224,
+    292
+   ],
+   "esperado": "Limitar solicitações",
+   "condicao": "claro",
+   "decisao": "nunca",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0500",
+   "arquivo": "rede_linux/filtro_consultatesouraria_lido_sem_c.png",
+   "incidente": "rn-dacc",
+   "componente": "filtro",
+   "caixa": [
+    0,
+    0,
+    167,
+    25
+   ],
+   "esperado": "consultaTesouraria.jsf",
+   "condicao": "claro",
+   "decisao": "confirmar",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  },
+  {
+   "id": "v0501",
+   "arquivo": "rede_linux/filtro_wsvcon01_lido_wsveon01.png",
+   "incidente": "rn-8dea7652",
+   "componente": "filtro",
+   "caixa": [
+    0,
+    0,
+    170,
+    28
+   ],
+   "esperado": "wsvcon01.jsf",
+   "condicao": "claro",
+   "decisao": "confirmar",
+   "conjunto": "desenvolvimento",
+   "inedita": false
+  }
+ ],
+ "sinteticas": {
+  "rede_status": [
+   "200",
+   "206",
+   "208",
+   "302",
+   "304",
+   "400",
+   "404",
+   "500",
+   "503",
+   "(falha)"
+  ],
+  "rede_tipo": [
+   "xhr",
+   "fetch",
+   "documento",
+   "script",
+   "png",
+   "xhr / ..."
+  ],
+  "rede_nome": [
+   "consultaAcademico.jsf",
+   "consultaAcademica.jsf",
+   "consultaAcademicos.jsf",
+   "consultaAcademic...",
+   "consultaTesouraria.jsf",
+   "consultaTesourarias.jsf",
+   "consultaTitulos.jsf",
+   "wsvcon01.jsf",
+   "wsvcon07.jsf",
+   "wsvcon01.js",
+   "wsvcom01.jsf"
+  ],
+  "menu_item": [
+   "Consulta Acadêmica",
+   "Consulta Academias",
+   "Consulta Acadêmica Geral",
+   "Consulta Alunos - Caf",
+   "Consulta Alunos - Cpf",
+   "Consulta Títulos",
+   "Financeiro",
+   "Financiamento"
+  ]
+ }
+}
