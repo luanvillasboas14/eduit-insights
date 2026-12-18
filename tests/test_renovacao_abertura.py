@@ -7,6 +7,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from src import alertas, conexao, renovacao, renovacao_abertura as ab
+from tests.test_renovacao import PEDIDO
 from tests.test_renovacao_repeticao import _OK, _Repeticao, _mods
 
 MIN = timedelta(minutes=1)
@@ -95,6 +96,35 @@ class ReavaliacaoTest(_Abertura):
         for h in (8, 12, 20):
             self.abre(17, h=h)
             self.assertEqual(self.sondar(L(17, h, 31))["acao"], "nenhuma")
+
+    def test_repeticao_pendente_da_vespera_e_trocada_antes_da_tentativa(self) -> None:
+        """A véspera deixou repetição liberada: a abertura troca o episódio antes de tentar, e a falha de
+        hoje não vira outra reavaliação no mesmo dia."""
+        ev = {"credencial_na_etapa": "nao", "etapa": "login_local"}
+        antigo = self.vespera("tela_desconhecida", "falhou", cred=False, evidencia=ev, mods=_mods(AMBOS))
+        self.assertFalse(renovacao.ler_estado()[0]["episodio"]["bloqueado"])
+        self.abre(17)
+        ids = []
+        for h, m in ((7, 31), (7, 45), (8, 10), (8, 40), (12, 0)):
+            self.abre(17, h=h, m=m)
+            r = self.sondar(L(17, h, m) + 2 * S5)
+            if r["acao"] == "renovar":
+                ids.append(renovacao.ler_estado()[0]["episodio"]["id"])
+                self.falhar(r["execucao_id"], L(17, h, m) + MIN, "tela_desconhecida", login="falhou", cred=False,
+                            evidencia=ev, mods=_mods(AMBOS))
+        self.assertEqual(len(ids), 2)
+        self.assertNotIn(antigo, ids)
+
+    def test_falha_do_proprio_dia_nao_e_reavaliada(self) -> None:
+        """Execução de hoje ainda no episódio da véspera (manual, antes da sonda): o bloqueio dela vale hoje."""
+        self.vespera()
+        self.expira(*AMBOS, em=L(16, 23), ativo_desde=L(17, 7, 30))
+        renovacao.solicitar({"pedido_id": PEDIDO, "confirmacao": "substituir_sessoes", "modulos": list(AMBOS)}, L(17, 7, 30) + S5)
+        r = self.sondar(L(17, 7, 30) + 2 * S5)
+        self.assertEqual(r["acao"], "renovar")
+        self.falhar(r["execucao_id"], L(17, 7, 31), "coleta_falhou", login="ok", mods=_mods(AMBOS, academico=FALHOU))
+        self.abre(17, h=7, m=40)
+        self.assertEqual(self.sondar(L(17, 7, 41))["acao"], "nenhuma")
 
     def test_orcamento_esgotado_e_resultado_incerto_entram(self) -> None:
         for caso in ("orcamento", "incerto", "interrompida"):
