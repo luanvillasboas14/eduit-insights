@@ -92,6 +92,8 @@ _MOTIVO = {
     "orcamento_esgotado": "as tentativas automáticas do episódio se esgotaram",
     "aguardando_repeticao": "aguardando a próxima tentativa automática",
     "confirmando_recuperacao": "confirmando a recuperação da sessão",
+    "reserva_academico": "a última tentativa automática fica reservada ao Acadêmico",
+    "limite_sem_academico": "o Financeiro já usou a tentativa automática dele neste episódio",
 }
 
 
