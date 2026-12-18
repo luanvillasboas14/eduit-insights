@@ -74,6 +74,7 @@ from canvas_remote.screen_nav import (
 )
 from canvas_remote import inscricoes_flow as _inscricoes
 from canvas_remote import menu_arvore as _menu_arvore
+from canvas_remote import metricas_ocr
 from canvas_remote.session_publish import (
     PublishConfig,
     candidatos_publicaveis,
@@ -542,7 +543,8 @@ def _pause(seconds: float, deadline: float | None) -> None:
     if deadline is not None:
         seconds = min(seconds, max(0.0, deadline - time.perf_counter()))
     if seconds > 0:
-        time.sleep(seconds)
+        with metricas_ocr.ponto("espera"):
+            time.sleep(seconds)
     ensure_deadline(deadline)
 
 
