@@ -5,6 +5,7 @@ services:
     environment:
       # Renovação (PRs #43/#45): desligadas por padrão (0). Ligar só na ordem do checkpoint.
       - SIAA_RENOVACAO_REPETICAO=${SIAA_RENOVACAO_REPETICAO:-0}
+      - SIAA_RENOVACAO_SEM_LOGIN=${SIAA_RENOVACAO_SEM_LOGIN:-0}
       - SIAA_KEEPALIVE_ESPACAMENTO=${SIAA_KEEPALIVE_ESPACAMENTO:-0}
       - SIAA_RENOVACAO_INSCRICOES=${SIAA_RENOVACAO_INSCRICOES:-0}
     restart: unless-stopped
@@ -18,6 +19,7 @@ services:
       - SIAA_SESSION_TOKEN=${SIAA_SESSION_TOKEN:-}
       # Renovação (PRs #43/#45/#46): desligadas por padrão (0).
       - SIAA_RENOVACAO_REPETICAO=${SIAA_RENOVACAO_REPETICAO:-0}
+      - SIAA_RENOVACAO_SEM_LOGIN=${SIAA_RENOVACAO_SEM_LOGIN:-0}
       - SIAA_KEEPALIVE_ESPACAMENTO=${SIAA_KEEPALIVE_ESPACAMENTO:-0}
       - SIAA_RENOVACAO_INSCRICOES=${SIAA_RENOVACAO_INSCRICOES:-0}
     restart: unless-stopped
@@ -41,6 +43,7 @@ services:
       - SIAA_ALERTAS_INTERVALO_S=${SIAA_ALERTAS_INTERVALO_S:-60}
       # Alertas cientes da política de repetição (PR #46): desligada por padrão (0).
       - SIAA_RENOVACAO_REPETICAO=${SIAA_RENOVACAO_REPETICAO:-0}
+      - SIAA_RENOVACAO_SEM_LOGIN=${SIAA_RENOVACAO_SEM_LOGIN:-0}
       - SIAA_RENOVACAO_INSCRICOES=${SIAA_RENOVACAO_INSCRICOES:-0}
     restart: unless-stopped
     volumes:

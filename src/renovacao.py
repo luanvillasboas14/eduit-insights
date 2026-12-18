@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from src import conexao, session_store
+from src import conexao, renovacao_sem_login, session_store
 
 # ---------------------------------------------------------------------------
 # Constantes do contrato
@@ -376,6 +376,8 @@ def execucao_publica(ex: dict | None) -> dict | None:
         return None
     pub = {k: v for k, v in ex.items() if not k.startswith("_")}
     pub["modulos_solicitados"] = _solicitados(ex)
+    if ex.get("_sem_autenticacao"):
+        pub["sem_autenticacao"] = True
     pub["resultado"] = _resultado(ex)
     pub["modulos"] = {}
     sol = _solicitados(ex)
@@ -865,6 +867,7 @@ def _finalizar(estado: dict, ex: dict, novo: str, erro: str | None, agora: datet
             orc = ep["orcamento"]
             espera = ESPERAS_REPETICAO_S[min(max(orc["execucoes"] - 1, 0), len(ESPERAS_REPETICAO_S) - 1)]
             orc["proxima_em"] = iso(agora + timedelta(seconds=espera), ms=True)
+        renovacao_sem_login.registrar(ep, ex, solicitados)  # desligado por padrão
         _derivar_episodio(ep)
     elif novo == "cancelada" and ep is not None and ex["tipo"] == "automatica" and ex.get("episodio_id") == ep["id"]:
         # Devolve a tentativa dos solicitados, com teto e espera por episódio: availability
@@ -1626,6 +1629,7 @@ def liberar(corpo, agora: datetime | None = None) -> dict:
             "execucoes_antes": orc["execucoes"], "ultima_falha": orc["ultima_falha"],
         }])[-LIBERACOES_MAX:]
         orc.update(execucoes=0, coleta_302=0, totp=0, proxima_em=None)
+        ep.pop("sem_login", None)  # o operador assumiu: a próxima é uma execução comum
         for m in liberados:
             ep["modulos_estado"][m]["repetir"] = False
         _derivar_episodio(ep)
@@ -1683,11 +1687,14 @@ def solicitar(corpo, agora: datetime | None = None) -> tuple[int, dict]:
 
 def sondar(corpo, agora: datetime | None = None) -> dict:
     """POST /renovacao/executor/sondar: atribuição atômica (no máximo uma execução ativa)."""
-    corpo = _objeto(corpo, ("executor_id", "trava_livre"), ("executor_id", "trava_livre"))
+    corpo = _objeto(corpo, ("executor_id", "trava_livre", "capacidades"), ("executor_id", "trava_livre"))
     executor_id = corpo.get("executor_id")
     if not isinstance(executor_id, str) or not _EXECUTOR_RE.match(executor_id):
         raise Recusa(400, "executor_id: 8 a 64 caracteres hexadecimais minusculos")
     trava_livre = _booleano(corpo, "trava_livre")
+    capacidades = corpo.get("capacidades", [])
+    if not isinstance(capacidades, list) or len(capacidades) > 10 or not all(isinstance(c, str) for c in capacidades):
+        raise Recusa(400, "capacidades: lista de textos")
     agora = _agora(agora)
     nenhuma = {"acao": "nenhuma"}
     with _transacao(agora, exigir_legivel=False) as tx:
@@ -1699,7 +1706,8 @@ def sondar(corpo, agora: datetime | None = None) -> dict:
             return nenhuma
         ex = estado.get("execucao_atual")
         if ex is not None:
-            if ex["estado"] == "atribuida" and ex["_executor_id"] == executor_id:
+            if (ex["estado"] == "atribuida" and ex["_executor_id"] == executor_id
+                    and (not ex.get("_sem_autenticacao") or renovacao_sem_login.CAPACIDADE in capacidades)):
                 # Reentrega: a resposta anterior pode ter se perdido; nenhum progresso ainda.
                 # O prazo recomeça agora, alinhado ao prazo local que o executor vai contar.
                 _atribuir(ex, executor_id, agora)
@@ -1717,10 +1725,16 @@ def sondar(corpo, agora: datetime | None = None) -> dict:
             return _resposta_renovar(ex)
         ok, _motivo = _elegivel_automatica(estado, obs, agora)
         alvo = _alvos_automatica(estado, obs, agora) if ok else []
+        sem_login = False
+        if not alvo:
+            alvo = renovacao_sem_login.alvos(estado, obs, agora, capacidades)
+            sem_login = bool(alvo)
         if not alvo:
             return nenhuma
         ep = estado["episodio"]
         ex = _nova_execucao("automatica", alvo, "sessao_expirada", agora, ep["id"])
+        if sem_login:
+            ex["_sem_autenticacao"] = True
         _atribuir(ex, executor_id, agora)
         # Uma execução = um login compartilhado: conta uma vez para o episódio.
         ep["orcamento"]["execucoes"] += 1
@@ -1733,7 +1747,10 @@ def sondar(corpo, agora: datetime | None = None) -> dict:
 
 
 def _resposta_renovar(ex: dict) -> dict:
-    return {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": PRAZO_S, "modulos": _solicitados(ex)}
+    resposta = {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": PRAZO_S, "modulos": _solicitados(ex)}
+    if ex.get("_sem_autenticacao"):
+        resposta["sem_autenticacao"] = True
+    return resposta
 
 
 def _execucao_do_executor(tx: _Tx, execucao_id: str) -> dict:
@@ -1812,7 +1829,7 @@ def _validar_evidencia(valor) -> dict:
         return {"credencial_na_etapa": "desconhecido", "etapa": "desconhecida"}
     if not isinstance(valor, dict):
         raise Recusa(400, "evidencia: deve ser um objeto")
-    extras = sorted(set(valor) - {"credencial_na_etapa", "etapa", "relogio_verificado", "codigo_novo"})
+    extras = sorted(set(valor) - {"credencial_na_etapa", "etapa", "relogio_verificado", "codigo_novo", "falha_coleta"})
     if extras:
         raise Recusa(400, "evidencia: campo nao permitido")
     cred = valor.get("credencial_na_etapa", "desconhecido")
@@ -1827,6 +1844,11 @@ def _validar_evidencia(valor) -> dict:
             if type(valor[campo]) is not bool:
                 raise Recusa(400, f"evidencia.{campo}: deve ser booleano")
             saida[campo] = valor[campo]
+    if "falha_coleta" in valor:
+        falha = renovacao_sem_login.validar_falha(valor["falha_coleta"], MODULOS_POSSIVEIS)
+        if falha is None:
+            raise Recusa(400, "evidencia.falha_coleta: valor fora da lista")
+        saida["falha_coleta"] = falha
     return saida
 
 
@@ -1903,6 +1925,9 @@ def concluir(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
         ex["modulos"] = modulos
         ex["credenciais_enviadas"] = cred
         ex["evidencia"] = evidencia
+        if ex.get("_sem_autenticacao") and cred:
+            # Não deveria ocorrer: pedido sem login e o executor diz que enviou credencial.
+            final = "incerta"
         _finalizar(tx.estado, ex, final, erro, agora, duracao)
         return {"execucao": execucao_publica(ex)}
 
