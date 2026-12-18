@@ -52,3 +52,9 @@ x 0–422 da captura de 1919×838). Não há dados pessoais nos recortes.
   - `menu_consultas_selecionado_ilegivel.png`: captura 38 (parada "item de consulta ausente").
     "Consultas" do Acadêmico aberto e selecionado; o recorte da linha lê "eons alot" e a faixa
     azul exata lê "Consultas".
+- Folha destacada (18/12/2026). Capturas reais, recorte x 0–422, y 167–770, faixa x ≥ 322 em branco.
+  - `menu_filho_academico_destacado_rn_16fbe511.png`: captura 7, parada "item de consulta ausente" da
+    manual `rn-16fbe511`. Portal reaproveitado da execução das 07:30, com "Consulta Acadêmica" ainda com o
+    destaque de nó selecionado. A primeira variante lia "consulta"; a faixa azul invertida lê o nome inteiro.
+  - `menu_filho_academico_destacado_tela_20261218.png`: o mesmo estado, da captura da tela do executor
+    feita antes da intervenção autorizada (mesma geometria do canvas: viewport menos 41 px no topo).
