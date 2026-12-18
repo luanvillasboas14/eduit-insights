@@ -26,6 +26,8 @@ services:
       SIAA_RENOVACAO: ${SIAA_RENOVACAO:-}
       # Espera própria para o Edge remoto em branco (canvas_remote/edge_em_branco.py). Vazio = como hoje.
       SIAA_ESPERA_EDGE_BRANCO: ${SIAA_ESPERA_EDGE_BRANCO:-}
+      # Confere o executor antes da 1ª renovação depois de subir (prontidao_executor.py). Vazio = como hoje.
+      SIAA_PRONTIDAO_EXECUTOR: ${SIAA_PRONTIDAO_EXECUTOR:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos
