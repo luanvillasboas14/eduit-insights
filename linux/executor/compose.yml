@@ -24,6 +24,8 @@ services:
       # continua 0 no serviço; o renovador liga publicação e URL de produção só no processo
       # filho da prova. O token vem de /segredos/session_token, nunca do Environment.
       SIAA_RENOVACAO: ${SIAA_RENOVACAO:-}
+      # Confere o executor antes da 1ª renovação depois de subir (prontidao_executor.py). Vazio = como hoje.
+      SIAA_PRONTIDAO_EXECUTOR: ${SIAA_PRONTIDAO_EXECUTOR:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos

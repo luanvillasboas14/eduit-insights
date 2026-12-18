@@ -785,6 +785,7 @@ class Dependencias:
     espera_sigint_s: float = ESPERA_SIGINT_S
     espera_sigterm_s: float = ESPERA_SIGTERM_S
     espera_sigkill_s: float = ESPERA_SIGKILL_S
+    prontidao: object | None = None  # ``prontidao_executor.Prontidao``; None = aceita logo, como sempre
 
 
 def comando_prova(modulos: Iterable[str] | None = None) -> list[str]:
@@ -898,6 +899,11 @@ class Renovador:
         if not self.resolver_pendente():
             return "pendente"
         livre = bool(self.dep.trava_livre())
+        pront = self.dep.prontidao
+        if pront is not None and livre and not pront.pronto():
+            # Ainda subindo: a API vê o executor vivo e não atribui nada enquanto a trava não está livre.
+            pront.api_respondeu = self.dep.api.sondar(self.dep.executor_id, False) is not None
+            return "preparando"
         resposta = self.dep.api.sondar(self.dep.executor_id, livre)
         if resposta is None:
             return "api_indisponivel"
@@ -1158,8 +1164,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     diretorio = diretorio_renovacao()
     diretorio.mkdir(parents=True, exist_ok=True)
+    from canvas_remote import prontidao_executor
+
+    prontidao = prontidao_executor.Prontidao(diretorio, _log) if prontidao_executor.ligada() else None
     renovador = Renovador(
-        Dependencias(api=ApiRenovacao(base, token), diretorio=diretorio, executor_id=id_executor(diretorio))
+        Dependencias(api=ApiRenovacao(base, token), diretorio=diretorio, executor_id=id_executor(diretorio),
+                     prontidao=prontidao)
     )
 
     def ao_sinal(_numero, _quadro) -> None:
