@@ -221,6 +221,8 @@ sejam a única causa.
 
 ## 11. Ordem recomendada
 
+> Substituída pela seção 21, depois da auditoria contra o #103.
+
 Cada passo exige autorização própria. Confirmar o resultado antes do seguinte.
 
 1. **Métricas**, desligadas e depois ligadas. Não mudam decisão.
@@ -313,7 +315,7 @@ barata: **esperar pelo menos 5 min após um deploy ou reinício antes de renovar
 
 **Risco que continua:** a tela desconhecida tem limite de 20 s. Nas últimas execuções o reconhecimento levou até 17,4 s
 (`rn-efd5a9c4`). Proposta para decisão: dar espera própria, sem clique e sem credencial, ao Edge em branco, como já existe
-para “carregando aplicativo”. Não foi implementada.
+para “carregando aplicativo”. Implementada em PR rascunho, desligada (seção 19).
 
 ## 15. Threads do OCR
 
@@ -329,3 +331,186 @@ O Tesseract usa 4 threads por leitura. Medição na imagem, com a mesma captura 
 - O provedor retém de 11 a 16 % da CPU do servidor das 8h às 17h. **Não** houve correlação entre essa retenção e o tempo
   de leitura (r = 0,02).
 - Opção `SIAA_OCR_UMA_THREAD=1`, desligada por padrão, em `perf/ocr-uma-thread`. O ganho em execução real é **estimado**.
+
+## 16. As 46 falhas contra o código implantado (#103)
+
+Critério: **comprovada** = causa conhecida e teste ou captura real aceitos pelo código implantado; **provável** = há correção,
+mas a causa ou a captura não foi confirmada; **reproduzível** = o mesmo caso ainda pararia; **sem evidência** = causa
+desconhecida. "Comprovada" vale para a causa que parou aquela execução, não para a execução inteira.
+
+| Classe | Total | Login | Coleta |
+|---|---:|---:|---:|
+| Comprovadamente corrigida | 23 | 7 | 16 |
+| Provavelmente corrigida | 14 | 7 | 7 |
+| Ainda reproduzível | 4 | 1 | 3 |
+| Sem evidência suficiente | 5 | 1 | 4 |
+
+| Execuções | Causa | Classe |
+|---|---|---|
+| `1b029e27` `15126860` `5da0629e` `e5d0405a` `87dafc3e` `ea35641e` `f85bf395` | login: canvas recriado, sessão local expirada, página velha, janela pequena, aplicativo carregando | comprovada |
+| `990713f2` `1a5343b8` `f8180c08` `16fbe511` | menu lido errado ou item ausente | comprovada |
+| `0afbe92d` `abe8fc2b` | requisição antiga copiada | comprovada |
+| `b6a08018` `86c582e9` | formulário carregado; painel da Rede demorou | comprovada |
+| `6969fd81` `b9a8346a` `85f99088` | filtro e rótulo da Rede | comprovada |
+| `200c5277` `299568fd` `fde25f7e` `2ff2cbf4` `5b4d0346` | Nome e Tipo lidos errado; texto selecionado | comprovada |
+| `a27eeaaf` `8905d8fb` `51a21e23` `c42bcd7f` `21f9433a` `94e52173` `8c60e3d0` | login: endereço não lido, janela, lista de dispositivos, canvas errado | provável |
+| `35bf4e2f` `643e1b9e` `2214d359` `e0d421b8` | cópia lenta, formulário lento, filtro, Nome sem captura | provável |
+| `385482d9` `58fdeaab` `9beb54ba` | aviso "Funcionalidade indisponível": o executor agora reabre o módulo uma vez | provável |
+| `f1dc7cff` | Edge remoto em branco por mais de 20 s | **reproduzível** |
+| `86c612c0` | o aviso de indisponibilidade do SIAA persistiu depois da reabertura | **reproduzível** (externa) |
+| `943c004f` | módulo expirado com o portal autenticado (302 na sonda) | **reproduzível** |
+| `ec45a913` | uma leitura da Rede levou 26,8 s; a janela é de 20 s e não houve a segunda leitura | **reproduzível** com OCR lento |
+| `280df26f` | a sessão remota caiu; origem desconhecida | sem evidência |
+| `fb3935cc` `33e2d92d` `8467176b` `dd1c339b` | filtro sem captura e respostas 302 sem causa | sem evidência |
+
+### R3 e R4 recalculados
+
+| Base de cálculo | R3 entraria | R4 entraria |
+|---|---:|---:|
+| Todas (número anterior) | 11/46 | 2/46 |
+| Reproduzíveis + sem evidência | **0/9** | **0/9** |
+| Incluindo as provavelmente corrigidas | 4/23 | 0/23 |
+
+- **Leitura correta:** R3 e R4 não resolvem nenhuma falha conhecida que continue aberta. Eles são proteção contra uma
+  falha visual **nova**, como as duas de 18/12, que também eram novas naquele dia.
+- `ec45a913` poderia entrar no R3 se o motivo "leitura sem segunda confirmação" fosse classificado. Havia 165 s livres, e o
+  R3 exige 150 s.
+
+### O que pode derrubar a próxima abertura (19/12, 07:30)
+
+**A primeira renovação automática do dia só foi concluída em 8 dos 15 dias em que há registro dela; a última foi em 09/12.** Desde então houve
+um único início automático às 07:30 (18/12), e ele falhou. O #103 ainda não passou por uma abertura.
+
+| Risco | Evidência | O que existe hoje |
+|---|---|---|
+| Falha visual nova | duas em 18/12, uma na abertura | a execução para e os dois módulos esperam uma pessoa |
+| Módulo expirado com o portal autenticado | aconteceu em 15/12 | para; sem correção |
+| SIAA indisponível | aviso persistiu em 14/12 | reabre uma vez e para |
+| Edge remoto em branco | 10/12, depois de reinício | para em 20 s; risco baixo sem reinício recente |
+| Leitura lenta da Rede | 10/12; hoje as leituras levam de 3 a 9 s | risco baixo |
+| Bloqueio herdado da véspera | 16/12 e 17/12 começaram bloqueados | às 19:09 UTC de 18/12 não havia bloqueio |
+
+O que mais pesa não é a chance de cada falha: é que **qualquer uma para os dois módulos até alguém agir**.
+
+## 17. Estado dos módulos (leitura única, 18/12, 16:09 BRT)
+
+| Item | Valor |
+|---|---|
+| Acadêmico e Financeiro | disponíveis (200) |
+| Inscrições | expirada; fora da renovação automática |
+| Renovação | automática ativa, sem execução, pedido, bloqueio ou incidente aberto |
+| Execuções desde o #103 | 2 de 2 concluídas (440 s os dois módulos; 241 s só o Acadêmico) |
+| Acadêmico | 48 verificações boas e 1 expirada, recuperada em 7,5 min |
+| Financeiro | 49 boas, nenhuma queda |
+| Executor | 0 reinícios desde a implantação |
+
+Nenhuma dessas execuções foi abertura. Duas execuções não permitem estimar taxa de sucesso.
+
+## 18. Prontidão matinal (#101) nos incidentes de 16 a 18/12
+
+Reprodução minuto a minuto com os eventos da API. Supõe executor e keepalive com sinal. Horários de Brasília.
+
+| Dia | Só com o que existe hoje | Com o #101 |
+|---|---|---|
+| 16/12 | **nenhum aviso** (o alerta de 15/12 17:21 seguia aberto e não repete) | 07:50 aviso, 08:00 atenção, 08:20 crítico |
+| 17/12 | 09:00 normalizado | 07:50 aviso, 08:00 atenção, 08:20 crítico, 09:00 normalizado |
+| 18/12 | 07:35 renovação falhou, 10:49 normalizado | os mesmos, mais 07:50, 08:00 e 08:20, e 10:49 normalizado |
+
+**Três defeitos encontrados e corrigidos no #101:**
+
+1. **Aviso suprimido indevidamente:** em 16/12 o Acadêmico caiu de novo às 15:42. O #96 avisaria às 16:08, mas a prontidão da
+   manhã, aberta por causa do Financeiro, escondia o aviso até 18:05. Agora ela só cobre módulo ruim sem interrupção desde a manhã.
+2. **Recuperação falsa:** às 07:31 de 16/12 e 17/12 sairia "disponível" com a sessão ainda expirada.
+3. **Avisos fora de hora:** a prontidão reabria à tarde (17/12 12:52, 19:28 e 21:24; 18/12 12:34) em quedas resolvidas em 6 a 12 min.
+
+Depois da correção, nenhuma supressão indevida no período. Restam duas coberturas, ambas da mesma queda já avisada: 17/12
+08:30–08:59 e 18/12 08:36–10:48. Com o #96 ligado junto seriam 30 mensagens em três dias; sem ele, 17. Sem o #96 ligado, quedas do meio do dia como a de 16/12 15:42 continuam sem aviso próprio.
+
+**Limite:** o painel busca os alertas a cada minuto e os mostra como aviso. Eles **só alcançam quem está com o painel
+aberto**. Em 18/12 o aviso das 07:35 existiu e a sessão só voltou às 10:49.
+
+## 19. Edge em branco e prontidão do executor (PRs novos, desligados)
+
+**Edge em branco** (`SIAA_ESPERA_EDGE_BRANCO=1`):
+
+| Tela | O que acontece |
+|---|---|
+| em branco, com a sessão local ativa | espera até 60 s, sem clique e sem credencial |
+| desconhecida, com conteúdo | 20 s, como hoje |
+| desconectada | regras atuais |
+| erro explícito do Edge | 20 s, com diagnóstico próprio |
+
+Preserva os 105 s reservados ao login remoto e o prazo global. As frases de erro do Edge não têm captura real do ambiente.
+
+**Prontidão do executor** (`SIAA_PRONTIDAO_EXECUTOR=1`): antes de aceitar trabalho, confirma segredos, configuração, navegador,
+API, OCR e página local estável em três leituras. Mínimo de 150 s e máximo de 300 s; no limite libera e registra o que faltou.
+A API não muda.
+
+- **Por que ainda há um mínimo:** as três falhas depois de reinício pararam no lado remoto, que só existe depois de Conectar.
+  Nenhuma verificação local prova esse lado sem abrir uma sessão. 150 s fica logo abaixo do menor intervalo que funcionou (155 s).
+
+## 20. Revisão do R3 e do R4
+
+| Verificação | Resultado |
+|---|---|
+| Repetição sem progresso | R3: uma por módulo e execução. R4: até 2, e encerra se a falha se repete |
+| Estado residual | confere abas e menu em duas capturas; dúvida para a execução |
+| Reinício durante a recuperação | R4 perde a permissão; nada é repetido sozinho |
+| Resultado incerto | R3 só age antes de publicar; incerta nunca repete |
+| Módulo já publicado | não entra de novo na repetição |
+| Compatibilidade de versões | executor antigo nunca recebe R4; API antiga funciona com o executor novo |
+| Credencial no R4 | coleta sem caminho para o login, cofres recusam leitura e os quatro pontos de envio recusam |
+
+**Defeitos corrigidos nesta revisão:**
+
+- **API (#105), grave:** um 302 ou canvas indisponível na execução sem login liberava uma execução **com** login que não
+  existiria sem o R4. Agora encerra.
+- **Executor (#106):** senha já preenchida pelo navegador não passa pelo cofre. Foi criada a trava nos pontos de envio. O caminho já era
+  inalcançável pela coleta.
+- **Executor (#106):** a falha sem recuperação era relatada com outra etapa e parecia nova para a API.
+
+**Limites:** R3 e R4 nunca rodaram no Windows App. R4 só vale para execução automática e só deve ser ligado com R3. Um R3 no
+Acadêmico pode deixar o Financeiro sem tempo.
+
+## 21. Integração dos PRs e pacote proposto
+
+Integração simulada em pastas temporárias, sem publicar.
+
+| PR | Papel | Conflitos |
+|---|---|---|
+| #94 | o renovador não trava quando o disco falha | `renovador.py` com #106 |
+| Edge em branco | espera própria | só `compose.yml` |
+| Prontidão do executor | aceitar trabalho só pronto | `compose.yml`; `renovador.py` com #106 |
+| #110 | OCR com uma thread | só `compose.yml` |
+| #109 | só teste | nenhum |
+| #106 | R3, módulos independentes, executor do R4 | #94, #104, prontidão |
+| #104, #107, #108 | métricas, camada visual, análise | `compose.yml`; #104 com #106 |
+| #96 → #101 | alertas e prontidão matinal | nenhum; #101 depende do #96 |
+| #105 | API do R4 | `renovacao.py` com #102 |
+| #92, #97, #99 | recuperação seletiva | mesma função do #106: **não ligar juntos** |
+| #102, #83, #70, #77, #79 | orçamento | fora deste pacote |
+
+Todos os conflitos se resolvem mantendo os dois lados. Testes direcionados da integração: executor e API passaram. Dois arquivos
+não puderam ser concluídos no PC: `test_destaque_20261218` (o caso comparado falha igual no #103 neste PC, e passou na imagem) e
+`test_ciclo_vida_executor` (trava igual no #103 neste PC). **Antes do deploy, rodar a suíte do pacote na imagem.**
+
+### Pacote 1: abertura
+
+| Parte | Conteúdo | Ligado |
+|---|---|---|
+| API | #96 + #101 | `SIAA_PRONTIDAO=1`; escalonados do #96 só em observação |
+| Executor | #94 + Edge em branco + prontidão do executor + #109 | as duas opções novas ligadas |
+
+- **O que resolve:** aviso às 07:50 mesmo com incidente antigo aberto; renovação não começa logo depois de um reinício; Edge lento
+  ganha 40 s; falha de disco não prende o executor.
+- **O que não resolve:** falha visual nova continua parando os dois módulos. Isso é o pacote 2.
+- **Quando:** domingo 20/12, sem agenda, com a suíte na imagem antes. Primeira abertura com ele: segunda 21/12.
+- **Volta:** desligar a opção e recriar o serviço, ou usar a imagem anterior. O #94 não tem opção; só volta com a imagem.
+
+### Pacote 2: recuperação, depois de uma prova assistida do R3
+
+#106 com R3 e módulos independentes ligados e R4 desligado. Depois #105 e R4. #110 pode entrar aqui, sozinho, para medir o efeito.
+
+### Fora por enquanto
+
+#104, #107, #108, PaddleOCR (candidato futuro), EasyOCR e vocabulário aproximado (descartados).
