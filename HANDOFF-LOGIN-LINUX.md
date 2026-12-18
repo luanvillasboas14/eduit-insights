@@ -2285,3 +2285,64 @@ sem episódio e sem execução; publicação permanente 0 e `SIAA_RENOVACAO=1` i
 **Correções permanentes (PRs separados, sem deploy):** login Microsoft durante "conectando"; recuperação de
 transação explicitamente expirada antes de enviar a senha (sem retomar MFA herdado nem repetir credencial);
 campos da renovação seletiva na exportação do diagnóstico.
+
+
+## 62. Correções de login e menu implantadas; imagens de rollback e limpeza automática (2026-11-21/22)
+
+**Implantados no executor (fatos):**
+- 21/11 13:52 UTC — #28 (transação expirada só reabre sem credencial) + #29 (login Microsoft durante
+  "conectando"; sinal explícito de credenciais), `11d1ebd`, imagem `5de17305…`.
+- 22/11 16:23 UTC — #30 (login herdado na entrada abre transação nova antes de qualquer credencial;
+  `SinalLogin` obrigatório; no máximo um reinício por execução) + #31 (menu: "Consultas" selecionado
+  volta a ser alvo; 2º clique só com captura nova confirmando grupo recolhido e filho ausente; observação
+  inicial com recorte sanitizado em `/estado/diagnostics/menu-observacao-inicial-<modulo>.png`), um único
+  deploy, `62204f8`, imagem `3ed4fbce…`, contêiner `d18f576aeecd`. Hashes: `login_actions` bf9ea10e8a,
+  `collect_flow` 0723d5d36b, `screen_nav` bd530f4e4a. `SIAA_RENOVACAO=1`, publicação permanente 0,
+  `restart=no`, volumes e `/segredos` preservados. Renovação retomada em `aguardando_agenda` (config v10).
+- Não implantados: #24 (filtro da Rede), #27 (diagnóstico seletivo, API).
+
+**Incidente de 21/11 22:22 UTC (base do #31):** a expiração do acadêmico às 22:22:03 foi um 302 de um
+ciclo só (o mesmo cookie deu 200 às 22:27:10, sem publicação; financeiro 200 no mesmo instante). A coleta
+da renovação parou em `academico_menu` ("item de consulta ausente") **sem nenhum clique**: com
+"Consultas" selecionado e recolhido, o psm 6 lia "Consuttas)" e a linha correta da faixa azul era
+descartada. Reproduzido com a captura real (virou fixture). Como a árvore chegou a esse estado depois
+da execução das 21:02 não foi determinado. A política de confirmação de expiração não foi alterada.
+
+**Validação real pendente:** nenhuma execução com o código de 22/11 ainda. Primeira oportunidade:
+abertura de segunda 23/11, 07:30 BRT. O Chrome novo começou numa página de login Microsoft (sessão local
+expirada): é o caso do #30. Conferir no `rn-*.log`: "acao nova transacao local na entrada (login
+herdado)", "menu inicial modulo=…", no máximo um envio local de senha e de TOTP; resultado
+`concluida`/`completo`, publicação ok e keepalive seguinte `disponivel`.
+
+**Imagens de rollback — limpeza automática (fato, causa comprovada):**
+- `/etc/cron.d/docker-image-prune` (desde 16/04/2026): `35 0 * * * root docker image prune -af --filter
+  "until=24h"`. Executou em 22/11 00:35:01 UTC (syslog). Remove toda imagem sem contêiner e criada há
+  mais de 24 h, **com ou sem tag**. Foi o que apagou `:pre-login-local` (`702ea8b9…`, de 19/11, sem uso
+  desde 21/11). Há também `/etc/cron.d/docker-builder-prune` (domingos 03:58 UTC, cache de build).
+- Consequência: uma tag de rollback só sobrevive até a 1ª execução do cron depois de ficar sem uso e com
+  mais de 24 h. `:pre-herdado-menu` (`5de17305…`, criada 21/11 13:52 UTC, sem uso desde 22/11 16:23) deve
+  ser apagada na próxima execução, **23/11 às 00:35 UTC (22/11 às 21:35 BRT)**, se nada a usar. Política
+  não alterada (decisão do usuário).
+- **Retenção criada (22/11, autorizada):** contêiner `siaa-retencao-pre-herdado-menu` (`dadaba8b930e`),
+  criado com `docker create` e **nunca iniciado** (estado `created`), sobre a imagem
+  `sha256:5de17305000506cf75ae83dc865cba01d3991439f4e7fce402b33955c62401a8` (`:pre-herdado-menu`, 1,95 GB),
+  com `--network none`, `--restart no`, `--entrypoint true`, sem volumes, sem binds, sem portas e sem
+  segredos (a variável `SIAA_SECRET_DIR=/segredos` vem da imagem e é só um caminho; nada é montado).
+  Rótulo `siaa.retencao=rollback-executor`. Como a imagem passa a ser usada por um contêiner, o
+  `docker image prune -af` não a remove. Não há limpeza automática de contêineres parados no host (só
+  imagens e cache de build; há contêineres parados de até 5 semanas). Cron, restart policy e serviços
+  não foram alterados.
+- **Remover a retenção depois da validação de segunda 23/11** (só quando a 1ª execução real com
+  `62204f8` estiver confirmada e não houver rollback pendente): conferir que é o contêiner certo
+  (`docker ps -a --filter name=siaa-retencao-pre-herdado-menu --format "{{.ID}} {{.Status}} {{.Image}}"` →
+  `dadaba8b930e Created 5de173050005`) e então `docker rm siaa-retencao-pre-herdado-menu` (sem `-f`, sem
+  `-v`). A imagem fica sem uso e a limpeza diária das 00:35 UTC a remove (ou `docker rmi
+  banco_siaa-executor-linux-executor:pre-herdado-menu`, se preferir na hora). Nunca usar `prune`.
+- Rollback sem depender da imagem (sempre disponível): suspender renovações; confirmar sem execução e
+  sem `atual.json`; reverter na `feat/executor-linux` os merges #31 e #30 (volta a `11d1ebd`); um único
+  Deploy do serviço `siaa-executor-linux` no EasyPanel (rebuild); conferir hashes (`login_actions`
+  dc3bebd3bd, `collect_flow` 38616fd908 em `11d1ebd`), supervisor, CDP, renovador, volumes, segredos,
+  `SIAA_RENOVACAO=1` e publicação 0; retomar e confirmar "aguardando agenda". Não fechar o Chrome
+  (`restart=no` derruba o contêiner).
+- Rollback rápido pela imagem (enquanto o contêiner de retenção existir): mesmos passos, apontando o
+  serviço para `banco_siaa-executor-linux-executor:pre-herdado-menu` em vez do rebuild.
