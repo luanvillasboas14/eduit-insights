@@ -29,8 +29,20 @@ def resolve_tesseract_executable() -> Path | None:
     return None
 
 
+def limitar_threads() -> None:
+    """``SIAA_OCR_UMA_THREAD=1``: o Tesseract usa uma thread só (``OMP_THREAD_LIMIT``). Desligado por padrão.
+
+    O texto lido é o mesmo. Medido na imagem do executor: sem disputa de CPU o tempo é parecido; com
+    disputa, as 4 threads padrão esperam umas pelas outras e a leitura do menu foi de 0,85 s a 28 s.
+    Um valor já definido no ambiente não é alterado."""
+    if os.environ.get("SIAA_OCR_UMA_THREAD", "").strip() == "1":
+        os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+
+
 def configure_pytesseract() -> Path:
     import pytesseract
+
+    limitar_threads()
 
     user_data = Path(os.environ.get("LOCALAPPDATA", "")) / "tessdata"
     if (user_data / "por.traineddata").is_file() and not os.environ.get("TESSDATA_PREFIX"):

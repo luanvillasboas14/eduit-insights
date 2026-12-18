@@ -28,6 +28,8 @@ services:
       SIAA_ESPERA_EDGE_BRANCO: ${SIAA_ESPERA_EDGE_BRANCO:-}
       # Confere o executor antes da 1ª renovação depois de subir (prontidao_executor.py). Vazio = como hoje.
       SIAA_PRONTIDAO_EXECUTOR: ${SIAA_PRONTIDAO_EXECUTOR:-}
+      # Tesseract com uma thread (mesmo texto; não degrada quando falta CPU). Vazio (padrão) = como hoje.
+      SIAA_OCR_UMA_THREAD: ${SIAA_OCR_UMA_THREAD:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos
