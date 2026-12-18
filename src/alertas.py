@@ -92,6 +92,8 @@ _MOTIVO = {
     "orcamento_esgotado": "as tentativas automáticas do episódio se esgotaram",
     "aguardando_repeticao": "aguardando a próxima tentativa automática",
     "confirmando_recuperacao": "confirmando a recuperação da sessão",
+    "reserva_academico": "a última tentativa automática fica reservada ao Acadêmico",
+    "limite_sem_academico": "o Financeiro já usou a tentativa automática dele neste episódio",
 }
 
 
@@ -342,7 +344,10 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
         # Política ativa e nova tentativa automática prevista: ninguém precisa agir ainda. O
         # incidente só abre quando houver bloqueio/orçamento esgotado (uma vez por episódio).
         falhou = False
-    if falhou or bloqueados:
+    # Episódio reavaliado na abertura: a sessão ainda não voltou, então o incidente da véspera continua o mesmo
+    # (sem "normalizado" falso e sem aviso repetido).
+    reavaliado = (ep or {}).get("reavaliado") if isinstance((ep or {}).get("reavaliado"), dict) else {}
+    if falhou or bloqueados or reavaliado:
         partes = ["SIAA: renovação precisa de atenção."]
         motivos, modulos = [], []
         if falhou:
@@ -366,12 +371,14 @@ def condicoes(inst: dict, agora: datetime, cfg: Config) -> tuple[dict[str, Condi
         motivos.append(f"{_agenda_txt(agenda, agora).capitalize()}.")
         if bloqueados:
             titulo = "Renovação SIAA bloqueada"
+        elif not falhou:
+            titulo = "Renovação SIAA: nova tentativa na abertura"
         else:
             titulo = f"Renovação SIAA {_ROTULO_ESTADO.get(ultima['estado'], ultima['estado'])}"
         vistos = list(dict.fromkeys(str(m) for m in modulos))
         modulo_txt = ", ".join(_ROTULO_MODULO.get(m, m) for m in vistos) or "Renovação automática"
         # Um incidente por episódio: nova falha no mesmo episódio não repete a mensagem.
-        c = Condicao("renovacao", str((ep or {}).get("desde") or "sem-referencia"), " ".join(partes), "renovação",
+        c = Condicao("renovacao", str(reavaliado.get("desde") or (ep or {}).get("desde") or "sem-referencia"), " ".join(partes), "renovação",
                      titulo=titulo, modulo=modulo_txt, motivo=" ".join(motivos))
         ativas[c.chave] = c
     return ativas, fontes
