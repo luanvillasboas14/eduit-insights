@@ -24,6 +24,8 @@ services:
       # continua 0 no serviço; o renovador liga publicação e URL de produção só no processo
       # filho da prova. O token vem de /segredos/session_token, nunca do Environment.
       SIAA_RENOVACAO: ${SIAA_RENOVACAO:-}
+      # Tesseract com uma thread (mesmo texto; não degrada quando falta CPU). Vazio (padrão) = como hoje.
+      SIAA_OCR_UMA_THREAD: ${SIAA_OCR_UMA_THREAD:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos
