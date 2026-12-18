@@ -113,6 +113,8 @@ class LeituraLista:
     releitura_celulas: str = ""      # "<confirmadas>/<relidas>" das células Status/Tipo relidas
     contraditorio: tuple[float, ...] = ()  # linhas em que painel e célula leram valores concretos diferentes
     colunas: str = ""                # delimitação das colunas (``com_divisores``), só para o registro
+    concretos: tuple[tuple[float, str, str], ...] = ()  # (y, Status, Tipo) lidos por inteiro em cada linha
+    alvo_x: float | None = None      # x do nome da primeira linha, só na leitura de ``visao``
 
 
 def _compacto(texto: str) -> str:
@@ -462,7 +464,15 @@ def ler_rodape(view, panel, layout) -> str:
 
 
 def ler_lista(view, spec: dict) -> LeituraLista | None:
-    """Lê a lista da Rede nesta captura. None = Rede ausente ou lista ilegível."""
+    """Lê a lista da Rede nesta captura. None = Rede ausente ou lista ilegível.
+
+    Com ``SIAA_VISAO`` desligada (padrão) é só a leitura atual (``_ler_lista_atual``)."""
+    from canvas_remote import visao
+
+    return visao.ler_lista(view, spec, lambda: _ler_lista_atual(view, spec), lambda nota: print(nota, flush=True))
+
+
+def _ler_lista_atual(view, spec: dict) -> LeituraLista | None:
     from canvas_remote import collect_flow as cf
     from canvas_remote.network_panel import layout_of, nome_column
     from remoteapp_ocr import normalize_text
@@ -518,6 +528,8 @@ def ler_lista(view, spec: dict) -> LeituraLista | None:
         releitura_celulas=celulas,
         contraditorio=tuple(l.y for l in linhas if l.contraditoria),
         colunas=nota_divisores,
+        concretos=tuple((l.y, "200" if l.ok_200 else l.status if _status_concreto(l.status) else "",
+                         l.tipo if _tipo_concreto(l.tipo) else "") for l in linhas),
     )
 
 
@@ -1185,6 +1197,11 @@ def alvo_da_copia(view, spec: dict, log, linha_nova: LinhaNova):
             _parar_com_recorte(view, spec, log, f"copia_{motivo}", linhas=contagem)
         _parar(log, f"copia_{motivo}", spec["modulo"], linhas=contagem)
     rede = cf._rede(view)
+    if leitura.alvo_x is not None:  # linha lida pela camada visual: posição pela tabela
+        if rede is None:
+            _parar(log, "copia_lista_ilegivel", spec["modulo"])
+        log.diagnostics.append(f"captura {view.capture_id} linha linha_nova y={y:.0f} visao")
+        return cf.ShotTarget(view.capture_id, cf._panel_box(view, rede), leitura.alvo_x, y, spec["filtro"])
     panel = cf._panel_box(view, rede)
     lines, words = cf.read_ocr(view, panel, psm=6)
     layout = layout_of(panel, [*lines, *words])
