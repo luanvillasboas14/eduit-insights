@@ -429,7 +429,7 @@ Depois da correção, nenhuma supressão indevida no período. Restam duas cober
 **Limite:** o painel busca os alertas a cada minuto e os mostra como aviso. Eles **só alcançam quem está com o painel
 aberto**. Em 18/12 o aviso das 07:35 existiu e a sessão só voltou às 10:49.
 
-## 19. Edge em branco e prontidão do executor (PRs novos, desligados)
+## 19. Edge em branco e prontidão do executor (#111 e #112, desligados)
 
 **Edge em branco** (`SIAA_ESPERA_EDGE_BRANCO=1`):
 
@@ -479,8 +479,8 @@ Integração simulada em pastas temporárias, sem publicar.
 | PR | Papel | Conflitos |
 |---|---|---|
 | #94 | o renovador não trava quando o disco falha | `renovador.py` com #106 |
-| Edge em branco | espera própria | só `compose.yml` |
-| Prontidão do executor | aceitar trabalho só pronto | `compose.yml`; `renovador.py` com #106 |
+| #111 Edge em branco | espera própria | só `compose.yml` |
+| #112 Prontidão do executor | aceitar trabalho só pronto | `compose.yml`; `renovador.py` com #106 |
 | #110 | OCR com uma thread | só `compose.yml` |
 | #109 | só teste | nenhum |
 | #106 | R3, módulos independentes, executor do R4 | #94, #104, prontidão |
@@ -499,7 +499,7 @@ não puderam ser concluídos no PC: `test_destaque_20261218` (o caso comparado f
 | Parte | Conteúdo | Ligado |
 |---|---|---|
 | API | #96 + #101 | `SIAA_PRONTIDAO=1`; escalonados do #96 só em observação |
-| Executor | #94 + Edge em branco + prontidão do executor + #109 | as duas opções novas ligadas |
+| Executor | #94 + #111 + #112 + #109 | as duas opções novas ligadas |
 
 - **O que resolve:** aviso às 07:50 mesmo com incidente antigo aberto; renovação não começa logo depois de um reinício; Edge lento
   ganha 40 s; falha de disco não prende o executor.
