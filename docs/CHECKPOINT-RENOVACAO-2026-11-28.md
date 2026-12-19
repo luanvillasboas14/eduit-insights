@@ -1452,3 +1452,15 @@ Relatório: [`AUTONOMIA-OPERACIONAL-2026-12-18.md`](AUTONOMIA-OPERACIONAL-2026-1
 - Recomendação: primeiro só a API (#116), depois o executor (#117) em deploy próprio.
 - O #114 torna o R4 (#105) desnecessário: não ligar os dois.
 - Pendente: suíte do executor na imagem; prova supervisionada do portal autenticado com módulo expirado.
+
+## #116 em produção e três opções ativas (18/12/2026, horários de Brasília)
+
+- **17:56**, deploy do #116 (SHA validado `6e363172`, merge `9ed4a4c8`), só na API, com as opções desligadas.
+- **20:56**, ativação com um deploy do mesmo código: `SIAA_RENOVACAO_ABERTURA=1`, `SIAA_RENOVACAO_REPETICAO_TECNICA=1` e
+  `SIAA_RENOVACAO_PRIORIDADE_ACADEMICO=1`, efetivas em session-api, keepalive e alertas. `SIAA_RENOVACAO_REPETICAO=1` já valia;
+  demais variáveis, agenda e executor sem mudança. Renovação suspensa por menos de 1 min e religada.
+- Sem episódio nem execução no momento da ativação; Acadêmico e Financeiro disponíveis no ciclo das 21:00.
+- **Sábado 19/12:** a API reconhece a abertura às 07:30. É o primeiro uso real da política; até aqui ela só foi testada offline.
+- **Voltar atrás:** retirar as três linhas no Easypanel e fazer um deploy, ou subir as imagens `:pre-ativacao-116` (mesmo
+  código, opções pela configuração) ou `:pre-116` (código anterior). Backup em `pre-ativacao-116-20261218`.
+- **#117 (executor):** rascunho, `2c904d2e`, suíte na imagem sem falha nova contra a versão implantada. Não implantado.
