@@ -1034,7 +1034,10 @@ class Renovador:
         if arquivo_ext is not None:
             from canvas_remote.extensao_vm import gravar_confirmado
 
-            gravar_confirmado(arquivo_ext, 0)
+            try:
+                gravar_confirmado(arquivo_ext, 0)
+            except OSError as exc:
+                _log(f"execucao {execucao_id} falha_gravacao extensao falha={type(exc).__name__}")
             _log(f"execucao {execucao_id} extensao_vm max={extensao_max}")
 
         def enviar(etapa: str) -> str:
@@ -1042,8 +1045,14 @@ class Renovador:
                 return dep.api.progresso(execucao_id, etapa)
             situacao, valor = dep.api.progresso_extensao(execucao_id, etapa, ext["pedido"])
             if valor is not None and valor > ext["confirmado"]:
-                ext["confirmado"] = min(valor, extensao_max, max(ext["pedido"], 0))
-                gravar_confirmado(arquivo_ext, ext["confirmado"])
+                novo = min(valor, extensao_max, max(ext["pedido"], 0))
+                try:
+                    gravar_confirmado(arquivo_ext, novo)
+                except OSError as exc:
+                    # Sem o arquivo a prova não estende; o prazo duro também não.
+                    _log(f"execucao {execucao_id} falha_gravacao extensao falha={type(exc).__name__}")
+                    return situacao
+                ext["confirmado"] = novo
                 _log(f"execucao {execucao_id} extensao_vm confirmada={ext['confirmado']}s")
             return situacao
 

@@ -286,6 +286,17 @@ class RenovadorTest(Base):
         self.assertEqual((argv[3], filho["SIAA_PROVA_LOGIN_S"]), ("660", "300"))
         self.assertTrue(720 + 240 <= proc.sinal_em < 720 + 240 + 3 * 25, proc.sinal_em)
 
+    def test_falha_de_disco_no_arquivo_nao_estende_nem_derruba(self) -> None:
+        def falhar(_c, _v):
+            raise OSError("disco cheio")
+
+        with patch.object(extensao_vm, "gravar_confirmado", falhar):
+            api, proc, _i = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240},
+                                           ["t=2.1s login remoto", "observado extensao vm total=120s"])
+        self.assertEqual(api.guardado, 120)  # a API guardou, mas sem o arquivo nada se estende aqui
+        self.assertTrue(510 <= proc.sinal_em < 510 + 4 * 25, proc.sinal_em)
+        self.assertEqual(sum(1 for c in api.chamadas if c[0] == "concluir"), 1)
+
     def test_linha_de_extensao_nao_muda_etapa_nem_credencial(self) -> None:
         self.assertIsNone(rv.etapa_da_linha("observado extensao vm total=60s"))
         self.assertFalse(rv.credenciais_na_linha("observado extensao vm total=60s"))
