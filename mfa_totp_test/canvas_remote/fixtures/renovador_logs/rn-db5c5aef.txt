@@ -1,0 +1,105 @@
+t=0.1s chrome ja_ativo
+t=0.1s login remoto
+inicio_execucao 2026-12-23T10:30:31
+instrumentacao credencial ativa
+link=sim conta=sim cofre senha=sim totp=sim
+2026-12-23T10:30:33 t=2.4s diag camada=recurso ou canvas url=<url> estado=entrada motivo=aba escolhida acao=nenhuma esperado=classificar a camada
+2026-12-23T10:30:33 t=2.4s link direto aberto
+2026-12-23T10:30:35 t=3.9s windows_app estado=instavel leituras=desconhecido,carregando,desconhecido aba_carregada_ha_s=? canvas_total=0 canvas_unused=0
+2026-12-23T10:30:36 t=5.1s windows_app estado=autenticacao_microsoft leituras=desconhecido,autenticacao_microsoft,autenticacao_microsoft
+2026-12-23T10:30:36 t=5.2s diag camada=Microsoft local url=<url> estado=autenticar_local motivo=follow=aguardar link_aberto=sim acao=nenhuma esperado=proxima decisao autenticar_local
+2026-12-23T10:30:36 t=5.2s observado autenticacao microsoft <url>
+2026-12-23T10:30:36 t=5.2s observado local=use_senha conta=confirmada
+primeira_acao 2026-12-23T10:30:37
+2026-12-23T10:30:37 t=5.7s acao use_senha use sua senha seletor=#idA_PWD_SwitchToPassword correspondencias=1 espera=campo visivel
+2026-12-23T10:30:38 t=6.5s observado local=senha_vazia conta=confirmada
+2026-12-23T10:30:38 t=6.5s intencao credencial senha local
+2026-12-23T10:30:38 t=6.6s acao senha senha do cofre
+2026-12-23T10:30:39 t=7.4s observado local=aguardando conta=confirmada
+2026-12-23T10:30:44 t=13.1s observado local=alternativa conta=confirmada
+2026-12-23T10:30:44 t=13.1s acao alternativa nao consigo usar o authenticator
+2026-12-23T10:30:45 t=13.9s observado local=metodo_codigo conta=confirmada
+2026-12-23T10:30:45 t=13.9s acao metodo metodo de codigo
+2026-12-23T10:30:46 t=14.7s observado local=codigo conta=confirmada
+2026-12-23T10:30:46 t=14.7s intencao credencial totp local
+2026-12-23T10:31:00 t=28.9s acao totp codigo do cofre
+2026-12-23T10:31:01 t=29.7s observado local=aguardando conta=nao_visivel
+2026-12-23T10:31:02 t=30.5s observado retorno ao windows app
+2026-12-23T10:31:02 t=30.5s diag camada=Windows App url=<url> estado=catalogo motivo=follow=catalogo link_aberto=sim acao=nenhuma esperado=proxima decisao catalogo
+2026-12-23T10:31:02 t=30.5s observado transicao <url>
+2026-12-23T10:31:05 t=34.0s diag camada=recurso ou canvas url=<url> estado=acompanhar motivo=follow=acompanhar link_aberto=sim acao=nenhuma esperado=proxima decisao acompanhar
+2026-12-23T10:31:05 t=34.2s observado canvas <url> canvas=1919x959
+2026-12-23T10:31:05 t=34.3s observado recurso=indefinida conta=nao_visivel senha_preenchida=nao
+termino_execucao 2026-12-23T10:31:22
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "<caminho> line 334, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "<caminho> line 238, in main
+    return _conduzir_prova(config, timeout_sec, ate, mark, modulos)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<caminho> line 320, in _conduzir_prova
+    return run_proof(
+           ^^^^^^^^^^
+  File "<caminho> line 141, in run_proof
+    login_code = login(min(_LOGIN_BUDGET, remaining))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<caminho> line 288, in login
+    return execute(CDP_URL, timeout_sec=timeout_sec)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<caminho> line 1240, in execute
+    status, feitos, confirmed = open_resource(
+                                ^^^^^^^^^^^^^^
+  File "<caminho> line 400, in open_resource
+    refresh(page)
+  File "<caminho> line 402, in refresh
+    png = loc.screenshot(type="png", timeout=15000)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/sync_api/_generated.py", line 13083, in screenshot
+    self._sync(
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/_sync_base.py", line 124, in _sync
+    return task.result()
+           ^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/channel_owner.py", line 387, in finish
+    raise e from None
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/channel_owner.py", line 352, in finish
+    result = await zone.run_async(lambda: awaitable)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/utils/zones.py", line 58, in run_async
+    return await func()
+           ^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/locator.py", line 726, in screenshot
+    return await self._with_element(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/locator.py", line 173, in _with_element
+    return await task(handle, deadline - monotonic_time() if deadline else 0)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/element_handle.py", line 454, in screenshot
+    result = await self._element_channel.screenshot(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/playwright/_impl/channel_owner.py", line 398, in _mapped
+    return mapper(await awaitable)
+                  ^^^^^^^^^^^^^^^
+playwright._impl._errors.TimeoutError: Locator.screenshot: Timeout 14960.5640001297ms exceeded.
+Call log:
+  - taking element screenshot
+  - waiting for fonts to load...
+  - fonts loaded
+  - attempting scroll into view action
+    2 × waiting for element to be stable
+      - element is not visible
+    - retrying scroll into view action
+    - waiting 20ms
+    2 × waiting for element to be stable
+      - element is not visible
+    - retrying scroll into view action
+      - waiting 100ms
+    24 × waiting for element to be stable
+       - element is not visible
+     - retrying scroll into view action
+       - waiting 500ms
+    - waiting for element to be stable
+
+renovador rc=1 prazo_excedido=nao encerrada_na_api=nao

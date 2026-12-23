@@ -24,6 +24,9 @@ services:
       # continua 0 no serviço; o renovador liga publicação e URL de produção só no processo
       # filho da prova. O token vem de /segredos/session_token, nunca do Environment.
       SIAA_RENOVACAO: ${SIAA_RENOVACAO:-}
+      # Reconexão única do Windows App diante do diálogo "Desconectado" e espera do canvas oculto
+      # na etapa do recurso (canvas_remote/reconexao.py). Vazio (padrão) = como hoje.
+      SIAA_RECONEXAO_WINDOWS_APP: ${SIAA_RECONEXAO_WINDOWS_APP:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos
