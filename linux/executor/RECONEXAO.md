@@ -133,3 +133,29 @@ Cada ponto foi reproduzido antes da correção por testes que falhavam no #118 i
      reconecta. Uma credencial do recurso enviada numa chamada anterior também impede a reconexão.
    - Nova autenticação local depois da reconexão continua barrada pelo chamador (`login_actions`:
      "autenticacao do windows app local repetida" quando já há credencial local).
+
+## Revisão de 23/12, segunda rodada: diálogo e clique
+
+Reproduzido num Chromium real (Playwright local, HTML sintético do diálogo observado em 23/12) antes
+da correção (`test_reconexao_navegador`: 4 falhas e 1 erro no código anterior).
+
+1. **Botão fora do diálogo.**
+   - `NO_DIALOGO` subia 8 ancestrais e aceitava qualquer um cujo texto tivesse o aviso. Um botão
+     "Reconectar" fora do cartão, inclusive filho direto do `body`, compartilhava com o aviso um
+     ancestral e era clicado.
+   - Agora o diálogo é o **menor** recipiente comum ao botão e a um aviso visível. Ele só vale se não
+     for `body`/`html` e se o botão for o **único** controle interativo visível dentro dele.
+   - Um cartão com outro controle ao lado do botão é recusado: parada segura, sem clique.
+2. **Clique por posição.**
+   - O botão era guardado como `nth(i)`. Com reordenação do DOM entre a identificação e o clique, o
+     clique caía em outro elemento: o teste mostra `Configurações` sendo clicado.
+   - Agora a identificação guarda o próprio nó (`ElementHandle`) e o confere de novo logo antes do
+     clique: conectado, visível, habilitado, nome exato e ainda no diálogo.
+   - O que pode acontecer depois de reordenação, troca, remoção ou cobertura:
+     - o clique vai ao mesmo nó;
+     - ou não há clique: o Playwright exige que o ponto do clique alcance o próprio elemento, e a
+       falha vira `reconectar nao clicado <tipo>`.
+   - **Nunca** há clique em outro elemento.
+
+A estrutura exata do DOM do Windows App não foi capturada. Por isso, a regra é recusar o que não
+reconhece com certeza.

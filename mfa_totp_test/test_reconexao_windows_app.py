@@ -610,7 +610,11 @@ class _Botao:
         return self.habilitado
 
     def evaluate(self, _js, timeout=None):
-        return {"nome": self.texto.lower(), "no_dialogo": self.dialogo}
+        return {"nome": self.texto.lower(), "no_dialogo": self.dialogo, "conectado": True,
+                "habilitado": self.habilitado, "visivel": self.visivel}
+
+    def element_handle(self, timeout=None):
+        return self
 
     def click(self, timeout=None):
         self.cliques += 1
