@@ -12,6 +12,7 @@ recebeu o clique, não só se algum recebeu.
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 from canvas_remote import reconexao as rx
 
@@ -36,8 +37,10 @@ def _pagina(corpo: str):
     return pagina
 
 
+# Cartão como na captura de 23/12: superfície escura de 600x466 centralizada.
+_CARTAO = "background:#2b2b2b;color:#fff;width:600px;min-height:300px;margin:120px auto;padding:24px"
 _REAL = f"""<div id="app"><div id="fundo"></div>
-<div id="cartao">{_AVISO}<button id="real">Reconectar</button></div>
+<div id="cartao" style="{_CARTAO}">{_AVISO}<button id="real">Reconectar</button></div>
 <a id="logs" href="#">Capturar logs</a></div>"""
 
 
@@ -123,6 +126,24 @@ class BotaoNoNavegadorTest(unittest.TestCase):
         self.assertEqual((erro, cliques), (None, ["real"]))
         self.assertEqual(leitura["reconectar"], 1)
 
+    def test_botao_externo_em_conteiner_intermediario_sem_outros_controles_nao_e_aceito(self) -> None:
+        # Revisão de 23/12 (3ª): o botão fica fora do cartão pintado, mas divide com o aviso um
+        # contêiner intermediário que não tem nenhum outro controle visível.
+        corpo = f"""<div id="app"><div id="meio">
+<div id="cartao" style="{_CARTAO}">{_AVISO}</div><button id="externo">Reconectar</button></div>
+<a id="logs" href="#">Capturar logs</a></div>"""
+        erro, cliques, leitura = self._clicar(corpo)
+        self.assertEqual(cliques, [])
+        self.assertIsNotNone(erro)
+        self.assertFalse(rx.dialogo_desconectado(leitura))
+
+    def test_sem_superficie_pintada_nao_clica(self) -> None:
+        # Nenhum ancestral do aviso pinta um cartão: não há como saber onde termina o diálogo.
+        corpo = _REAL.replace(f' style="{_CARTAO}"', "")
+        erro, cliques, _l = self._clicar(corpo)
+        self.assertEqual(cliques, [])
+        self.assertIsNotNone(erro)
+
     def test_cartao_com_dois_controles_nao_clica(self) -> None:
         # Estrutura real não capturada: um cartão com outro controle ao lado do botão é recusado
         # (parada segura, sem clique), não adivinhado.
@@ -174,6 +195,71 @@ class BotaoNoNavegadorTest(unittest.TestCase):
         erro, cliques, _l = self._clicar(_REAL, mutacao)
         self.assertNotIn("cobertura", cliques)
         self.assertEqual(cliques, [])
+
+
+_FIXTURE = Path(__file__).resolve().parent / "canvas_remote" / "fixtures" / "desconectado_20261223.html"
+
+
+@unittest.skipIf(_NAV is None, "Chromium do Playwright indisponível")
+class FixtureDoIncidenteTest(unittest.TestCase):
+    """Reconstrução sanitizada do diálogo de 23/12 (ver o cabeçalho da fixture: o que é fato e o
+    que é inferido). Viewport igual ao da captura."""
+
+    def _pagina(self, html: str):
+        pagina = _NAV.new_page(viewport={"width": 1919, "height": 879})
+        pagina.set_content(html)
+        return pagina
+
+    def _rodar(self, html: str, mutacao=None):
+        pagina = self._pagina(html)
+        try:
+            antes = pagina.evaluate(rx._JS_CANVAS)
+            alvo = _PaginaComMutacao(pagina, mutacao) if mutacao else pagina
+            erro = None
+            try:
+                rx.clicar_reconectar(alvo)
+            except RuntimeError as exc:
+                erro = str(exc)
+            return antes, erro, pagina.evaluate("window.cliques")
+        finally:
+            pagina.close()
+
+    def test_fixture_reconecta_uma_vez_no_botao_do_cartao(self) -> None:
+        antes, erro, cliques = self._rodar(_FIXTURE.read_text(encoding="utf-8"))
+        self.assertTrue(rx.dialogo_desconectado(antes))
+        self.assertEqual(antes["reconectar"], 1)
+        self.assertNotEqual(rx.estado_canvas(antes), "utilizavel")
+        self.assertEqual(len(antes["canvases"]), 4)
+        self.assertEqual((erro, cliques), (None, ["real"]))
+
+    def test_fixture_decisao_completa_e_reconectar(self) -> None:
+        antes, _e, _c = self._rodar(_FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual(rx.decidir_desconexao(reconectado=False, credencial_recurso=False, dialogo=rx.dialogo_desconectado(antes), restante=300.0), "reconectar")
+
+    def test_fixture_com_fundo_em_camada_irma_e_recusada(self) -> None:
+        # Se o fundo escuro estivesse numa camada irmã (não no elemento do texto), não há superfície
+        # identificável: recusa, com diagnóstico estrutural, e nenhum clique.
+        html = _FIXTURE.read_text(encoding="utf-8").replace("background: #2b2b2b;", "background: none;")
+        antes, erro, cliques = self._rodar(html)
+        self.assertEqual(cliques, [])
+        self.assertFalse(rx.dialogo_desconectado(antes))
+        self.assertIn("candidatos=1 validos=0 [sup=n/", erro)
+
+    def test_fixture_botao_externo_no_rodape_com_o_aviso_nao_clica(self) -> None:
+        # Um "Reconectar" no rodapé (onde fica "Capturar logs"), fora do cartão: recusado.
+        html = _FIXTURE.read_text(encoding="utf-8").replace(
+            '<button id="real">Reconectar</button>', "").replace(
+            '<a id="capturar" href="#">Capturar logs</a>', '<button id="externo">Reconectar</button>')
+        antes, erro, cliques = self._rodar(html)
+        self.assertEqual(cliques, [])
+        self.assertFalse(rx.dialogo_desconectado(antes))
+
+    def test_fixture_reordenada_antes_do_clique_nao_clica_outro(self) -> None:
+        mutacao = """() => { const c = document.getElementById('cartao'), m = document.getElementById('minimizar');
+          c.insertBefore(m, c.firstChild); }"""
+        _a, erro, cliques = self._rodar(_FIXTURE.read_text(encoding="utf-8"), mutacao)
+        self.assertNotIn("minimizar", cliques)
+        self.assertIn(cliques, ([], ["real"]))
 
 
 def tearDownModule():  # noqa: N802

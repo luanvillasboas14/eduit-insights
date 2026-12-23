@@ -346,7 +346,10 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                     reconectado_em = agora
                     try:
                         rx.clicar_reconectar(page)
-                    except Exception:
+                    except Exception as exc:
+                        # Só a mensagem do próprio clicar_reconectar (estrutura, sem texto da página).
+                        if isinstance(exc, RuntimeError) and str(exc).startswith("reconectar "):
+                            mark(f"observado {exc}")
                         _registrar_decisao_recurso(page, snap, "desconectado", mark)
                         mark("parado desconectado reconectar nao localizado")
                         return "parado", done, confirmed

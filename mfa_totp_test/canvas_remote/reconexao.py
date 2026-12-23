@@ -77,10 +77,13 @@ def e_timeout_playwright(exc: BaseException) -> bool:
 
 
 # Leitura só do DOM local (o Edge remoto é pixel). Sem texto da página na saída: só marcadores.
-# O "diálogo" é o MENOR recipiente comum ao botão e a um aviso de desconexão visível. Ele vale só
-# se não for body/html e se o botão for o ÚNICO elemento interativo visível dentro dele: um botão de
-# fora compartilha com o aviso um recipiente maior, que contém também outros controles (ou é o
-# body), e é recusado (revisão de 23/12: subir 8 ancestrais aceitava botão externo).
+# O "diálogo" é a SUPERFÍCIE PINTADA do aviso: o ancestral mais próximo do aviso de desconexão com
+# fundo opaco (cor com alfa > 0,5 ou imagem), que não seja body/html e ocupe menos de 60 % da tela
+# (na captura de 23/12, o cartão escuro de 600x466 com ícone, título, frase e o botão; "Capturar
+# logs" fica fora). O botão precisa estar DENTRO dessa superfície e ser o ÚNICO controle
+# interativo visível nela. Revisões de 23/12: subir 8 ancestrais aceitava botão externo; o menor
+# recipiente comum ainda aceitava um botão fora do cartão que dividisse com o aviso um contêiner
+# intermediário sem outros controles. Sem superfície identificável: recusa (sem clique).
 _JS_COMUM = r"""
   const NOMES = ['reconectar', 'reconnect'];
   const fold = v => (v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -90,16 +93,28 @@ _JS_COMUM = r"""
   const AVISO = t => t === 'desconectado' || t === 'disconnected' || t.includes('sessao foi desconectada')
     || t.includes('session was disconnected') || t.includes('session has been disconnected');
   const INTERATIVOS = 'button,[role=button],a[href],input,select,textarea,[tabindex]:not([tabindex="-1"])';
-  const NO_DIALOGO = b => {
-    const avisos = [...document.querySelectorAll('body *')].filter(el => visivel(el) && AVISO(proprio(el)));
-    for (const a of avisos) {
-      let p = b.parentElement;
-      while (p && !p.contains(a)) p = p.parentElement;
-      if (!p || p === document.body || p === document.documentElement) continue;
-      const controles = [...p.querySelectorAll(INTERATIVOS)].filter(visivel);
-      if (controles.length === 1 && controles[0] === b) return true;
-    }
-    return false; };
+  const PINTADO = el => { const s = getComputedStyle(el);
+    const m = (s.backgroundColor || '').match(/rgba?\(([^)]*)\)/);
+    const partes = m ? m[1].split(/[ ,/]+/).filter(Boolean).map(Number) : [];
+    const alfa = partes.length >= 4 ? partes[3] : (partes.length === 3 ? 1 : 0);
+    return alfa > 0.5 || (s.backgroundImage && s.backgroundImage !== 'none'); };
+  const SUPERFICIE = a => {
+    for (let p = a; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      if (!PINTADO(p)) continue;
+      const r = p.getBoundingClientRect(), area = r.width * r.height, tela = innerWidth * innerHeight;
+      return area > 0 && area < 0.6 * tela ? p : null; }
+    return null; };
+  const AVISOS = () => [...document.querySelectorAll('body *')].filter(el => visivel(el) && AVISO(proprio(el)));
+  const ANALISE = b => { let superficie = false, controles = 0;
+    for (const a of AVISOS()) {
+      const sup = SUPERFICIE(a);
+      if (!sup || !sup.contains(b)) continue;
+      superficie = true;
+      const lista = [...sup.querySelectorAll(INTERATIVOS)].filter(visivel);
+      controles = lista.length;
+      if (lista.length === 1 && lista[0] === b) return {ok: true, superficie, controles}; }
+    return {ok: false, superficie, controles}; };
+  const NO_DIALOGO = b => ANALISE(b).ok;
 """
 
 _JS_CANVAS = r"""() => {""" + _JS_COMUM + r"""
@@ -178,7 +193,9 @@ def decidir_desconexao(*, reconectado: bool, credencial_recurso: bool, dialogo: 
 _NOMES_RECONECTAR = ("reconectar", "reconnect")
 _JS_BOTAO = r"""b => {""" + _JS_COMUM + r"""
   const nome = fold(b.innerText || b.textContent || '').trim();
-  return {nome: nome, no_dialogo: NO_DIALOGO(b), conectado: b.isConnected === true,
+  const an = ANALISE(b);
+  return {nome: nome, no_dialogo: an.ok, superficie: an.superficie, controles: an.controles,
+          conectado: b.isConnected === true,
           habilitado: !b.disabled && b.getAttribute('aria-disabled') !== 'true', visivel: visivel(b)};
 }"""
 _MAX_BOTOES = 200
@@ -202,6 +219,7 @@ def clicar_reconectar(page) -> None:
     if total > _MAX_BOTOES:
         raise RuntimeError("reconectar nao localizado")
     alvos = []
+    nomeados = []  # diagnóstico estrutural (sem texto da página): só botões com o nome exato
     for i in range(total):
         try:
             h = botoes.nth(i).element_handle(timeout=1500)
@@ -210,10 +228,17 @@ def clicar_reconectar(page) -> None:
             info = h.evaluate(_JS_BOTAO)
         except Exception:
             continue
+        if isinstance(info, dict) and info.get("nome") in _NOMES_RECONECTAR:
+            nomeados.append(info)
         if _valido(info):
             alvos.append(h)
     if len(alvos) != 1:
-        raise RuntimeError("reconectar nao localizado")
+        resumo = ",".join(
+            f"sup={'s' if d.get('superficie') else 'n'}/ctl={int(d.get('controles') or 0)}"
+            f"/vis={'s' if d.get('visivel') else 'n'}/hab={'s' if d.get('habilitado') else 'n'}"
+            for d in nomeados[:4]
+        )
+        raise RuntimeError(f"reconectar nao localizado candidatos={len(nomeados)} validos={len(alvos)} [{resumo}]")
     alvo = alvos[0]
     try:
         if not _valido(alvo.evaluate(_JS_BOTAO)):

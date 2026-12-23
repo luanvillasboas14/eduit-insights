@@ -159,3 +159,21 @@ da correção (`test_reconexao_navegador`: 4 falhas e 1 erro no código anterior
 
 A estrutura exata do DOM do Windows App não foi capturada. Por isso, a regra é recusar o que não
 reconhece com certeza.
+
+## Revisão de 23/12, terceira rodada: superfície do diálogo e fixture do incidente
+
+- **O que o incidente preservou:**
+  - texto visível, canvases, elemento no centro e a imagem;
+  - **não** foi preservada a árvore do DOM; não havia `role=dialog`.
+- **Fixture:** `canvas_remote/fixtures/desconectado_20261223.html` é uma **reconstrução** sanitizada
+  com esses fatos. O cabeçalho separa o que é fato do que é inferido.
+- **Brecha reproduzida:** um "Reconectar" fora do cartão, dividindo com o aviso um contêiner
+  intermediário sem outros controles, era aceito pelo "menor recipiente comum".
+- **Correção:**
+  - o diálogo passa a ser a **superfície pintada** do aviso: o ancestral mais próximo com fundo
+    opaco, que não seja `body`/`html` e ocupe menos de 60 % da tela;
+  - o botão tem de estar dentro dela e ser o único controle visível nela;
+  - na captura, essa superfície é o cartão escuro, e "Capturar logs" e o minimizar ficam fora.
+- **Risco assumido, em favor da segurança:** se o fundo real estiver numa camada irmã, o botão é
+  recusado. A recusa não clica e registra `observado reconectar nao localizado candidatos=N
+  validos=0 [sup=n/ctl=…]`, só estrutura, para corrigir a regra na primeira ocorrência real.
