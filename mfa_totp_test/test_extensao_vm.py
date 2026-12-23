@@ -1,0 +1,318 @@
+"""Extensão F no executor (desligada por padrão). Sem rede, navegador ou subprocesso real.
+
+Três lados sincronizados: a prova comprova (DOM ``inicializando_vm``), o renovador pede o total
+ABSOLUTO à API e grava o confirmado num arquivo da execução, e a prova só estende com
+min(comprovado, confirmado). Sem confirmação, tudo para no prazo de antes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from canvas_remote import extensao_vm
+from canvas_remote import renovador as rv
+from test_reconexao_windows_app import (
+    _CANVAS_CAIXA_OCULTA,
+    _CANVAS_OCULTOS,
+    _Cena,
+    _conexao_normal,
+    _leitura,
+    _parada,
+    _snap,
+)
+from test_renovador import _EXEC, _P10_OK, ApiFalsa, Base, ProcessoFalso
+
+_VM = lambda: (_leitura(_CANVAS_CAIXA_OCULTA, fase="inicializando_vm"), _snap(), "", "carregando")  # noqa: E731
+
+
+class ExtensaoUnidadeTest(unittest.TestCase):
+    def test_maximo_do_ambiente(self) -> None:
+        for valor, esperado in (("", 0), ("0", 0), ("240", 240), ("60", 60), ("241", 0), ("-5", 0),
+                                ("abc", 0), (" 120 ", 120), ("1e2", 0)):
+            self.assertEqual(extensao_vm.maximo_do_ambiente({extensao_vm.ENV_MAX: valor}), esperado, valor)
+        self.assertEqual(extensao_vm.maximo_do_ambiente({}), 0)
+
+    def test_degraus_continuidade_teto_e_encerramento(self) -> None:
+        e = extensao_vm.Extensao(60)
+        novos = [e.observar_vm(t * 0.8) for t in range(0, 200)]
+        self.assertEqual([n for n in novos if n is not None], [10, 20, 30, 40, 50, 60])
+        self.assertEqual(e.total, 60)
+        e2 = extensao_vm.Extensao(240)
+        for t in (0.0, 4.0, 8.0):  # 8 s contínuos
+            e2.observar_vm(t)
+        e2.pausar()
+        for t in (30.0, 34.0):  # novo trecho: o salto 8 → 30 não conta
+            e2.observar_vm(t)
+        self.assertEqual((e2.comprovado, e2.total), (12.0, 10))
+        e2.observar_vm(45.0)  # intervalo > 5 s: recomeça o trecho, não soma 11 s
+        self.assertEqual(e2.comprovado, 12.0)
+        e2.encerrar()
+        self.assertFalse(e2.ativa)
+        self.assertIsNone(e2.observar_vm(46.0))
+
+    def test_desligada_nao_conta_nada(self) -> None:
+        e = extensao_vm.Extensao(0)
+        self.assertIsNone(e.observar_vm(0.0))
+        self.assertIsNone(e.observar_vm(100.0))
+        self.assertEqual((e.total, e.efetiva()), (0, 0))
+
+    def test_efetiva_e_o_minimo_entre_comprovado_e_confirmado(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            arq = str(Path(d) / "x.extensao")
+            e = extensao_vm.Extensao(240, arq)
+            for t in range(0, 80):
+                e.observar_vm(t * 0.8)  # ~63 s → 60
+            self.assertEqual(e.total, 60)
+            self.assertEqual(e.efetiva(), 0)  # sem arquivo
+            extensao_vm.gravar_confirmado(arq, 40)
+            self.assertEqual(e.efetiva(), 40)
+            extensao_vm.gravar_confirmado(arq, 200)  # API não confirma além do comprovado aqui
+            self.assertEqual(e.efetiva(), 60)
+            for conteudo in ("{", '{"extensao_s": "60"}', '{"extensao_s": 999}', "[]"):
+                Path(arq).write_text(conteudo, encoding="utf-8")
+                self.assertEqual(e.efetiva(), 0, conteudo)
+
+
+class RecursoTest(unittest.TestCase):
+    """open_resource com a cena simulada do #118 (relógio falso)."""
+
+    def _rodar(self, passos, prazo, *, maximo, confirmar):
+        """``confirmar``: função(total comprovado) -> total confirmado (simula renovador + API)."""
+        ext = extensao_vm.reiniciar(maximo, "")
+        self.addCleanup(extensao_vm.reiniciar, 0, "")
+        cena = _Cena(passos)
+        with patch.object(extensao_vm, "ler_confirmado", lambda _a: confirmar(ext.total)):
+            status, _f, marcas = cena.rodar(prazo, opcao=True)
+        return status, marcas, cena, ext
+
+    def test_desligada_vm_longa_para_no_prazo_de_antes(self) -> None:
+        status, marcas, cena, _e = self._rodar(lambda t, c: _VM(), 150.0, maximo=0, confirmar=lambda tot: tot)
+        self.assertEqual(status, "parado")
+        self.assertTrue(_parada(marcas).startswith("parado tempo esgotado inicializando_vm"))
+        self.assertFalse([m for m in marcas if "extensao" in m])
+        self.assertAlmostEqual(cena.t, 150.0, delta=1.0)
+
+    def test_confirmada_vm_lenta_que_termina_segue(self) -> None:
+        def passos(t, c):
+            if t < 260:
+                return _VM()
+            return _conexao_normal(t - 260 + 2, c)
+
+        status, marcas, cena, ext = self._rodar(passos, 150.0, maximo=240, confirmar=lambda tot: tot)
+        self.assertEqual(status, "canvas")
+        self.assertEqual((cena.preenchimentos, cena.reconexoes), (1, 0))
+        self.assertIn("observado extensao vm total=10s", marcas)
+        self.assertGreaterEqual(ext.total, 110)
+        self.assertTrue(ext.encerrada)  # credencial do recurso encerrou a extensão
+
+    def test_sem_confirmacao_para_no_prazo_de_antes(self) -> None:
+        status, marcas, cena, ext = self._rodar(lambda t, c: _VM(), 150.0, maximo=240, confirmar=lambda tot: 0)
+        self.assertEqual(status, "parado")
+        self.assertAlmostEqual(cena.t, 150.0, delta=1.0)
+        self.assertGreater(ext.total, 0)  # comprovado, mas não confirmado: não estende
+        self.assertEqual(cena.preenchimentos, 0)
+
+    def test_teto_de_240(self) -> None:
+        status, marcas, cena, ext = self._rodar(lambda t, c: _VM(), 150.0, maximo=240, confirmar=lambda tot: tot)
+        self.assertEqual(status, "parado")
+        self.assertEqual(ext.total, 240)
+        self.assertAlmostEqual(cena.t, 150.0 + 240.0, delta=2.0)
+        self.assertEqual([m for m in marcas if m.startswith("observado extensao")][-1], "observado extensao vm total=240s")
+
+    def test_sem_evidencia_de_vm_nao_estende(self) -> None:
+        # Canvas oculto/ausente sem a fase: espera curta do #118, sem nenhuma extensão.
+        status, marcas, _c, ext = self._rodar(
+            lambda t, c: (_leitura(_CANVAS_OCULTOS), _snap(), "", "carregando"), 150.0, maximo=240,
+            confirmar=lambda tot: tot)
+        self.assertEqual(status, "parado")
+        self.assertEqual(ext.total, 0)
+        self.assertFalse([m for m in marcas if "extensao" in m])
+
+    def test_vm_depois_da_credencial_do_recurso_nao_estende(self) -> None:
+        def passos(t, c):
+            if not c.entrou:
+                return _conexao_normal(max(t, 2.0), c)
+            return _VM()
+
+        status, _m, cena, ext = self._rodar(passos, 150.0, maximo=240, confirmar=lambda tot: tot)
+        self.assertEqual(status, "parado")
+        self.assertTrue(ext.encerrada)
+        self.assertEqual(ext.total, 0)
+        self.assertLess(cena.t, 152.0)
+
+
+class _ApiExt(ApiFalsa):
+    def __init__(self, *, confirma=True, **kw) -> None:
+        super().__init__(**kw)
+        self.confirma = confirma
+        self.guardado = 0
+
+    def progresso_extensao(self, execucao_id, etapa, extensao_s):
+        self.chamadas.append(("progresso_ext", execucao_id, etapa, extensao_s))
+        if not self.disponivel or self.confirma is False:
+            return ("ok" if self.disponivel else "falha"), None
+        if self.confirma == "encerrada":
+            return "encerrada", None
+        self.guardado = max(self.guardado, min(extensao_s or 0, 240))
+        return "ok", self.guardado
+
+    def pedidos(self):
+        return [c[3] for c in self.chamadas if c[0] == "progresso_ext"]
+
+
+class _Relogio:
+    def __init__(self, passo=25.0):
+        self.t, self.passo = 0.0, passo
+
+    def __call__(self):
+        self.t += self.passo
+        return self.t
+
+
+class _Proc(ProcessoFalso):
+    def __init__(self, relogio, *a, **k):
+        super().__init__(*a, **k)
+        self.relogio, self.sinal_em = relogio, None
+
+    def send_signal(self, s):
+        self.sinal_em = self.relogio.t
+        super().send_signal(s)
+
+    def terminate(self):
+        if self.sinal_em is None:
+            self.sinal_em = self.relogio.t
+        super().terminate()
+
+
+_ANTES_DO_RECURSO = _P10_OK[:5]  # até "link direto aberto"
+_RECURSO = _P10_OK[5:7]  # preencher senha + entrar no recurso
+
+
+class RenovadorTest(Base):
+    def _executar(self, env, resposta_extra, linhas, *, api_cls=_ApiExt, travar=True, execucao=_EXEC, **api_kw):
+        relogio = _Relogio()
+        proc = _Proc(relogio, linhas, 0, travar=travar)
+        api = api_cls(sondar={"acao": "renovar", "execucao_id": execucao, "prazo_s": 480, **resposta_extra}, **api_kw)
+        ren = self.renovador(api, proc, agora=relogio, espera_sigint_s=0.05, espera_sigterm_s=0.05,
+                             espera_sigkill_s=0.05)
+        with patch.dict(os.environ, env):
+            for chave in (rv.EXTENSAO_VM_ENV, rv.PRAZOS_C_ENV):
+                if chave not in env:
+                    os.environ.pop(chave, None)
+            ren.ciclo()
+        return api, proc, self.iniciados[-1]
+
+    def test_desligada_com_oferta_da_api_e_identica(self) -> None:
+        api, proc, (argv, filho) = self._executar({}, {"extensao_max_s": 240},
+                                                  _ANTES_DO_RECURSO + ["observado extensao vm total=60s"],
+                                                  api_cls=ApiFalsa)
+        self.assertEqual(argv[3], "480")
+        self.assertFalse([k for k in filho if "EXTENSAO" in k])
+        self.assertTrue(510 <= proc.sinal_em < 510 + 3 * 25)
+        self.assertNotIn("progresso_ext", api.nomes())
+
+    def test_ligada_sem_oferta_da_api_e_identica(self) -> None:
+        for n, extra in enumerate(({}, {"extensao_max_s": 0}, {"extensao_max_s": 300}, {"extensao_max_s": "240"})):
+            with self.subTest(extra=extra):
+                api, proc, (argv, filho) = self._executar(
+                    {rv.EXTENSAO_VM_ENV: "1"}, extra, _ANTES_DO_RECURSO + ["observado extensao vm total=60s"],
+                    api_cls=ApiFalsa, execucao=f"rn-0a1b2c3d4e{n:02d}")
+                self.assertFalse([k for k in filho if "EXTENSAO" in k])
+                self.assertNotIn("progresso_ext", api.nomes())
+                self.assertTrue(510 <= proc.sinal_em < 510 + 3 * 25)
+
+    def test_servico_nao_vaza_extensao_para_o_filho(self) -> None:
+        base = {"PATH": "/usr/bin", "SIAA_PROVA_EXTENSAO_VM_MAX": "240", "SIAA_PROVA_EXTENSAO_VM_ARQUIVO": "/x"}
+        self.assertFalse([k for k in rv.ambiente_filho(base) if "EXTENSAO" in k])
+
+    def test_confirmada_estende_o_prazo_duro_e_grava_o_arquivo(self) -> None:
+        # Poucas linhas: o relógio falso avança 25 s por leitura e o prazo de 510 s não pode chegar antes.
+        linhas = ["t=2.1s login remoto", "2026-12-23T09:00:00 t=40.0s observado extensao vm total=10s",
+                                      "observado extensao vm total=120s", "observado extensao vm total=120s"]
+        arquivos = []
+        original = extensao_vm.gravar_confirmado
+
+        def espiar(caminho, valor):
+            arquivos.append((Path(caminho).name, valor))
+            original(caminho, valor)
+
+        with patch.object(extensao_vm, "gravar_confirmado", espiar):
+            api, proc, (argv, filho) = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240}, linhas)
+        self.assertEqual(filho["SIAA_PROVA_EXTENSAO_VM_MAX"], "240")
+        self.assertEqual(Path(filho["SIAA_PROVA_EXTENSAO_VM_ARQUIVO"]).name, f"{_EXEC}.extensao")
+        self.assertEqual(api.guardado, 120)
+        # Granularidade: o relógio falso anda 25 s por leitura (até 4 leituras por volta com envio).
+        self.assertTrue(510 + 120 <= proc.sinal_em < 510 + 120 + 4 * 25, proc.sinal_em)
+        self.assertEqual(arquivos[0], (f"{_EXEC}.extensao", 0))
+        self.assertIn((f"{_EXEC}.extensao", 120), arquivos)
+        self.assertFalse(Path(filho["SIAA_PROVA_EXTENSAO_VM_ARQUIVO"]).exists())  # removido no fim
+        self.assertEqual(max(api.pedidos()), 120)
+        self.assertEqual(sum(1 for c in api.chamadas if c[0] == "concluir"), 1)
+
+    def test_sem_confirmacao_nao_estende(self) -> None:
+        api, proc, _i = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240},
+                                       _ANTES_DO_RECURSO + ["observado extensao vm total=200s"], confirma=False)
+        self.assertTrue(510 <= proc.sinal_em < 510 + 3 * 25)
+        self.assertIn(200, api.pedidos())  # pedido reenviado no heartbeat, nunca confirmado
+
+    def test_pedido_depois_da_credencial_do_recurso_e_ignorado(self) -> None:
+        linhas = _ANTES_DO_RECURSO + _RECURSO + ["observado extensao vm total=200s"]
+        api, proc, _i = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240}, linhas)
+        self.assertEqual(max(api.pedidos()), 0)
+        self.assertTrue(510 <= proc.sinal_em < 510 + 3 * 25)
+        corpo = api.conclusao()
+        self.assertEqual((corpo["estado"], corpo["erro"]), ("incerta", "prazo_excedido"))
+
+    def test_pedido_acima_do_teto_e_limitado(self) -> None:
+        api, _p, _i = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 60},
+                                     _ANTES_DO_RECURSO + ["observado extensao vm total=200s"])
+        self.assertEqual(max(api.pedidos()), 60)
+
+    def test_execucao_fantasma_continua_cancelada(self) -> None:
+        api, proc, _i = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240},
+                                       _P10_OK[:3], confirma="encerrada")
+        self.assertTrue(proc.sinais)
+        self.assertEqual(api.conclusao()["estado"], "cancelada")
+
+    def test_com_c_os_prazos_somam(self) -> None:
+        api, proc, (argv, filho) = self._executar(
+            {rv.EXTENSAO_VM_ENV: "1", rv.PRAZOS_C_ENV: "1"}, {"prazo_s": 660, "extensao_max_s": 240},
+            _ANTES_DO_RECURSO + ["observado extensao vm total=240s"])
+        self.assertEqual((argv[3], filho["SIAA_PROVA_LOGIN_S"]), ("660", "300"))
+        self.assertTrue(720 + 240 <= proc.sinal_em < 720 + 240 + 3 * 25, proc.sinal_em)
+
+    def test_linha_de_extensao_nao_muda_etapa_nem_credencial(self) -> None:
+        self.assertIsNone(rv.etapa_da_linha("observado extensao vm total=60s"))
+        self.assertFalse(rv.credenciais_na_linha("observado extensao vm total=60s"))
+
+
+class ProvaGlobalTest(unittest.TestCase):
+    def test_prazo_global_soma_so_a_efetiva(self) -> None:
+        from canvas_remote import prova_sessao as ps
+
+        relogio = {"t": 0.0}
+        recebidos = {}
+
+        def login(timeout):
+            relogio["t"] += 400.0  # login (com VM lenta) gastou 400 s
+            return 0
+
+        def collect(timeout):
+            recebidos["coleta"] = timeout
+            return 0
+
+        for efetiva, esperado in ((0, 80.0), (120, 200.0)):
+            relogio["t"] = 0.0
+            with patch.object(extensao_vm.Extensao, "efetiva", lambda self, v=efetiva: v):
+                ps.run_proof(probe=lambda: True, launch=lambda: None, login=login, collect=collect,
+                             timeout_sec=480.0, now=lambda: relogio["t"], sleep=lambda s: None, mark=lambda m: None)
+            self.assertAlmostEqual(recebidos["coleta"], esperado, delta=0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

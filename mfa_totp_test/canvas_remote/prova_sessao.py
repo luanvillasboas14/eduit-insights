@@ -153,6 +153,11 @@ def run_proof(
         note("parado login nao concluido")
         return login_code
     note("login concluido")
+    from canvas_remote import extensao_vm
+
+    # Extensão F (desligada por padrão): o prazo global cresce só com o total efetivo (comprovado na
+    # etapa do recurso e confirmado pela API). Desligada, ``efetiva`` é 0 e nada muda.
+    deadline += extensao_vm.atual().efetiva()
     remaining = max(0.0, deadline - now())
     if remaining <= 0:
         note("parado tempo esgotado antes da coleta")
