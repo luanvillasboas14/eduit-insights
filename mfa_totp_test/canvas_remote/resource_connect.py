@@ -272,11 +272,25 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
     espera_senha: float | None = None
     overlay_desde: float | None = None
     dialogo_visto = False
+    # SIAA_RECONEXAO_WINDOWS_APP (desligada por padrão): ver ``reconexao``. Desligada, nada muda.
+    from canvas_remote import reconexao as rx
+
+    reconexao = rx.ligada()
+    reconectado_em: float | None = None  # clique desta chamada (o limite de um vale para a execução)
+    dialogo_saiu = False
+    uniforme_desde: float | None = None
+    canvas_visto = ""
+    canvas_espera_desde: float | None = None
+    fase_vista = ""
+    fase_desde: float | None = None
     while True:
         agora = time.monotonic()
         if agora >= deadline:
             if espera_senha is None:
-                mark("parado tempo esgotado")
+                if reconexao and fase_vista and fase_desde is not None:
+                    mark(f"parado tempo esgotado {fase_vista} decorrido={agora - fase_desde:.0f}s")
+                else:
+                    mark("parado tempo esgotado")
                 return "parado", done, confirmed
             snap = read_resource_snapshot(page, expected)
             if _desconectado(page):
@@ -306,7 +320,52 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
         except Exception:
             pass
         snap = read_resource_snapshot(page, expected)
-        if _desconectado(page):
+        desconectado = _desconectado(page)
+        if reconexao and reconectado_em is not None and not desconectado:
+            dialogo_saiu = True
+        if desconectado:
+            if reconexao and reconectado_em is not None and not dialogo_saiu:
+                # O diálogo pode seguir visível alguns segundos depois do clique: não é nova queda.
+                if agora - reconectado_em < rx.ESPERA_DIALOGO_SAIR_S:
+                    if html_visto != "desconectado_apos_clique":
+                        mark("observado desconectado ainda visivel apos reconectar")
+                        html_visto = "desconectado_apos_clique"
+                    time.sleep(0.8)
+                    continue
+            if reconexao:
+                leitura = rx.ler(page)
+                decisao = rx.decidir_desconexao(
+                    reconectado=rx.ja_reconectou(),
+                    credencial_recurso=bool(done & _CREDENCIAL_RECURSO) or rx.credencial_recurso_enviada(),
+                    dialogo=rx.dialogo_desconectado(leitura),
+                    restante=deadline - agora,
+                )
+                if decisao == "reconectar":
+                    mark(f"observado desconectado canvas={rx.estado_canvas(leitura)}")
+                    rx.registrar_reconexao()  # antes do clique: falha no clique também não repete
+                    reconectado_em = agora
+                    try:
+                        rx.clicar_reconectar(page)
+                    except Exception as exc:
+                        # Só a mensagem do próprio clicar_reconectar (estrutura, sem texto da página).
+                        if isinstance(exc, RuntimeError) and str(exc).startswith("reconectar "):
+                            mark(f"observado {exc}")
+                        _registrar_decisao_recurso(page, snap, "desconectado", mark)
+                        mark("parado desconectado reconectar nao localizado")
+                        return "parado", done, confirmed
+                    mark("acao reconectar unica")
+                    # Nova tentativa de conexão: Conectar não é credencial e pode reaparecer.
+                    # Credenciais do recurso nunca saíram (condição acima) e não são apagadas.
+                    clicked.discard("configuracoes_sessao")
+                    last, html_visto, canvas_visto = None, "", ""
+                    espera_senha = canvas_espera_desde = fase_desde = uniforme_desde = None
+                    fase_vista = ""
+                    changed = time.monotonic()
+                    time.sleep(0.8)
+                    continue
+                _registrar_decisao_recurso(page, snap, "desconectado", mark)
+                mark(f"parado desconectado {decisao}")
+                return "parado", done, confirmed
             _registrar_decisao_recurso(page, snap, "desconectado", mark)
             mark("parado desconectado")
             return "parado", done, confirmed
@@ -341,6 +400,8 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                 mark("parado senha do recurso nao preenchida")
                 return "parado", done, confirmed
             done.add("senha_recurso")
+            if reconexao:
+                rx.registrar_credencial_recurso()
             mark("acao preencher senha do cofre")
             changed = time.monotonic()
             time.sleep(0.8)
@@ -380,6 +441,8 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
             else:
                 if action.state_id == "login_recurso":
                     mark("intencao credencial entrar recurso")
+                    if reconexao:
+                        rx.registrar_credencial_recurso()
                 click_resource(page, action)
                 clicked.add(action.state_id)
                 done.add(action.state_id)
@@ -390,20 +453,77 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
         else:
             if fluxo_linux():
                 frase = _html_em_espera(page)
+                leitura = rx.ler(page) if reconexao else None
+                if reconexao and not frase and leitura:
+                    frase = leitura.get("fase") or ""
                 if frase:
                     if frase != html_visto:
                         mark(f"observado html={frase} canvas=nao")
                         html_visto = frase
+                    if frase != fase_vista:
+                        fase_vista, fase_desde = frase, agora
+                    canvas_espera_desde = None
                     time.sleep(0.8)
                     continue
+                if reconexao:
+                    fase_vista, fase_desde = "", None
+                    estado = rx.estado_canvas(leitura)
+                    if estado != "utilizavel":
+                        # Oculto, ausente ou ambíguo (``visivel``: mais de um, ``unused``): nenhuma
+                        # captura. Espera curta, relendo diálogo e fase a cada volta.
+                        if estado != canvas_visto:
+                            mark(f"observado canvas={estado} captura=nao")
+                            canvas_visto = estado
+                        if canvas_espera_desde is None:
+                            canvas_espera_desde = agora
+                        if agora - canvas_espera_desde >= rx.LIMITE_CANVAS_OCULTO_S and not dialogo_visto:
+                            from canvas_remote import windows_app_estado as wae
+
+                            local = wae.classificar(wae.ler(page))
+                            if local in ("dialogo:outro", "desconhecido"):
+                                mark(f"parado windows_app estado={local} canvas={estado}")
+                            else:
+                                mark(f"parado canvas nao ficou pronto {estado} decorrido="
+                                     f"{agora - canvas_espera_desde:.0f}s local={local}")
+                            return "parado", done, confirmed
+                        time.sleep(0.8)
+                        continue
+                    canvas_espera_desde = None
             try:
-                refresh(page)
+                view = refresh(page)
+                if reconexao:
+                    # O refresh aceita qualquer imagem e escolhe pelo topo: conferir a identidade do
+                    # canvas escolhido e o conteúdo antes de entregar a etapa remota.
+                    motivo = ""
+                    if not rx.canvas_escolhido_valido(view.loc):
+                        motivo = "escolhido invalido"
+                    else:
+                        cor = rx.imagem_uniforme(view.bgr)
+                        motivo = f"uniforme_{cor}" if cor else ""
+                    if motivo:
+                        if canvas_visto != motivo:
+                            mark(f"observado canvas={motivo} captura=sim")
+                            canvas_visto = motivo
+                        if uniforme_desde is None:
+                            uniforme_desde = agora
+                        if agora - uniforme_desde >= rx.LIMITE_CANVAS_UNIFORME_S:
+                            mark(f"parado canvas nao ficou pronto {motivo} decorrido={agora - uniforme_desde:.0f}s")
+                            return "parado", done, confirmed
+                        time.sleep(0.8)
+                        continue
                 mark("observado canvas=sim")
                 return "canvas", done, confirmed
             except RuntimeError:
                 if time.monotonic() - changed >= 25 and not dialogo_visto:
                     mark("parado tela de recurso nao suportada")
                     return "parado", done, confirmed
+            except Exception as exc:
+                # Só o TimeoutError do Playwright (canvas sumiu durante a captura), só com a opção.
+                # Qualquer outra exceção, ou a opção desligada, segue como antes (sobe).
+                if not (reconexao and rx.e_timeout_playwright(exc)):
+                    raise
+                mark("observado canvas sumiu durante a captura")
+                canvas_visto = ""
         time.sleep(0.8)
 
 
