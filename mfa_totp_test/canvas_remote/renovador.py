@@ -40,6 +40,39 @@ PRAZO_PROVA_S = 480
 # (480 + 30 = 510 s, contado desde o recebimento de `renovar`) mais o encerramento ordenado do
 # filho (no máximo 8 + 4 + 2 = 14 s) e o `concluir` terminam antes disso (~525 s).
 MARGEM_PRAZO_S = 30
+# Configuração C (desligada por padrão; ver PRAZOS-C.md). Só vale quando ESTA opção está ligada
+# E a API concedeu ``prazo_s=660`` na atribuição: um executor com prazo maior que o da API viraria
+# ``interrompida`` com relato tardio. Qualquer outra combinação roda os prazos atuais (A).
+PRAZOS_C_ENV = "SIAA_RENOVACAO_PRAZOS_C"
+PRAZO_PROVA_C_S = 660
+MARGEM_PRAZO_C_S = 60
+LOGIN_C_S = "300"
+
+
+@dataclass(frozen=True)
+class Perfil:
+    nome: str
+    prova_s: int
+    margem_s: int
+    login_s: str | None  # repassado à prova em SIAA_PROVA_LOGIN_S (None = não repassa)
+
+
+PERFIL_A = Perfil("A", PRAZO_PROVA_S, MARGEM_PRAZO_S, None)
+PERFIL_C = Perfil("C", PRAZO_PROVA_C_S, MARGEM_PRAZO_C_S, LOGIN_C_S)
+
+
+def prazos_c_ligados() -> bool:
+    return os.environ.get(PRAZOS_C_ENV, "").strip() == "1"
+
+
+def perfil_da_resposta(resposta: dict) -> Perfil:
+    """C só com a opção ligada E ``prazo_s`` == 660 vindo da API (inteiro exato). Senão, A."""
+    prazo = resposta.get("prazo_s") if isinstance(resposta, dict) else None
+    if prazos_c_ligados() and type(prazo) is int and prazo == PRAZO_PROVA_C_S:
+        return PERFIL_C
+    return PERFIL_A
+
+
 INTERVALO_SONDAGEM_S = 30.0
 HEARTBEAT_S = 20.0
 TIMEOUT_HTTP = (3.0, 5.0)
@@ -179,9 +212,13 @@ def id_executor(diretorio: Path) -> str:
     return novo
 
 
-def ambiente_filho(base: dict[str, str] | None = None) -> dict[str, str]:
+def ambiente_filho(base: dict[str, str] | None = None, perfil: "Perfil | None" = None) -> dict[str, str]:
     """Publicação ligada e URL de produção só no filho. O ambiente do pai não muda."""
     env = dict(os.environ if base is None else base)
+    # O orçamento de login só chega à prova pelo perfil desta execução, nunca herdado do serviço.
+    env.pop("SIAA_PROVA_LOGIN_S", None)
+    if perfil is not None and perfil.login_s is not None:
+        env["SIAA_PROVA_LOGIN_S"] = perfil.login_s
     env["SIAA_SESSION_PUBLISH"] = "1"
     env["SIAA_SESSION_URL"] = url_api()
     # O token vem só do arquivo de segredos, lido pelo próprio filho.
@@ -787,8 +824,8 @@ class Dependencias:
     espera_sigkill_s: float = ESPERA_SIGKILL_S
 
 
-def comando_prova(modulos: Iterable[str] | None = None) -> list[str]:
-    argv = [sys.executable, "-m", "canvas_remote.prova_sessao", str(PRAZO_PROVA_S)]
+def comando_prova(modulos: Iterable[str] | None = None, prazo_s: int | None = None) -> list[str]:
+    argv = [sys.executable, "-m", "canvas_remote.prova_sessao", str(PRAZO_PROVA_S if prazo_s is None else prazo_s)]
     if modulos is not None:
         argv += ["--modulos", ",".join(modulos)]
     return argv
@@ -914,11 +951,16 @@ class Renovador:
             return "reentrega"
         # Sem `modulos` (API antiga): os dois, como antes.
         modulos = modulos_validos(resposta["modulos"]) if "modulos" in resposta else None
-        return self.executar(execucao_id, modulos)
+        perfil = perfil_da_resposta(resposta)
+        if perfil is PERFIL_A:
+            return self.executar(execucao_id, modulos)
+        return self.executar(execucao_id, modulos, perfil)
 
-    def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None) -> str:
+    def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None, perfil: Perfil = PERFIL_A) -> str:
         dep = self.dep
         inicio = dep.agora()
+        # A: exatamente o prazo injetado (510 s em produção). C: o mesmo + a diferença do perfil.
+        prazo_total = dep.prazo_total_s + (perfil.prova_s + perfil.margem_s) - (PERFIL_A.prova_s + PERFIL_A.margem_s)
         dep.diretorio.mkdir(parents=True, exist_ok=True)
         estado_local = {
             "execucao_id": execucao_id,
@@ -930,6 +972,9 @@ class Renovador:
         self.gravar_atual(estado_local)
         self.registrar_executada(execucao_id)
         _log(f"execucao {execucao_id} iniciada")
+        if perfil is not PERFIL_A:
+            _log(f"execucao {execucao_id} prazos={perfil.nome} prova={perfil.prova_s} "
+                 f"renovador={perfil.prova_s + perfil.margem_s} login={perfil.login_s}")
         etapa_atual = ETAPAS[0]
         encerrada_na_api = dep.api.progresso(execucao_id, etapa_atual) == "encerrada"
         ultimo_envio = dep.agora()
@@ -943,7 +988,10 @@ class Renovador:
 
         iniciar = dep.iniciar or _iniciar_padrao
         try:
-            proc = iniciar(comando_prova(modulos), ambiente_filho(dep.env_base))
+            if perfil is PERFIL_A:
+                proc = iniciar(comando_prova(modulos), ambiente_filho(dep.env_base))
+            else:
+                proc = iniciar(comando_prova(modulos, perfil.prova_s), ambiente_filho(dep.env_base, perfil))
         except Exception as exc:  # noqa: BLE001
             _log(f"execucao {execucao_id} filho nao iniciou falha={type(exc).__name__}")
             proc = None
@@ -1029,7 +1077,7 @@ class Renovador:
                     encerrar_filho(proc, ESPERA_SIGINT_SAIDA_S, 0.0, ESPERA_SIGKILL_SAIDA_S)
                     self._filho = None
                     return "encerrado"
-                if dep.agora() - inicio >= dep.prazo_total_s:
+                if dep.agora() - inicio >= prazo_total:
                     excedeu = True
                     _log(f"execucao {execucao_id} prazo excedido; encerrando a prova")
                     encerrar_filho(proc, dep.espera_sigint_s, dep.espera_sigterm_s, dep.espera_sigkill_s)
