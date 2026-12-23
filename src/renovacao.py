@@ -40,6 +40,12 @@ LEASE_S = 90                 # atribuida sem nenhum progresso
 HEARTBEAT_MAX_S = 120        # em_execucao sem heartbeat
 PRAZO_S = 480                # prazo da prova (devolvido ao executor)
 FOLGA_PRAZO_S = 120          # inicio + 480 + 120 -> interrompida
+# Prazos C (desligados por padrão; linux/executor/PRAZOS-C.md no executor). Com a opção ligada,
+# cada execução NOVA grava ``_prazo_s`` = 660 e o devolve em ``prazo_s``; a expiração usa o prazo
+# gravado na execução (desligar a opção não encurta uma execução em andamento). Execução sem o
+# campo (opção desligada ou gravada pela versão anterior) segue PRAZO_S.
+PRAZOS_C_ENV = "SIAA_RENOVACAO_PRAZOS_C"
+PRAZO_C_S = 660
 PENDENTE_MAX_S = 600         # manual pendente que nenhum executor pegou -> cancelada
 FRESCOR_FOLGA_S = 60         # evidência fresca: agora - em <= 2*maior_intervalo + 60
 FUTURO_MAX_S = 60            # evidência com em > agora + 60 s é recusada (relógio)
@@ -146,6 +152,15 @@ LIMITE_COLETA_TECNICA = 2
 PRIORIDADE_ENV = "SIAA_RENOVACAO_PRIORIDADE_ACADEMICO"
 MODULO_PRIORITARIO = "academico"
 LIMITE_SO_SECUNDARIO = 1
+
+
+def prazos_c_ativos() -> bool:
+    return os.environ.get(PRAZOS_C_ENV, "").strip() == "1"
+
+
+def _prazo_da_execucao(ex: dict) -> int:
+    prazo = ex.get("_prazo_s")
+    return prazo if prazo in (PRAZO_S, PRAZO_C_S) and type(prazo) is int else PRAZO_S
 
 
 def repeticao_ativa() -> bool:
@@ -307,6 +322,7 @@ def _validar_execucao(ex) -> None:
     _checar(ex.get("episodio_id") is None or bool(_EP_ID_RE.match(str(ex.get("episodio_id")))))
     _checar(ex.get("proxima_acao") in PROXIMAS_ACOES)
     _checar(ex.get("_etapa_max") is None or (type(ex.get("_etapa_max")) is int and 0 <= ex["_etapa_max"] < len(ETAPAS)))
+    _checar(ex.get("_prazo_s") is None or (type(ex.get("_prazo_s")) is int and ex["_prazo_s"] in (PRAZO_S, PRAZO_C_S)))
     sol = ex.get("modulos_solicitados")
     _checar(sol is None or (isinstance(sol, list) and sol and all(m in MODULOS_POSSIVEIS for m in sol)
                             and len(set(sol)) == len(sol)))
@@ -758,6 +774,13 @@ def _modulos_vazios(extra=()) -> dict:
 
 
 def _nova_execucao(tipo: str, modulos: list[str], motivo: str, agora: datetime, episodio_id: str | None) -> dict:
+    ex = _nova_execucao_base(tipo, modulos, motivo, agora, episodio_id)
+    if prazos_c_ativos():
+        ex["_prazo_s"] = PRAZO_C_S  # só com a opção ligada: desligada, a execução é idêntica à anterior
+    return ex
+
+
+def _nova_execucao_base(tipo: str, modulos: list[str], motivo: str, agora: datetime, episodio_id: str | None) -> dict:
     return {
         "id": "rn-" + secrets.token_hex(16),
         "tipo": tipo,
@@ -1136,7 +1159,7 @@ def _expirar(estado: dict, obs: dict, agora: datetime) -> None:
             _finalizar(estado, ex, "cancelada", "nao_atribuida", agora)
         return
     inicio = parse_iso(ex.get("inicio")) or criada
-    if (agora - inicio).total_seconds() > PRAZO_S + FOLGA_PRAZO_S:
+    if (agora - inicio).total_seconds() > _prazo_da_execucao(ex) + FOLGA_PRAZO_S:
         _finalizar(estado, ex, "interrompida", "prazo_excedido", agora)
         return
     if ex["estado"] == "atribuida":
@@ -1807,7 +1830,7 @@ def sondar(corpo, agora: datetime | None = None) -> dict:
 
 
 def _resposta_renovar(ex: dict) -> dict:
-    return {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": PRAZO_S, "modulos": _solicitados(ex)}
+    return {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": _prazo_da_execucao(ex), "modulos": _solicitados(ex)}
 
 
 def _execucao_do_executor(tx: _Tx, execucao_id: str) -> dict:
