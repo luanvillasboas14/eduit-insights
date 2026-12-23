@@ -26,6 +26,42 @@ RESERVA_RECONEXAO_S = 90.0
 # Canvas existente mas não utilizável, sem diálogo nem fase de conexão reconhecida: espera curta
 # (a troca normal de canvas leva até ~1 s; o "abrindo porta" tem espera própria).
 LIMITE_CANVAS_OCULTO_S = 30.0
+# Captura uniforme (preta, branca, uma cor só): a sessão ainda não desenhou nada. Espera sem ação.
+# Vale também depois do login do recurso (em 23/12 o canvas levou 31 s para aparecer; preto visível
+# não é o normal). Ao fim, parada ``canvas nao ficou pronto uniforme_<cor>`` (canvas_indisponivel).
+LIMITE_CANVAS_UNIFORME_S = 45.0
+# Depois do clique em Reconectar, o diálogo pode continuar visível por alguns segundos. Só conta
+# como nova desconexão se ele sumir e voltar, ou se continuar visível além deste prazo.
+ESPERA_DIALOGO_SAIR_S = 15.0
+# Uniforme: >= 99 % dos pixels no mesmo tom (faixas de 8 níveis) e desvio < 6. Medido nas capturas
+# reais: a mais uniforme com conteúdo é o Edge em branco (94,8 %, desvio 40).
+_UNIFORME_FRACAO = 0.99
+_UNIFORME_DESVIO = 6.0
+
+# Estado da execução (um processo ``prova_sessao`` por execução): a reconexão única e a credencial
+# do recurso valem para a prova inteira, mesmo que ``open_resource`` seja chamado de novo.
+_EXECUCAO = {"reconectado": False, "credencial_recurso": False}
+
+
+def reiniciar_execucao() -> None:
+    """Só para testes (no executor, cada execução é um processo novo)."""
+    _EXECUCAO.update(reconectado=False, credencial_recurso=False)
+
+
+def ja_reconectou() -> bool:
+    return _EXECUCAO["reconectado"]
+
+
+def registrar_reconexao() -> None:
+    _EXECUCAO["reconectado"] = True
+
+
+def credencial_recurso_enviada() -> bool:
+    return _EXECUCAO["credencial_recurso"]
+
+
+def registrar_credencial_recurso() -> None:
+    _EXECUCAO["credencial_recurso"] = True
 
 ESTADOS_CANVAS = ("ausente", "existente", "visivel", "utilizavel")
 
@@ -41,7 +77,18 @@ def e_timeout_playwright(exc: BaseException) -> bool:
 
 
 # Leitura só do DOM local (o Edge remoto é pixel). Sem texto da página na saída: só marcadores.
-_JS_CANVAS = r"""() => {
+_JS_COMUM = r"""
+  const NOMES = ['reconectar', 'reconnect'];
+  const AVISO = t => t === 'desconectado' || t === 'disconnected' || t.includes('sessao foi desconectada')
+    || t.includes('session was disconnected') || t.includes('session has been disconnected');
+  const NO_DIALOGO = b => { let p = b.parentElement;
+    for (let i = 0; p && i < 8; i++, p = p.parentElement) {
+      const t = (p.innerText || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      if (t.split('\n').some(l => AVISO(l.trim()))) return true; }
+    return false; };
+"""
+
+_JS_CANVAS = r"""() => {""" + _JS_COMUM + r"""
   const fold = v => (v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const visivel = el => { const s = getComputedStyle(el), r = el.getBoundingClientRect();
     return s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) !== 0 && r.width >= 2 && r.height >= 2; };
@@ -60,10 +107,10 @@ _JS_CANVAS = r"""() => {
     if (!visivel(el)) continue;
     const proprio = fold([...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent || '').join(' ')).trim();
     if (!proprio) continue;
-    if (proprio === 'desconectado' || proprio === 'disconnected' || proprio.includes('sessao foi desconectada')
-        || proprio.includes('session was disconnected') || proprio.includes('session has been disconnected')) desconectado = true;
-    if ((proprio === 'reconectar' || proprio === 'reconnect')) {
-      const b = el.closest('button,[role=button]'); if (b && visivel(b) && !b.disabled) reconectar += 1; }
+    if (AVISO(proprio)) desconectado = true;
+    if (NOMES.includes(proprio)) {
+      const b = el.closest('button,[role=button]');
+      if (b && visivel(b) && !b.disabled && NO_DIALOGO(b)) reconectar += 1; }
     if (proprio.includes('maquina virtual') || proprio.includes('virtual machine')) fase = 'inicializando_vm';
     else if (!fase && (proprio.includes('status da conexao') || proprio.includes('connection status')
              || proprio.includes('iniciando') || proprio.includes('starting'))) fase = 'conectando';
@@ -117,9 +164,61 @@ def decidir_desconexao(*, reconectado: bool, credencial_recurso: bool, dialogo: 
     return "reconectar"
 
 
+_NOMES_RECONECTAR = ("reconectar", "reconnect")
+_JS_BOTAO = r"""b => {""" + _JS_COMUM + r"""
+  const nome = (b.innerText || b.textContent || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().trim();
+  return {nome: nome, no_dialogo: NO_DIALOGO(b)};
+}"""
+_MAX_BOTOES = 200
+
+
 def clicar_reconectar(page) -> None:
-    """Um clique no único botão Reconectar visível e habilitado; qualquer ambiguidade levanta erro."""
-    botao = page.get_by_role("button", name="Reconectar", exact=True)
-    if botao.count() != 1 or not botao.first.is_visible() or not botao.first.is_enabled():
+    """Um clique no único botão "Reconectar"/"Reconnect" (nome exato) visível, habilitado e dentro
+    do diálogo de desconexão. Nenhum, mais de um ou qualquer leitura duvidosa: erro, sem clique."""
+    botoes = page.locator("button, [role=button]")
+    total = botoes.count()
+    if total > _MAX_BOTOES:
         raise RuntimeError("reconectar nao localizado")
-    botao.first.click(timeout=5000)
+    alvos = []
+    for i in range(total):
+        b = botoes.nth(i)
+        try:
+            if not b.is_visible() or not b.is_enabled():
+                continue
+            info = b.evaluate(_JS_BOTAO, timeout=1500)
+        except Exception:
+            continue
+        if isinstance(info, dict) and info.get("nome") in _NOMES_RECONECTAR and info.get("no_dialogo") is True:
+            alvos.append(b)
+    if len(alvos) != 1:
+        raise RuntimeError("reconectar nao localizado")
+    alvos[0].click(timeout=5000)
+
+
+def imagem_uniforme(bgr) -> str:
+    """``preto``, ``branco`` ou ``uniforme`` se a captura não tem conteúdo; vazio se tem."""
+    import cv2
+    import numpy as np
+
+    if bgr is None or getattr(bgr, "size", 0) == 0:
+        return "uniforme"
+    cinza = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    faixas = np.bincount((cinza // 8).ravel(), minlength=32)
+    if faixas.max() / cinza.size < _UNIFORME_FRACAO or float(cinza.std()) >= _UNIFORME_DESVIO:
+        return ""
+    media = float(cinza.mean())
+    return "preto" if media < 24 else "branco" if media > 232 else "uniforme"
+
+
+_JS_ESCOLHIDO = r"""el => ({id: el.id || '', marca: (el.id || '').toLowerCase().startsWith('watermark'),
+  unused: (el.className || '').toString().split(/\s+/).includes('unused')})"""
+
+
+def canvas_escolhido_valido(loc) -> bool:
+    """O canvas que o ``refresh`` escolheu é o da sessão (nem marca-d'água nem ``unused``)."""
+    try:
+        info = loc.evaluate(_JS_ESCOLHIDO, timeout=1500)
+    except Exception:
+        return False
+    return isinstance(info, dict) and info.get("marca") is False and info.get("unused") is False

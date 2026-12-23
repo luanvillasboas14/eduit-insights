@@ -37,7 +37,7 @@ Histórico relevante: em 14/11/2026 o mesmo botão deixou o canvas preto (2 de 2
 Distinção do canvas (`reconexao.estado_canvas`):
 - `ausente`: nenhum canvas de sessão.
 - `existente`: está no DOM, mas sem caixa útil ou oculto.
-- `visivel`: visível, mas ambíguo (mais de um, ou `unused`). Segue para `refresh`, que tem regra própria.
+- `visivel`: visível, mas ambíguo (mais de um, ou `unused`). Não é capturado: espera e, ao fim, para (ver revisão abaixo).
 - `utilizavel`: exatamente um canvas visível, de pelo menos 400x300 e sem `unused`.
 
 Credenciais:
@@ -99,3 +99,37 @@ Conclusões:
    do serviço `siaa-executor-linux` e reimplantar.
 2. Rollback: apagar a variável (ou deixar vazia) e reimplantar. O código volta ao comportamento do #103.
    Nenhum estado persistente é criado.
+
+## Revisão de 23/12 (Codex): problemas reproduzidos e corrigidos
+
+Cada ponto foi reproduzido antes da correção por testes que falhavam no #118 inicial (10 falhas).
+
+1. **Canvas preto ou uniforme.**
+   - `refresh` aceita qualquer imagem. A proteção que já existia vem depois: o laço remoto só age em
+     estados reconhecidos pelo OCR, e `perform` captura de novo e confirma antes de cada clique ou
+     credencial. Uma tela preta virava "desconhecida" e parava em cerca de 20 s, sem ação.
+   - Agora, com a opção ligada, `open_resource` não entrega canvas uniforme (≥ 99 % no mesmo tom e
+     desvio < 6). Espera até 45 s e para com `canvas nao ficou pronto uniforme_<cor>`.
+   - Testado com preto, branco, cor única, carregando (real), parcialmente renderizado (real, logon),
+     Edge em branco (real, 94,8 %) e utilizável (real), além de preto que vira utilizável.
+2. **Canvas ambíguo.**
+   - Só `utilizavel` chama `refresh`. `visivel` (mais de um canvas de sessão, ou `unused`) espera e
+     para com `canvas nao ficou pronto visivel`.
+   - Depois do `refresh`, o canvas escolhido é conferido: marca-d'água ou `unused` não passam
+     (`escolhido invalido`). O teste reproduz o `refresh` escolhendo a marca-d'água que está no topo.
+3. **Reconnect em inglês.**
+   - `clicar_reconectar` aceita "Reconectar" e "Reconnect", com nome exato.
+   - Exige um único botão, visível, habilitado e dentro do diálogo de desconexão (ancestral com o
+     aviso). O detector conta botões com a mesma regra.
+   - Recusa dois botões, botão fora do diálogo, invisível, desabilitado e "Reconectar agora".
+4. **Estabilidade depois do clique.**
+   - O diálogo ainda visível até 15 s depois do clique não conta como nova desconexão. Só conta se
+     sumir e voltar, ou se ficar além de 15 s (`persistente apos reconectar`).
+   - Testado com o diálogo sumindo em 1, 3, 5 e 10 s: sempre um clique só.
+5. **Prazos.** Proposta separada (`ops/PROPOSTA-PRAZOS-ABERTURA.md`, branch `proposta/prazos-abertura`). Este PR não altera prazos.
+6. **Execução inteira.**
+   - A reconexão única e a credencial do recurso ficam no estado do processo, ou seja, da execução.
+   - Uma segunda chamada de `open_resource` na mesma prova (retomada depois do login local) não
+     reconecta. Uma credencial do recurso enviada numa chamada anterior também impede a reconexão.
+   - Nova autenticação local depois da reconexão continua barrada pelo chamador (`login_actions`:
+     "autenticacao do windows app local repetida" quando já há credencial local).

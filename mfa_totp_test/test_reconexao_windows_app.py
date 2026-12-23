@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from playwright._impl._errors import Error as PlaywrightError
@@ -72,7 +73,9 @@ class _Cena:
     ``(leitura, snap, html, local)``. ``captura``: ``pronto_se_utilizavel`` (canvas com caixa e
     oculto espera 15 s e estoura, como o Playwright) ou uma função própria."""
 
-    def __init__(self, passos, *, captura="pronto_se_utilizavel", clique_falha=False):
+    def __init__(self, passos, *, captura="pronto_se_utilizavel", clique_falha=False, continuar=False):
+        if not continuar:
+            rx.reiniciar_execucao()  # no executor, cada execução é um processo novo
         self.passos = passos
         self.captura = captura
         self.clique_falha = clique_falha
@@ -124,7 +127,7 @@ class _Cena:
                 cena.t += 15.0  # loc.screenshot(timeout=15000) esperando a visibilidade
                 raise PlaywrightTimeout("Locator.screenshot: Timeout 15000ms exceeded")
             if estado == "utilizavel":
-                return object()
+                return SimpleNamespace(loc=_CanvasDom(), bgr=_UTIL)
             raise RuntimeError("canvas remoto sem dimensao valida")
 
         env = {rx.OPCAO: "1"} if opcao else {}
@@ -365,7 +368,7 @@ class ReconexaoTest(unittest.TestCase):
             if c.capturas == 1:
                 c.t += 15.0
                 raise PlaywrightTimeout("Locator.screenshot: Timeout 15000ms exceeded")
-            return object()
+            return SimpleNamespace(loc=_CanvasDom(), bgr=_UTIL)
 
         cena = _Cena(passos, captura=captura)
         status, _f, marcas = cena.rodar(150.0, opcao=True)
@@ -431,3 +434,287 @@ class ReconexaoTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------------------------
+# Revisão do #118 (Codex, 23/12): reprodução antes da correção.
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from canvas_remote import canvas_actions as ca  # noqa: E402
+
+_FIX = Path(__file__).resolve().parent / "canvas_remote" / "fixtures"
+
+
+def _png(bgr) -> bytes:
+    return cv2.imencode(".png", bgr)[1].tobytes()
+
+
+def _real(nome: str):
+    return cv2.imread(str(_FIX / nome))
+
+
+_UTIL = _real("login_linux/entrar_office365.png")
+_IMAGENS = {
+    "preto": np.zeros((879, 1919, 3), np.uint8),
+    "branco": np.full((879, 1919, 3), 255, np.uint8),
+    "uniforme": np.full((879, 1919, 3), (60, 50, 40), np.uint8),
+    "carregando": _real("inicializacao_remota/carregando_aplicativo_rn-f85bf395.png"),
+    "parcial": _real("login_linux/logon_windows_fslogix.png"),
+    "edge_em_branco": _real("inicializacao_remota/edge_em_branco_rn-f1dc7cff.png"),
+    "utilizavel": _UTIL,
+}
+
+
+class _CanvasDom:
+    """Elemento canvas falso para o ``refresh`` real: caixa, visibilidade e captura."""
+
+    def __init__(self, *, id="canvas a0", unused=False, topo=True, bgr=None, w=1919, h=959):
+        self.id, self.unused, self.topo = id, unused, topo
+        self.bgr = _UTIL if bgr is None else bgr
+        self.caixa = {"x": 0.0, "y": 0.0, "width": float(w), "height": float(h)}
+        self.capturado = 0
+
+    def bounding_box(self, timeout=None):
+        return self.caixa
+
+    def evaluate(self, _js, timeout=None):
+        return {"dentro": True, "topo": self.topo, "modal": False, "unused": self.unused,
+                "marca": self.id.lower().startswith("watermark"), "id": self.id}
+
+    def screenshot(self, type="png", timeout=None):
+        self.capturado += 1
+        return _png(self.bgr)
+
+
+class _Lista:
+    def __init__(self, itens):
+        self.itens = itens
+
+    def count(self):
+        return len(self.itens)
+
+    def nth(self, i):
+        return self.itens[i]
+
+
+class _PaginaCanvas:
+    url = _RECURSO
+    frames: list = []
+
+    def __init__(self, canvases):
+        self.canvases = canvases
+
+    def locator(self, _sel):
+        return _Lista(self.canvases)
+
+
+def _leitura_dom(canvases):
+    return _leitura([{"w": int(c.caixa["width"]), "h": int(c.caixa["height"]), "visivel": True,
+                      "unused": c.unused, "marca": c.id.lower().startswith("watermark")} for c in canvases])
+
+
+def _rodar_refresh_real(canvases, prazo=150.0, *, sequencia=None):
+    """``open_resource`` com o ``refresh`` real sobre canvases falsos. ``sequencia(t)`` troca as imagens."""
+    rx.reiniciar_execucao() if hasattr(rx, "reiniciar_execucao") else None
+    pagina = _PaginaCanvas(canvases)
+    relogio = {"t": 0.0}
+    marcas: list[str] = []
+
+    def dormir(s):
+        relogio["t"] += s
+        if sequencia:
+            sequencia(relogio["t"], canvases)
+
+    with (
+        patch.dict(os.environ, {rx.OPCAO: "1"}),
+        patch.object(resource_connect.time, "monotonic", lambda: relogio["t"]),
+        patch.object(resource_connect.time, "sleep", dormir),
+        patch.object(resource_connect, "read_resource_snapshot", lambda _p, _e: _snap()),
+        patch.object(resource_connect, "_desconectado", lambda _p: False),
+        patch.object(resource_connect, "_expired_challenge", return_value=False),
+        patch.object(resource_connect, "click_resource", lambda *a: (_ for _ in ()).throw(AssertionError("clique"))),
+        patch.object(resource_connect, "_preencher_senha_recurso", lambda *a: (_ for _ in ()).throw(AssertionError("senha"))),
+        patch.object(resource_connect, "fluxo_linux", return_value=True),
+        patch.object(resource_connect, "_html_em_espera", lambda _p: ""),
+        patch.object(rx, "ler", lambda _p: _leitura_dom(canvases)),
+        patch("canvas_remote.windows_app_estado.ler", lambda _p: {}),
+        patch("canvas_remote.windows_app_estado.classificar", lambda _l: "sessao_ativa"),
+    ):
+        status, _f, _c = open_resource(pagina, _CONTA, prazo, mark=marcas.append)
+    return status, marcas, relogio["t"]
+
+
+class CanvasPretoTest(unittest.TestCase):
+    """Ponto 1: ``refresh`` aceita qualquer imagem decodificada; a tela uniforme não é conexão pronta."""
+
+    def test_refresh_sozinho_aceita_tela_preta(self) -> None:
+        view = ca.refresh(_PaginaCanvas([_CanvasDom(bgr=_IMAGENS["preto"])]), dormir=lambda s: None)
+        self.assertEqual(int(view.bgr.max()), 0)  # o refresh não protege: a proteção tem de vir depois
+
+    def test_uniformes_nao_sao_entregues_como_canvas(self) -> None:
+        for nome in ("preto", "branco", "uniforme"):
+            status, marcas, t = _rodar_refresh_real([_CanvasDom(bgr=_IMAGENS[nome])])
+            self.assertEqual(status, "parado", nome)
+            self.assertTrue(any(m.startswith("parado canvas nao ficou pronto uniforme") for m in marcas), (nome, marcas))
+            self.assertNotIn("observado canvas=sim", marcas, nome)
+
+    def test_telas_com_conteudo_seguem_para_o_ocr_remoto(self) -> None:
+        for nome in ("carregando", "parcial", "edge_em_branco", "utilizavel"):
+            status, marcas, _t = _rodar_refresh_real([_CanvasDom(bgr=_IMAGENS[nome])])
+            self.assertEqual(status, "canvas", nome)
+
+    def test_preto_que_vira_utilizavel_segue(self) -> None:
+        def troca(t, canvases):
+            if t >= 10:
+                canvases[0].bgr = _UTIL
+
+        status, marcas, t = _rodar_refresh_real([_CanvasDom(bgr=_IMAGENS["preto"])], sequencia=troca)
+        self.assertEqual(status, "canvas")
+        self.assertIn("observado canvas=uniforme_preto captura=sim", marcas)
+        self.assertGreaterEqual(t, 10)
+
+
+class CanvasAmbiguoTest(unittest.TestCase):
+    """Ponto 2: ``visivel`` (unused, vários, marca-d'água) não pode avançar."""
+
+    def test_canvas_unico_unused_visivel_nao_avanca(self) -> None:
+        status, marcas, _t = _rodar_refresh_real([_CanvasDom(unused=True)])
+        self.assertEqual(status, "parado")
+        self.assertTrue(any(m.startswith("parado canvas nao ficou pronto visivel") for m in marcas), marcas)
+
+    def test_dois_canvases_de_sessao_nao_avancam(self) -> None:
+        status, _m, _t = _rodar_refresh_real([_CanvasDom(), _CanvasDom(id="canvas b0", topo=False)])
+        self.assertEqual(status, "parado")
+
+    def test_marca_dagua_no_topo_nao_e_escolhida(self) -> None:
+        sessao = _CanvasDom(topo=False)
+        marca = _CanvasDom(id="watermarkingCanvas a", topo=True)
+        status, marcas, _t = _rodar_refresh_real([sessao, marca])
+        self.assertEqual(status, "parado", marcas)
+        self.assertEqual(sessao.capturado + marca.capturado, marca.capturado)  # o refresh escolheu a marca
+        self.assertTrue(any("escolhido invalido" in m for m in marcas), marcas)
+
+
+class _Botao:
+    def __init__(self, texto, *, dialogo=True, visivel=True, habilitado=True):
+        self.texto, self.dialogo, self.visivel, self.habilitado = texto, dialogo, visivel, habilitado
+        self.cliques = 0
+
+    def is_visible(self, timeout=None):
+        return self.visivel
+
+    def is_enabled(self, timeout=None):
+        return self.habilitado
+
+    def evaluate(self, _js, timeout=None):
+        return {"nome": self.texto.lower(), "no_dialogo": self.dialogo}
+
+    def click(self, timeout=None):
+        self.cliques += 1
+
+
+class _ListaBotoes(_Lista):
+    @property
+    def first(self):
+        return self.itens[0]
+
+
+class _PaginaBotoes:
+    def __init__(self, botoes):
+        self.botoes = botoes
+
+    def locator(self, _sel):
+        return _ListaBotoes(self.botoes)
+
+    def get_by_role(self, _role, name=None, exact=False):
+        return _ListaBotoes([b for b in self.botoes if b.texto == name])
+
+
+class BotaoReconectarTest(unittest.TestCase):
+    """Ponto 3: o detector aceita Reconnect; o clique também precisa aceitar, com as mesmas exigências."""
+
+    def test_reconnect_em_ingles(self) -> None:
+        b = _Botao("Reconnect")
+        rx.clicar_reconectar(_PaginaBotoes([b]))
+        self.assertEqual(b.cliques, 1)
+
+    def test_reconectar_em_portugues(self) -> None:
+        b = _Botao("Reconectar")
+        rx.clicar_reconectar(_PaginaBotoes([b, _Botao("Capturar logs")]))
+        self.assertEqual(b.cliques, 1)
+
+    def test_recusas(self) -> None:
+        casos = {
+            "dois botoes": [_Botao("Reconectar"), _Botao("Reconnect")],
+            "fora do dialogo": [_Botao("Reconectar", dialogo=False)],
+            "invisivel": [_Botao("Reconectar", visivel=False)],
+            "desabilitado": [_Botao("Reconectar", habilitado=False)],
+            "texto parecido": [_Botao("Reconectar agora")],
+            "nenhum": [_Botao("Capturar logs")],
+        }
+        for nome, botoes in casos.items():
+            with self.assertRaises(RuntimeError, msg=nome):
+                rx.clicar_reconectar(_PaginaBotoes(botoes))
+            self.assertEqual(sum(b.cliques for b in botoes), 0, nome)
+
+
+def _dialogo_que_some_em(segundos):
+    """Depois do clique, o diálogo continua visível por ``segundos``; depois, o caminho real de 23/12."""
+    def passos(t, c):
+        if c.reconexoes == 0:
+            return _DESCONECTADO, _snap(), "", "desconectada"
+        if not hasattr(c, "marco"):
+            c.marco = t
+        d = t - c.marco
+        if d < segundos:
+            return _DESCONECTADO, _snap(), "", "desconectada"
+        return _incidente_com_reconexao(t, c)
+    return passos
+
+
+class EstabilidadeReconexaoTest(unittest.TestCase):
+    """Ponto 4: o diálogo ainda visível logo depois do clique não é uma segunda desconexão."""
+
+    def test_dialogo_some_em_1_3_5_10_s(self) -> None:
+        for segundos in (1, 3, 5, 10):
+            rx.reiniciar_execucao() if hasattr(rx, "reiniciar_execucao") else None
+            cena = _Cena(_dialogo_que_some_em(segundos))
+            status, _f, marcas = cena.rodar(170.0, opcao=True)
+            self.assertEqual((status, cena.reconexoes), ("canvas", 1), (segundos, marcas))
+
+    def test_dialogo_que_nao_some_e_persistente_sem_segundo_clique(self) -> None:
+        rx.reiniciar_execucao() if hasattr(rx, "reiniciar_execucao") else None
+        cena = _Cena(_dialogo_que_some_em(10_000))
+        status, _f, marcas = cena.rodar(170.0, opcao=True)
+        self.assertEqual((status, cena.reconexoes), ("parado", 1))
+        self.assertTrue(_parada(marcas).startswith("parado desconectado persistente apos reconectar"), marcas)
+
+
+class ExecucaoInteiraTest(unittest.TestCase):
+    """Ponto 6: a reconexão única vale para a prova inteira, não para cada chamada de ``open_resource``."""
+
+    def test_segunda_chamada_na_mesma_prova_nao_reconecta(self) -> None:
+        rx.reiniciar_execucao() if hasattr(rx, "reiniciar_execucao") else None
+        primeira = _Cena(_incidente_com_reconexao)
+        primeira.rodar(150.0, opcao=True)
+        segunda = _Cena(_incidente_com_reconexao, continuar=True)
+        status, _f, marcas = segunda.rodar(150.0, opcao=True)
+        self.assertEqual((primeira.reconexoes, segunda.reconexoes), (1, 0))
+        self.assertEqual(status, "parado")
+
+    def test_credencial_do_recurso_de_chamada_anterior_impede_reconexao(self) -> None:
+        rx.reiniciar_execucao() if hasattr(rx, "reiniciar_execucao") else None
+
+        def com_login(t, c):
+            if not c.entrou:
+                return _leitura(_CANVAS_OCULTOS), _LOGIN_VAZIO, "", "dialogo:login_recurso"
+            return _leitura(_CANVAS_PRONTO), _snap(), "", "sessao_ativa"
+
+        _Cena(com_login).rodar(150.0, opcao=True)  # 1ª chamada: senha do recurso enviada
+        segunda = _Cena(_incidente_com_reconexao, continuar=True)
+        _s, _f, marcas = segunda.rodar(150.0, opcao=True)
+        self.assertEqual(segunda.reconexoes, 0)
+        self.assertEqual(_parada(marcas), "parado desconectado apos credencial do recurso")
