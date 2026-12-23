@@ -40,6 +40,56 @@ PRAZO_PROVA_S = 480
 # (480 + 30 = 510 s, contado desde o recebimento de `renovar`) mais o encerramento ordenado do
 # filho (no máximo 8 + 4 + 2 = 14 s) e o `concluir` terminam antes disso (~525 s).
 MARGEM_PRAZO_S = 30
+# Configuração C (desligada por padrão; ver PRAZOS-C.md). Só vale quando ESTA opção está ligada
+# E a API concedeu ``prazo_s=660`` na atribuição: um executor com prazo maior que o da API viraria
+# ``interrompida`` com relato tardio. Qualquer outra combinação roda os prazos atuais (A).
+PRAZOS_C_ENV = "SIAA_RENOVACAO_PRAZOS_C"
+PRAZO_PROVA_C_S = 660
+MARGEM_PRAZO_C_S = 60
+LOGIN_C_S = "300"
+
+
+@dataclass(frozen=True)
+class Perfil:
+    nome: str
+    prova_s: int
+    margem_s: int
+    login_s: str | None  # repassado à prova em SIAA_PROVA_LOGIN_S (None = não repassa)
+
+
+PERFIL_A = Perfil("A", PRAZO_PROVA_S, MARGEM_PRAZO_S, None)
+PERFIL_C = Perfil("C", PRAZO_PROVA_C_S, MARGEM_PRAZO_C_S, LOGIN_C_S)
+
+
+def prazos_c_ligados() -> bool:
+    return os.environ.get(PRAZOS_C_ENV, "").strip() == "1"
+
+
+def perfil_da_resposta(resposta: dict) -> Perfil:
+    """C só com a opção ligada E ``prazo_s`` == 660 vindo da API (inteiro exato). Senão, A."""
+    prazo = resposta.get("prazo_s") if isinstance(resposta, dict) else None
+    if prazos_c_ligados() and type(prazo) is int and prazo == PRAZO_PROVA_C_S:
+        return PERFIL_C
+    return PERFIL_A
+
+
+# Extensão F (desligada por padrão; linux/executor/EXTENSAO-VM.md). Só com esta opção ligada E a API
+# tendo oferecido ``extensao_max_s`` nesta execução. Sem a oferta, ``extensao_s`` nunca é enviado
+# (a API anterior responderia 400 e o heartbeat pararia de valer).
+EXTENSAO_VM_ENV = "SIAA_RENOVACAO_EXTENSAO_VM"
+EXTENSAO_VM_MAX_S = 240
+_ENVS_EXTENSAO_FILHO = ("SIAA_PROVA_EXTENSAO_VM_MAX", "SIAA_PROVA_EXTENSAO_VM_ARQUIVO")
+
+
+def extensao_da_resposta(resposta: dict) -> int | None:
+    if os.environ.get(EXTENSAO_VM_ENV, "").strip() != "1" or not isinstance(resposta, dict):
+        return None
+    valor = resposta.get("extensao_max_s")
+    if type(valor) is int and 0 < valor <= EXTENSAO_VM_MAX_S:
+        return valor
+    return None
+
+
 INTERVALO_SONDAGEM_S = 30.0
 HEARTBEAT_S = 20.0
 TIMEOUT_HTTP = (3.0, 5.0)
@@ -179,9 +229,15 @@ def id_executor(diretorio: Path) -> str:
     return novo
 
 
-def ambiente_filho(base: dict[str, str] | None = None) -> dict[str, str]:
+def ambiente_filho(base: dict[str, str] | None = None, perfil: "Perfil | None" = None) -> dict[str, str]:
     """Publicação ligada e URL de produção só no filho. O ambiente do pai não muda."""
     env = dict(os.environ if base is None else base)
+    # O orçamento de login só chega à prova pelo perfil desta execução, nunca herdado do serviço.
+    env.pop("SIAA_PROVA_LOGIN_S", None)
+    for chave in _ENVS_EXTENSAO_FILHO:  # extensão só por esta execução, nunca herdada do serviço
+        env.pop(chave, None)
+    if perfil is not None and perfil.login_s is not None:
+        env["SIAA_PROVA_LOGIN_S"] = perfil.login_s
     env["SIAA_SESSION_PUBLISH"] = "1"
     env["SIAA_SESSION_URL"] = url_api()
     # O token vem só do arquivo de segredos, lido pelo próprio filho.
@@ -289,6 +345,28 @@ class ApiRenovacao:
             return "encerrada"
         return "falha"
 
+    def progresso_extensao(self, execucao_id: str, etapa: str, extensao_s: int | None) -> tuple[str, int | None]:
+        """Como ``progresso``, para execução com extensão oferecida. Devolve também o total que a
+        API confirmou (``extensao_s`` da resposta) ou None quando não houve resposta legível."""
+        if etapa not in ETAPAS or not id_execucao_valido(execucao_id):
+            return "falha", None
+        corpo: dict = {"etapa": etapa}
+        if extensao_s is not None:
+            corpo["extensao_s"] = int(extensao_s)
+        r = self._enviar(f"/renovacao/executor/{execucao_id}/progresso", corpo, "progresso")
+        if r is None:
+            return "falha", None
+        codigo, resposta = r
+        if 200 <= codigo < 300:
+            valor = (self._json(resposta) or {}).get("extensao_s")
+            return "ok", (valor if type(valor) is int and 0 <= valor <= EXTENSAO_VM_MAX_S else None)
+        _log(f"api progresso http={codigo}")
+        if codigo == 404:
+            return "encerrada", None
+        if codigo == 409 and (self._json(resposta) or {}).get("error") == "execucao_encerrada":
+            return "encerrada", None
+        return "falha", None
+
     def _final(self, rota: str, corpo: dict, nome: str) -> str:
         """`ok`, `recusado` ou `tentar`.
 
@@ -347,6 +425,12 @@ _CREDENCIAL = re.compile(
 # Intenção registrada antes de cada envio de credencial (instrumentação da prova).
 _INTENCAO = re.compile(r"^intencao credencial\b")
 _INSTRUMENTADA = "instrumentacao credencial ativa"
+# Extensão F: total absoluto comprovado pela prova; e a primeira credencial do RECURSO, depois da
+# qual nenhum pedido de extensão vale (a local vem antes do recurso e não encerra a extensão).
+_EXTENSAO_LINHA = re.compile(r"^observado extensao vm total=(\d{1,3})s$")
+_CREDENCIAL_RECURSO = re.compile(
+    r"^intencao credencial (?:senha|entrar) recurso\b|^acao preencher senha|^acao clicar entrar no recurso"
+)
 ETAPAS_EVIDENCIA = ("login_local", "login_remoto", "desconhecida")
 # Única resposta que identifica a API anterior ao #43 (campo desconhecido no concluir).
 _INCOMPATIBILIDADE_CONTRATO = "evidencia: campo nao permitido"
@@ -787,8 +871,8 @@ class Dependencias:
     espera_sigkill_s: float = ESPERA_SIGKILL_S
 
 
-def comando_prova(modulos: Iterable[str] | None = None) -> list[str]:
-    argv = [sys.executable, "-m", "canvas_remote.prova_sessao", str(PRAZO_PROVA_S)]
+def comando_prova(modulos: Iterable[str] | None = None, prazo_s: int | None = None) -> list[str]:
+    argv = [sys.executable, "-m", "canvas_remote.prova_sessao", str(PRAZO_PROVA_S if prazo_s is None else prazo_s)]
     if modulos is not None:
         argv += ["--modulos", ",".join(modulos)]
     return argv
@@ -914,11 +998,20 @@ class Renovador:
             return "reentrega"
         # Sem `modulos` (API antiga): os dois, como antes.
         modulos = modulos_validos(resposta["modulos"]) if "modulos" in resposta else None
-        return self.executar(execucao_id, modulos)
+        perfil = perfil_da_resposta(resposta)
+        extensao = extensao_da_resposta(resposta)
+        if extensao is not None:
+            return self.executar(execucao_id, modulos, perfil, extensao_max=extensao)
+        if perfil is PERFIL_A:
+            return self.executar(execucao_id, modulos)
+        return self.executar(execucao_id, modulos, perfil)
 
-    def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None) -> str:
+    def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None, perfil: Perfil = PERFIL_A,
+                 *, extensao_max: int | None = None) -> str:
         dep = self.dep
         inicio = dep.agora()
+        # A: exatamente o prazo injetado (510 s em produção). C: o mesmo + a diferença do perfil.
+        prazo_total = dep.prazo_total_s + (perfil.prova_s + perfil.margem_s) - (PERFIL_A.prova_s + PERFIL_A.margem_s)
         dep.diretorio.mkdir(parents=True, exist_ok=True)
         estado_local = {
             "execucao_id": execucao_id,
@@ -930,8 +1023,41 @@ class Renovador:
         self.gravar_atual(estado_local)
         self.registrar_executada(execucao_id)
         _log(f"execucao {execucao_id} iniciada")
+        if perfil is not PERFIL_A:
+            _log(f"execucao {execucao_id} prazos={perfil.nome} prova={perfil.prova_s} "
+                 f"renovador={perfil.prova_s + perfil.margem_s} login={perfil.login_s}")
+        # Extensão F: ``pedido`` = maior total comprovado pela prova antes da credencial do recurso;
+        # ``confirmado`` = maior total que a API devolveu. Só ``confirmado`` estende o prazo duro e só
+        # ele chega à prova (arquivo desta execução). Sem extensão, os envios são os de antes.
+        ext = {"pedido": 0, "confirmado": 0, "fechada": False} if extensao_max is not None else None
+        arquivo_ext = dep.diretorio / f"{execucao_id}.extensao" if ext is not None else None
+        if arquivo_ext is not None:
+            from canvas_remote.extensao_vm import gravar_confirmado
+
+            try:
+                gravar_confirmado(arquivo_ext, 0)
+            except OSError as exc:
+                _log(f"execucao {execucao_id} falha_gravacao extensao falha={type(exc).__name__}")
+            _log(f"execucao {execucao_id} extensao_vm max={extensao_max}")
+
+        def enviar(etapa: str) -> str:
+            if ext is None:
+                return dep.api.progresso(execucao_id, etapa)
+            situacao, valor = dep.api.progresso_extensao(execucao_id, etapa, ext["pedido"])
+            if valor is not None and valor > ext["confirmado"]:
+                novo = min(valor, extensao_max, max(ext["pedido"], 0))
+                try:
+                    gravar_confirmado(arquivo_ext, novo)
+                except OSError as exc:
+                    # Sem o arquivo a prova não estende; o prazo duro também não.
+                    _log(f"execucao {execucao_id} falha_gravacao extensao falha={type(exc).__name__}")
+                    return situacao
+                ext["confirmado"] = novo
+                _log(f"execucao {execucao_id} extensao_vm confirmada={ext['confirmado']}s")
+            return situacao
+
         etapa_atual = ETAPAS[0]
-        encerrada_na_api = dep.api.progresso(execucao_id, etapa_atual) == "encerrada"
+        encerrada_na_api = enviar(etapa_atual) == "encerrada"
         ultimo_envio = dep.agora()
         caminho_log = dep.diretorio / f"{execucao_id}.log"
         linhas: list[str] = []
@@ -943,7 +1069,15 @@ class Renovador:
 
         iniciar = dep.iniciar or _iniciar_padrao
         try:
-            proc = iniciar(comando_prova(modulos), ambiente_filho(dep.env_base))
+            if ext is not None:
+                env_filho = ambiente_filho(dep.env_base, perfil)
+                env_filho["SIAA_PROVA_EXTENSAO_VM_MAX"] = str(extensao_max)
+                env_filho["SIAA_PROVA_EXTENSAO_VM_ARQUIVO"] = str(arquivo_ext)
+                proc = iniciar(comando_prova(modulos, perfil.prova_s), env_filho)
+            elif perfil is PERFIL_A:
+                proc = iniciar(comando_prova(modulos), ambiente_filho(dep.env_base))
+            else:
+                proc = iniciar(comando_prova(modulos, perfil.prova_s), ambiente_filho(dep.env_base, perfil))
         except Exception as exc:  # noqa: BLE001
             _log(f"execucao {execucao_id} filho nao iniciou falha={type(exc).__name__}")
             proc = None
@@ -988,14 +1122,29 @@ class Renovador:
                     linhas.append(linha.rstrip("\n"))
                     if credenciais_na_linha(linha):
                         credenciais = True
+                    novo_pedido = False
+                    if ext is not None and not ext["fechada"]:
+                        texto = limpar_linha(linha)
+                        if _CREDENCIAL_RECURSO.match(texto):
+                            ext["fechada"] = True
+                        else:
+                            casou = _EXTENSAO_LINHA.match(texto)
+                            if casou and int(casou.group(1)) > ext["pedido"]:
+                                ext["pedido"] = min(int(casou.group(1)), extensao_max)
+                                novo_pedido = True
                     etapa = etapa_da_linha(linha)
                     if etapa is not None and etapa_avanca(etapa_atual, etapa):
                         etapa_atual = etapa
-                        if dep.api.progresso(execucao_id, etapa) == "encerrada":
+                        if enviar(etapa) == "encerrada":
+                            encerrada_na_api = True
+                        ultimo_envio = dep.agora()
+                    elif novo_pedido:
+                        if enviar(etapa_atual) == "encerrada":
                             encerrada_na_api = True
                         ultimo_envio = dep.agora()
                 if dep.agora() - ultimo_envio >= dep.heartbeat_s:
-                    if dep.api.progresso(execucao_id, etapa_atual) == "encerrada":
+                    # Com extensão, o heartbeat reenvia o pedido ainda não confirmado (absoluto).
+                    if enviar(etapa_atual) == "encerrada":
                         encerrada_na_api = True
                     ultimo_envio = dep.agora()
                 if encerrada_na_api and not avisou_encerrada:
@@ -1028,8 +1177,13 @@ class Renovador:
                     _log(f"execucao {execucao_id} encerramento do executor; prova interrompida")
                     encerrar_filho(proc, ESPERA_SIGINT_SAIDA_S, 0.0, ESPERA_SIGKILL_SAIDA_S)
                     self._filho = None
+                    if arquivo_ext is not None:
+                        try:
+                            arquivo_ext.unlink()
+                        except OSError:
+                            pass
                     return "encerrado"
-                if dep.agora() - inicio >= dep.prazo_total_s:
+                if dep.agora() - inicio >= prazo_total + (ext["confirmado"] if ext is not None else 0):
                     excedeu = True
                     _log(f"execucao {execucao_id} prazo excedido; encerrando a prova")
                     encerrar_filho(proc, dep.espera_sigint_s, dep.espera_sigterm_s, dep.espera_sigkill_s)
@@ -1051,7 +1205,12 @@ class Renovador:
             )
         self._filho = None
         if etapa_atual != "finalizando" and not encerrada_na_api:
-            dep.api.progresso(execucao_id, "finalizando")
+            enviar("finalizando")
+        if arquivo_ext is not None:
+            try:
+                arquivo_ext.unlink()
+            except OSError:
+                pass
         resultado = resultado_da_prova(linhas, rc, prazo_excedido=excedeu, modulos=modulos)
         resultado.credenciais_enviadas = resultado.credenciais_enviadas or credenciais
         if abandonada and not resultado.credenciais_enviadas:

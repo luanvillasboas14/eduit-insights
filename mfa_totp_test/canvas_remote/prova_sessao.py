@@ -6,6 +6,7 @@ não reaproveita uma conexão antiga. playwright.stop() só solta o cliente.
 
 from __future__ import annotations
 
+import os
 import time
 import urllib.error
 import urllib.request
@@ -72,6 +73,15 @@ def modulos_da_prova(argv: list[str]) -> tuple[str, ...] | None:
 
 
 _LOGIN_BUDGET = 180.0
+# Configuração C (desligada por padrão): o renovador repassa SIAA_PROVA_LOGIN_S=300 ao filho SÓ
+# quando a opção dele está ligada E a API concedeu prazo_s=660 nesta execução. Qualquer outro
+# valor (ausente, vazio, inválido) mantém 180 s.
+_LOGIN_BUDGET_C = 300.0
+LOGIN_ENV = "SIAA_PROVA_LOGIN_S"
+
+
+def orcamento_login() -> float:
+    return _LOGIN_BUDGET_C if os.environ.get(LOGIN_ENV, "").strip() == "300" else _LOGIN_BUDGET
 
 
 def cdp_available(url: str = CDP_URL, *, opener=None) -> bool:
@@ -138,11 +148,16 @@ def run_proof(
     if remaining <= 0:
         note("parado tempo esgotado")
         return 1
-    login_code = login(min(_LOGIN_BUDGET, remaining))
+    login_code = login(min(orcamento_login(), remaining))
     if login_code != 0:
         note("parado login nao concluido")
         return login_code
     note("login concluido")
+    from canvas_remote import extensao_vm
+
+    # Extensão F (desligada por padrão): o prazo global cresce só com o total efetivo (comprovado na
+    # etapa do recurso e confirmado pela API). Desligada, ``efetiva`` é 0 e nada muda.
+    deadline += extensao_vm.atual().efetiva()
     remaining = max(0.0, deadline - now())
     if remaining <= 0:
         note("parado tempo esgotado antes da coleta")
@@ -303,7 +318,7 @@ def _conduzir_prova(config, timeout_sec: float, ate: str | None, mark, modulos=N
             mark(f"parado {exc}")
             return 1
         mark(f"chrome {opened}")
-        login_code = login(min(_LOGIN_BUDGET, timeout_sec))
+        login_code = login(min(orcamento_login(), timeout_sec))
         if login_code != 0:
             mark("parado login nao concluido")
             return login_code

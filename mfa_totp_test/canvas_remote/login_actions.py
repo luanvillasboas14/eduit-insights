@@ -1151,6 +1151,19 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
     started = time.perf_counter()
     deadline = time.monotonic() + timeout_sec
     pw = None
+    # Extensão F (desligada por padrão): o prazo do login cresce só com o total efetivo (comprovado
+    # na etapa do recurso e confirmado pela API) ganho em cada passagem pelo recurso.
+    from canvas_remote import extensao_vm
+
+    ext_vm = extensao_vm.atual()
+    ext_base = [ext_vm.efetiva()]
+
+    def estender(prazo: float) -> float:
+        if not ext_vm.maximo:
+            return prazo
+        efetiva = ext_vm.efetiva()
+        ganho, ext_base[0] = efetiva - ext_base[0], max(ext_base[0], efetiva)
+        return prazo + max(0, ganho)
 
     def mark(message: str) -> None:
         if message.startswith("acao ") and not holder["acted"]:
@@ -1232,6 +1245,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                     forcar_recurso = False
                     mark(f"estado inicial {inicial}; etapa do recurso")
                     status, feitos, confirmed = open_resource(page, expected, deadline, mark=mark)
+                    deadline = estender(deadline)
                     resource_done = resource_done | feitos
                 elif canvas_dispensa_recurso(canvas_up, read_resource_snapshot(page, expected)):
                     mark("canvas remoto ja visivel; conexao do recurso nao repetida")
@@ -1240,6 +1254,7 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                     status, feitos, confirmed = open_resource(
                         page, expected, deadline, mark=mark
                     )
+                    deadline = estender(deadline)
                     # Acumula entre passagens: a retomada precisa saber se Conectar ou alguma
                     # credencial do recurso já saiu nesta execução.
                     resource_done = resource_done | feitos

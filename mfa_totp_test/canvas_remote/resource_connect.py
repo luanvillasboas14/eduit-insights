@@ -283,9 +283,22 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
     canvas_espera_desde: float | None = None
     fase_vista = ""
     fase_desde: float | None = None
+    # Extensão F (desligada por padrão; ``extensao_vm``): o prazo desta chamada cresce só com o
+    # total EFETIVO (comprovado aqui e confirmado pela API) ganho desde a entrada, para não somar de
+    # novo o que uma chamada anterior já entregou ao chamador.
+    from canvas_remote import extensao_vm
+
+    ext = extensao_vm.atual()
+    ext_entrada = ext.efetiva()
+
+    def prazo() -> float:
+        if not ext.maximo:
+            return deadline
+        return deadline + max(0, ext.efetiva() - ext_entrada)
+
     while True:
         agora = time.monotonic()
-        if agora >= deadline:
+        if agora >= prazo():
             if espera_senha is None:
                 if reconexao and fase_vista and fase_desde is not None:
                     mark(f"parado tempo esgotado {fase_vista} decorrido={agora - fase_desde:.0f}s")
@@ -338,7 +351,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                     reconectado=rx.ja_reconectou(),
                     credencial_recurso=bool(done & _CREDENCIAL_RECURSO) or rx.credencial_recurso_enviada(),
                     dialogo=rx.dialogo_desconectado(leitura),
-                    restante=deadline - agora,
+                    restante=prazo() - agora,
                 )
                 if decisao == "reconectar":
                     mark(f"observado desconectado canvas={rx.estado_canvas(leitura)}")
@@ -393,6 +406,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
             if "senha_recurso" in done:
                 _encerrar_senha_vazia(page, snap, mark)
                 return "parado", done, confirmed
+            ext.encerrar()
             mark("intencao credencial senha recurso")
             try:
                 _preencher_senha_recurso(page)
@@ -407,7 +421,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
             time.sleep(0.8)
             continue
         if action.reason == "senha do recurso vazia":
-            limite = min(deadline, espera_senha + _ESPERA_SENHA)
+            limite = min(prazo(), espera_senha + _ESPERA_SENHA)
             if time.monotonic() >= limite:
                 _encerrar_senha_vazia(page, snap, mark)
                 return "parado", done, confirmed
@@ -440,6 +454,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                     return "parado", done, confirmed
             else:
                 if action.state_id == "login_recurso":
+                    ext.encerrar()
                     mark("intencao credencial entrar recurso")
                     if reconexao:
                         rx.registrar_credencial_recurso()
@@ -462,9 +477,16 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                         html_visto = frase
                     if frase != fase_vista:
                         fase_vista, fase_desde = frase, agora
+                    if frase == "inicializando_vm" and ext.ativa:
+                        novo = ext.observar_vm(agora)
+                        if novo is not None:
+                            mark(f"observado extensao vm total={novo}s")
+                    else:
+                        ext.pausar()
                     canvas_espera_desde = None
                     time.sleep(0.8)
                     continue
+                ext.pausar()  # sem a fase de VM nesta leitura: o próximo trecho recomeça
                 if reconexao:
                     fase_vista, fase_desde = "", None
                     estado = rx.estado_canvas(leitura)
