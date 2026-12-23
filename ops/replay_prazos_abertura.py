@@ -24,6 +24,7 @@ campo novo do ``progresso``). Limites de tela desconhecida, autenticação e aus
 não mudam.
 
 Uso: REPLAY_API=<dir com src/> REPLAY_EXEC=<dir com mfa_totp_test/> python replay_prazos_abertura.py
+(REPLAY_SECOES=1,5 roda só as seções escolhidas; a 5 é o episódio reavaliado na abertura.)
 """
 
 from __future__ import annotations
@@ -666,9 +667,93 @@ def tentativas() -> list[str]:
     return out
 
 
+VESPERA_S = 8 * 3600  # T0 (segunda 12:00) + 8 h = 20:00, última hora útil da véspera
+ABERTURA_S = 19 * 3600 + 30 * 60  # terça 07:30 BRT
+
+
+def _rodar_ate(m: Mundo, ate_s: float, inicios: list) -> None:
+    while R.t < ate_s and VIVOS != set(rv.MODULOS_SEMPRE):
+        antes = len(m.ganchos.get("provas", []))
+        m.ciclo()
+        if len(m.ganchos.get("provas", [])) > antes:
+            inicios.append(m.ganchos["provas"][-1])
+        R.t += rv.INTERVALO_SONDAGEM_S
+
+
+def abertura_reavaliada() -> list[str]:
+    """Véspera que termina bloqueada; na abertura seguinte, a reavaliação REAL da API
+    (``renovacao_abertura``, ligada como em produção) troca o episódio por um herdado com limite 2."""
+    from src import renovacao_abertura
+
+    out = ["## 5. Episódio reavaliado na abertura (limite herdado de "
+           f"{renovacao_abertura.LIMITE_HERDADO} tentativas, código real)"]
+    original = renovacao_abertura.reavaliar
+    visto: dict = {}
+
+    def espiar(estado, obs, agora):  # a função real decide; aqui só se anota o que ela fez
+        trocou = original(estado, obs, agora)
+        if trocou:
+            visto.update(limite=estado["episodio"]["orcamento"]["limite"], vezes=estado["episodio"]["reavaliado"]["vezes"],
+                         em=round(R.t - ABERTURA_S))
+        return trocou
+
+    renovacao_abertura.reavaliar = espiar
+    vesperas = [
+        ("véspera: coleta lenta (Acadêmico publicado, Financeiro cortado) às 20:00",
+         Cenario("lenta", reconexao=10, coleta=357, acad=167)),
+        ("véspera: tela desconhecida persistente às 20:00 (3 tentativas gastas)",
+         Cenario("td", local=False, tela_desconhecida_em=55)),
+    ]
+    dias = [
+        ("abertura com a mesma falha repetível (tela desconhecida)", Cenario("td", local=False, tela_desconhecida_em=55)),
+        ("abertura com coleta lenta outra vez", Cenario("lenta", reconexao=10, coleta=357, acad=167)),
+        ("abertura com VM 200 s + reconexão", Cenario("vm", vm=200, reconexao=10)),
+        ("abertura normal", Cenario("normal")),
+    ]
+    for t_v, cen_v in vesperas:
+        out.append(f"### {t_v}")
+        for t_d, cen_d in dias:
+            out.append(f"- {t_d}:")
+            for cfg in ("A", "C", "F"):
+                m = Mundo(cfg)
+                conexao.salvar_agenda({"ativa": True, "dias": [0, 1, 2, 3, 4, 5], "inicio": "07:30", "fim": "23:51",
+                                       "intervalo_s": 300, "versao": conexao.ler_agenda()[0]["versao"]}, R.dt())
+                R.t = VESPERA_S
+                m.cenario = cen_v
+                v_inicios: list = []
+                _rodar_ate(m, VESPERA_S + 3600, v_inicios)
+                ep_v = (m.estado().get("episodio") or {})
+                bloq_v = (ep_v.get("bloqueado"), (ep_v.get("orcamento") or {}).get("execucoes"))
+                # Noite: o teto de ~8 h derruba as duas sessões; a agenda fecha às 23:51.
+                VIVOS.clear()
+                R.t = ABERTURA_S + 5
+                m.cenario = cen_d
+                inicios: list = []
+                visto.clear()
+                _rodar_ate(m, ABERTURA_S + 3600, inicios)
+                est = renovacao.status(R.dt())
+                ep = m.estado().get("episodio") or {}
+                u = ultima(m)
+                hhmm = ", ".join(f"+{(t - ABERTURA_S) / 60:.1f}min" for t in inicios)
+                out.append(
+                    f"  - {cfg}: véspera {len(v_inicios)} tent. bloq={bloq_v[0]} | abertura {len(inicios)} tent. [{hhmm}] "
+                    f"reavaliado={'sim (limite ' + str(visto['limite']) + ')' if visto else 'nao'} "
+                    f"vivos={sorted(VIVOS)} última={u['estado']}/{u['erro']} "
+                    f"bloqueado={ep.get('bloqueado')} próxima={est.get('proxima_acao')}")
+                if len(inicios) > (visto.get("limite") or renovacao.LIMITE_EXECUCOES_AUTOMATICAS):
+                    out.append("    - ERRO: mais tentativas que o limite do episódio")
+                m.fechar()
+    renovacao_abertura.reavaliar = original
+    return out
+
+
 def main() -> int:
     partes = []
-    for bloco in (abertura, mecanismos, compatibilidade, tentativas):
+    blocos = (abertura, mecanismos, compatibilidade, tentativas, abertura_reavaliada)
+    escolhidas = os.environ.get("REPLAY_SECOES", "").split(",")  # ex.: REPLAY_SECOES=5
+    for i, bloco in enumerate(blocos, 1):
+        if escolhidas != [""] and str(i) not in escolhidas:
+            continue
         partes += bloco() + [""]
     print("\n".join(partes))
     return 0

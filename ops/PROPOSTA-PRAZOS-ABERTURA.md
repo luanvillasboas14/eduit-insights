@@ -145,3 +145,106 @@ antiga recusaria; por isso desligue a opção antes de reverter a API.
    - e prende a trava por mais tempo nos Renovar manuais.
 4. Fora deste documento: decidir se `coleta_falhou` só no Financeiro, depois de o Acadêmico ser
    publicado, deveria ser repetível. Hoje bloqueia o episódio.
+
+## Atualização: F aprovada, implementação e integração (23/12)
+
+A direção F, em duas fases, foi aprovada. Os PRs são independentes, estão em rascunho e saem todos
+**desligados por padrão**.
+
+| PR | Lado | Base | Opção |
+|---|---|---|---|
+| #118 | executor: reconexão | `feat/executor-linux` | `SIAA_RECONEXAO_WINDOWS_APP` |
+| #120 | API: prazos C | `main` | `SIAA_RENOVACAO_PRAZOS_C` |
+| #121 | executor: prazos C | `feat/executor-linux` | `SIAA_RENOVACAO_PRAZOS_C` |
+| #122 | API: extensão F | #120 | `SIAA_RENOVACAO_EXTENSAO_VM` |
+| #123 | executor: extensão F | #118 (contém o #121) | `SIAA_RENOVACAO_EXTENSAO_VM` |
+
+**Dependência do #123:** a extensão usa a fase `inicializando_vm` lida por `reconexao.ler` do #118.
+Ela precisa do #118 e do #121.
+
+**Sincronização da F (código real):**
+
+- A prova comprova a fase no DOM.
+- O renovador pede o total **absoluto** à API e grava o total **confirmado** num arquivo da
+  execução.
+- A prova estende só por `min(comprovado, confirmado)`.
+- Sem confirmação, nada se estende.
+
+### Episódio reavaliado na abertura (replay, seção 5; `LIMITE_HERDADO=2`)
+
+- **Cenário:** véspera às 20:00 terminando bloqueada. Durante a noite, as duas sessões caem. A
+  abertura das 07:30 passa pela reavaliação **real** (`renovacao_abertura.reavaliar`, ligada como
+  em produção).
+- **O limite de 2 vale sempre:**
+  - nenhuma combinação passou de 2 tentativas no episódio reavaliado;
+  - com falha repetível persistente, foram 2 tentativas (+0,1 e +6,0 min) e depois o bloqueio
+    `revisar_e_liberar`;
+  - falha não repetível (coleta lenta, prazo) dá 1 tentativa e bloqueia.
+- **Coleta lenta na véspera:** com C/F a véspera já se recupera, então não há episódio herdado e a
+  abertura começa um episódio comum (limite 3). Com A, a véspera bloqueia e a abertura é reavaliada
+  (limite 2).
+- **VM de 200 s com reconexão na abertura:**
+  - A e C falham por prazo e bloqueiam;
+  - **F recupera os dois módulos em 1 tentativa.**
+- **Abertura normal:** recupera em 1 tentativa em todas as configurações.
+
+### Integração F com o código real (`ops/replay_integracao_f.py`)
+
+- **API e renovador:** código real dos #120, #121, #122 e #123.
+- **Prova fictícia:** usa o formato real das linhas e segue a mesma regra de prazo efetivo.
+- **Resultado:** 18 casos, invariantes ok em todos.
+  - As invariantes: nenhuma extensão sem oferta nem acima de 240; arquivo removido; uma prova por
+    execução; a API nunca encerra por prazo antes do relato do renovador.
+
+| Caso | Resultado |
+|---|---|
+| VM 200 s + reconexão | concluída em 654 s, extensão 200 |
+| VM 300 s | concluída em 754 s, extensão limitada a 240 |
+| Sem VM ou tela desconhecida | extensão 0; tela desconhecida para em 56 s |
+| Rede de progresso fora (sem confirmação) | sem extensão; prova parada no login de 300 s; API `sem_heartbeat` (como hoje) |
+| Resposta de progresso perdida | reenvio absoluto, mesma extensão 200 |
+| Heartbeat em coleta longa sem linhas | concluída |
+| Publicação parcial (VM 240 + coleta lenta) | Acadêmico publicado, Financeiro cortado em 900 s (660 + 240) |
+| Prova travada | encerrada em 960 s (720 + 240); a API só expiraria em 1020 s |
+| Execução fantasma | encerrada antes de qualquer credencial |
+
+**Versões misturadas:**
+
+- API C+F com executor anterior: A, oferta não usada.
+- API anterior com executor C+F: A.
+- API só C: C, sem extensão.
+- Executor só C: C, com a extensão em 0.
+- Só F, sem C: A mais a extensão.
+- Tudo desligado: comportamento de produção hoje.
+
+**Rollback no meio da execução:** a execução em andamento mantém prazo e extensão. A próxima segue
+o lado que ficou ligado, sempre com o executor usando prazo menor ou igual ao da API.
+
+**Reinício:**
+
+- reinício durante a VM: `interrompida/reinicio_executor`, sem reexecução, arquivo removido;
+- reentrega do `renovar`: 1 prova;
+- mensagens fora de ordem: total monotônico.
+
+### Ordem segura de implantação
+
+1. **#118** com a opção desligada. Depois, a prova supervisionada (`PROVA-SUPERVISIONADA-118.md`)
+   e a ativação.
+2. **#120** (API C), desligado. **#121** (executor C), desligado.
+3. **#122** (API F), desligado. **#123** (executor F), desligado.
+4. **Ligar a C:** a API e depois o executor. Observar.
+5. **Ligar a F:** a API e depois o executor.
+
+**Rollback:** desligar o executor e depois a API. Cada execução honra o prazo e a oferta com que
+começou. Reverter imagens só sem execução em andamento.
+
+**Não mudam:** orçamento de autenticações, agenda, frequência dos pings, política de credenciais,
+lease e heartbeat.
+
+### Lacunas
+
+- A prova fictícia aproxima a comprovação: ela credita 10 s no primeiro degrau, e a real só depois
+  de 10 s contínuos (diferença de até 10 s).
+- As opções servem de substituto de versão. A equivalência "desligada = versão anterior" está
+  provada nos testes de cada PR, não por execução de duas imagens.
+- Nenhuma medição real da fase de VM: isso vem da prova supervisionada do #118.
