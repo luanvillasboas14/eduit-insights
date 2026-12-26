@@ -249,6 +249,10 @@ _ANTES_DO_RECURSO = _P10_OK[:5]  # até "link direto aberto"
 _RECURSO = _P10_OK[5:7]  # preencher senha + entrar no recurso
 
 
+# F só existe sobre a C negociada: opção C local ligada E prazo_s=660 vindo da API.
+_FC = {rv.EXTENSAO_VM_ENV: "1", rv.PRAZOS_C_ENV: "1"}
+_OFERTA = {"prazo_s": 660, "extensao_max_s": 240}
+
 class RenovadorTest(Base):
     def _executar(self, env, resposta_extra, linhas, *, api_cls=_ApiExt, travar=True, execucao=_EXEC, **api_kw):
         relogio = _Relogio()
@@ -287,7 +291,7 @@ class RenovadorTest(Base):
         self.assertFalse([k for k in rv.ambiente_filho(base) if "EXTENSAO" in k])
 
     def test_confirmada_estende_o_prazo_duro_e_grava_o_arquivo(self) -> None:
-        # Poucas linhas: o relógio falso avança 25 s por leitura e o prazo de 510 s não pode chegar antes.
+        # Poucas linhas: o relógio falso avança 25 s por leitura e o prazo de 720 s (C) não pode chegar antes.
         linhas = ["t=2.1s login remoto", "2026-12-23T09:00:00 t=40.0s observado extensao vm total=10s",
                                       "observado extensao vm total=120s", "observado extensao vm total=120s"]
         arquivos = []
@@ -298,12 +302,12 @@ class RenovadorTest(Base):
             original(caminho, valor)
 
         with patch.object(extensao_vm, "gravar_confirmado", espiar):
-            api, proc, (argv, filho) = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240}, linhas)
+            api, proc, (argv, filho) = self._executar(_FC, _OFERTA, linhas)
         self.assertEqual(filho["SIAA_PROVA_EXTENSAO_VM_MAX"], "240")
         self.assertEqual(Path(filho["SIAA_PROVA_EXTENSAO_VM_ARQUIVO"]).name, f"{_EXEC}.extensao")
         self.assertEqual(api.guardado, 120)
         # Granularidade: o relógio falso anda 25 s por leitura (até 4 leituras por volta com envio).
-        self.assertTrue(510 + 120 <= proc.sinal_em < 510 + 120 + 4 * 25, proc.sinal_em)
+        self.assertTrue(720 + 120 <= proc.sinal_em < 720 + 120 + 4 * 25, proc.sinal_em)
         self.assertEqual(arquivos[0], (f"{_EXEC}.extensao", 0))
         self.assertIn((f"{_EXEC}.extensao", 120), arquivos)
         self.assertFalse(Path(filho["SIAA_PROVA_EXTENSAO_VM_ARQUIVO"]).exists())  # removido no fim
@@ -311,26 +315,26 @@ class RenovadorTest(Base):
         self.assertEqual(sum(1 for c in api.chamadas if c[0] == "concluir"), 1)
 
     def test_sem_confirmacao_nao_estende(self) -> None:
-        api, proc, _i = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240},
+        api, proc, _i = self._executar(_FC, _OFERTA,
                                        _ANTES_DO_RECURSO + ["observado extensao vm total=200s"], confirma=False)
-        self.assertTrue(510 <= proc.sinal_em < 510 + 3 * 25)
+        self.assertTrue(720 <= proc.sinal_em < 720 + 4 * 25, proc.sinal_em)  # 4 leituras por volta com envio
         self.assertIn(200, api.pedidos())  # pedido reenviado no heartbeat, nunca confirmado
 
     def test_pedido_depois_da_credencial_do_recurso_e_ignorado(self) -> None:
         linhas = _ANTES_DO_RECURSO + _RECURSO + ["observado extensao vm total=200s"]
-        api, proc, _i = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240}, linhas)
+        api, proc, _i = self._executar(_FC, _OFERTA, linhas)
         self.assertEqual(max(api.pedidos()), 0)
-        self.assertTrue(510 <= proc.sinal_em < 510 + 3 * 25)
+        self.assertTrue(720 <= proc.sinal_em < 720 + 4 * 25, proc.sinal_em)  # 4 leituras por volta com envio
         corpo = api.conclusao()
         self.assertEqual((corpo["estado"], corpo["erro"]), ("incerta", "prazo_excedido"))
 
     def test_pedido_acima_do_teto_e_limitado(self) -> None:
-        api, _p, _i = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 60},
+        api, _p, _i = self._executar(_FC, {"prazo_s": 660, "extensao_max_s": 60},
                                      _ANTES_DO_RECURSO + ["observado extensao vm total=200s"])
         self.assertEqual(max(api.pedidos()), 60)
 
     def test_execucao_fantasma_continua_cancelada(self) -> None:
-        api, proc, _i = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240},
+        api, proc, _i = self._executar(_FC, _OFERTA,
                                        _P10_OK[:3], confirma="encerrada")
         self.assertTrue(proc.sinais)
         self.assertEqual(api.conclusao()["estado"], "cancelada")
@@ -347,11 +351,50 @@ class RenovadorTest(Base):
             raise OSError("disco cheio")
 
         with patch.object(extensao_vm, "gravar_confirmado", falhar):
-            api, proc, _i = self._executar({rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240},
+            api, proc, _i = self._executar(_FC, _OFERTA,
                                            ["t=2.1s login remoto", "observado extensao vm total=120s"])
         self.assertEqual(api.guardado, 120)  # a API guardou, mas sem o arquivo nada se estende aqui
-        self.assertTrue(510 <= proc.sinal_em < 510 + 4 * 25, proc.sinal_em)
+        self.assertTrue(720 <= proc.sinal_em < 720 + 4 * 25, proc.sinal_em)
         self.assertEqual(sum(1 for c in api.chamadas if c[0] == "concluir"), 1)
+
+    def test_oferta_sobre_perfil_a_e_ignorada(self) -> None:
+        # Versões misturadas e ativação parcial: em todos, o perfil negociado é A.
+        casos = (
+            ("F local, C local desligada, API A+F", {rv.EXTENSAO_VM_ENV: "1"}, {"extensao_max_s": 240}),
+            ("F local, C local desligada, API C+F", {rv.EXTENSAO_VM_ENV: "1"}, _OFERTA),
+            ("F e C locais, API sem a C (480) com F", _FC, {"extensao_max_s": 240}),
+            ("F e C locais, API com prazo inválido", _FC, {"prazo_s": 600, "extensao_max_s": 240}),
+        )
+        for n, (nome, env, extra) in enumerate(casos):
+            with self.subTest(nome):
+                api, proc, (argv, filho) = self._executar(
+                    env, extra, _ANTES_DO_RECURSO + ["observado extensao vm total=200s"],
+                    execucao=f"rn-0a1b2c3d4f{n:02d}")
+                self.assertEqual(argv[3], "480", nome)
+                self.assertFalse([k for k in filho if "EXTENSAO" in k], nome)
+                self.assertNotIn("progresso_ext", api.nomes(), nome)
+                self.assertTrue(510 <= proc.sinal_em < 510 + 3 * 25, (nome, proc.sinal_em))
+                self.assertIn("extensao ignorada perfil=A", self.saida.getvalue(), nome)
+
+    def test_c_negociada_sem_f_local_e_so_a_c(self) -> None:
+        api, proc, (argv, filho) = self._executar({rv.PRAZOS_C_ENV: "1"}, _OFERTA,
+                                                  _ANTES_DO_RECURSO + ["observado extensao vm total=200s"])
+        self.assertEqual(argv[3], "660")
+        self.assertFalse([k for k in filho if "EXTENSAO" in k])
+        self.assertNotIn("progresso_ext", api.nomes())
+        self.assertTrue(720 <= proc.sinal_em < 720 + 4 * 25, proc.sinal_em)  # 4 leituras por volta com envio
+
+    def test_executar_direto_com_perfil_a_ignora_extensao(self) -> None:
+        relogio = _Relogio()
+        proc = _Proc(relogio, _ANTES_DO_RECURSO + ["observado extensao vm total=200s"], 0, travar=True)
+        api = _ApiExt()
+        ren = self.renovador(api, proc, agora=relogio, espera_sigint_s=0.05, espera_sigterm_s=0.05,
+                             espera_sigkill_s=0.05)
+        with patch.dict(os.environ, _FC):
+            ren.executar(_EXEC, None, rv.PERFIL_A, extensao_max=240)
+        self.assertNotIn("progresso_ext", api.nomes())
+        self.assertFalse([k for k in self.iniciados[-1][1] if "EXTENSAO" in k])
+        self.assertTrue(510 <= proc.sinal_em < 510 + 3 * 25, proc.sinal_em)
 
     def test_linha_de_extensao_nao_muda_etapa_nem_credencial(self) -> None:
         self.assertIsNone(rv.etapa_da_linha("observado extensao vm total=60s"))

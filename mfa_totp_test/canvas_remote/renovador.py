@@ -1000,6 +1000,11 @@ class Renovador:
         modulos = modulos_validos(resposta["modulos"]) if "modulos" in resposta else None
         perfil = perfil_da_resposta(resposta)
         extensao = extensao_da_resposta(resposta)
+        if extensao is not None and perfil is not PERFIL_C:
+            # F depende da C NEGOCIADA (opção local ligada e prazo_s=660 da API). Oferta da API sobre
+            # perfil A (API sem a dependência, C local desligada ou prazo diferente): ignorada.
+            _log(f"execucao {execucao_id} extensao ignorada perfil={perfil.nome}")
+            extensao = None
         if extensao is not None:
             return self.executar(execucao_id, modulos, perfil, extensao_max=extensao)
         if perfil is PERFIL_A:
@@ -1010,6 +1015,8 @@ class Renovador:
                  *, extensao_max: int | None = None) -> str:
         dep = self.dep
         inicio = dep.agora()
+        if perfil is not PERFIL_C:
+            extensao_max = None  # F só sobre a C negociada (a mesma regra de ``ciclo``)
         # A: exatamente o prazo injetado (510 s em produção). C: o mesmo + a diferença do perfil.
         prazo_total = dep.prazo_total_s + (perfil.prova_s + perfil.margem_s) - (PERFIL_A.prova_s + PERFIL_A.margem_s)
         dep.diretorio.mkdir(parents=True, exist_ok=True)
