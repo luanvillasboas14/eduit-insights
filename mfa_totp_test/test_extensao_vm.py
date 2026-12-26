@@ -17,6 +17,7 @@ from unittest.mock import patch
 from canvas_remote import extensao_vm
 from canvas_remote import reconexao as rx
 from canvas_remote import renovador as rv
+from canvas_remote import resource_connect
 from test_reconexao_windows_app import (
     _CANVAS_CAIXA_OCULTA,
     _CANVAS_OCULTOS,
@@ -263,9 +264,17 @@ class InicializacaoReal1912Test(unittest.TestCase):
         pronto = '<canvas style="width:800px;height:600px;display:block"></canvas>'
         leitura = self._leitura_real(f"<p>{self.nav._REAL_19_12}</p>", canvas=pronto)
         self.assertEqual(rx.estado_canvas(leitura), "utilizavel")
-        _s, marcas, _c, ext = self._so_leitura(leitura)
+        # A cena devolve uma captura falsa (sem dimensões para o OCR): o reconhecimento é injetado aqui
+        # e testado com o OCR real em test_reconexao_windows_app.FasePersistenteComSessaoProntaTest.
+        with patch.object(resource_connect, "_tela_remota_reconhecida", lambda _p: "entrar_office"):
+            status, marcas, cena, ext = self._so_leitura(leitura)
         self.assertEqual(ext.total, 0)
         self.assertFalse([m for m in marcas if "extensao" in m])
+        # 26/12: a tela remota reconhecida em 2 conferências libera a etapa, sem esperar o prazo e sem
+        # extensão.
+        self.assertEqual(status, "canvas", marcas)
+        self.assertLess(cena.t, 20.0)
+        self.assertTrue([m for m in marcas if m.startswith("observado sessao pronta com fase conectando")])
 
     def test_defesa_no_python_fase_antiga_com_canvas_pronto_nao_estende(self) -> None:
         # Leitura forjada: o DOM diria inicializando_vm com a sessão já pronta (o JS não deixa).
