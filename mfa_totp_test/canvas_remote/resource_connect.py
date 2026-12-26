@@ -297,7 +297,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
         return deadline + max(0, ext.efetiva() - ext_entrada)
 
     conferir_em = 0.0  # fase ``conectando`` persistente com a sessão pronta: próxima conferência
-    tela_conferida = ""
+    tela_conferida: str | None = None  # None: nenhuma conferência ainda (a primeira sempre é registrada)
     conferencias = 0
     while True:
         agora = time.monotonic()
@@ -489,7 +489,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                             mark(f"observado sessao pronta com fase {frase} persistente estado={tela}")
                             frase = ""
                 else:
-                    conferir_em, tela_conferida, conferencias = 0.0, "", 0
+                    conferir_em, tela_conferida, conferencias = 0.0, None, 0
                 if frase:
                     if frase != html_visto:
                         mark(f"observado html={frase} canvas=nao")
