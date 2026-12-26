@@ -33,6 +33,11 @@ LIMITE_CANVAS_UNIFORME_S = 45.0
 # Depois do clique em Reconectar, o diálogo pode continuar visível por alguns segundos. Só conta
 # como nova desconexão se ele sumir e voltar, ou se continuar visível além deste prazo.
 ESPERA_DIALOGO_SAIR_S = 15.0
+# Fase ``conectando`` que continua no DOM com a sessão pronta (texto antigo de "Status da conexão" ou
+# da inicialização da VM): a tela remota é conferida pelo OCR a cada intervalo e só segue com o mesmo
+# estado reconhecido em CONFERENCIAS_TELA_PRONTA conferências seguidas.
+INTERVALO_CONFERENCIA_S = 4.0
+CONFERENCIAS_TELA_PRONTA = 2
 # Uniforme: >= 99 % dos pixels no mesmo tom (faixas de 8 níveis) e desvio < 6. Medido nas capturas
 # reais: a mais uniforme com conteúdo é o Edge em branco (94,8 %, desvio 40).
 _UNIFORME_FRACAO = 0.99
@@ -208,7 +213,7 @@ _JS_CANVAS = r"""() => {""" + _JS_COMUM + r"""
   else if (vmTexto && !bloqueio) {
     if (!fase) fase = 'conectando';
     if (vmInicio) vm = pronto ? 'persistente' : 'encerrada'; }
-  return {canvases, desconectado, reconectar, fase, vm};
+  return {canvases, desconectado, reconectar, fase, vm, bloqueio, desfecho};
 }"""
 
 
@@ -248,6 +253,18 @@ def fase_efetiva(leitura: dict | None) -> str:
     if fase == "inicializando_vm" and estado_canvas(leitura) == "utilizavel":
         return "conectando"
     return fase
+
+
+def fase_persistente_com_sessao(leitura: dict | None) -> bool:
+    """A fase ``conectando`` lida no DOM pode ser texto antigo: sessão ``utilizavel`` e nenhum sinal
+    contrário afirmado como ausente (sem bloqueio, sem desfecho, sem desconexão, VM sem erro). Só
+    autoriza CONFERIR a tela remota; quem decide é o reconhecimento da captura."""
+    if not leitura or fase_efetiva(leitura) != "conectando":
+        return False
+    if estado_canvas(leitura) != "utilizavel":
+        return False
+    return (leitura.get("bloqueio") is False and leitura.get("desfecho") is False
+            and leitura.get("desconectado") is False and (leitura.get("vm") or "") in ("", "persistente"))
 
 
 def dialogo_desconectado(leitura: dict | None) -> bool:
