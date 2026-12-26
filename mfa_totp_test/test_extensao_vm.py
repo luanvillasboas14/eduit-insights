@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from canvas_remote import extensao_vm
+from canvas_remote import reconexao as rx
 from canvas_remote import renovador as rv
 from test_reconexao_windows_app import (
     _CANVAS_CAIXA_OCULTA,
@@ -142,6 +143,61 @@ class RecursoTest(unittest.TestCase):
         status, _m, cena, ext = self._rodar(passos, 150.0, maximo=240, confirmar=lambda tot: tot)
         self.assertEqual(status, "parado")
         self.assertTrue(ext.encerrada)
+        self.assertEqual(ext.total, 0)
+        self.assertLess(cena.t, 152.0)
+
+
+
+class MensagemDeErroDaVmTest(unittest.TestCase):
+    """Leitura REAL do DOM (Chromium local, ``reconexao.ler``) dentro da cena do recurso: mensagem de
+    erro que cita a máquina virtual nunca conta tempo para a extensão; a partida afirmada conta."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import test_reconexao_navegador as nav
+        if nav._NAV is None or not nav._NAV.is_connected():
+            raise unittest.SkipTest("sem Chromium local")
+        cls.nav = nav
+
+    def _leitura_real(self, texto: str) -> dict:
+        pagina = self.nav._pagina(
+            '<div id="app"><canvas style="display:none" width="1919" height="959"></canvas>'
+            f"<p>{texto}</p></div>")
+        try:
+            return rx.ler(pagina)
+        finally:
+            pagina.close()
+
+    def _rodar(self, leitura: dict):
+        ext = extensao_vm.reiniciar(240, "")
+        self.addCleanup(extensao_vm.reiniciar, 0, "")
+        cena = _Cena(lambda t, c: (leitura, _snap(), "", "carregando"))
+        with patch.object(extensao_vm, "ler_confirmado", lambda _a: ext.total):
+            status, _f, marcas = cena.rodar(150.0, opcao=True)
+        return status, marcas, cena, ext
+
+    def test_erro_que_cita_a_vm_nao_estende_e_para_no_prazo_de_antes(self) -> None:
+        for texto in self.nav._VM_ERRO:
+            leitura = self._leitura_real(texto)
+            self.assertNotEqual(leitura["fase"], "inicializando_vm", texto)
+            status, marcas, cena, ext = self._rodar(leitura)
+            self.assertEqual(status, "parado", texto)
+            self.assertEqual(ext.total, 0, texto)
+            self.assertFalse([m for m in marcas if "extensao" in m], texto)
+            self.assertLess(cena.t, 152.0, texto)
+            self.assertEqual(cena.preenchimentos, 0, texto)
+
+    def test_partida_afirmada_estende(self) -> None:
+        leitura = self._leitura_real("Iniciando a máquina virtual...")
+        self.assertEqual(leitura["fase"], "inicializando_vm")
+        status, marcas, cena, ext = self._rodar(leitura)
+        self.assertEqual((status, ext.total), ("parado", 240))
+        self.assertAlmostEqual(cena.t, 390.0, delta=2.0)
+
+    def test_partida_com_erro_na_tela_nao_estende(self) -> None:
+        leitura = self._leitura_real("Iniciando a máquina virtual...</p><h2>Erro</h2><p>")
+        self.assertEqual(leitura["vm"], "bloqueada")
+        _s, _m, cena, ext = self._rodar(leitura)
         self.assertEqual(ext.total, 0)
         self.assertLess(cena.t, 152.0)
 
