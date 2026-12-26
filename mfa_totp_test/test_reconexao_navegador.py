@@ -421,6 +421,13 @@ class InicializacaoDaVmTest(unittest.TestCase):
                       "Inicialização da máquina virtual interrompida."):
             self.assertEqual(self._ler(f"<p>{frase}</p>")["vm"], "erro", frase)
 
+    def test_erro_direto_em_conteiner_com_blocos_filhos_continua_erro(self) -> None:
+        # Regra anterior a 26/12 (texto próprio do elemento) preservada ao lado do bloco-folha.
+        for corpo in ("<div>Falha ao iniciar a máquina virtual<p>Detalhes técnicos</p></div>",
+                      "<div>Inicialização da máquina virtual cancelada<p>Código 0x1</p></div>"):
+            leitura = self._ler(f"<p>{_REAL_19_12}</p>{corpo}")
+            self.assertEqual((leitura["fase"], leitura["vm"]), ("", "erro"), corpo)
+
     def test_mensagem_oculta_ou_fora_da_tela_nao_conta(self) -> None:
         for estilo in ("display:none", "visibility:hidden", "opacity:0",
                        "position:absolute;left:-10000px;top:0", "position:absolute;top:-5000px"):
