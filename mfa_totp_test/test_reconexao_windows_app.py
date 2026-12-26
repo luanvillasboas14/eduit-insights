@@ -1,7 +1,7 @@
 """Reconexão do Windows App na etapa do recurso (``SIAA_RECONEXAO_WINDOWS_APP``), sem navegador.
 
 Fontes:
-- REAIS: ``rn-466e5649`` (22/12) e ``rn-db5c5aef`` (23/12), logs sanitizados das aberturas que caíram
+- REAIS: ``rn-466e5649`` (22/12), ``rn-db5c5aef`` (23/12) e ``rn-97450b26`` (25/12), logs sanitizados das aberturas que caíram
   com ``playwright TimeoutError`` em ``refresh``; leituras do DOM da aba em 23/12 (diálogo
   "Desconectado" com quatro canvas ``display:none``/``unused``) e da reconexão manual autorizada
   ("Status da conexão: Abrindo porta remota" e login do recurso).
@@ -245,7 +245,7 @@ class ImplantadoTest(unittest.TestCase):
         self.assertEqual(cena.t, 15.0)
 
     def test_IMPLANTADO_logs_reais_viram_saida_inesperada(self) -> None:
-        for nome in ("rn-466e5649", "rn-db5c5aef"):
+        for nome in ("rn-466e5649", "rn-db5c5aef", "rn-97450b26"):
             linhas = (_LOGS / f"{nome}.txt").read_text(encoding="utf-8").splitlines()
             self.assertTrue(any("Locator.screenshot: Timeout" in l for l in linhas), nome)
             res = rv.resultado_da_prova(linhas, 1)

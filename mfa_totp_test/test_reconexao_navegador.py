@@ -262,6 +262,90 @@ class FixtureDoIncidenteTest(unittest.TestCase):
         self.assertIn(cliques, ([], ["real"]))
 
 
+
+# 26/12: o texto real da inicialização da VM não foi capturado. A fase ``inicializando_vm`` (única que
+# conta tempo para a extensão F) exige o verbo de partida no texto da VM e nenhum sinal contrário.
+_VM_INICIO = (
+    "Iniciando a máquina virtual...",
+    "A máquina virtual está sendo iniciada. Isso pode levar alguns minutos.",
+    "A máquina virtual está sendo preparada",
+    "Inicializando a máquina virtual",
+    "Starting the virtual machine",
+    "Your virtual machine is being prepared",
+    "Waking up the virtual machine",
+)
+_VM_ERRO = (
+    "Não foi possível iniciar a máquina virtual.",
+    "Falha ao iniciar a máquina virtual",
+    "A máquina virtual está indisponível",
+    "A máquina virtual não está disponível no momento",
+    "A máquina virtual foi desalocada",
+    "A máquina virtual está desligada",
+    "Desligando a máquina virtual",
+    "A máquina virtual está parada",
+    "Erro ao iniciar a máquina virtual. Tente novamente.",
+    "O tempo limite para iniciar a máquina virtual expirou",
+    "The virtual machine could not be started",
+    "We couldn\u2019t start the virtual machine",
+    "Failed to start the virtual machine",
+    "Starting the virtual machine failed. Try again.",
+    "Error starting virtual machine",
+    "The virtual machine is unavailable",
+    "Virtual machine stopped",
+    "Starting the virtual machine timed out",
+    "The virtual machine is shutting down",
+    "Unable to start the virtual machine",
+    "The virtual machine was deallocated",
+)
+
+
+@unittest.skipIf(_NAV is None, "sem Chromium local")
+class FaseDaMaquinaVirtualTest(unittest.TestCase):
+    def _ler(self, corpo: str) -> dict:
+        pagina = _pagina(f'<div id="app">{corpo}<canvas width="1" height="1"></canvas></div>')
+        try:
+            return rx.ler(pagina)
+        finally:
+            pagina.close()
+
+    def test_partida_afirmada_e_inicializacao(self) -> None:
+        for texto in _VM_INICIO:
+            leitura = self._ler(f"<p>{texto}</p>")
+            self.assertEqual((leitura["fase"], leitura["vm"]), ("inicializando_vm", ""), texto)
+
+    def test_mensagem_de_erro_que_cita_a_vm_nunca_e_inicializacao(self) -> None:
+        for texto in _VM_ERRO:
+            leitura = self._ler(f"<p>{texto}</p>")
+            self.assertNotEqual(leitura["fase"], "inicializando_vm", texto)
+            self.assertEqual(leitura["vm"], "erro", texto)
+
+    def test_erro_em_outro_elemento_anula_a_partida(self) -> None:
+        for extra in ("<p>Não foi possível iniciar a máquina virtual.</p>",
+                      "<p>The virtual machine is unavailable</p>"):
+            leitura = self._ler(f"<p>Iniciando a máquina virtual...</p>{extra}")
+            self.assertEqual((leitura["fase"], leitura["vm"]), ("", "erro"), extra)
+
+    def test_titulo_de_erro_ou_aviso_de_desconexao_anula_a_partida(self) -> None:
+        for extra in ("<h2>Erro</h2>", "<h2>Something went wrong</h2>", "<h2>Ocorreu um erro</h2>", _AVISO):
+            leitura = self._ler(f"{extra}<p>Starting the virtual machine</p>")
+            self.assertNotEqual(leitura["fase"], "inicializando_vm", extra)
+            self.assertEqual(leitura["vm"], "bloqueada", extra)
+
+    def test_texto_da_vm_sem_partida_espera_como_conectando(self) -> None:
+        for texto in ("Conectando à máquina virtual", "Connecting to the virtual machine"):
+            leitura = self._ler(f"<p>{texto}</p>")
+            self.assertEqual((leitura["fase"], leitura["vm"]), ("conectando", ""), texto)
+
+    def test_erro_oculto_nao_conta(self) -> None:
+        leitura = self._ler('<p style="display:none">Falha ao iniciar a máquina virtual</p>'
+                            "<p>Iniciando a máquina virtual...</p>")
+        self.assertEqual((leitura["fase"], leitura["vm"]), ("inicializando_vm", ""))
+
+    def test_sem_texto_da_vm_nada_muda(self) -> None:
+        self.assertEqual(self._ler("<p>Status da conexão</p>")["fase"], "conectando")
+        self.assertEqual(self._ler("<p>Erro</p>")["fase"], "")
+        self.assertEqual(self._ler("<p>Erro</p>")["vm"], "")
+
 def tearDownModule():  # noqa: N802
     if _NAV is not None:
         _NAV.close()

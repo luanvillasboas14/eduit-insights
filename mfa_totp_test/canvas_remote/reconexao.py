@@ -115,6 +115,12 @@ _JS_COMUM = r"""
       if (lista.length === 1 && lista[0] === b) return {ok: true, superficie, controles}; }
     return {ok: false, superficie, controles}; };
   const NO_DIALOGO = b => ANALISE(b).ok;
+  // Máquina virtual (texto já sem acento e em minúsculas). 26/12: o texto real da inicialização não foi
+  // capturado; mensagens de erro que citam a VM não podem valer como inicialização (extensão F).
+  const VM = /maquina virtual|virtual machine/;
+  const VM_ERRO = /\b(nao foi possivel|nao e possivel|nao pode|nao conseguimos|nao conseguiu|falha|falhou|erro|indisponivel|nao esta disponivel|desalocad[ao]|desligad[ao]|desligando|parad[ao]|expirou|tempo limite|tempo esgotado|tente novamente|could ?n[o'\u2019]t|cannot|can[\u2019']t|unable|fail(ed|ure|s|ing)?|errors?|unavailable|not available|deallocat(ed|ing)|stopp(ed|ing)|shut(ting)? down|timed? ?out|try again)\b/;
+  const VM_INICIO = /\b(iniciando|inicializando|ligando|sendo (iniciad|inicializad|ligad|preparad)[ao]|preparando|starting|booting|powering on|turning on|waking( up)?|being (started|prepared)|preparing)\b/;
+  const ERRO_TITULO = /^(erro|error|falha|failure|algo deu errado|something went wrong|ocorreu um erro|an error occurred)\b/;
 """
 
 _JS_CANVAS = r"""() => {""" + _JS_COMUM + r"""
@@ -129,6 +135,7 @@ _JS_CANVAS = r"""() => {""" + _JS_COMUM + r"""
             marca: (c.id || '').toLowerCase().startsWith('watermark')};
   });
   let desconectado = false, reconectar = 0, fase = '';
+  let vmInicio = false, vmErro = false, vmNeutro = false, erroTitulo = false;
   for (const el of document.querySelectorAll('body *')) {
     if (!visivel(el)) continue;
     const texto = proprio(el);
@@ -137,11 +144,23 @@ _JS_CANVAS = r"""() => {""" + _JS_COMUM + r"""
     if (NOMES.includes(texto)) {
       const b = el.closest('button,[role=button]');
       if (b && visivel(b) && !b.disabled && NO_DIALOGO(b)) reconectar += 1; }
-    if (texto.includes('maquina virtual') || texto.includes('virtual machine')) fase = 'inicializando_vm';
-    else if (!fase && (texto.includes('status da conexao') || texto.includes('connection status')
-             || texto.includes('iniciando') || texto.includes('starting'))) fase = 'conectando';
+    if (VM.test(texto)) {
+      if (VM_ERRO.test(texto)) vmErro = true;
+      else if (VM_INICIO.test(texto)) vmInicio = true;
+      else vmNeutro = true; }
+    else {
+      if (ERRO_TITULO.test(texto)) erroTitulo = true;
+      if (!fase && (texto.includes('status da conexao') || texto.includes('connection status')
+               || texto.includes('iniciando') || texto.includes('starting'))) fase = 'conectando'; }
   }
-  return {canvases, desconectado, reconectar, fase};
+  // inicializando_vm só com a partida da VM afirmada e nenhum sinal contrário na tela: erro no texto
+  // da VM, título de erro ou aviso de desconexão. Texto da VM sem verbo de partida espera como
+  // conectando (sem extensão); com sinal contrário, a VM não define fase.
+  const bloqueio = vmErro || erroTitulo || desconectado;
+  if (vmInicio && !bloqueio) fase = 'inicializando_vm';
+  else if (vmNeutro && !bloqueio && !fase) fase = 'conectando';
+  const vm = vmErro ? 'erro' : ((vmInicio || vmNeutro) && bloqueio ? 'bloqueada' : '');
+  return {canvases, desconectado, reconectar, fase, vm};
 }"""
 
 
