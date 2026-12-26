@@ -4,7 +4,7 @@ Base: `9039eae` (imagem implantada do executor). Conteúdo, e só isto:
 
 | Peça | Commit | Opção | Padrão |
 |---|---|---|---|
-| #118 reconexão do Windows App | `f1c2106` (inclui `fcb0e29` e `c201877`) | `SIAA_RECONEXAO_WINDOWS_APP` | desligada |
+| #118 reconexão do Windows App | `f8da4cd` (inclui `fcb0e29`, `c201877` e `f1c2106`) | `SIAA_RECONEXAO_WINDOWS_APP` | desligada |
 | #115 confirmação lenta da Rede | `298742a` | `SIAA_REDE_CONFIRMACAO_LENTA` | desligada |
 | Execução fantasma | `be71b1c` | nenhuma (sempre ativa) | — |
 
