@@ -52,6 +52,7 @@ def _compose_disponivel() -> bool:
         return False
 
 
+@unittest.skipUnless(COMPOSE.exists(), "docker-compose.yml fora desta copia (imagem)")
 class EstruturaDoComposeTest(unittest.TestCase):
     def test_cada_opcao_nos_servicos_da_renovacao_desligada_por_padrao(self) -> None:
         blocos = _blocos()

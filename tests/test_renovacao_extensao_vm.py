@@ -30,7 +30,7 @@ class _Ext(_Base):
             if v is not None:
                 os.environ[k] = v
 
-    def ligar(self, *, ext: bool = True, c: bool = False) -> None:
+    def ligar(self, *, ext: bool = True, c: bool = True) -> None:
         for chave, valor in ((renovacao.EXTENSAO_VM_ENV, ext), (renovacao.PRAZOS_C_ENV, c)):
             if valor:
                 os.environ[chave] = "1"
@@ -78,6 +78,82 @@ class DesligadaTest(_Ext):
         r = self.iniciar()
         self.assertEqual(self.prog(r["execucao_id"], 10), {"ok": True, "estado": "em_execucao"})
 
+
+
+class DependenciaDaCTest(_Ext):
+    """A F só existe sobre a C negociada NA EXECUÇÃO (``_prazo_s`` = 660 gravado)."""
+
+    def test_f_ligada_sem_c_nao_oferece_e_fica_identica_a_a(self) -> None:
+        self.ligar(ext=True, c=False)
+        r = self.iniciar()
+        self.assertEqual(r["prazo_s"], 480)
+        self.assertNotIn("extensao_max_s", r)
+        g = self.gravada()
+        self.assertNotIn("_extensao_max_s", g)
+        self.assertNotIn("_prazo_s", g)
+        with self.assertRaises(renovacao.Recusa) as ctx:
+            self.prog(r["execucao_id"], 10, extensao_s=60)
+        self.assertEqual((ctx.exception.http, str(ctx.exception)), (400, "extensao_s: campo nao permitido"))
+        self.assertEqual(self.prog(r["execucao_id"], 20), {"ok": True, "estado": "em_execucao"})
+        self.batidas(r["execucao_id"], 30, 570)
+        self.prog(r["execucao_id"], 599)
+        self.assertEqual(self.estado_ex(600)["estado"], "em_execucao")  # 480 + 120
+        self.assertEqual(self.estado_ex(601)["erro"], "prazo_excedido")
+
+    def test_c_sem_f_e_so_a_c(self) -> None:
+        self.ligar(ext=False, c=True)
+        r = self.iniciar()
+        self.assertEqual(r["prazo_s"], 660)
+        self.assertNotIn("extensao_max_s", r)
+        self.assertNotIn("_extensao_max_s", self.gravada())
+
+    def test_desligar_a_c_no_meio_mantem_c_e_f_da_execucao_em_andamento(self) -> None:
+        self.ligar()
+        r = self.iniciar()  # C + F
+        self.ligar(ext=True, c=False)
+        nova = self.sondar(T0 + 5 * S)  # reentrega da mesma atribuição
+        self.assertEqual((nova["prazo_s"], nova.get("extensao_max_s")), (660, 240))
+        self.assertEqual(self.prog(r["execucao_id"], 10, extensao_s=100)["extensao_s"], 100)
+
+    def test_rollback_da_c_a_proxima_execucao_volta_a_a_sem_f(self) -> None:
+        self.ligar()
+        r = self.iniciar()  # C + F
+        self.prog(r["execucao_id"], 10)
+        self.ligar(ext=True, c=False)
+        ex = renovacao._nova_execucao("manual", ["academico"], "manual", T0, None)
+        self.assertNotIn("_prazo_s", ex)
+        self.assertNotIn("_extensao_max_s", ex)
+        self.assertEqual(renovacao._resposta_renovar(ex).get("extensao_max_s"), None)
+
+    def test_extensao_gravada_em_execucao_de_perfil_a_e_ignorada_sem_ilegivel(self) -> None:
+        # Estado editado à mão ou versão misturada: F gravada numa execução sem prazo 660.
+        self.ligar(ext=True, c=False)
+        r = self.iniciar()
+        caminho = renovacao.estado_path()
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        dados["execucao_atual"].update(_extensao_max_s=240, _extensao_s=200)
+        caminho.write_text(json.dumps(dados), encoding="utf-8")
+        self.assertFalse(renovacao.ler_estado()[1])  # legível
+        self.assertNotIn("extensao_max_s", renovacao._resposta_renovar(self.gravada()))
+        with self.assertRaises(renovacao.Recusa) as ctx:
+            self.prog(r["execucao_id"], 10, extensao_s=240)
+        self.assertEqual(ctx.exception.http, 400)
+        self.assertEqual(self.prog(r["execucao_id"], 20), {"ok": True, "estado": "em_execucao"})
+        self.batidas(r["execucao_id"], 30, 570)
+        self.prog(r["execucao_id"], 599)
+        self.assertEqual(self.estado_ex(600)["estado"], "em_execucao")
+        ex = self.estado_ex(601)
+        self.assertEqual((ex["estado"], ex["erro"]), ("interrompida", "prazo_excedido"), ex)  # os 200 s não contam
+
+    def test_todas_as_combinacoes(self) -> None:
+        esperado = {(False, False): (480, None), (True, False): (480, None),
+                    (False, True): (660, None), (True, True): (660, 240)}
+        for (ext, c), (prazo, oferta) in esperado.items():
+            with self.subTest(ext=ext, c=c):
+                self.ligar(ext=ext, c=c)
+                ex = renovacao._nova_execucao("automatica", ["academico"], "sessao_expirada", T0, None)
+                resp = renovacao._resposta_renovar(ex)
+                self.assertEqual((resp["prazo_s"], resp.get("extensao_max_s")), (prazo, oferta))
 
 class LigadaTest(_Ext):
     def test_oferta_e_expiracao_com_o_total_confirmado(self) -> None:
