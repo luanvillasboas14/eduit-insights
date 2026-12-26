@@ -283,6 +283,9 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
     canvas_espera_desde: float | None = None
     fase_vista = ""
     fase_desde: float | None = None
+    conferir_em = 0.0  # fase ``conectando`` persistente com a sessão pronta: próxima conferência
+    tela_conferida = ""
+    conferencias = 0
     while True:
         agora = time.monotonic()
         if agora >= deadline:
@@ -452,10 +455,26 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                 changed = time.monotonic()
         else:
             if fluxo_linux():
-                frase = _html_em_espera(page)
+                frase_html = _html_em_espera(page)
+                frase = frase_html
                 leitura = rx.ler(page) if reconexao else None
                 if reconexao and not frase and leitura:
                     frase = rx.fase_efetiva(leitura)
+                if frase and not frase_html and rx.fase_persistente_com_sessao(leitura):
+                    # O texto da fase pode ser antigo com a sessão já desenhada. Segue só com a tela
+                    # remota reconhecida (OCR) em conferências seguidas; nunca só pelo canvas visível.
+                    if agora >= conferir_em:
+                        conferir_em = agora + rx.INTERVALO_CONFERENCIA_S
+                        tela = _tela_remota_reconhecida(page)
+                        conferencias = conferencias + 1 if tela and tela == tela_conferida else (1 if tela else 0)
+                        if tela != tela_conferida:
+                            mark(f"observado fase {frase} persistente tela remota={tela or 'nao_reconhecida'}")
+                        tela_conferida = tela
+                        if conferencias >= rx.CONFERENCIAS_TELA_PRONTA:
+                            mark(f"observado sessao pronta com fase {frase} persistente estado={tela}")
+                            frase = ""
+                else:
+                    conferir_em, tela_conferida, conferencias = 0.0, "", 0
                 if frase:
                     if frase != html_visto:
                         mark(f"observado html={frase} canvas=nao")
@@ -764,6 +783,34 @@ def _estado_controle(locator) -> str:
     if topo == "bloqueado":
         return "bloqueado"
     return "ausente"
+
+
+# Estados do OCR que não são uma tela remota pronta: transição, ausência e as telas de desconexão ou
+# erro (podem ser o próprio Windows App, não a sessão).
+_TELA_NAO_PRONTA = frozenset({"desconhecida", "canvas_ausente", "desconectado", "erro"})
+
+
+def _tela_remota_reconhecida(page) -> str:
+    """Estado da tela remota reconhecido sem ambiguidade na captura do canvas da sessão, ou "".
+
+    As mesmas guardas da entrega da etapa (canvas escolhido válido, imagem não uniforme) e o
+    classificador do login remoto. Nenhuma ação; qualquer falha na leitura vale como não reconhecida."""
+    from canvas_remote import reconexao as rx
+    from canvas_remote.canvas_actions import refresh
+
+    try:
+        view = refresh(page)
+        if not rx.canvas_escolhido_valido(view.loc) or rx.imagem_uniforme(view.bgr):
+            return ""
+        from canvas_remote.login_gate import _ocr_page
+        from siaa_login_states import classify_login_state
+
+        estado = classify_login_state(_ocr_page(view))
+    except Exception:
+        return ""
+    if estado.ambiguous or estado.state_id in _TELA_NAO_PRONTA:
+        return ""
+    return estado.state_id
 
 
 def _html_em_espera(page) -> str:
