@@ -1360,9 +1360,11 @@ def execute(cdp_url: str, *, timeout_sec: float = 180.0) -> int:
                     return False
                 return preparo.ajustar(vista, obs.state_id not in _OCR_NOISE)
 
+            em_branco = _leitor_em_branco(page)  # None com a opção desligada: chamada igual à de antes
             try:
                 opening = _wait_known_remote(read, deadline, mark, ajustar=ajustar,
-                                             diagnosticar=lambda obs: diagnosticar_desconhecida(page, obs, mark))
+                                             diagnosticar=lambda obs: diagnosticar_desconhecida(page, obs, mark),
+                                             **({"em_branco": em_branco} if em_branco else {}))
                 if opening is None:
                     mark("parado tempo esgotado")
                     mark(f"etapas {etapa_linha(resource_done, set(remote_done), observed=vistos)}")
@@ -1671,15 +1673,34 @@ def unknown_diagnosis(blob: str) -> str:
     )
 
 
-def _wait_known_remote(read, deadline: float, mark, ajustar=None, diagnosticar=None) -> Observation | None:
+def _leitor_em_branco(page):
+    """Edge remoto em branco **e** sessão local ativa no DOM do Windows App. None com a opção desligada.
+    Desconexão, diálogo local ou DOM sem resposta: não é espera de carregamento."""
+    from canvas_remote import edge_em_branco as eb
+    from canvas_remote import windows_app_estado as wae
+
+    if not eb.ligada():
+        return None
+    return lambda obs: eb.em_branco(obs.vista) and wae.classificar(wae.ler(page)) == "sessao_ativa"
+
+
+def _wait_known_remote(read, deadline: float, mark, ajustar=None, diagnosticar=None,
+                       em_branco=None) -> Observation | None:
     """Espera o Edge remoto classificar. Devolve a leitura já feita.
 
     Só clica por `ajustar` (janela do Edge remoto restaurada e aviso "Restaurar páginas"),
     antes de qualquer credencial remota. Depois de um ajuste a tela é lida de novo.
+
+    ``em_branco(obs)`` (opcional, ver ``edge_em_branco``) reconhece o Edge aberto e ainda sem
+    conteúdo, que ganha espera própria sem nenhuma ação.
     """
+    from canvas_remote import edge_em_branco as eb
+
     last = None
     unknown_since = None
     loading_since = None
+    branco_since = None
+    ruido_since = None  # início da sequência sem tela conhecida; a espera em branco não o reinicia
     reserva_avisada = False
     while time.monotonic() < deadline:
         obs = read()
@@ -1718,10 +1739,33 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None, diagnosticar=N
             unknown_since = None
             time.sleep(1.0)
             continue
+        agora = time.monotonic()
+        if obs.state_id not in _OCR_NOISE:
+            ruido_since = None
+        elif ruido_since is None:
+            ruido_since = agora
+        branco = em_branco is not None and obs.state_id == "desconhecida" and obs.canvas_present and em_branco(obs)
+        if branco and branco_since is None:
+            branco_since = agora
+            mark(f"observado remoto edge_em_branco limite={eb.LIMITE_S:.0f}s")
+        if branco_since is not None and ruido_since is not None:
+            # Só depois dos 20 s de sempre: esta espera nunca para antes do que a regra atual pararia.
+            alem = unknown_should_stop(agora - ruido_since)
+            motivo = ("limite" if branco and agora - branco_since >= eb.LIMITE_S
+                      else "reserva_login" if restante <= _RESERVA_LOGIN_REMOTO else "")
+            if alem and motivo:
+                detalhe = f"edge_em_branco {motivo} decorrido={agora - branco_since:.0f}s restante={restante:.0f}s"
+                mark(f"parado diagnostico {detalhe}")
+                raise RuntimeError(f"diagnostico {detalhe}")
+        if branco:
+            unknown_since = None
+            time.sleep(1.0)
+            continue
         if ajustar is not None and obs.canvas_present and ajustar(obs):
             # Reclassifica a tela depois do ajuste; a espera limitada recomeça.
             last = None
             unknown_since = None
+            ruido_since = None
             continue
         if obs.canvas_present and obs.state_id not in _OCR_NOISE:
             return obs
@@ -1730,6 +1774,8 @@ def _wait_known_remote(read, deadline: float, mark, ajustar=None, diagnosticar=N
                 unknown_since = time.monotonic()
             elif unknown_should_stop(time.monotonic() - unknown_since):
                 detail = unknown_diagnosis(obs.blob)
+                if eb.erro_da_pagina(obs.blob):
+                    detail = f"erro_pagina=1 {detail}"
                 if diagnosticar is not None:
                     try:
                         diagnosticar(obs)  # só registro; nunca muda a decisão
