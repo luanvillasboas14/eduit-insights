@@ -20,6 +20,8 @@ from canvas_remote import renovador as rv
 from test_reconexao_windows_app import (
     _CANVAS_CAIXA_OCULTA,
     _CANVAS_OCULTOS,
+    _CANVAS_PRONTO,
+    _LOGIN_VAZIO,
     _Cena,
     _conexao_normal,
     _leitura,
@@ -200,6 +202,99 @@ class MensagemDeErroDaVmTest(unittest.TestCase):
         _s, _m, cena, ext = self._rodar(leitura)
         self.assertEqual(ext.total, 0)
         self.assertLess(cena.t, 152.0)
+
+
+class InicializacaoReal1912Test(unittest.TestCase):
+    """Texto REAL de 19/12 ("Status da conexão: Inicialização da máquina virtual") lido no Chromium
+    local e entregue à cena do recurso: só a inicialização em andamento conta tempo para F."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import test_reconexao_navegador as nav
+        if nav._NAV is None or not nav._NAV.is_connected():
+            raise unittest.SkipTest("sem Chromium local")
+        cls.nav = nav
+
+    def _leitura_real(self, corpo: str, canvas: str = "") -> dict:
+        canvas = canvas or '<canvas style="display:none" width="1919" height="959"></canvas>'
+        pagina = self.nav._pagina(f'<div id="app">{canvas}{corpo}</div>')
+        try:
+            return rx.ler(pagina)
+        finally:
+            pagina.close()
+
+    def _rodar(self, passos):
+        ext = extensao_vm.reiniciar(240, "")
+        self.addCleanup(extensao_vm.reiniciar, 0, "")
+        cena = _Cena(passos)
+        with patch.object(extensao_vm, "ler_confirmado", lambda _a: ext.total):
+            status, _f, marcas = cena.rodar(150.0, opcao=True)
+        return status, marcas, cena, ext
+
+    def _so_leitura(self, leitura):
+        return self._rodar(lambda t, c: (leitura, _snap(), "", "carregando"))
+
+    def test_texto_real_estende_ate_o_teto(self) -> None:
+        for corpo in self.nav._INICIALIZACAO:
+            leitura = self._leitura_real(corpo)
+            self.assertEqual(leitura["fase"], "inicializando_vm", corpo)
+            status, marcas, cena, ext = self._so_leitura(leitura)
+            self.assertEqual((status, ext.total), ("parado", 240), corpo)
+            self.assertAlmostEqual(cena.t, 390.0, delta=2.0)
+
+    def test_inicializacao_encerrada_nunca_estende(self) -> None:
+        for frase in self.nav._INICIALIZACAO_ENCERRADA:
+            for corpo in self.nav._formas(frase):
+                leitura = self._leitura_real(corpo)
+                _s, marcas, cena, ext = self._so_leitura(leitura)
+                self.assertEqual(ext.total, 0, corpo)
+                self.assertFalse([m for m in marcas if "extensao" in m], corpo)
+                self.assertLess(cena.t, 152.0, corpo)
+                self.assertEqual(cena.preenchimentos, 0, corpo)
+
+    def test_desconexao_e_dialogo_de_erro_tem_prioridade(self) -> None:
+        for extra in (self.nav._AVISO, "<h2>Erro</h2>", "<h2>Something went wrong</h2>"):
+            leitura = self._leitura_real(f"{extra}<p>{self.nav._REAL_19_12}</p>")
+            self.assertNotEqual(leitura["fase"], "inicializando_vm", extra)
+            _s, _m, cena, ext = self._so_leitura(leitura)
+            self.assertEqual(ext.total, 0, extra)
+
+    def test_mensagem_persistente_com_a_sessao_pronta_nao_estende(self) -> None:
+        pronto = '<canvas style="width:800px;height:600px;display:block"></canvas>'
+        leitura = self._leitura_real(f"<p>{self.nav._REAL_19_12}</p>", canvas=pronto)
+        self.assertEqual(rx.estado_canvas(leitura), "utilizavel")
+        _s, marcas, _c, ext = self._so_leitura(leitura)
+        self.assertEqual(ext.total, 0)
+        self.assertFalse([m for m in marcas if "extensao" in m])
+
+    def test_defesa_no_python_fase_antiga_com_canvas_pronto_nao_estende(self) -> None:
+        # Leitura forjada: o DOM diria inicializando_vm com a sessão já pronta (o JS não deixa).
+        leitura = _leitura(_CANVAS_PRONTO, fase="inicializando_vm")
+        _s, marcas, _c, ext = self._so_leitura(leitura)
+        self.assertEqual(ext.total, 0)
+        self.assertFalse([m for m in marcas if "extensao" in m])
+
+    def test_tela_de_senha_vence_a_espera_e_encerra_a_extensao(self) -> None:
+        leitura = self._leitura_real(f"<p>{self.nav._REAL_19_12}</p>")
+        self.assertEqual(leitura["fase"], "inicializando_vm")
+
+        def passos(t, c):
+            if c.entrou:
+                return leitura, _snap(), "", "carregando"  # mensagem que reaparece depois da senha
+            return leitura, _LOGIN_VAZIO, "", "carregando"
+
+        _s, _m, cena, ext = self._rodar(passos)
+        self.assertEqual(cena.preenchimentos, 1)
+        self.assertTrue(cena.entrou)
+        self.assertTrue(ext.encerrada)
+        self.assertEqual(ext.total, 0)
+        self.assertLess(cena.t, 152.0)
+
+    def test_canvas_oculto_com_a_inicializacao_estende(self) -> None:
+        leitura = self._leitura_real(f"<p>{self.nav._REAL_19_12}</p>")
+        self.assertIn(rx.estado_canvas(leitura), ("ausente", "existente"))
+        _s, _m, _c, ext = self._so_leitura(leitura)
+        self.assertEqual(ext.total, 240)
 
 
 class _ApiExt(ApiFalsa):
