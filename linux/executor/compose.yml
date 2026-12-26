@@ -30,6 +30,10 @@ services:
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos
+      # Prazos C (PRAZOS-C.md): vazio = prazos atuais. Só vale com a API concedendo prazo_s=660.
+      SIAA_RENOVACAO_PRAZOS_C: ${SIAA_RENOVACAO_PRAZOS_C:-}
+      # Extensão F (EXTENSAO-VM.md): vazio = sem extensão. Só vale com a API oferecendo extensao_max_s.
+      SIAA_RENOVACAO_EXTENSAO_VM: ${SIAA_RENOVACAO_EXTENSAO_VM:-}
       DISPLAY: ":99"
       # O Environment do serviço fornece o link e a conta. Senha e TOTP
       # continuam só nos arquivos montados em /segredos.
