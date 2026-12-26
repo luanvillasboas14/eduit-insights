@@ -4,7 +4,7 @@ Base: `9039eae` (imagem implantada do executor). Conteúdo, e só isto:
 
 | Peça | Commit | Opção | Padrão |
 |---|---|---|---|
-| #118 reconexão do Windows App | `fcb0e29` | `SIAA_RECONEXAO_WINDOWS_APP` | desligada |
+| #118 reconexão do Windows App | `c201877` (inclui `fcb0e29`) | `SIAA_RECONEXAO_WINDOWS_APP` | desligada |
 | #115 confirmação lenta da Rede | `298742a` | `SIAA_REDE_CONFIRMACAO_LENTA` | desligada |
 | Execução fantasma | `be71b1c` | nenhuma (sempre ativa) | — |
 
@@ -18,7 +18,21 @@ não muda: o renovador do candidato fala o mesmo contrato da session-api implant
   - Antes, a prova era iniciada e cortada em seguida. Isso podia enviar uma credencial a mais.
   - Timeout, falha de rede, 5xx (inclui 503 `estado_ilegivel`) e 409 `execucao_nao_atribuida`
     seguem como hoje: a prova é iniciada.
-- O resto é igual ao `9039eae`.
+- O resto é igual ao `9039eae`. Com `SIAA_RECONEXAO_WINDOWS_APP` desligada, o DOM do Windows App
+  nem é lido pelo detector (`rx.ler` só roda com a opção), então a revisão da VM abaixo não age.
+
+## Detector da inicialização da VM (revisão de 26/12, no #118)
+
+- **Fato:** o texto REAL do acesso manual de 19/12 é "Status da conexão: Inicialização da máquina
+  virtual". Até `fcb0e29` ele era lido como `conectando`, porque só os verbos eram aceitos.
+- **Agora (`4b1b9b2` + `c201877`):** o substantivo conta como partida, com caixa, acento, espaços e a
+  frase dividida em elementos em linha. Cancelada, interrompida e abortada viram erro. Concluída e
+  desfechos soltos tiram a fase. Texto oculto, transparente ou fora da tela não conta. A sessão pronta
+  rebaixa a fase para `conectando`, no JS e no Python (`fase_efetiva`).
+- **No candidato não há extensão F** (ela é do #123). Aqui `inicializando_vm` e `conectando` esperam
+  igual, sem ação, até o prazo; muda só o motivo registrado (`parado tempo esgotado <fase>`).
+- **Hipótese não comprovada:** a estrutura do DOM daquela tela. As divisões testadas são sintéticas, e
+  a leitura é só do frame principal (texto num iframe não seria visto: espera sem extensão).
 
 ## Prazo global e a confirmação lenta
 
@@ -49,7 +63,10 @@ Segue `PROVA-SUPERVISIONADA-118.md`, com estas diferenças:
    confirmado, sem `parado rede limpa ok`. Se houver a leitura extra, o log mostra uma só.
 4. A execução fantasma não é exercitada na prova, porque exigiria a API encerrar uma execução. Ela
    está coberta pelos testes contra o código da API implantada.
-5. Uma única execução. Em qualquer parada, preservar o log e ir para diagnóstico, sem repetir.
+5. Se a VM estiver inicializando, o log mostra `observado html=inicializando_vm canvas=nao`; sem a
+   extensão F, o prazo é o de sempre. Mensagem da VM com a sessão já pronta não pode aparecer como
+   `inicializando_vm`.
+6. Uma única execução. Em qualquer parada, preservar o log e ir para diagnóstico, sem repetir.
 
 ## Implantação (passo separado, depende da prova aprovada)
 
