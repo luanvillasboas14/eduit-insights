@@ -12,6 +12,8 @@ services:
       - SIAA_RENOVACAO_INSCRICOES=${SIAA_RENOVACAO_INSCRICOES:-0}
       # Prazos C (#120): desligada por padrão (0). Ligar na API antes do executor.
       - SIAA_RENOVACAO_PRAZOS_C=${SIAA_RENOVACAO_PRAZOS_C:-0}
+      # Extensão F (#122): desligada por padrão (0). Ligar na API antes do executor.
+      - SIAA_RENOVACAO_EXTENSAO_VM=${SIAA_RENOVACAO_EXTENSAO_VM:-0}
     restart: unless-stopped
     volumes:
       - cookies:/app/cookies
@@ -30,6 +32,8 @@ services:
       - SIAA_RENOVACAO_INSCRICOES=${SIAA_RENOVACAO_INSCRICOES:-0}
       # Prazos C (#120): desligada por padrão (0). Ligar na API antes do executor.
       - SIAA_RENOVACAO_PRAZOS_C=${SIAA_RENOVACAO_PRAZOS_C:-0}
+      # Extensão F (#122): desligada por padrão (0). Ligar na API antes do executor.
+      - SIAA_RENOVACAO_EXTENSAO_VM=${SIAA_RENOVACAO_EXTENSAO_VM:-0}
     restart: unless-stopped
     ports:
       - "5056:5056"
@@ -57,6 +61,8 @@ services:
       - SIAA_RENOVACAO_INSCRICOES=${SIAA_RENOVACAO_INSCRICOES:-0}
       # Prazos C (#120): desligada por padrão (0). Ligar na API antes do executor.
       - SIAA_RENOVACAO_PRAZOS_C=${SIAA_RENOVACAO_PRAZOS_C:-0}
+      # Extensão F (#122): desligada por padrão (0). Ligar na API antes do executor.
+      - SIAA_RENOVACAO_EXTENSAO_VM=${SIAA_RENOVACAO_EXTENSAO_VM:-0}
     restart: unless-stopped
     volumes:
       - cookies:/app/cookies
