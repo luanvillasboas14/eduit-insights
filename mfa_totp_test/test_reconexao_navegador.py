@@ -445,6 +445,25 @@ class InicializacaoDaVmTest(unittest.TestCase):
         self.assertNotEqual(leitura["fase"], "inicializando_vm")
         self.assertEqual(rx.fase_efetiva(leitura), leitura["fase"])
 
+    def test_mensagem_persistente_com_a_sessao_pronta_so_autoriza_conferir(self) -> None:
+        # 26/12: o DOM real entrega os sinais; só sem nenhum sinal contrário a tela remota é conferida.
+        for texto in (_REAL_19_12, "Status da conexão: Conectando"):
+            leitura = self._ler_html(f"<div><p>{texto}</p>{_CANVAS_SESSAO}</div>")
+            self.assertEqual((leitura["bloqueio"], leitura["desfecho"]), (False, False), texto)
+            self.assertTrue(rx.fase_persistente_com_sessao(leitura), texto)
+        for extra in (_AVISO, "<h2>Erro</h2>", "<p>Cancelada</p>", "<p>Falha</p>"):
+            leitura = self._ler_html(f"<div>{extra}<p>{_REAL_19_12}</p>{_CANVAS_SESSAO}</div>")
+            self.assertFalse(rx.fase_persistente_com_sessao(leitura), extra)
+        for corpo in _INICIALIZACAO_ENCERRADA:
+            # Concluída não é erro: com a sessão pronta, a tela pode ser conferida. Os outros desfechos
+            # (falha, erro, cancelada, tempo limite, interrompida) nunca autorizam.
+            leitura = self._ler_html(f"<div><p>{corpo}</p>{_CANVAS_SESSAO}</div>")
+            esperado = "conclu" in corpo.lower()
+            self.assertEqual(rx.fase_persistente_com_sessao(leitura), esperado, corpo)
+        leitura = self._ler_html(f"<div><p>{_REAL_19_12}</p>{_CANVAS_SESSAO}"
+                                 f'<canvas style="width:800px;height:600px;display:block"></canvas></div>')
+        self.assertFalse(rx.fase_persistente_com_sessao(leitura))  # dois canvases: ambíguo
+
     def test_canvas_oculto_com_a_inicializacao_espera_com_extensao(self) -> None:
         oculto = '<canvas style="width:800px;height:600px;display:none"></canvas>'
         leitura = self._ler_html(f"<div><p>{_REAL_19_12}</p>{oculto}</div>")

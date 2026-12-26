@@ -117,6 +117,23 @@ Conclusões:
     10 formas (caixa, acento NFD/sem acento, espaços, divisão em elementos), as 6 negativas da revisão
     em 4 formas cada, desfecho distante, mensagem oculta/fora da tela, parte oculta da frase, sessão
     pronta, canvas oculto, desconexão e diálogo de erro; `FaseEfetivaTest` cobre a defesa no Python.
+- **Fase `conectando` persistente com a sessão pronta (revisão de 26/12, Codex):** antes, o texto
+  antigo ("Status da conexão…" ou a inicialização da VM) com o canvas utilizável fazia o laço esperar
+  até o prazo (`parado tempo esgotado conectando`, reproduzido em `FasePersistenteComSessaoProntaTest`).
+  Agora a espera só cede com evidência positiva, e todas as condições abaixo precisam valer:
+  - nenhuma mensagem HTML de carregamento (`abrindo_porta`, `carregando`);
+  - canvas `utilizavel` (um único canvas de sessão, sem `unused`, sem ambiguidade);
+  - a leitura do DOM afirma `bloqueio=false` e `desfecho=false`, sem desconexão, e `vm` vazio ou
+    `persistente` (leitura sem esses campos não autoriza);
+  - captura do canvas escolhido válida (nem marca-d'água nem `unused`) e não uniforme (preta, branca,
+    uma cor);
+  - o classificador do login remoto reconhece a tela sem ambiguidade, e o estado não é `desconhecida`,
+    `canvas_ausente`, `desconectado` nem `erro`;
+  - o mesmo estado é reconhecido em 2 conferências seguidas, com 4 s entre elas.
+  Só então o laço segue para a entrega normal da etapa, que repete as guardas do canvas. Canvas
+  visível sozinho nunca basta. No log: `observado fase conectando persistente tela remota=<estado>` e
+  `observado sessao pronta com fase conectando persistente estado=<estado>`. Telas de carregamento,
+  Edge em branco, preta, branca e desconexão remota (capturas reais) continuam esperando até o prazo.
 - No acesso manual, a inicialização já levou mais de 3 min. Isso não cabe no orçamento do login
   (180 s, com cerca de 30 s de login local e cerca de 112 s depois do recurso).
 - Com a opção ligada, a execução espera sem ação e para com motivo explícito. Não envia a senha do

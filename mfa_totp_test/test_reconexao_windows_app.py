@@ -722,3 +722,128 @@ class ExecucaoInteiraTest(unittest.TestCase):
         _s, _f, marcas = segunda.rodar(150.0, opcao=True)
         self.assertEqual(segunda.reconexoes, 0)
         self.assertEqual(_parada(marcas), "parado desconectado apos credencial do recurso")
+
+
+# ---------------------------------------------------------------------------------------------
+# Revisão de 26/12 (Codex): "Status da conexão" ou "Inicialização da máquina virtual" que continua no
+# DOM com a sessão remota já pronta. Antes, ``fase_efetiva`` devolvia ``conectando`` e o laço esperava
+# até o prazo. Agora só avança com a tela remota RECONHECIDA pelo OCR em duas conferências seguidas.
+
+_DESCONECTADO_REMOTO = _real("inicializacao_remota/desconectado_rn-280df26f.png")
+
+
+def _leitura_persistente(canvases, *, fase="conectando", vm="persistente", bloqueio=False, desfecho=False,
+                         desconectado=False):
+    base = _leitura_dom(canvases)
+    base.update(fase=fase, vm=vm, bloqueio=bloqueio, desfecho=desfecho, desconectado=desconectado)
+    return base
+
+
+def _rodar_persistente(canvases, prazo=60.0, *, html="", sequencia=None, **sinais):
+    rx.reiniciar_execucao()
+    pagina = _PaginaCanvas(canvases)
+    relogio = {"t": 0.0}
+    marcas: list[str] = []
+
+    def dormir(s):
+        relogio["t"] += s
+        if sequencia:
+            sequencia(relogio["t"], canvases)
+
+    with (
+        patch.dict(os.environ, {rx.OPCAO: "1"}),
+        patch.object(resource_connect.time, "monotonic", lambda: relogio["t"]),
+        patch.object(resource_connect.time, "sleep", dormir),
+        patch.object(resource_connect, "read_resource_snapshot", lambda _p, _e: _snap()),
+        patch.object(resource_connect, "_desconectado", lambda _p: False),
+        patch.object(resource_connect, "_expired_challenge", return_value=False),
+        patch.object(resource_connect, "click_resource", lambda *a: (_ for _ in ()).throw(AssertionError("clique"))),
+        patch.object(resource_connect, "_preencher_senha_recurso", lambda *a: (_ for _ in ()).throw(AssertionError("senha"))),
+        patch.object(resource_connect, "fluxo_linux", return_value=True),
+        patch.object(resource_connect, "_html_em_espera", lambda _p: html),
+        patch.object(rx, "ler", lambda _p: _leitura_persistente(canvases, **sinais)),
+        patch("canvas_remote.windows_app_estado.ler", lambda _p: {}),
+        patch("canvas_remote.windows_app_estado.classificar", lambda _l: "sessao_ativa"),
+    ):
+        status, _f, _c = open_resource(pagina, _CONTA, prazo, mark=marcas.append)
+    return status, marcas, relogio["t"]
+
+
+class FasePersistenteComSessaoProntaTest(unittest.TestCase):
+    def test_mensagem_persistente_com_tela_remota_reconhecida_segue(self) -> None:
+        # REPRODUÇÃO: antes da correção, "parado tempo esgotado conectando" no fim do prazo.
+        for vm in ("persistente", ""):  # texto da VM antigo, ou só "Status da conexão"
+            status, marcas, t = _rodar_persistente([_CanvasDom(bgr=_UTIL)], prazo=150.0, vm=vm)
+            self.assertEqual(status, "canvas", (vm, marcas))
+            self.assertIn("observado canvas=sim", marcas)
+            self.assertLess(t, 20, vm)
+            self.assertTrue(any(m.startswith("observado sessao pronta com fase conectando persistente estado=")
+                                for m in marcas), marcas)
+
+    def test_telas_nao_reconhecidas_nao_avancam(self) -> None:
+        for nome, bgr in (("carregando", _IMAGENS["carregando"]), ("edge_em_branco", _IMAGENS["edge_em_branco"]),
+                          ("preto", _IMAGENS["preto"]), ("branco", _IMAGENS["branco"]),
+                          ("desconectado_remoto", _DESCONECTADO_REMOTO)):
+            status, marcas, _t = _rodar_persistente([_CanvasDom(bgr=bgr)], prazo=40.0)
+            self.assertEqual(status, "parado", nome)
+            self.assertNotIn("observado canvas=sim", marcas, nome)
+            self.assertTrue(_parada(marcas).startswith("parado tempo esgotado conectando"), (nome, marcas))
+
+    def test_canvas_ambiguo_nao_e_conferido(self) -> None:
+        for nome, canvases in (("unused", [_CanvasDom(unused=True)]),
+                               ("dois", [_CanvasDom(), _CanvasDom(id="canvas b0", topo=False)])):
+            status, marcas, _t = _rodar_persistente(canvases, prazo=40.0)
+            self.assertEqual(status, "parado", nome)
+            self.assertNotIn("observado canvas=sim", marcas, nome)
+            self.assertEqual(sum(c.capturado for c in canvases), 0, nome)
+
+    def test_sinal_contrario_no_dom_impede_o_avanco(self) -> None:
+        for sinais in ({"bloqueio": True}, {"desfecho": True}, {"vm": "bloqueada"}, {"vm": "erro"},
+                       {"vm": "encerrada"}):
+            canvas = _CanvasDom(bgr=_UTIL)
+            status, marcas, _t = _rodar_persistente([canvas], prazo=40.0, **sinais)
+            self.assertEqual(status, "parado", sinais)
+            self.assertNotIn("observado canvas=sim", marcas, sinais)
+            self.assertEqual(canvas.capturado, 0, sinais)
+
+    def test_sinal_ausente_na_leitura_nao_avanca(self) -> None:
+        # Leitura sem os campos (formato antigo): sem evidência de ausência de bloqueio, espera.
+        canvas = _CanvasDom(bgr=_UTIL)
+        status, marcas, _t = _rodar_persistente([canvas], prazo=40.0, bloqueio=None, desfecho=None)
+        self.assertEqual(status, "parado", marcas)
+        self.assertEqual(canvas.capturado, 0)
+
+    def test_mensagem_de_carregamento_do_html_continua_esperando(self) -> None:
+        for html in ("abrindo_porta", "carregando"):
+            canvas = _CanvasDom(bgr=_UTIL)
+            status, marcas, _t = _rodar_persistente([canvas], prazo=40.0, html=html)
+            self.assertEqual(status, "parado", html)
+            self.assertEqual(canvas.capturado, 0, html)
+
+    def test_inicializacao_forjada_com_sessao_pronta_so_segue_reconhecida(self) -> None:
+        status, _m, _t = _rodar_persistente([_CanvasDom(bgr=_UTIL)], prazo=60.0, fase="inicializando_vm", vm="")
+        self.assertEqual(status, "canvas")
+        status, marcas, _t = _rodar_persistente([_CanvasDom(bgr=_IMAGENS["edge_em_branco"])], prazo=40.0,
+                                                fase="inicializando_vm", vm="")
+        self.assertEqual(status, "parado")
+        self.assertTrue(_parada(marcas).startswith("parado tempo esgotado conectando"), marcas)
+
+    def test_um_quadro_reconhecido_sozinho_nao_basta(self) -> None:
+        # Reconhecida, depois preta, depois reconhecida, alternando: nunca duas conferências seguidas.
+        def alterna(t, canvases):
+            canvases[0].bgr = _UTIL if int(t // rx.INTERVALO_CONFERENCIA_S) % 2 == 0 else _IMAGENS["preto"]
+
+        status, marcas, _t = _rodar_persistente([_CanvasDom(bgr=_UTIL)], prazo=40.0, sequencia=alterna)
+        self.assertEqual(status, "parado", marcas)
+        self.assertNotIn("observado canvas=sim", marcas)
+
+    def test_conferencias_espacadas(self) -> None:
+        canvas = _CanvasDom(bgr=_IMAGENS["edge_em_branco"])
+        _rodar_persistente([canvas], prazo=40.0)
+        self.assertLessEqual(canvas.capturado, 40.0 / rx.INTERVALO_CONFERENCIA_S + 1)
+
+    def test_desligada_nao_le_nem_confere(self) -> None:
+        canvas = _CanvasDom(bgr=_UTIL)
+        with patch.object(rx, "ligada", return_value=False):
+            status, _m, _t = _rodar_persistente([canvas], prazo=40.0)
+        self.assertEqual(status, "canvas")  # como o implantado: sem a opção, o DOM não é lido
