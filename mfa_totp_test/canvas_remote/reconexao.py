@@ -169,20 +169,25 @@ _JS_CANVAS = r"""() => {""" + _JS_COMUM + r"""
     // Desfecho num bloco irmão conta pelo DESFECHO solto, abaixo.
     const cru = el.textContent || '';
     const bruto = cru.length <= 400 ? fold(cru).replace(/\s+/g, ' ') : '';
+    const classificar = t => {
+      if (VM_ERRO.test(t)) vmErro = true;
+      else if (VM_FIM.test(t)) vmFim = true;
+      else if (VM_INICIO.test(t)) vmInicio = true;
+      else vmNeutro = true; };
     if (bruto && bruto.length <= 300 && VM.test(bruto) && NA_TELA(el) && FOLHA(el)) {
       const bloco = TEXTO_VISIVEL(el);
-      if (VM.test(bloco)) {
-        if (VM_ERRO.test(bloco)) vmErro = true;
-        else if (VM_FIM.test(bloco)) vmFim = true;
-        else if (VM_INICIO.test(bloco)) vmInicio = true;
-        else vmNeutro = true; } }
+      if (VM.test(bloco)) classificar(bloco); }
     const texto = proprio(el);
     if (!texto) continue;
+    // Também o texto próprio (regra anterior a 26/12): erro escrito direto num contêiner com blocos
+    // filhos ("<div>Falha ao iniciar a máquina virtual<p>…</p></div>") continua contando.
+    const proprioVm = texto.replace(/\s+/g, ' ');
+    if (VM.test(proprioVm) && NA_TELA(el)) classificar(proprioVm);
     if (AVISO(texto)) desconectado = true;
     if (NOMES.includes(texto)) {
       const b = el.closest('button,[role=button]');
       if (b && visivel(b) && !b.disabled && NO_DIALOGO(b)) reconectar += 1; }
-    if (!VM.test(texto.replace(/\s+/g, ' '))) {
+    if (!VM.test(proprioVm)) {
       if (ERRO_TITULO.test(texto)) erroTitulo = true;
       if (DESFECHO.test(texto) && NA_TELA(el)) desfecho = true;
       if (!fase && (texto.includes('status da conexao') || texto.includes('connection status')
