@@ -82,23 +82,41 @@ Conclusões:
 
 ## Inicialização da máquina virtual
 
-- O texto exato do Windows App nesse estado não foi capturado. Tudo é lido só em elementos visíveis.
-  - **`inicializando_vm`** é a única fase que conta tempo para a extensão F. Ela exige três coisas:
-    - o texto cita a VM ("máquina virtual" ou "virtual machine");
-    - o mesmo texto traz um verbo de partida (iniciando, inicializando, ligando, "sendo iniciada",
-      preparando, starting, booting, waking…);
-    - não há sinal contrário na tela.
-  - **Sinais contrários:**
+- **Texto REAL (19/12, acesso manual, captura do Windows App):** "Status da conexão: Inicialização da
+  máquina virtual". Até 26/12 o detector só aceitava os verbos (iniciando, inicializando) e lia esse
+  texto como `conectando`, sem extensão. A estrutura do DOM dessa tela não foi capturada: as divisões
+  em elementos testadas são sintéticas.
+- Tudo é lido só em elementos visíveis de fato: nenhum ancestral com `display:none`,
+  `visibility:hidden` ou opacidade 0, e caixa dentro da janela.
+  - **`inicializando_vm`** é a única fase que conta tempo para a extensão F. Ela exige:
+    - um bloco-folha (elemento não inline sem outro bloco com texto dentro) que cita a VM ("máquina
+      virtual" ou "virtual machine"), lido com os descendentes em linha visíveis (a frase pode vir em
+      `<span>`/`<b>`), sem acento, em minúsculas e com os espaços colapsados;
+    - no mesmo bloco, a partida: verbo (iniciando, inicializando, ligando, "sendo iniciada",
+      preparando, starting, booting, initializing, waking…) ou o substantivo "inicialização" /
+      "initialization";
+    - nenhum sinal contrário na tela e a sessão ainda não pronta.
+  - **Sinais contrários (bloqueiam; a VM não define fase):**
     - texto da VM com termo de erro (não foi possível, falha, erro, indisponível, desalocada,
-      desligada, parada, tempo esgotado, failed, could not, unavailable, stopped, timed out…);
-    - título de erro;
-    - aviso de desconexão.
-  - **Com sinal contrário:** a VM não define fase, e a leitura traz `vm=erro` ou `vm=bloqueada`.
-  - **Texto da VM sem verbo de partida:** espera como `conectando`, sem extensão.
+      desligada, parada, tempo limite/esgotado, cancelada, interrompida, abortada, failed, could not,
+      unavailable, stopped, timed out, cancelled, interrupted…) → `vm=erro`;
+    - título de erro ou aviso de desconexão → `vm=bloqueada`.
+  - **Sem extensão, esperando como `conectando`:**
+    - texto da VM com desfecho sem erro (concluída, finalizada, pronta, completed, finished…);
+    - desfecho solto em outro bloco (concluída, cancelada, interrompida, falha, tempo limite…) →
+      `vm=encerrada`;
+    - sessão pronta (um único canvas de sessão visível ≥ 400x300, sem `unused`): a mensagem é antiga ou
+      persistente → `vm=persistente`. O Python repete a regra (`fase_efetiva`) antes de conceder tempo.
+  - **Texto da VM sem partida:** espera como `conectando`, sem extensão.
+  - **Prioridade no laço do recurso:** parada > diálogo bloqueado > clicar (Conectar, Entrar com a
+    senha) > espera. A tela de senha é tratada antes da fase, e a desconexão tem caminho próprio.
   - **Demais casos:** "status da conexão", "iniciando" e "starting" fora do texto da VM continuam
     `conectando`.
   - **Testes:** a regra foi revisada em 26/12, com 7 mensagens de partida e 21 de erro testadas no
-    Chromium (`FaseDaMaquinaVirtualTest`).
+    Chromium (`FaseDaMaquinaVirtualTest`). Na mesma data, `InicializacaoDaVmTest` cobre o texto real em
+    10 formas (caixa, acento NFD/sem acento, espaços, divisão em elementos), as 6 negativas da revisão
+    em 4 formas cada, desfecho distante, mensagem oculta/fora da tela, parte oculta da frase, sessão
+    pronta, canvas oculto, desconexão e diálogo de erro; `FaseEfetivaTest` cobre a defesa no Python.
 - No acesso manual, a inicialização já levou mais de 3 min. Isso não cabe no orçamento do login
   (180 s, com cerca de 30 s de login local e cerca de 112 s depois do recurso).
 - Com a opção ligada, a execução espera sem ação e para com motivo explícito. Não envia a senha do

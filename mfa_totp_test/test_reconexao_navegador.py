@@ -346,6 +346,136 @@ class FaseDaMaquinaVirtualTest(unittest.TestCase):
         self.assertEqual(self._ler("<p>Erro</p>")["fase"], "")
         self.assertEqual(self._ler("<p>Erro</p>")["vm"], "")
 
+
+# REAL (19/12, acesso manual, captura do Windows App): "Status da conexão: Inicialização da máquina
+# virtual". As variações de caixa, acento, espaço e divisão em elementos são SINTÉTICAS: a estrutura
+# exata do DOM daquela tela não foi capturada.
+_REAL_19_12 = "Status da conexão: Inicialização da máquina virtual"
+_INICIALIZACAO = (
+    f"<p>{_REAL_19_12}</p>",
+    "<p>STATUS DA CONEXÃO: INICIALIZAÇÃO DA MÁQUINA VIRTUAL</p>",
+    "<p>status da conexão: inicialização da máquina virtual</p>",
+    "<p>Status da conexão:&nbsp;&nbsp; Inicialização \n  da\tmáquina   virtual </p>",
+    "<p>Status da conexa\u0303o: Inicializac\u0327a\u0303o da ma\u0301quina virtual</p>",  # NFD
+    "<p>Status da conexao: Inicializacao da maquina virtual</p>",
+    "<div><span>Status da conexão:</span> <span>Inicialização da máquina virtual</span></div>",
+    "<p>Status da conexão: <strong>Inicialização</strong> da <em>máquina virtual</em></p>",
+    "<div><div>Status da conexão:</div><div><span>Inicialização</span><span> da máquina virtual</span></div></div>",
+    "<p><span>Inicialização da</span><span> máquina </span><span>virtual</span></p>",
+)
+# Pedidos na revisão de 26/12: citam a inicialização, mas ela não está em andamento.
+_INICIALIZACAO_ENCERRADA = (
+    "Falha na inicialização da máquina virtual.",
+    "Erro durante a inicialização da máquina virtual.",
+    "Inicialização da máquina virtual cancelada.",
+    "Tempo limite de inicialização da máquina virtual.",
+    "Inicialização da máquina virtual concluída.",
+    "Inicialização da máquina virtual interrompida.",
+)
+_CANVAS_SESSAO = '<canvas id="sessao" style="width:800px;height:600px;display:block"></canvas>'
+
+
+def _formas(frase: str) -> tuple[str, ...]:
+    """A frase inteira, com o prefixo do status e dividida em elementos (palavra final à parte)."""
+    inicio, _, fim = frase.rstrip(".").rpartition(" ")
+    return (f"<p>{frase}</p>",
+            f"<p>Status da conexão: {frase}</p>",
+            f"<p><span>{inicio}</span> <span>{fim}</span></p>",
+            f"<div><span>Status da conexão:</span> <b>{inicio}</b> <i>{fim}</i></div>")
+
+
+@unittest.skipIf(_NAV is None, "sem Chromium local")
+class InicializacaoDaVmTest(unittest.TestCase):
+    def _ler_html(self, corpo: str) -> dict:
+        pagina = _pagina(corpo)
+        try:
+            return rx.ler(pagina)
+        finally:
+            pagina.close()
+
+    def _ler(self, corpo: str) -> dict:
+        return self._ler_html(f'<div id="app">{corpo}<canvas width="1" height="1"></canvas></div>')
+
+    def test_texto_real_de_19_12_e_inicializacao_em_andamento(self) -> None:
+        for corpo in _INICIALIZACAO:
+            leitura = self._ler(corpo)
+            self.assertEqual((leitura["fase"], leitura["vm"]), ("inicializando_vm", ""), corpo)
+
+    def test_inicializacao_que_falhou_terminou_ou_parou_nunca_estende(self) -> None:
+        for frase in _INICIALIZACAO_ENCERRADA:
+            for corpo in _formas(frase):
+                leitura = self._ler(corpo)
+                self.assertNotEqual(leitura["fase"], "inicializando_vm", corpo)
+
+    def test_desfecho_em_elemento_irmao_distante_anula_a_partida(self) -> None:
+        longe = "<p>" + "texto neutro " * 40 + "</p>"
+        for desfecho in ("Concluída", "Cancelada", "Interrompida", "Falha", "Tempo limite"):
+            leitura = self._ler(f"<p>{_REAL_19_12}</p>{longe}<p>{desfecho}</p>")
+            self.assertNotEqual(leitura["fase"], "inicializando_vm", desfecho)
+
+    def test_falha_e_erros_encerrados_ainda_contam_como_erro(self) -> None:
+        for frase in ("Falha na inicialização da máquina virtual.",
+                      "Erro durante a inicialização da máquina virtual.",
+                      "Inicialização da máquina virtual cancelada.",
+                      "Tempo limite de inicialização da máquina virtual.",
+                      "Inicialização da máquina virtual interrompida."):
+            self.assertEqual(self._ler(f"<p>{frase}</p>")["vm"], "erro", frase)
+
+    def test_mensagem_oculta_ou_fora_da_tela_nao_conta(self) -> None:
+        for estilo in ("display:none", "visibility:hidden", "opacity:0",
+                       "position:absolute;left:-10000px;top:0", "position:absolute;top:-5000px"):
+            leitura = self._ler(f'<div style="{estilo}"><p>{_REAL_19_12}</p></div>')
+            self.assertNotEqual(leitura["fase"], "inicializando_vm", estilo)
+
+    def test_parte_oculta_nao_completa_a_frase(self) -> None:
+        leitura = self._ler('<p>Status da conexão: <span style="display:none">Inicialização</span>'
+                            " da máquina virtual</p>")
+        self.assertNotEqual(leitura["fase"], "inicializando_vm")
+
+    def test_mensagem_persistente_com_a_sessao_pronta_nao_estende(self) -> None:
+        leitura = self._ler_html(f"<div><p>{_REAL_19_12}</p>{_CANVAS_SESSAO}</div>")
+        self.assertEqual(rx.estado_canvas(leitura), "utilizavel")
+        self.assertNotEqual(leitura["fase"], "inicializando_vm")
+        self.assertEqual(rx.fase_efetiva(leitura), leitura["fase"])
+
+    def test_canvas_oculto_com_a_inicializacao_espera_com_extensao(self) -> None:
+        oculto = '<canvas style="width:800px;height:600px;display:none"></canvas>'
+        leitura = self._ler_html(f"<div><p>{_REAL_19_12}</p>{oculto}</div>")
+        self.assertIn(rx.estado_canvas(leitura), ("ausente", "existente"))
+        self.assertEqual(leitura["fase"], "inicializando_vm")
+
+    def test_desconexao_ou_dialogo_de_erro_tem_prioridade(self) -> None:
+        for extra in (_AVISO, "<h2>Erro</h2>", "<h2>Ocorreu um erro</h2>", "<h2>Something went wrong</h2>"):
+            leitura = self._ler(f"{extra}<p>{_REAL_19_12}</p>")
+            self.assertNotEqual(leitura["fase"], "inicializando_vm", extra)
+            self.assertEqual(leitura["vm"], "bloqueada", extra)
+
+    def test_tela_de_senha_nao_muda_a_leitura_da_fase(self) -> None:
+        # A prioridade entre a senha do recurso e a espera é do laço de resource_connect (a ação de
+        # clicar vem antes da espera); aqui só se confirma que a leitura do DOM não esconde a senha.
+        leitura = self._ler(f'<p>{_REAL_19_12}</p><input type="password">')
+        self.assertEqual(leitura["fase"], "inicializando_vm")
+
+
+class FaseEfetivaTest(unittest.TestCase):
+    """Defesa no Python, sem navegador: com a sessão pronta, a inicialização lida não vale mais."""
+
+    _PRONTO = [{"w": 1919, "h": 959, "visivel": True, "unused": False, "marca": False}]
+    _OCULTO = [{"w": 1919, "h": 959, "visivel": False, "unused": False, "marca": False}]
+
+    def test_canvas_pronto_rebaixa_a_inicializacao_para_conectando(self) -> None:
+        leitura = {"canvases": self._PRONTO, "fase": "inicializando_vm"}
+        self.assertEqual(rx.fase_efetiva(leitura), "conectando")
+
+    def test_canvas_oculto_mantem_a_inicializacao(self) -> None:
+        leitura = {"canvases": self._OCULTO, "fase": "inicializando_vm"}
+        self.assertEqual(rx.fase_efetiva(leitura), "inicializando_vm")
+
+    def test_outras_fases_e_leitura_vazia(self) -> None:
+        self.assertEqual(rx.fase_efetiva({"canvases": self._PRONTO, "fase": "conectando"}), "conectando")
+        self.assertEqual(rx.fase_efetiva(None), "")
+        self.assertEqual(rx.fase_efetiva({"canvases": [], "fase": None}), "")
+
 def tearDownModule():  # noqa: N802
     if _NAV is not None:
         _NAV.close()

@@ -115,11 +115,37 @@ _JS_COMUM = r"""
       if (lista.length === 1 && lista[0] === b) return {ok: true, superficie, controles}; }
     return {ok: false, superficie, controles}; };
   const NO_DIALOGO = b => ANALISE(b).ok;
-  // Máquina virtual (texto já sem acento e em minúsculas). 26/12: o texto real da inicialização não foi
-  // capturado; mensagens de erro que citam a VM não podem valer como inicialização (extensão F).
+  // Máquina virtual (texto já sem acento, em minúsculas e com espaços colapsados). Mensagens de erro
+  // ou de desfecho que citam a VM não podem valer como inicialização (extensão F).
+  // REAL (19/12, acesso manual): "Status da conexão: Inicialização da máquina virtual" (substantivo).
   const VM = /maquina virtual|virtual machine/;
-  const VM_ERRO = /\b(nao foi possivel|nao e possivel|nao pode|nao conseguimos|nao conseguiu|falha|falhou|erro|indisponivel|nao esta disponivel|desalocad[ao]|desligad[ao]|desligando|parad[ao]|expirou|tempo limite|tempo esgotado|tente novamente|could ?n[o'\u2019]t|cannot|can[\u2019']t|unable|fail(ed|ure|s|ing)?|errors?|unavailable|not available|deallocat(ed|ing)|stopp(ed|ing)|shut(ting)? down|timed? ?out|try again)\b/;
-  const VM_INICIO = /\b(iniciando|inicializando|ligando|sendo (iniciad|inicializad|ligad|preparad)[ao]|preparando|starting|booting|powering on|turning on|waking( up)?|being (started|prepared)|preparing)\b/;
+  const VM_ERRO = /\b(nao foi possivel|nao e possivel|nao pode|nao conseguimos|nao conseguiu|falha|falhou|erro|indisponivel|nao esta disponivel|desalocad[ao]|desligad[ao]|desligando|parad[ao]|expirou|tempo limite|tempo esgotado|tente novamente|cancelad[ao]|interrompid[ao]|abortad[ao]|could ?n[o'\u2019]t|cannot|can[\u2019']t|unable|fail(ed|ure|s|ing)?|errors?|unavailable|not available|deallocat(ed|ing)|stopp(ed|ing)|shut(ting)? down|timed? ?out|try again|cancell?ed|interrupted|aborted)\b/;
+  // Desfecho sem erro: a inicialização já acabou (não está em andamento).
+  const VM_FIM = /\b(concluid[ao]|finalizad[ao]|terminad[ao]|completad[ao]|pront[ao]|completed?|finished|done|ready)\b/;
+  const VM_INICIO = /\b(iniciando|inicializando|inicializacao|ligando|sendo (iniciad|inicializad|ligad|preparad)[ao]|preparando|starting|booting|initializing|initialization|powering on|turning on|waking( up)?|being (started|prepared)|preparing)\b/;
+  // Desfecho solto, num elemento sem o texto da VM (ex.: "Inicialização da máquina virtual" e
+  // "Cancelada" em blocos distantes): não vira erro, mas tira a extensão.
+  const DESFECHO = /\b(cancelad[ao]|interrompid[ao]|abortad[ao]|concluid[ao]|finalizad[ao]|falha|falhou|tempo limite|tempo esgotado|cancell?ed|interrupted|aborted|completed|failed|timed? ?out)\b/;
+  // Visível de fato: nenhum ancestral oculto ou transparente e caixa dentro da janela.
+  const NA_TELA = el => { if (!visivel(el)) return false;
+    for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false; }
+    const r = el.getBoundingClientRect();
+    return r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight; };
+  // A frase fica num bloco-folha: elemento não inline sem outro bloco com texto visível dentro (o
+  // título "Erro" e a frase da VM em blocos irmãos não viram uma frase só).
+  const EM_LINHA = el => { const d = getComputedStyle(el).display; return d.startsWith('inline') || d === 'contents'; };
+  const FOLHA = el => !EM_LINHA(el) && ![...el.querySelectorAll('*')].some(c =>
+    !EM_LINHA(c) && NA_TELA(c) && fold(c.textContent || '').trim());
+  // Texto visível do elemento com os descendentes (frase dividida em <span>/<b>), sem as partes
+  // ocultas. Só para blocos curtos que citam a VM: o corpo inteiro da página não é uma frase.
+  const TEXTO_VISIVEL = el => { const partes = [];
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      const pai = n.parentElement;
+      if (pai && (pai === el || NA_TELA(pai))) partes.push(n.textContent || ''); }
+    return fold(partes.join(' ')).replace(/\s+/g, ' ').trim(); };
   const ERRO_TITULO = /^(erro|error|falha|failure|algo deu errado|something went wrong|ocorreu um erro|an error occurred)\b/;
 """
 
@@ -135,31 +161,48 @@ _JS_CANVAS = r"""() => {""" + _JS_COMUM + r"""
             marca: (c.id || '').toLowerCase().startsWith('watermark')};
   });
   let desconectado = false, reconectar = 0, fase = '';
-  let vmInicio = false, vmErro = false, vmNeutro = false, erroTitulo = false;
+  let vmInicio = false, vmErro = false, vmNeutro = false, vmFim = false, erroTitulo = false, desfecho = false;
   for (const el of document.querySelectorAll('body *')) {
     if (!visivel(el)) continue;
+    // A VM pelo texto do bloco-folha (com os descendentes visíveis): a frase pode vir dividida em
+    // elementos em linha ("<span>Inicialização da máquina virtual</span> <span>cancelada</span>").
+    // Desfecho num bloco irmão conta pelo DESFECHO solto, abaixo.
+    const cru = el.textContent || '';
+    const bruto = cru.length <= 400 ? fold(cru).replace(/\s+/g, ' ') : '';
+    if (bruto && bruto.length <= 300 && VM.test(bruto) && NA_TELA(el) && FOLHA(el)) {
+      const bloco = TEXTO_VISIVEL(el);
+      if (VM.test(bloco)) {
+        if (VM_ERRO.test(bloco)) vmErro = true;
+        else if (VM_FIM.test(bloco)) vmFim = true;
+        else if (VM_INICIO.test(bloco)) vmInicio = true;
+        else vmNeutro = true; } }
     const texto = proprio(el);
     if (!texto) continue;
     if (AVISO(texto)) desconectado = true;
     if (NOMES.includes(texto)) {
       const b = el.closest('button,[role=button]');
       if (b && visivel(b) && !b.disabled && NO_DIALOGO(b)) reconectar += 1; }
-    if (VM.test(texto)) {
-      if (VM_ERRO.test(texto)) vmErro = true;
-      else if (VM_INICIO.test(texto)) vmInicio = true;
-      else vmNeutro = true; }
-    else {
+    if (!VM.test(texto.replace(/\s+/g, ' '))) {
       if (ERRO_TITULO.test(texto)) erroTitulo = true;
+      if (DESFECHO.test(texto) && NA_TELA(el)) desfecho = true;
       if (!fase && (texto.includes('status da conexao') || texto.includes('connection status')
                || texto.includes('iniciando') || texto.includes('starting'))) fase = 'conectando'; }
   }
+  // Sessão já pronta (mesma regra de ``estado_canvas``: um único canvas de sessão visível, ≥ 400x300,
+  // sem ``unused``): o texto da inicialização que ainda aparece é antigo/persistente e não estende.
+  const sessao = canvases.filter(c => !c.marca && c.w >= 400 && c.h >= 300 && c.visivel);
+  const pronto = sessao.filter(c => !c.unused).length === 1;
   // inicializando_vm só com a partida da VM afirmada e nenhum sinal contrário na tela: erro no texto
-  // da VM, título de erro ou aviso de desconexão. Texto da VM sem verbo de partida espera como
-  // conectando (sem extensão); com sinal contrário, a VM não define fase.
+  // da VM, título de erro ou aviso de desconexão (bloqueio: a VM não define fase). Desfecho sem erro
+  // (concluída, ou desfecho solto em outro bloco) e a sessão pronta esperam como conectando, sem
+  // extensão. Texto da VM sem verbo de partida também espera como conectando.
   const bloqueio = vmErro || erroTitulo || desconectado;
-  if (vmInicio && !bloqueio) fase = 'inicializando_vm';
-  else if (vmNeutro && !bloqueio && !fase) fase = 'conectando';
-  const vm = vmErro ? 'erro' : ((vmInicio || vmNeutro) && bloqueio ? 'bloqueada' : '');
+  const vmTexto = vmInicio || vmNeutro || vmFim;
+  let vm = vmErro ? 'erro' : (vmTexto && bloqueio ? 'bloqueada' : '');
+  if (vmInicio && !bloqueio && !vmFim && !desfecho && !pronto) fase = 'inicializando_vm';
+  else if (vmTexto && !bloqueio) {
+    if (!fase) fase = 'conectando';
+    if (vmInicio) vm = pronto ? 'persistente' : 'encerrada'; }
   return {canvases, desconectado, reconectar, fase, vm};
 }"""
 
@@ -188,6 +231,18 @@ def estado_canvas(leitura: dict | None) -> str:
         return "existente"
     prontos = [c for c in visiveis if not c.get("unused")]
     return "utilizavel" if len(prontos) == 1 else "visivel"
+
+
+def fase_efetiva(leitura: dict | None) -> str:
+    """Fase lida, com a defesa no Python: com a sessão pronta (``utilizavel``), uma
+    ``inicializando_vm`` que ainda viesse do DOM é mensagem antiga/persistente e vale como
+    ``conectando`` (espera sem extensão F). O JS já aplica a mesma regra."""
+    if not leitura:
+        return ""
+    fase = leitura.get("fase") or ""
+    if fase == "inicializando_vm" and estado_canvas(leitura) == "utilizavel":
+        return "conectando"
+    return fase
 
 
 def dialogo_desconectado(leitura: dict | None) -> bool:
