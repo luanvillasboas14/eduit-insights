@@ -4,7 +4,7 @@ Base: `9039eae` (imagem implantada do executor). Conteúdo, e só isto:
 
 | Peça | Commit | Opção | Padrão |
 |---|---|---|---|
-| #118 reconexão do Windows App | `c201877` (inclui `fcb0e29`) | `SIAA_RECONEXAO_WINDOWS_APP` | desligada |
+| #118 reconexão do Windows App | `f1c2106` (inclui `fcb0e29` e `c201877`) | `SIAA_RECONEXAO_WINDOWS_APP` | desligada |
 | #115 confirmação lenta da Rede | `298742a` | `SIAA_REDE_CONFIRMACAO_LENTA` | desligada |
 | Execução fantasma | `be71b1c` | nenhuma (sempre ativa) | — |
 
@@ -31,6 +31,17 @@ não muda: o renovador do candidato fala o mesmo contrato da session-api implant
   rebaixa a fase para `conectando`, no JS e no Python (`fase_efetiva`).
 - **No candidato não há extensão F** (ela é do #123). Aqui `inicializando_vm` e `conectando` esperam
   igual, sem ação, até o prazo; muda só o motivo registrado (`parado tempo esgotado <fase>`).
+- **Fase `conectando` persistente com a sessão pronta (`f1c2106`):** antes, o texto antigo de "Status
+  da conexão" (ou da VM) com o canvas utilizável fazia o laço esperar até o prazo, mesmo com a sessão
+  remota desenhada (reproduzido offline). Agora a espera só cede com evidência positiva, e todas as
+  condições valem juntas:
+  - sem carregamento HTML;
+  - canvas `utilizavel`;
+  - DOM sem bloqueio, desfecho ou desconexão, e VM sem erro;
+  - captura válida e não uniforme;
+  - tela remota reconhecida pelo classificador do login (nem `desconhecida`, nem `desconectado`, nem
+    `erro`), com o mesmo estado em 2 conferências seguidas, 4 s entre elas.
+  Canvas visível sozinho não basta. Detalhes em `RECONEXAO.md`.
 - **Hipótese não comprovada:** a estrutura do DOM daquela tela. As divisões testadas são sintéticas, e
   a leitura é só do frame principal (texto num iframe não seria visto: espera sem extensão).
 
@@ -66,6 +77,9 @@ Segue `PROVA-SUPERVISIONADA-118.md`, com estas diferenças:
 5. Se a VM estiver inicializando, o log mostra `observado html=inicializando_vm canvas=nao`; sem a
    extensão F, o prazo é o de sempre. Mensagem da VM com a sessão já pronta não pode aparecer como
    `inicializando_vm`.
+   Se a fase `conectando` persistir com a sessão pronta, o log mostra
+   `observado sessao pronta com fase conectando persistente estado=<estado>` antes de
+   `observado canvas=sim`; sem essa linha, a etapa só segue pelo caminho normal.
 6. Uma única execução. Em qualquer parada, preservar o log e ir para diagnóstico, sem repetir.
 
 ## Implantação (passo separado, depende da prova aprovada)
