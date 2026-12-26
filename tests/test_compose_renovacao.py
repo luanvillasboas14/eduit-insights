@@ -21,7 +21,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 COMPOSE = RAIZ / "docker-compose.yml"
-OPCOES = ("SIAA_RENOVACAO_PRAZOS_C",)
+OPCOES = ("SIAA_RENOVACAO_PRAZOS_C", "SIAA_RENOVACAO_EXTENSAO_VM")
 COM_RENOVACAO = ("keepalive", "session-api", "alertas")
 SEM_RENOVACAO = ("insights-api",)
 
@@ -52,6 +52,7 @@ def _compose_disponivel() -> bool:
         return False
 
 
+@unittest.skipUnless(COMPOSE.exists(), "docker-compose.yml fora desta copia (imagem)")
 class EstruturaDoComposeTest(unittest.TestCase):
     def test_cada_opcao_nos_servicos_da_renovacao_desligada_por_padrao(self) -> None:
         blocos = _blocos()

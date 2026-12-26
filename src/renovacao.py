@@ -46,6 +46,14 @@ FOLGA_PRAZO_S = 120          # inicio + 480 + 120 -> interrompida
 # campo (opção desligada ou gravada pela versão anterior) segue PRAZO_S.
 PRAZOS_C_ENV = "SIAA_RENOVACAO_PRAZOS_C"
 PRAZO_C_S = 660
+# Extensão F (desligada por padrão; EXTENSAO-VM.md no executor). Com a opção ligada, cada execução
+# NOVA grava ``_extensao_max_s`` = 240 e ``_extensao_s`` = 0 e devolve ``extensao_max_s`` no renovar.
+# O executor informa no ``progresso`` o total ABSOLUTO comprovado (``extensao_s``); a API guarda
+# max(anterior, min(novo, teto)), nunca soma: repetição, atraso ou perda não duplicam nada. Depois de
+# ``autenticado`` nenhum aumento é aceito. A expiração soma o total confirmado. Sem a oferta na
+# execução, ``extensao_s`` no progresso continua 400 (campo nao permitido), como antes.
+EXTENSAO_VM_ENV = "SIAA_RENOVACAO_EXTENSAO_VM"
+EXTENSAO_MAX_S = 240
 PENDENTE_MAX_S = 600         # manual pendente que nenhum executor pegou -> cancelada
 FRESCOR_FOLGA_S = 60         # evidência fresca: agora - em <= 2*maior_intervalo + 60
 FUTURO_MAX_S = 60            # evidência com em > agora + 60 s é recusada (relógio)
@@ -161,6 +169,24 @@ def prazos_c_ativos() -> bool:
 def _prazo_da_execucao(ex: dict) -> int:
     prazo = ex.get("_prazo_s")
     return prazo if prazo in (PRAZO_S, PRAZO_C_S) and type(prazo) is int else PRAZO_S
+
+
+def extensao_vm_ativa() -> bool:
+    return os.environ.get(EXTENSAO_VM_ENV, "").strip() == "1"
+
+
+def _oferta_extensao(ex: dict) -> bool:
+    """A F depende da C NEGOCIADA na própria execução: só há oferta com ``_extensao_max_s`` E prazo
+    660 gravados. Extensão gravada numa execução de perfil A (estado editado ou versão anterior) é
+    ignorada: sem oferta, sem campo no progresso, sem tempo a mais. Não fica ilegível por isso."""
+    return "_extensao_max_s" in ex and _prazo_da_execucao(ex) == PRAZO_C_S
+
+
+def _extensao_da_execucao(ex: dict) -> int:
+    """Total confirmado (0 sem oferta). Só cresce; limitado ao teto gravado na execução."""
+    if not _oferta_extensao(ex):
+        return 0
+    return min(ex.get("_extensao_s") or 0, ex["_extensao_max_s"])
 
 
 def repeticao_ativa() -> bool:
@@ -323,6 +349,10 @@ def _validar_execucao(ex) -> None:
     _checar(ex.get("proxima_acao") in PROXIMAS_ACOES)
     _checar(ex.get("_etapa_max") is None or (type(ex.get("_etapa_max")) is int and 0 <= ex["_etapa_max"] < len(ETAPAS)))
     _checar(ex.get("_prazo_s") is None or (type(ex.get("_prazo_s")) is int and ex["_prazo_s"] in (PRAZO_S, PRAZO_C_S)))
+    _checar(("_extensao_max_s" in ex) == ("_extensao_s" in ex))
+    if "_extensao_max_s" in ex:
+        _checar(type(ex["_extensao_max_s"]) is int and 0 < ex["_extensao_max_s"] <= EXTENSAO_MAX_S)
+        _checar(type(ex["_extensao_s"]) is int and 0 <= ex["_extensao_s"] <= ex["_extensao_max_s"])
     sol = ex.get("modulos_solicitados")
     _checar(sol is None or (isinstance(sol, list) and sol and all(m in MODULOS_POSSIVEIS for m in sol)
                             and len(set(sol)) == len(sol)))
@@ -777,6 +807,10 @@ def _nova_execucao(tipo: str, modulos: list[str], motivo: str, agora: datetime, 
     ex = _nova_execucao_base(tipo, modulos, motivo, agora, episodio_id)
     if prazos_c_ativos():
         ex["_prazo_s"] = PRAZO_C_S  # só com a opção ligada: desligada, a execução é idêntica à anterior
+    if extensao_vm_ativa() and ex.get("_prazo_s") == PRAZO_C_S:
+        # F só sobre a C efetivamente gravada nesta execução (F ligada sem C = execução como antes).
+        ex["_extensao_max_s"] = EXTENSAO_MAX_S
+        ex["_extensao_s"] = 0
     return ex
 
 
@@ -1159,7 +1193,7 @@ def _expirar(estado: dict, obs: dict, agora: datetime) -> None:
             _finalizar(estado, ex, "cancelada", "nao_atribuida", agora)
         return
     inicio = parse_iso(ex.get("inicio")) or criada
-    if (agora - inicio).total_seconds() > _prazo_da_execucao(ex) + FOLGA_PRAZO_S:
+    if (agora - inicio).total_seconds() > _prazo_da_execucao(ex) + _extensao_da_execucao(ex) + FOLGA_PRAZO_S:
         _finalizar(estado, ex, "interrompida", "prazo_excedido", agora)
         return
     if ex["estado"] == "atribuida":
@@ -1830,7 +1864,10 @@ def sondar(corpo, agora: datetime | None = None) -> dict:
 
 
 def _resposta_renovar(ex: dict) -> dict:
-    return {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": _prazo_da_execucao(ex), "modulos": _solicitados(ex)}
+    resposta = {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": _prazo_da_execucao(ex), "modulos": _solicitados(ex)}
+    if _oferta_extensao(ex):
+        resposta["extensao_max_s"] = ex["_extensao_max_s"]
+    return resposta
 
 
 def _execucao_do_executor(tx: _Tx, execucao_id: str) -> dict:
@@ -1848,13 +1885,23 @@ def _execucao_do_executor(tx: _Tx, execucao_id: str) -> dict:
 
 def progresso(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
     validar_id_execucao(execucao_id)
-    corpo = _objeto(corpo, ("etapa",), ("etapa",))
+    permitidos: tuple[str, ...] = ("etapa",)
+    if isinstance(corpo, dict) and "extensao_s" in corpo and _extensao_oferecida(execucao_id):
+        permitidos = ("etapa", "extensao_s")
+    corpo = _objeto(corpo, permitidos, ("etapa",))
     etapa = corpo.get("etapa")
     if etapa not in ETAPAS:
         raise Recusa(400, "etapa: valor fora da lista")
+    pedido = corpo.get("extensao_s")
+    if "extensao_s" in corpo and (type(pedido) is not int or not 0 <= pedido <= EXTENSAO_MAX_S):
+        raise Recusa(400, f"extensao_s: inteiro 0..{EXTENSAO_MAX_S}")
     agora = _agora(agora)
     with _transacao(agora) as tx:
         ex = _execucao_do_executor(tx, execucao_id)
+        if "extensao_s" in corpo and _oferta_extensao(ex):
+            # Absoluto e monotônico; sem aumento depois de autenticado (a VM já subiu).
+            if (ex.get("_etapa_max") or 0) < ETAPAS.index("autenticado") and ETAPAS.index(etapa) < ETAPAS.index("autenticado"):
+                ex["_extensao_s"] = max(ex["_extensao_s"], min(pedido, ex["_extensao_max_s"]))
         tx.estado["executor"]["visto_em"] = iso(agora)
         ex["estado"] = "em_execucao"
         ex["_heartbeat_em"] = iso(agora, ms=True)
@@ -1862,7 +1909,23 @@ def progresso(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
         ex["_etapa_max"] = max(ex.get("_etapa_max") or 0, ETAPAS.index(etapa))
         if etapa == "credenciais_enviadas":
             ex["credenciais_enviadas"] = True
+        if _oferta_extensao(ex):
+            return {"ok": True, "estado": ex["estado"], "extensao_s": ex["_extensao_s"]}
         return {"ok": True, "estado": ex["estado"]}
+
+
+def _extensao_oferecida(execucao_id: str) -> bool:
+    """Leitura sem trava, só para decidir se ``extensao_s`` é campo permitido (o valor é conferido
+    de novo dentro da transação). Recusa (400, como antes) só a execução ATUAL sem a oferta. Execução
+    encerrada ou desconhecida segue para a transação e recebe 409/404 como qualquer progresso: o
+    renovador precisa desses códigos para reconhecer a execução fantasma."""
+    try:
+        ex = ler_estado()[0].get("execucao_atual")
+    except Exception:  # noqa: BLE001
+        return True  # a transação decide (503 estado_ilegivel, 404, 409)
+    if isinstance(ex, dict) and ex.get("id") == execucao_id:
+        return _oferta_extensao(ex)
+    return True
 
 
 def _validar_modulos(valor) -> dict:
