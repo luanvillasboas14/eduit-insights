@@ -837,6 +837,11 @@ class FasePersistenteComSessaoProntaTest(unittest.TestCase):
         self.assertEqual(status, "parado", marcas)
         self.assertNotIn("observado canvas=sim", marcas)
 
+    def test_primeira_conferencia_sempre_registrada(self) -> None:
+        _s, marcas, _t = _rodar_persistente([_CanvasDom(bgr=_IMAGENS["edge_em_branco"])], prazo=20.0)
+        self.assertEqual([m for m in marcas if m.startswith("observado fase conectando persistente")],
+                         ["observado fase conectando persistente tela remota=nao_reconhecida"])
+
     def test_conferencias_espacadas(self) -> None:
         canvas = _CanvasDom(bgr=_IMAGENS["edge_em_branco"])
         _rodar_persistente([canvas], prazo=40.0)
