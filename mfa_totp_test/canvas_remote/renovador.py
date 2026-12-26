@@ -1067,6 +1067,20 @@ class Renovador:
         encerrada_na_api = enviar(etapa_atual) == "encerrada"
         ultimo_envio = dep.agora()
         caminho_log = dep.diretorio / f"{execucao_id}.log"
+        if encerrada_na_api:
+            # A API já confirmou o encerramento (404 ou 409 execucao_encerrada) antes do subprocesso:
+            # nenhuma prova é criada. Relato tardio `cancelada`, sem credencial; a id já está em
+            # `executadas` (reentrega ignorada) e o `concluir` segue o caminho de sempre (guardado e
+            # reenviado se não entregue). Timeout, 5xx e rede (`falha`) não entram aqui.
+            _log(f"execucao {execucao_id} encerrada na api antes de iniciar; prova nao iniciada")
+            try:
+                with open(caminho_log, "a", encoding="utf-8") as log:
+                    log.write("renovador prova_nao_iniciada encerrada_na_api=sim\n")
+            except OSError:
+                pass
+            resultado = Resultado("cancelada", "nao_executado",
+                                  resultado_da_prova([], None, modulos=modulos).modulos, None, False, 0)
+            return self._concluir(execucao_id, estado_local, resultado)
         linhas: list[str] = []
         credenciais = False
         excedeu = False
