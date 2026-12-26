@@ -82,9 +82,23 @@ Conclusões:
 
 ## Inicialização da máquina virtual
 
-- O texto exato do Windows App nesse estado não foi capturado. A detecção usa as palavras "máquina
-  virtual" e "virtual machine" (`inicializando_vm`) e "status da conexão", "iniciando" e "starting"
-  (`conectando`), sempre em elementos visíveis.
+- O texto exato do Windows App nesse estado não foi capturado. Tudo é lido só em elementos visíveis.
+  - **`inicializando_vm`** é a única fase que conta tempo para a extensão F. Ela exige três coisas:
+    - o texto cita a VM ("máquina virtual" ou "virtual machine");
+    - o mesmo texto traz um verbo de partida (iniciando, inicializando, ligando, "sendo iniciada",
+      preparando, starting, booting, waking…);
+    - não há sinal contrário na tela.
+  - **Sinais contrários:**
+    - texto da VM com termo de erro (não foi possível, falha, erro, indisponível, desalocada,
+      desligada, parada, tempo esgotado, failed, could not, unavailable, stopped, timed out…);
+    - título de erro;
+    - aviso de desconexão.
+  - **Com sinal contrário:** a VM não define fase, e a leitura traz `vm=erro` ou `vm=bloqueada`.
+  - **Texto da VM sem verbo de partida:** espera como `conectando`, sem extensão.
+  - **Demais casos:** "status da conexão", "iniciando" e "starting" fora do texto da VM continuam
+    `conectando`.
+  - **Testes:** a regra foi revisada em 26/12, com 7 mensagens de partida e 21 de erro testadas no
+    Chromium (`FaseDaMaquinaVirtualTest`).
 - No acesso manual, a inicialização já levou mais de 3 min. Isso não cabe no orçamento do login
   (180 s, com cerca de 30 s de login local e cerca de 112 s depois do recurso).
 - Com a opção ligada, a execução espera sem ação e para com motivo explícito. Não envia a senha do
