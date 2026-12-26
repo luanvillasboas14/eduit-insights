@@ -70,3 +70,35 @@ O código 124 indica timeout.
 
 Sem merge, deploy, prova real, Renovar ou Liberar. A ordem segura de implantação está em
 `PROPOSTA-PRAZOS-ABERTURA.md`, seção "Ordem segura de implantação".
+
+## Resultado da fila (conferido em 26/12)
+
+A fila terminou sozinha em 23/12 às 17:12 UTC. As cinco etapas têm marcador `.fim`, e nenhuma
+estourou o timeout.
+
+| Etapa | Duração | Testes | Resultado |
+|---|---|---|---|
+| base (`9039eae`) | 60 min (com a fila anterior) | 1078 | 3 falhas, 7 erros, 11 ignorados |
+| f (#123: #118 + #121 + F) | 64 min | 1168 (+90) | 3 falhas, 7 erros, 11 ignorados |
+| integ (#117 + #118 + C + F) | 52 min | 1235 (+157) | 3 falhas, 7 erros, 11 ignorados |
+| replay completo | 2 min | seções 1 a 5 | rc 0, sem ERRO; seções 1 a 4 idênticas às gravadas |
+| replay da integração F | 11 s | 18 casos | rc 0, 18 com as invariantes ok |
+
+### Regressões
+
+**Nenhuma.** A lista de falhas e erros é idêntica, nome por nome, nas três suítes. Todas vêm do
+ambiente de teste (a árvore enviada continha só `mfa_totp_test` e `src`) e nenhuma do código:
+
+- 6 erros `OSError: cannot open resource` em `test_canvas_login_actions`: falta a fonte do Windows
+  na imagem.
+- 1 erro de importação em `test_probe_origin`: falta `lab/session/mock_siaa.py`, fora da árvore
+  enviada.
+- 1 falha em `test_ciclo_vida_executor`: falta `linux/executor/tests/test_ciclo_vida.sh`, fora da
+  árvore enviada.
+- 2 falhas em `test_prova_producao`: falta `restaurar_processo.ps1`, que é de Windows.
+
+### Pontos conferidos nos replays
+
+- **Sinais:** na imagem Linux aparece SIGINT antes de SIGTERM. Uma prova travada recebe SIGINT em
+  960 s, ou seja, 720 + 240. Quando a prova ignora o SIGINT, vem o SIGTERM em 968 s.
+- **Episódio reavaliado:** o limite herdado de 2 vale em todas as combinações.

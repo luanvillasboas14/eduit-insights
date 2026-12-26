@@ -1,6 +1,6 @@
 # Saída do replay (imagem Linux do executor, --network none, 23/12)
 
-API: `src/renovacao.py` da main. Renovador: `9039eae` (base implantada). Gerado por `ops/replay_prazos_abertura.py`.
+API: `src/renovacao.py` da main. Renovador: `9039eae` (base implantada). Gerado por `ops/replay_prazos_abertura.py` (seções 1 a 5).
 
 ## 1. Abertura: um Renovar automático por cenário (código real, relógio simulado)
 ### normal
@@ -126,4 +126,40 @@ API: `src/renovacao.py` da main. Renovador: `9039eae` (base implantada). Gerado 
 - D: 1 tentativa(s) [+0.0min] vivos=['academico', 'financeiro'] última=concluida/None evid=desconhecido bloqueado=None próxima=nenhuma
 - E: 1 tentativa(s) [+0.0min] vivos=['academico', 'financeiro'] última=concluida/None evid=desconhecido bloqueado=None próxima=nenhuma
 - F: 1 tentativa(s) [+0.0min] vivos=['academico', 'financeiro'] última=concluida/None evid=desconhecido bloqueado=None próxima=nenhuma
+
+## 5. Episódio reavaliado na abertura (limite herdado de 2 tentativas, código real)
+### véspera: coleta lenta (Acadêmico publicado, Financeiro cortado) às 20:00
+- abertura com a mesma falha repetível (tela desconhecida):
+  - A: véspera 1 tent. bloq=True | abertura 2 tent. [+0.1min, +6.0min] reavaliado=sim (limite 2) vivos=[] última=falhou/tela_desconhecida bloqueado=True próxima=revisar_e_liberar
+  - C: véspera 1 tent. bloq=None | abertura 3 tent. [+0.1min, +6.0min, +21.9min] reavaliado=nao vivos=[] última=falhou/tela_desconhecida bloqueado=True próxima=revisar_e_liberar
+  - F: véspera 1 tent. bloq=None | abertura 3 tent. [+0.1min, +6.0min, +21.9min] reavaliado=nao vivos=[] última=falhou/tela_desconhecida bloqueado=True próxima=revisar_e_liberar
+- abertura com coleta lenta outra vez:
+  - A: véspera 1 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=['academico'] última=falhou/coleta_falhou bloqueado=True próxima=revisar_e_liberar
+  - C: véspera 1 tent. bloq=None | abertura 1 tent. [+0.1min] reavaliado=nao vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+  - F: véspera 1 tent. bloq=None | abertura 1 tent. [+0.1min] reavaliado=nao vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+- abertura com VM 200 s + reconexão:
+  - A: véspera 1 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=[] última=falhou/prazo_excedido bloqueado=True próxima=revisar_e_liberar
+  - C: véspera 1 tent. bloq=None | abertura 1 tent. [+0.1min] reavaliado=nao vivos=[] última=falhou/prazo_excedido bloqueado=True próxima=revisar_e_liberar
+  - F: véspera 1 tent. bloq=None | abertura 1 tent. [+0.1min] reavaliado=nao vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+- abertura normal:
+  - A: véspera 1 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+  - C: véspera 1 tent. bloq=None | abertura 1 tent. [+0.1min] reavaliado=nao vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+  - F: véspera 1 tent. bloq=None | abertura 1 tent. [+0.1min] reavaliado=nao vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+### véspera: tela desconhecida persistente às 20:00 (3 tentativas gastas)
+- abertura com a mesma falha repetível (tela desconhecida):
+  - A: véspera 3 tent. bloq=True | abertura 2 tent. [+0.1min, +6.0min] reavaliado=sim (limite 2) vivos=[] última=falhou/tela_desconhecida bloqueado=True próxima=revisar_e_liberar
+  - C: véspera 3 tent. bloq=True | abertura 2 tent. [+0.1min, +6.0min] reavaliado=sim (limite 2) vivos=[] última=falhou/tela_desconhecida bloqueado=True próxima=revisar_e_liberar
+  - F: véspera 3 tent. bloq=True | abertura 2 tent. [+0.1min, +6.0min] reavaliado=sim (limite 2) vivos=[] última=falhou/tela_desconhecida bloqueado=True próxima=revisar_e_liberar
+- abertura com coleta lenta outra vez:
+  - A: véspera 3 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=['academico'] última=falhou/coleta_falhou bloqueado=True próxima=revisar_e_liberar
+  - C: véspera 3 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+  - F: véspera 3 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+- abertura com VM 200 s + reconexão:
+  - A: véspera 3 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=[] última=falhou/prazo_excedido bloqueado=True próxima=revisar_e_liberar
+  - C: véspera 3 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=[] última=falhou/prazo_excedido bloqueado=True próxima=revisar_e_liberar
+  - F: véspera 3 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+- abertura normal:
+  - A: véspera 3 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+  - C: véspera 3 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
+  - F: véspera 3 tent. bloq=True | abertura 1 tent. [+0.1min] reavaliado=sim (limite 2) vivos=['academico', 'financeiro'] última=concluida/None bloqueado=None próxima=nenhuma
 
