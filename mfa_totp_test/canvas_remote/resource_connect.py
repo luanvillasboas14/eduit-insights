@@ -455,7 +455,7 @@ def open_resource(page, expected: str, deadline: float, *, mark) -> tuple[str, s
                 frase = _html_em_espera(page)
                 leitura = rx.ler(page) if reconexao else None
                 if reconexao and not frase and leitura:
-                    frase = leitura.get("fase") or ""
+                    frase = rx.fase_efetiva(leitura)
                 if frase:
                     if frase != html_visto:
                         mark(f"observado html={frase} canvas=nao")
