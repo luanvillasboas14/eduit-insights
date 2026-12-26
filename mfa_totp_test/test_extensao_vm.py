@@ -265,7 +265,7 @@ class RenovadorTest(Base):
                 if chave not in env:
                     os.environ.pop(chave, None)
             ren.ciclo()
-        return api, proc, self.iniciados[-1]
+        return api, proc, (self.iniciados[-1] if self.iniciados else None)
 
     def test_desligada_com_oferta_da_api_e_identica(self) -> None:
         api, proc, (argv, filho) = self._executar({}, {"extensao_max_s": 240},
@@ -334,9 +334,10 @@ class RenovadorTest(Base):
         self.assertEqual(max(api.pedidos()), 60)
 
     def test_execucao_fantasma_continua_cancelada(self) -> None:
-        api, proc, _i = self._executar(_FC, _OFERTA,
-                                       _P10_OK[:3], confirma="encerrada")
-        self.assertTrue(proc.sinais)
+        # Encerrada já no primeiro progresso: a prova nem é criada (fix/execucao-fantasma).
+        api, proc, iniciado = self._executar(_FC, _OFERTA, _P10_OK[:3], confirma="encerrada")
+        self.assertIsNone(iniciado)
+        self.assertEqual(proc.sinais, [])
         self.assertEqual(api.conclusao()["estado"], "cancelada")
 
     def test_com_c_os_prazos_somam(self) -> None:
@@ -356,6 +357,17 @@ class RenovadorTest(Base):
         self.assertEqual(api.guardado, 120)  # a API guardou, mas sem o arquivo nada se estende aqui
         self.assertTrue(720 <= proc.sinal_em < 720 + 4 * 25, proc.sinal_em)
         self.assertEqual(sum(1 for c in api.chamadas if c[0] == "concluir"), 1)
+
+    def test_fantasma_no_primeiro_progresso_com_f_nao_cria_prova_nem_deixa_arquivo(self) -> None:
+        api = _ApiExt(sondar={"acao": "renovar", "execucao_id": _EXEC, **_OFERTA}, confirma="encerrada",
+                      concluir="recusado")
+        ren = self.renovador(api, _Proc(_Relogio(), _P10_OK, 0))
+        with patch.dict(os.environ, _FC):
+            self.assertEqual(ren.ciclo(), "cancelada")
+        self.assertEqual(self.iniciados, [])
+        self.assertEqual(api.conclusao()["estado"], "cancelada")
+        self.assertFalse((self.dir / f"{_EXEC}.extensao").exists())
+        self.assertFalse((self.dir / "atual.json").exists())
 
     def test_oferta_sobre_perfil_a_e_ignorada(self) -> None:
         # Versões misturadas e ativação parcial: em todos, o perfil negociado é A.

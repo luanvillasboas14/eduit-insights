@@ -1078,6 +1078,11 @@ class Renovador:
                     log.write("renovador prova_nao_iniciada encerrada_na_api=sim\n")
             except OSError:
                 pass
+            if arquivo_ext is not None:
+                try:
+                    arquivo_ext.unlink()
+                except OSError:
+                    pass
             resultado = Resultado("cancelada", "nao_executado",
                                   resultado_da_prova([], None, modulos=modulos).modulos, None, False, 0)
             return self._concluir(execucao_id, estado_local, resultado)
