@@ -611,7 +611,9 @@ class ExecucaoFantasmaTest(Base):
             return "encerrada" if len(self.etapas()) > self.depois_de else "ok"
 
     def test_encerrada_antes_das_credenciais_interrompe_e_nao_reexecuta(self):
-        api = self.ApiQueEncerra(0, sondar={"acao": "renovar", "execucao_id": _EXEC}, concluir="recusado")
+        # depois_de=1: o primeiro progresso passa; a API encerra no segundo (a prova já existe).
+        # Com depois_de=0 a prova nem é criada (FantasmaAntesDeIniciarTest).
+        api = self.ApiQueEncerra(1, sondar={"acao": "renovar", "execucao_id": _EXEC}, concluir="recusado")
         proc = ProcessoFalso(_P10_OK[:3], travar=True)
         r = self.renovador(api, proc, espera_sigint_s=0.2, espera_sigterm_s=0.2, espera_sigkill_s=0.2)
         self.assertEqual(r.ciclo(), "cancelada")
@@ -628,7 +630,7 @@ class ExecucaoFantasmaTest(Base):
         self.assertNotIn("interrompida", api.nomes())
 
     def test_encerrada_com_concluir_nao_entregue_guarda_e_reenvia_sem_reexecutar(self):
-        api = self.ApiQueEncerra(0, sondar={"acao": "renovar", "execucao_id": _EXEC}, concluir="tentar")
+        api = self.ApiQueEncerra(1, sondar={"acao": "renovar", "execucao_id": _EXEC}, concluir="tentar")
         proc = ProcessoFalso(_P10_OK[:3], travar=True)
         r = self.renovador(api, proc, espera_sigint_s=0.2, espera_sigterm_s=0.2, espera_sigkill_s=0.2)
         r.ciclo()
@@ -672,6 +674,102 @@ class ExecucaoFantasmaTest(Base):
             api = rv.ApiRenovacao(_URL_PRODUCAO_PUBLICACAO, _TOKEN, post=lambda *a, c=codigo, e=erro, **k: Resposta(c, e))
             self.assertEqual(api.progresso(_EXEC, "navegador"), esperado, (codigo, erro))
 
+
+
+class _Resposta:
+    def __init__(self, codigo, erro=None):
+        self.status_code = codigo
+        self._erro = erro
+
+    def json(self):
+        return {"error": self._erro} if self._erro else {"ok": True}
+
+
+class FantasmaAntesDeIniciarTest(Base):
+    """Primeiro ``progresso`` (antes do subprocesso) com a API já tendo encerrado a execução.
+
+    Usa o ``ApiRenovacao`` REAL com um ``post`` falso: cada caso é a resposta HTTP do primeiro
+    progresso; os demais POSTs (concluir/interrompida) respondem pelo parâmetro ``final``."""
+
+    def _api(self, primeiro, final=(409, "execucao_encerrada")):
+        chamadas = []
+
+        def post(url, json=None, **_k):
+            rota = url.rsplit("/", 1)[-1]
+            chamadas.append((rota, json))
+            if rota == "progresso" and sum(1 for r, _ in chamadas if r == "progresso") == 1:
+                if isinstance(primeiro, BaseException):
+                    raise primeiro
+                return _Resposta(*primeiro)
+            if rota == "progresso":
+                return _Resposta(200)
+            return _Resposta(*final)
+
+        return rv.ApiRenovacao(_URL_PRODUCAO_PUBLICACAO, _TOKEN, post=post), chamadas
+
+    def test_404_ou_409_encerrada_no_primeiro_progresso_nao_cria_subprocesso(self):
+        for primeiro in ((404, "execucao_desconhecida"), (409, "execucao_encerrada")):
+            with self.subTest(primeiro=primeiro):
+                self.iniciados.clear()
+                for f in self.dir.iterdir():
+                    f.unlink()
+                api, chamadas = self._api(primeiro)
+                r = self.renovador(api, ProcessoFalso(_P10_OK, 0))
+                self.assertEqual(r.executar(_EXEC), "cancelada")
+                self.assertEqual(self.iniciados, [], "subprocesso criado para execucao encerrada")
+                corpo = [c for rota, c in chamadas if rota == "concluir"][-1]
+                self.assertEqual((corpo["estado"], corpo["erro"], corpo["credenciais_enviadas"]),
+                                 ("cancelada", None, False))
+                self.assertEqual([c["etapa"] for rota, c in chamadas if rota == "progresso"], ["preparacao"])
+                # concluir recusado (409) é definitivo: não sobra estado local; a id fica registrada.
+                self.assertFalse((self.dir / "atual.json").exists())
+                self.assertTrue(r.ja_executada(_EXEC))
+                self.assertIn("prova nao iniciada", self.saida.getvalue())
+
+    def test_timeout_503_500_e_nao_atribuida_seguem_como_hoje(self):
+        import requests
+        for primeiro in (requests.Timeout("lento"), ConnectionError("rede"), (503, "estado_ilegivel"),
+                         (500, None), (409, "execucao_nao_atribuida")):
+            with self.subTest(primeiro=repr(primeiro)):
+                self.iniciados.clear()
+                for f in self.dir.iterdir():
+                    f.unlink()
+                api, _c = self._api(primeiro, final=(200,))
+                r = self.renovador(api, ProcessoFalso(_P10_OK, 0))
+                self.assertEqual(r.executar(_EXEC), "concluida")
+                self.assertEqual(len(self.iniciados), 1)
+
+    def test_concluir_nao_entregue_fica_guardado_e_reenvia_sem_criar_subprocesso(self):
+        api, chamadas = self._api((404, "execucao_desconhecida"), final=(503, "estado_ilegivel"))
+        r = self.renovador(api, ProcessoFalso(_P10_OK, 0))
+        self.assertEqual(r.executar(_EXEC), "cancelada")
+        atual = json.loads((self.dir / "atual.json").read_text(encoding="utf-8"))
+        self.assertEqual((atual["fase"], atual["resultado"]["estado"]), ("concluindo", "cancelada"))
+        # Reinício do renovador: reenvia a MESMA conclusão; nunca inicia a prova.
+        api2, chamadas2 = self._api((200,), final=(409, "execucao_encerrada"))
+        r2 = self.renovador(api2, ProcessoFalso(_P10_OK, 0))
+        self.assertTrue(r2.resolver_pendente())
+        self.assertEqual([rota for rota, _ in chamadas2], ["concluir"])
+        self.assertFalse((self.dir / "atual.json").exists())
+        self.assertEqual(self.iniciados, [])
+
+    def test_reentrega_da_mesma_atribuicao_nao_roda(self):
+        api, _c = self._api((409, "execucao_encerrada"))
+        api.sondar = lambda *_a: {"acao": "renovar", "execucao_id": _EXEC}
+        r = self.renovador(api, ProcessoFalso(_P10_OK, 0))
+        self.assertEqual(r.ciclo(), "cancelada")
+        self.assertEqual(r.ciclo(), "reentrega")
+        self.assertEqual(self.iniciados, [])
+
+    def test_encerrada_no_segundo_progresso_ainda_interrompe_antes_da_credencial(self):
+        # Caminho já existente: a prova chegou a iniciar; a API encerra depois.
+        api = ExecucaoFantasmaTest.ApiQueEncerra(1, sondar={"acao": "renovar", "execucao_id": _EXEC},
+                                                 concluir="recusado")
+        proc = ProcessoFalso(_P10_OK[:3], travar=True)
+        r = self.renovador(api, proc, espera_sigint_s=0.2, espera_sigterm_s=0.2, espera_sigkill_s=0.2)
+        self.assertEqual(r.ciclo(), "cancelada")
+        self.assertEqual(len(self.iniciados), 1)
+        self.assertTrue(proc.sinais)
 
 class SegredoTest(Base):
     def test_cliente_http_nao_vaza_token_nem_excecao(self):
