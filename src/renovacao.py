@@ -493,11 +493,10 @@ def _anexar_execucoes(execs: list[dict], agora: datetime) -> None:
     if not execs:
         return
     path = execucoes_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        for ex in execs:
-            linha = {**execucao_publica(ex), "registrado_em": iso(agora, ms=True)}
-            fh.write(json.dumps(linha, ensure_ascii=True, sort_keys=True) + "\n")
+    # Este histórico diz se há recusa de credencial em aberto: não pode se perder numa queda.
+    conexao.anexar_duravel(path, "".join(
+        json.dumps({**execucao_publica(ex), "registrado_em": iso(agora, ms=True)}, ensure_ascii=True, sort_keys=True) + "\n"
+        for ex in execs))
     try:
         linhas = path.read_text(encoding="utf-8").splitlines()
     except OSError:
