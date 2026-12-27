@@ -36,7 +36,7 @@ from src.siaa_http_client import (
     _ajax_headers,
     _load_cookie_header,
 )
-from src import session_store
+from src import conexao, session_store
 
 load_project_env()
 
@@ -1080,11 +1080,8 @@ def _append_history(resultados: list[dict], *, ciclos: int = 0) -> None:
         _HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
 
         escrever_cabecalho = not _HISTORY_FILE.exists() or _HISTORY_FILE.stat().st_size == 0
-        with _HISTORY_FILE.open("a", encoding="utf-8") as fh:
-            if escrever_cabecalho:
-                fh.write(_HISTORY_HEADER + "\n")
-            for linha in novas_linhas:
-                fh.write(linha + "\n")
+        cabecalho = [_HISTORY_HEADER] if escrever_cabecalho else []
+        conexao.anexar_duravel(_HISTORY_FILE, "".join(f"{linha}\n" for linha in [*cabecalho, *novas_linhas]))
 
         # Cap de tamanho: corta a cada 50 ciclos ou sempre que ultrapassar o limite.
         if ciclos % 50 == 0:
