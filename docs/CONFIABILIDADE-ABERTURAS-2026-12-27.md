@@ -8,7 +8,7 @@ Trabalho offline depois da implantação do #135. **Nada mudou em produção:** 
 O #132 foi atualizado sobre o executor implantado (`194b072`). A diferença são 4 arquivos. A dependência da API (#133) já está em produção.
 
 **Simulação [S]:** renovador e API reais, com 3 logs reais (login completo, só login local, sessão reaproveitada). O renovador
-morre em cada ponto relevante, volta, e o dia segue até a abertura seguinte. Foram 541 quedas em 5 modos: normal, um aviso
+morre em cada ponto relevante, volta, e o dia segue até a abertura seguinte. Foram 630 quedas em 5 modos: normal, um aviso
 perdido, registro local perdido, servidor inteiro fora por 5 min e a mesma queda todo dia.
 
 | Momento da queda | No mesmo dia | Na abertura seguinte |
@@ -22,12 +22,15 @@ perdido, registro local perdido, servidor inteiro fora por 5 min e a mesma queda
 - **Duplicidade: nenhuma.** Nunca houve segunda execução no dia da queda.
 - **Trava residual:** 33 de 33 testes de ciclo de vida em Linux, e os ensaios anteriores em contêineres reais continuam válidos
   (os scripts não mudaram).
-- **Mesma queda todo dia:** se for sempre antes do login, a API tenta por 6 aberturas e para. Se for durante o login, para no primeiro dia.
+- **Mesma queda todo dia:** se for sempre antes do login, a API tenta por 6 aberturas e para. Se for durante o login, para no primeiro
+  dia. Se for depois do login aceito, tenta uma vez por dia (6 a 7 autenticações em 7 aberturas).
 
 **Defeito encontrado e corrigido no #132.** Com a API fora desde o começo do login, a queda ficava registrada "sem credencial" e a
 abertura seguinte autenticava sem revisão. Agora, ao voltar, o renovador reenvia as etapas guardadas no log antes de avisar a
 interrupção. Usa só o contrato atual e não inicia prova. Conferido antes e depois com a mesma simulação: 21 de 21 quedas com
 credencial não eram registradas; depois, 14 de 14 foram.
+
+**Testes:** 78 suítes do executor no Linux local, 1270 testes. Restam falhas em 3 suítes, idênticas no código implantado: fonte do Windows, PowerShell e versão do Tesseract da imagem de teste.
 
 **Limites**
 - A abertura do dia da queda é perdida, mesmo quando a queda foi antes do login.
