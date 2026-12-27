@@ -161,6 +161,19 @@ PRIORIDADE_ENV = "SIAA_RENOVACAO_PRIORIDADE_ACADEMICO"
 MODULO_PRIORITARIO = "academico"
 LIMITE_SO_SECUNDARIO = 1
 
+# Classificação técnica do recurso (26/12/2026; desligada por padrão; só vale com a repetição ligada).
+# Uma falha do Windows App DEPOIS do login local comprovadamente concluído e ANTES de qualquer
+# credencial do recurso (desconexão, canvas indisponível, VM inicializando, conexão parada) não é
+# autenticação recusada nem incerta. Com a opção ligada, a atribuição oferece ``classificacao_tecnica``
+# e só essas execuções podem relatar ``autenticacao_local``/``falha_tecnica`` na evidência. A classe
+# ``tecnica_recurso`` repete uma vez por episódio, dentro do orçamento e das esperas de sempre: nenhum
+# limite de autenticação ou de tentativa muda. Recusas, incertezas, prazo duro e falha de login com
+# credencial do recurso ou do remoto continuam bloqueando como antes.
+CLASSIFICACAO_TECNICA_ENV = "SIAA_RENOVACAO_CLASSIFICACAO_TECNICA"
+FALHAS_TECNICAS = ("desconectado", "canvas_indisponivel", "vm_inicializando", "conectando")
+ERROS_TECNICOS_RECURSO = ("canvas_indisponivel", "prazo_excedido")
+LIMITE_TECNICA_RECURSO = 1
+
 
 def prazos_c_ativos() -> bool:
     return os.environ.get(PRAZOS_C_ENV, "").strip() == "1"
@@ -195,6 +208,10 @@ def repeticao_ativa() -> bool:
 
 def repeticao_tecnica_ativa() -> bool:
     return repeticao_ativa() and os.environ.get(REPETICAO_TECNICA_ENV, "").strip() == "1"
+def classificacao_tecnica_ativa() -> bool:
+    return repeticao_ativa() and os.environ.get(CLASSIFICACAO_TECNICA_ENV, "").strip() == "1"
+
+
 def prioridade_ativa() -> bool:
     return repeticao_ativa() and os.environ.get(PRIORIDADE_ENV, "").strip() == "1"
 
@@ -805,6 +822,9 @@ def _modulos_vazios(extra=()) -> dict:
 
 def _nova_execucao(tipo: str, modulos: list[str], motivo: str, agora: datetime, episodio_id: str | None) -> dict:
     ex = _nova_execucao_base(tipo, modulos, motivo, agora, episodio_id)
+    if classificacao_tecnica_ativa():
+        # Oferta gravada na criação: desligar a opção no meio não a retira desta execução.
+        ex["_classificacao_tecnica"] = True
     if prazos_c_ativos():
         ex["_prazo_s"] = PRAZO_C_S  # só com a opção ligada: desligada, a execução é idêntica à anterior
     if extensao_vm_ativa() and ex.get("_prazo_s") == PRAZO_C_S:
@@ -1008,6 +1028,10 @@ def _classe_repeticao(ex: dict, dados: dict) -> str | None:
         return None
     erro = ex.get("erro")
     ev = ex.get("evidencia") or {}
+    if (erro in ERROS_TECNICOS_RECURSO and ex.get("_classificacao_tecnica") is True
+            and classificacao_tecnica_ativa() and ev.get("etapa") == "login_local"
+            and ev.get("autenticacao_local") == "concluida" and ev.get("falha_tecnica") in FALHAS_TECNICAS):
+        return "tecnica_recurso"
     if erro in REPETIVEIS_SEM_CREDENCIAL:
         # Só com evidência explícita de que nenhuma credencial saiu na etapa afetada, e com a
         # etapa identificada. Sem etapa, ou com dúvida sobre o envio, não repete.
@@ -1033,15 +1057,15 @@ def _repetir_modulo(ep: dict, ex: dict, m: str, dados: dict, agora: datetime, re
     if classe is None:
         return False
     orc = ep["orcamento"]
-    limites = {"coleta_302": LIMITE_COLETA_302, "totp": LIMITE_TOTP}
+    limites = {"coleta_302": LIMITE_COLETA_302, "totp": LIMITE_TOTP, "tecnica_recurso": LIMITE_TECNICA_RECURSO}
     if orc["execucoes"] >= orc["limite"]:
         reservas["sem_orcamento"] = True
         return False
     if classe in limites and classe not in reservas:
-        if orc[classe] >= limites[classe]:
+        if orc.get(classe, 0) >= limites[classe]:
             reservas["sem_orcamento"] = True
             return False
-        orc[classe] += 1
+        orc[classe] = orc.get(classe, 0) + 1
         reservas[classe] = True
     if classe == "coleta_tecnica" and classe not in reservas:
         vistas, atual = orc.get("falhas_tecnicas") or [], _assinatura_tecnica(ex)
@@ -1867,6 +1891,8 @@ def _resposta_renovar(ex: dict) -> dict:
     resposta = {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": _prazo_da_execucao(ex), "modulos": _solicitados(ex)}
     if _oferta_extensao(ex):
         resposta["extensao_max_s"] = ex["_extensao_max_s"]
+    if ex.get("_classificacao_tecnica") is True:
+        resposta["classificacao_tecnica"] = True
     return resposta
 
 
@@ -1972,7 +1998,8 @@ def _validar_evidencia(valor) -> dict:
         return {"credencial_na_etapa": "desconhecido", "etapa": "desconhecida"}
     if not isinstance(valor, dict):
         raise Recusa(400, "evidencia: deve ser um objeto")
-    extras = sorted(set(valor) - {"credencial_na_etapa", "etapa", "relogio_verificado", "codigo_novo"})
+    extras = sorted(set(valor) - {"credencial_na_etapa", "etapa", "relogio_verificado", "codigo_novo",
+                                  "autenticacao_local", "falha_tecnica"})
     if extras:
         raise Recusa(400, "evidencia: campo nao permitido")
     cred = valor.get("credencial_na_etapa", "desconhecido")
@@ -1987,6 +2014,14 @@ def _validar_evidencia(valor) -> dict:
             if type(valor[campo]) is not bool:
                 raise Recusa(400, f"evidencia.{campo}: deve ser booleano")
             saida[campo] = valor[campo]
+    tecnicos = {"autenticacao_local", "falha_tecnica"} & set(valor)
+    if tecnicos:
+        # Os dois juntos, com valores da lista. A oferta da execução é conferida em ``concluir``.
+        if tecnicos != {"autenticacao_local", "falha_tecnica"} or valor["autenticacao_local"] != "concluida" \
+                or valor["falha_tecnica"] not in FALHAS_TECNICAS:
+            raise Recusa(400, "evidencia: classificacao tecnica invalida")
+        saida["autenticacao_local"] = "concluida"
+        saida["falha_tecnica"] = valor["falha_tecnica"]
     return saida
 
 
@@ -2023,6 +2058,9 @@ def concluir(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
                 if atual is not None and atual["id"] == execucao_id and atual.get("relato_tardio") is None:
                     atual["relato_tardio"] = relatado
             raise
+        if "falha_tecnica" in evidencia and ex.get("_classificacao_tecnica") is not True:
+            # Sem oferta nesta execução: como a API anterior, campo não permitido.
+            raise Recusa(400, "evidencia: campo nao permitido")
         tx.estado["executor"]["visto_em"] = iso(agora)
         cred = cred or ex["credenciais_enviadas"]
         solicitados = _solicitados(ex)
