@@ -153,6 +153,17 @@ def diretorio_renovacao() -> Path:
     return diretorio_estado() / "renovacao"
 
 
+def _sincronizar_diretorio(diretorio: Path) -> None:
+    """Sem isto, uma queda do servidor pode desfazer o ``replace`` e a execução pareceria nunca iniciada."""
+    if sys.platform == "win32":
+        return
+    fd = os.open(str(diretorio), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def gravar_atomico(caminho: Path, texto: str) -> None:
     caminho.parent.mkdir(parents=True, exist_ok=True)
     tmp = caminho.with_name(f".{caminho.name}.{os.getpid()}.tmp")
@@ -163,6 +174,7 @@ def gravar_atomico(caminho: Path, texto: str) -> None:
     finally:
         os.close(fd)
     os.replace(tmp, caminho)
+    _sincronizar_diretorio(caminho.parent)
 
 
 def id_executor(diretorio: Path) -> str:

@@ -7,7 +7,9 @@ services:
       dockerfile: linux/executor/Dockerfile
     init: true
     shm_size: 1gb
-    restart: "no"
+    # Volta sozinho depois de reboot ou queda do servidor. Uma parada manual (docker stop, Stop do
+    # EasyPanel) continua parada. Um segundo executor não sobe: o flock de /estado recusa.
+    restart: unless-stopped
     # Encerramento ordenado do supervisor (sessao_virtual.sh). Pior caso, com cada processo
     # ignorando o SIGTERM: renovador 6 s + abrir_chrome 4 s + Chromium 14 s + noVNC 4 s +
     # x11vnc 4 s + Xvfb 5 s = 37 s (GRACE_TOTAL em lib_sessao.sh). O caso normal leva poucos segundos. Sem isto o
