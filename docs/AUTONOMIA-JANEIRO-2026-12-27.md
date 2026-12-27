@@ -129,7 +129,9 @@ Execuções em 7 dias de falha repetida; a coluna "depois" usa #130 + #131 + #13
 - **Consulta:** a consulta final é HTTP e não usa OCR. Só foi testado o que está nas capturas.
 - Detalhe: [`bench_ocr_110_saida.md`](../ops/bench_ocr_110_saida.md).
 
-## 6. Prova supervisionada: pronta, não executada
+## 6. Prova supervisionada: executada às 10:05, com sucesso
+
+Resultado: [`PROVA-CANDIDATO-JANEIRO-2026-12-27.md`](PROVA-CANDIDATO-JANEIRO-2026-12-27.md).
 
 Roteiro em [`ops/prova-128-130`](../ops/prova-128-130): gerar, validar, backup, pré-verificação, executar, acompanhar, encerrar.
 

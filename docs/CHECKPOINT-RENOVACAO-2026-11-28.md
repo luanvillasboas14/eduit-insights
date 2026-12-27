@@ -1499,6 +1499,7 @@ Relatório: [`AUTONOMIA-JANEIRO-2026-12-27.md`](AUTONOMIA-JANEIRO-2026-12-27.md)
 - **#132:** volta sozinho após reboot ou queda. **#133:** queda durante o login espera uma pessoa; históricos com `fsync`. **#134:** limite
   opcional da desconexão persistente. Todos rascunhos.
 - **Dependência:** ligar a classificação técnica na API antes do executor novo.
-- **Prova #128 + #130:** pacote e roteiro prontos, com a recomendação de incluir o #110. Não executada.
+- **Prova #128 + #130:** pacote e roteiro prontos, com a recomendação de incluir o #110.
 - **Revisão da tarde:** progresso remoto com evidência local corrigido em #130, #131, #133 e #134; o pacote da prova passou a `18842ad`
   (§4.1 do relatório).
+- **Prova única executada:** `rc=0`, 282 s, dois módulos com HTTP 200, publicação 0. [Relatório](PROVA-CANDIDATO-JANEIRO-2026-12-27.md). Próximo passo: a API.
