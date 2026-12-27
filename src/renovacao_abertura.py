@@ -77,9 +77,10 @@ def autenticacao_em_aberto(execucoes: list[dict]) -> bool:
                 ev.get("credencial_na_etapa") == "nao" and ev.get("etapa") == "login_remoto"):
             # "nao" em ``login_local`` com credencial enviada é contraditório: conta como pendente.
             pendente = True
-        elif ex.get("credenciais_enviadas") and ex.get("login") != "ok" and ev.get("credencial_na_etapa") != "nao" and (
-                "login_remoto" in (ev.get("etapa"), (ex.get("ultimo_progresso") or {}).get("etapa"))):
-            # Falha técnica ou de prazo já no login remoto, sem confirmação da credencial.
+        elif ex.get("credenciais_enviadas") and (ev.get("etapa") == "login_remoto" or r.chegou_ao_remoto(ex)) and not (
+                ev.get("credencial_na_etapa") == "nao" and ev.get("etapa") == "login_remoto"):
+            # Chegou ao login remoto e nada confirma o destino da credencial. Evidência só da etapa local
+            # contradiz o progresso e não absolve.
             pendente = True
     return pendente
 

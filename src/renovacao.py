@@ -365,6 +365,8 @@ def _validar_execucao(ex) -> None:
     _checar(ex.get("episodio_id") is None or bool(_EP_ID_RE.match(str(ex.get("episodio_id")))))
     _checar(ex.get("proxima_acao") in PROXIMAS_ACOES)
     _checar(ex.get("_etapa_max") is None or (type(ex.get("_etapa_max")) is int and 0 <= ex["_etapa_max"] < len(ETAPAS)))
+    vistas = ex.get("etapas_vistas") if ex.get("_vistas") is None else ex["_vistas"]
+    _checar(vistas is None or (isinstance(vistas, list) and all(e in ETAPAS for e in vistas)))
     _checar(ex.get("_prazo_s") is None or (type(ex.get("_prazo_s")) is int and ex["_prazo_s"] in (PRAZO_S, PRAZO_C_S)))
     _checar(("_extensao_max_s" in ex) == ("_extensao_s" in ex))
     if "_extensao_max_s" in ex:
@@ -488,7 +490,8 @@ def _anexar_execucoes(execs: list[dict], agora: datetime) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         for ex in execs:
-            linha = {**execucao_publica(ex), "registrado_em": iso(agora, ms=True)}
+            linha = {**execucao_publica(ex), "registrado_em": iso(agora, ms=True),
+                     "etapas_vistas": sorted(etapas_vistas(ex), key=ETAPAS.index)}
             fh.write(json.dumps(linha, ensure_ascii=True, sort_keys=True) + "\n")
     try:
         linhas = path.read_text(encoding="utf-8").splitlines()
@@ -861,6 +864,7 @@ def _nova_execucao_base(tipo: str, modulos: list[str], motivo: str, agora: datet
         "_atribuida_em": None,
         "_heartbeat_em": None,
         "_etapa_max": None,
+        "_vistas": [],
     }
 
 
@@ -1021,12 +1025,30 @@ def _assinatura_tecnica(ex: dict) -> str:
     return "+".join(falhos) or "antes_da_coleta"
 
 
+def etapas_vistas(ex: dict) -> set[str]:
+    """Todas as etapas informadas nesta execução, em qualquer ordem. A última não basta: ``finalizando`` e
+    ``credenciais_enviadas`` sobrescrevem ``login_remoto``. Registro antigo só tem a última."""
+    vistas = ex.get("etapas_vistas") if ex.get("_vistas") is None else ex["_vistas"]
+    return {e for e in [*(vistas or []), (ex.get("ultimo_progresso") or {}).get("etapa")] if e in ETAPAS}
+
+
+def autenticou(ex: dict) -> bool:
+    """Login aceito, segundo o próprio executor. ``finalizando`` não prova nada: o executor o envia antes de
+    qualquer relato final, com ou sem login."""
+    return ex.get("login") == "ok" or any(
+        ETAPA_AUTENTICADO <= ETAPAS.index(e) < ETAPAS.index("finalizando") for e in etapas_vistas(ex))
+
+
+def chegou_ao_remoto(ex: dict) -> bool:
+    return "login_remoto" in etapas_vistas(ex) or autenticou(ex)
+
+
 def _tecnica_coerente(ex: dict, ev: dict) -> bool:
     """O relato técnico só vale se o resto dele concorda: login não concluído, credencial local enviada,
-    nada depois do recurso e nenhum módulo executado. Contradição nunca repete."""
+    login remoto nunca alcançado e nenhum módulo executado. Contradição nunca repete."""
     return (ex.get("login") == "falhou" and ex.get("credenciais_enviadas") is True
             and ev.get("credencial_na_etapa") == "sim"
-            and (ex.get("_etapa_max") or 0) < ETAPA_AUTENTICADO
+            and not chegou_ao_remoto(ex)
             and all((ex["modulos"].get(m) or {}).get(c, "nao_executada") == "nao_executada"
                     for m in _solicitados(ex) for c in ("coleta", "publicacao")))
 
@@ -1946,6 +1968,7 @@ def progresso(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
         ex["_heartbeat_em"] = iso(agora, ms=True)
         ex["ultimo_progresso"] = {"etapa": etapa, "em": iso(agora, ms=True)}
         ex["_etapa_max"] = max(ex.get("_etapa_max") or 0, ETAPAS.index(etapa))
+        ex["_vistas"] = sorted(etapas_vistas(ex) | {etapa}, key=ETAPAS.index)
         if etapa == "credenciais_enviadas":
             ex["credenciais_enviadas"] = True
         if _oferta_extensao(ex):
