@@ -1,5 +1,12 @@
 # Checkpoint — renovação automática (28/11–05/12/2026)
 
+## 27/12 (tarde) — trabalho offline, produção intocada
+
+- **#132** (rascunho, `31ff87d`): atualizado sobre o #135. Simulação de 541 quedas sem nenhuma duplicidade. Corrigida uma lacuna: com a API fora durante o login, a credencial não era registrada.
+- **Indicadores:** `ops/indicadores_aberturas.py`; linha de base em `ops/aberturas-antes-do-135.md`. **Copiar os dados em 31/12 e 4/01**, antes de a produção descartar.
+- **Riscos de janeiro, por prioridade:** reinício automático, aviso fora do painel, queda diurna da sessão. Ver `CONFIABILIDADE-ABERTURAS-2026-12-27.md`.
+- **Próximo passo:** ler o relatório do observador em 28/12, depois das 08:45. Só então decidir o #132.
+
 ## 27/12 (12:45, Brasília) — API #134 e executor #135 em produção
 
 - **API:** `main` 9e577a0. **Executor:** `feat/executor-linux` 194b072, com reconexão, confirmação lenta, classificação técnica e OCR com uma thread. C e F desligadas; #132 fora.
