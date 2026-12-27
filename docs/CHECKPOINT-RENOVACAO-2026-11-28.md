@@ -1480,3 +1480,13 @@ Relatório: [`RODADA-JANEIRO-2026-12-26.md`](RODADA-JANEIRO-2026-12-26.md).
   fica para depois das sete aberturas.
 - **Próximo passo:** prova supervisionada do executor integrado, depois o plano da §9 do relatório.
 
+
+## Validação final de janeiro (27/12/2026; nada implantado)
+
+Relatório: [`VALIDACAO-JANEIRO-2026-12-27.md`](VALIDACAO-JANEIRO-2026-12-27.md).
+
+- **Servidor:** queda real de 26/12 ~22:51 a 27/12 07:50, sem OOM nem desligamento limpo. **O executor ficou parado** e
+  precisa ser religado antes da próxima abertura.
+- **Prova do #128:** não executada (executor parado). Pacote validado e pronto.
+- **#130 (executor) e #131 (API), rascunho:** corrigem repetição indevida de credencial, possível também no código implantado.
+- **#110:** 0 decisões diferentes em 2.484 leituras; ganho grande com 1 ou 2 CPUs, nenhum com 4.
