@@ -15,7 +15,10 @@ os que o renovador relata em cada versão, com a evidência de etapa que ele cal
 from __future__ import annotations
 
 import os
+import re
+import unittest
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 from src import renovacao
@@ -171,3 +174,16 @@ class ClassificacaoTecnicaTest(ab.AberturaTest):
                    {"autenticacao_local": "concluida"}):
             with self.subTest(ev=ev), self.assertRaises(Recusa):
                 renovacao._validar_evidencia({**EV_LOCAL, **ev})
+
+
+class ComposeTest(unittest.TestCase):
+    """A opção chega aos serviços que importam ``src.renovacao`` (desligada por padrão) e não ao painel."""
+
+    def test_opcao_encaminhada_desligada(self):
+        texto = (Path(__file__).resolve().parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
+        servicos = re.split(r"^  ([a-z][a-z0-9-]*):\n", texto.replace("\r\n", "\n").split("\nvolumes:\n")[0], flags=re.M)
+        blocos = {servicos[i]: servicos[i + 1] for i in range(1, len(servicos), 2)}
+        linha = f"      - {FLAG}=${{{FLAG}:-0}}\n"
+        for nome in ("keepalive", "session-api", "alertas"):
+            self.assertIn(linha, blocos[nome], nome)
+        self.assertNotIn(FLAG, blocos["insights-api"])
