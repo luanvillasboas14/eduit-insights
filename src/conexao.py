@@ -211,6 +211,21 @@ def _conexao_lock():
             handle.close()
 
 
+def anexar_duravel(path: Path, texto: str) -> None:
+    """Anexa linhas completas e só volta com elas no disco. Sem o fsync, uma queda do servidor deixa bytes
+    nulos no lugar do registro (26/12/2026). Se o arquivo termina no meio de uma linha, começa outra, para o
+    registro novo não se colar ao danificado."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as fh:
+        if fh.seek(0, os.SEEK_END) > 0:
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) != b"\n":
+                texto = "\n" + texto
+        fh.write(texto.encode("utf-8"))
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
 def gravar_json_atomico(path: Path, dados) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
@@ -640,9 +655,8 @@ def anexar_eventos(eventos: list[dict], *, cortar: bool = False) -> None:
         return
     path = eventos_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        for ev in eventos:
-            fh.write(json.dumps(evento(**ev), ensure_ascii=True, sort_keys=True) + "\n")
+    if eventos:
+        anexar_duravel(path, "".join(json.dumps(evento(**ev), ensure_ascii=True, sort_keys=True) + "\n" for ev in eventos))
     if cortar:
         linhas = path.read_text(encoding="utf-8").splitlines()
         if len(linhas) > EVENTOS_MAX_LINHAS:
