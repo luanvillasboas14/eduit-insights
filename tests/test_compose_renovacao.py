@@ -21,7 +21,8 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 COMPOSE = RAIZ / "docker-compose.yml"
-OPCOES = ("SIAA_RENOVACAO_PRAZOS_C", "SIAA_RENOVACAO_EXTENSAO_VM", "SIAA_RENOVACAO_CLASSIFICACAO_TECNICA")
+OPCOES = ("SIAA_RENOVACAO_PRAZOS_C", "SIAA_RENOVACAO_EXTENSAO_VM", "SIAA_RENOVACAO_CLASSIFICACAO_TECNICA",
+          "SIAA_RENOVACAO_TECNICA_UMA_POR_DIA")
 COM_RENOVACAO = ("keepalive", "session-api", "alertas")
 SEM_RENOVACAO = ("insights-api",)
 

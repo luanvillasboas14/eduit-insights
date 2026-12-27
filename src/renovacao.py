@@ -173,6 +173,10 @@ CLASSIFICACAO_TECNICA_ENV = "SIAA_RENOVACAO_CLASSIFICACAO_TECNICA"
 FALHAS_TECNICAS = ("desconectado", "canvas_indisponivel", "vm_inicializando", "conectando")
 ERROS_TECNICOS_RECURSO = ("canvas_indisponivel", "prazo_excedido")
 LIMITE_TECNICA_RECURSO = 1
+# Proteção contra desconexão persistente (desligada por padrão): com a opção, o episódio que já foi
+# reavaliado numa abertura (a véspera falhou) não repete ``tecnica_recurso`` no mesmo dia. O primeiro
+# dia continua com a repetição que recupera a falha transitória. Só diminui execuções.
+TECNICA_UMA_POR_DIA_ENV = "SIAA_RENOVACAO_TECNICA_UMA_POR_DIA"
 
 
 def prazos_c_ativos() -> bool:
@@ -210,6 +214,10 @@ def repeticao_tecnica_ativa() -> bool:
     return repeticao_ativa() and os.environ.get(REPETICAO_TECNICA_ENV, "").strip() == "1"
 def classificacao_tecnica_ativa() -> bool:
     return repeticao_ativa() and os.environ.get(CLASSIFICACAO_TECNICA_ENV, "").strip() == "1"
+
+
+def tecnica_uma_por_dia() -> bool:
+    return os.environ.get(TECNICA_UMA_POR_DIA_ENV, "").strip() == "1"
 
 
 def prioridade_ativa() -> bool:
@@ -1068,6 +1076,8 @@ def _repetir_modulo(ep: dict, ex: dict, m: str, dados: dict, agora: datetime, re
         return False
     classe = _classe_repeticao(ex, dados)
     if classe is None:
+        return False
+    if classe == "tecnica_recurso" and ep.get("reavaliado") and tecnica_uma_por_dia():
         return False
     orc = ep["orcamento"]
     limites = {"coleta_302": LIMITE_COLETA_302, "totp": LIMITE_TOTP, "tecnica_recurso": LIMITE_TECNICA_RECURSO}
