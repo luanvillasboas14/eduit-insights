@@ -15,12 +15,19 @@ Contrato: ``docs/CONTRATO-INTERVALO-DIAGNOSTICO.md``.
 from __future__ import annotations
 
 import copy
+import hashlib
+import os
+import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from src import conexao, session_store
 
 FORMATO = "conexao-siaa-diagnostico"
-VERSAO_FORMATO = 1
+# 2 (17/12/2026): seções aditivas ``versoes``, ``renovacao.orcamento``, ``renovacao.elegibilidade``,
+# ``renovacao.coletor_remoto``, ``renovacao.episodio.idade_s``, ``renovacao.episodio_anterior``,
+# ``publicacoes`` e ``quedas``. Nada da versão 1 foi removido ou renomeado.
+VERSAO_FORMATO = 2
 PERIODO_PADRAO = timedelta(hours=24)
 PERIODO_MAX = timedelta(days=7)
 MAX_SONDAS = 5000
@@ -144,28 +151,123 @@ def _sondas(desde: datetime, ate: datetime) -> tuple[list[dict], bool]:
     return [ev for _, ev in itens], truncado
 
 
-def _renovacao_estado(agora: datetime) -> dict:
-    """Recorte do estado da renovação, calculado sem gravar (cópia do estado)."""
+def _estado_renovacao_calculado(agora: datetime) -> tuple[dict, dict | None, bool]:
+    """(estado, obs, ilegivel): cópia do estado com os prazos vencidos aplicados; nada é gravado."""
     from src import renovacao
 
     try:
         estado, ilegivel = renovacao.ler_estado()
     except Exception:
-        estado, ilegivel = renovacao.estado_padrao(), True
+        return renovacao.estado_padrao(), None, True
     if ilegivel:
-        cfg = estado["config"]
+        return estado, None, True
+    estado = copy.deepcopy(estado)
+    obs = renovacao.observar(agora)
+    renovacao._manter(estado, obs, agora)  # só na cópia: nada é gravado
+    return estado, obs, False
+
+
+def _segundos_desde(valor, agora: datetime) -> int | None:
+    dt = conexao.parse_iso(valor)
+    if dt is None or dt > agora:
+        return None
+    return int((agora - dt).total_seconds())
+
+
+def _motivo(valor) -> str | None:
+    return valor if isinstance(valor, str) and conexao._MOTIVO_RE.match(valor) else None
+
+
+def _orcamento(ep) -> dict:
+    """Orçamento efetivo do episódio aberto (sem episódio: o limite inteiro disponível)."""
+    from src import renovacao
+
+    orc = ep.get("orcamento") if isinstance(ep, dict) and isinstance(ep.get("orcamento"), dict) else None
+    if orc is None:
+        limite = renovacao.LIMITE_EXECUCOES_AUTOMATICAS
+        return {"episodio_aberto": False, "limite": limite, "execucoes": 0, "saldo": limite, "coleta_302": 0,
+                "totp": 0, "proxima_em": None, "ultima_falha": None, "liberacoes": 0}
+    limite = _int_ou_none(orc.get("limite"))
+    execucoes = _int_ou_none(orc.get("execucoes"))
+    saldo = max(0, limite - execucoes) if limite is not None and execucoes is not None else None
+    return {
+        "episodio_aberto": True,
+        "limite": limite,
+        "execucoes": execucoes,
+        "saldo": saldo,
+        "coleta_302": _int_ou_none(orc.get("coleta_302")),
+        "totp": _int_ou_none(orc.get("totp")),
+        "proxima_em": _iso_valido(orc.get("proxima_em")),
+        "ultima_falha": _motivo(orc.get("ultima_falha")),
+        "liberacoes": len(orc.get("liberacoes")) if isinstance(orc.get("liberacoes"), list) else 0,
+    }
+
+
+def _elegibilidade(estado: dict, obs: dict | None, agora: datetime, ilegivel: bool) -> dict:
+    """Por módulo: a execução automática o atingiria agora? Se não, o motivo exato (lista fixa).
+
+    O motivo do módulo (resolvido, bloqueado, tentativa consumida, recuperação em confirmação) vem
+    antes do motivo geral (suspensa, janela fechada, pausa, orçamento...), que vale para todos.
+    """
+    from src import renovacao
+
+    if ilegivel or obs is None:
+        return {m: {"elegivel": False, "motivo": "estado_ilegivel"} for m in renovacao.MODULOS}
+    try:
+        ok, geral = renovacao._elegivel_automatica(estado, obs, agora)
+        alvos = set(renovacao._alvos_automatica(estado, obs, agora)) if ok else set()
+        ativos = set(renovacao.modulos_ativos())
+        repeticao = renovacao.repeticao_ativa()
+    except Exception:
+        return {m: {"elegivel": False, "motivo": "estado_ilegivel"} for m in renovacao.MODULOS}
+    ep = estado.get("episodio") if isinstance(estado.get("episodio"), dict) else None
+    me = ep.get("modulos_estado") if ep and isinstance(ep.get("modulos_estado"), dict) else {}
+    saida = {}
+    for m in renovacao.MODULOS:
+        d = me.get(m) if isinstance(me.get(m), dict) else None
+        if m not in ativos:
+            motivo = "modulo_inativo"
+        elif ep is None or d is None:
+            motivo = "sem_queda"
+        elif d.get("resolvido"):
+            motivo = "resolvido"
+        elif d.get("bloqueado"):
+            motivo = "bloqueado"
+        elif repeticao and d.get("recuperacao_vista_em"):
+            motivo = "confirmando_recuperacao"
+        elif (d.get("tentativas_automaticas") or 0) > 0 and not (repeticao and d.get("repetir")):
+            motivo = "tentativa_consumida"
+        elif m in alvos:
+            motivo = None
+        elif not ok:
+            motivo = _motivo(geral) or "outro"
+        else:
+            motivo = "sem_evidencia_fresca"
+        saida[m] = {
+            "elegivel": motivo is None,
+            "motivo": motivo,
+            "bloqueio_motivo": _lista_fixa((d or {}).get("bloqueio_motivo"), renovacao.BLOQUEIO_MOTIVOS)
+            if motivo == "bloqueado" else None,
+        }
+    return saida
+
+
+def _renovacao_estado(agora: datetime, calculado=None) -> dict:
+    """Recorte do estado da renovação, calculado sem gravar (cópia do estado)."""
+    from src import renovacao
+
+    estado, obs, ilegivel = calculado or _estado_renovacao_calculado(agora)
+    cfg = estado["config"]
+    if ilegivel:
         resumo = ("bloqueada", "estado_ilegivel")
     else:
-        estado = copy.deepcopy(estado)
-        obs = renovacao.observar(agora)
-        renovacao._manter(estado, obs, agora)  # só na cópia: nada é gravado
-        cfg = estado["config"]
         resumo = renovacao._resumo(estado, obs, agora)[:2]
     ep = estado.get("episodio") if not ilegivel else None
     episodio = None
     if isinstance(ep, dict):
         episodio = {
             "desde": _iso_valido(ep.get("desde")),
+            "idade_s": _segundos_desde(ep.get("desde"), agora),
             "modulos": [m for m in (ep.get("modulos") or []) if m in renovacao.MODULOS],
             "motivo": _lista_fixa(ep.get("motivo"), ("sessao_expirada",)),
             "tentativas_automaticas": _int_ou_none(ep.get("tentativas_automaticas")),
@@ -173,16 +275,39 @@ def _renovacao_estado(agora: datetime) -> dict:
             "bloqueio_motivo": _lista_fixa(ep.get("bloqueio_motivo"), renovacao.BLOQUEIO_MOTIVOS),
             "modulos_estado": _modulos_estado(ep.get("modulos_estado")),
         }
+    anterior = estado.get("episodio_encerrado") if not ilegivel else None
+    episodio_anterior = None
+    if isinstance(anterior, dict):
+        ini, fim = conexao.parse_iso(anterior.get("desde")), conexao.parse_iso(anterior.get("encerrado_em"))
+        episodio_anterior = {
+            "desde": _iso_valido(anterior.get("desde")),
+            "encerrado_em": _iso_valido(anterior.get("encerrado_em")),
+            "duracao_s": int((fim - ini).total_seconds()) if ini and fim and fim >= ini else None,
+            "modulos_estado": _modulos_estado(anterior.get("modulos_estado")),
+            "orcamento": _orcamento(anterior),
+        }
+    ex = estado.get("executor") if not ilegivel and isinstance(estado.get("executor"), dict) else {}
     return {
         "config": {
             "ativa": cfg.get("ativa") is True,
             "suspensa": cfg.get("suspensa") is True,
             "versao": _int_ou_none(cfg.get("versao")),
+            "atualizada_em": _iso_valido(cfg.get("atualizada_em")),
         },
         "estado": _lista_fixa(resumo[0], renovacao.ESTADOS_STATUS),
         "motivo_estado": resumo[1] if isinstance(resumo[1], str) and conexao._MOTIVO_RE.match(resumo[1]) else None,
         "ultima_renovacao_ok": _iso_valido(estado.get("ultima_renovacao_ok")) if not ilegivel else None,
         "episodio": episodio,
+        "episodio_anterior": episodio_anterior,
+        "orcamento": _orcamento(ep),
+        "elegibilidade": _elegibilidade(estado, obs, agora, ilegivel),
+        # Sem o id do executor: só quando foi visto, a trava e se há execução em andamento.
+        "coletor_remoto": {
+            "visto_em": _iso_valido(ex.get("visto_em")),
+            "visto_ha_s": _segundos_desde(ex.get("visto_em"), agora),
+            "trava_livre": _bool_ou_none(ex.get("trava_livre")),
+            "execucao_em_andamento": (estado.get("execucao_atual") is not None) if not ilegivel else None,
+        },
     }
 
 
@@ -279,6 +404,138 @@ def _renovacoes(desde: datetime, ate: datetime) -> tuple[list[dict], bool]:
     return [ex for _, ex in itens], truncado
 
 
+_HEX_COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
+_ORIGENS_VINCULO = ("publicacao", "sonda", "manual")
+# Janela para ligar o fim de uma queda a uma execução que publicou o módulo logo antes.
+JANELA_RECUPERACAO_EXECUCAO = timedelta(minutes=15)
+
+
+def _impressao_api() -> str | None:
+    """Impressão do código da API (sha256 dos ``src/*.py``, 16 hex). Compara com um commit sem depender
+    de git no contêiner: o mesmo cálculo sobre ``git archive`` do commit dá o mesmo valor."""
+    try:
+        h = hashlib.sha256()
+        for arq in sorted(Path(__file__).resolve().parent.glob("*.py")):
+            h.update(arq.name.encode("utf-8") + b"\0" + arq.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+        return h.hexdigest()[:16]
+    except OSError:
+        return None
+
+
+def _commit_env(nome: str) -> str | None:
+    valor = (os.environ.get(nome) or "").strip().lower()
+    return valor if _HEX_COMMIT.match(valor) else None
+
+
+def _versoes() -> dict:
+    """Versões implantadas, quando disponíveis. O commit só vem de variável de ambiente opcional
+    (``EDUIT_API_COMMIT``/``EDUIT_COLETOR_COMMIT``, hex); o coletor remoto não informa a própria
+    versão, então sai ``null`` até a variável existir."""
+    return {
+        "api": {"commit": _commit_env("EDUIT_API_COMMIT"), "impressao_codigo": _impressao_api()},
+        "coletor": {"commit": _commit_env("EDUIT_COLETOR_COMMIT")},
+    }
+
+
+def _todas_execucoes() -> list[dict]:
+    from src import renovacao
+
+    try:
+        por_id = renovacao._ler_execucoes_registradas()
+    except Exception:
+        por_id = {}
+    try:
+        estado, ilegivel = renovacao.ler_estado()
+        if not ilegivel:
+            for ex in (estado.get("execucao_atual"), estado.get("ultima_execucao")):
+                if isinstance(ex, dict) and isinstance(ex.get("id"), str):
+                    por_id[ex["id"]] = ex
+    except Exception:
+        pass
+    return [ex for ex in por_id.values() if isinstance(ex, dict)]
+
+
+def _publicacao_valida(ex: dict, m: str) -> bool:
+    d = (ex.get("modulos") or {}).get(m) if isinstance(ex.get("modulos"), dict) else None
+    return isinstance(d, dict) and d.get("publicacao") == "ok" and d.get("sessao_validada") is True
+
+
+def _publicacoes(execucoes: list[dict]) -> dict:
+    """Por módulo: a última publicação válida (publicada e sessão validada) e a origem do vínculo atual
+    do arquivo de sessão (publicacao/sonda/manual). Sem id de publicação nem hash."""
+    from src import renovacao
+
+    saida = {}
+    for m in renovacao.MODULOS:
+        ultima = None
+        for ex in execucoes:
+            fim = conexao.parse_iso(ex.get("fim"))
+            if fim is None or not _publicacao_valida(ex, m):
+                continue
+            if ultima is None or fim > ultima[0]:
+                ultima = (fim, ex)
+        try:
+            origem = session_store._read_meta_unlocked(m).get("origem")
+        except Exception:
+            origem = None
+        saida[m] = {
+            "ultima_valida_em": conexao.iso(ultima[0], ms=True) if ultima else None,
+            "ultima_valida_tipo": _lista_fixa(ultima[1].get("tipo"), renovacao.TIPOS) if ultima else None,
+            "vinculo_atual": _lista_fixa(origem, _ORIGENS_VINCULO),
+        }
+    return saida
+
+
+_CAMPOS_QUEDA = ("em", "classe", "motivo", "etapa", "modo", "status_http", "origem", "queda_sinal",
+                 "ping_destino", "ping_jsessionid", "ping_afinidade", "ping_marca", "ping_familia", "ping_caminho",
+                 "ping_vs_formato", "get_destino", "get_jsessionid", "get_afinidade", "get_marca", "get_familia",
+                 "get_caminho", "diag_falha")
+_FALHAS = ("sessao_expirada", "indisponivel_siaa", "http_403", "inconclusivo", "falha")
+
+
+def _origem_recuperacao(retorno: str | None, em: datetime, execucoes: list[dict], m: str) -> str:
+    """De onde veio a volta do módulo: execução que publicou logo antes, a mesma sessão, ou outro."""
+    for ex in execucoes:
+        fim = conexao.parse_iso(ex.get("fim"))
+        if fim is not None and fim <= em <= fim + JANELA_RECUPERACAO_EXECUCAO and _publicacao_valida(ex, m):
+            return "renovacao_manual" if ex.get("tipo") == "manual" else "renovacao_automatica"
+    return {"mesma_sessao": "espontanea", "mesma_sessao_com_execucao": "espontanea",
+            "publicacao": "publicacao", "intervencao_externa": "intervencao_externa"}.get(retorno, "indeterminada")
+
+
+def _quedas(sondas: list[dict], execucoes: list[dict]) -> dict:
+    """Quedas e retornos do período, por módulo, a partir das sondas já sanitizadas.
+
+    Uma queda começa na primeira sonda de falha depois de uma disponível (ou no início do período) e
+    termina na próxima ``disponivel``. Eventos antigos, sem os campos de diagnóstico, entram com ``None``.
+    """
+    from src import renovacao
+
+    saida = {}
+    for m in renovacao.MODULOS:
+        quedas, aberta = [], None
+        for ev in sondas:
+            if ev.get("modulo") != m:
+                continue
+            classe = ev.get("classe")
+            if classe in _FALHAS and aberta is None:
+                aberta = {"inicio": {c: ev.get(c) for c in _CAMPOS_QUEDA}, "fim": None}
+                quedas.append(aberta)
+            elif classe == "disponivel" and aberta is not None:
+                em = conexao.parse_iso(ev.get("em"))
+                ini = conexao.parse_iso(aberta["inicio"]["em"])
+                aberta["fim"] = {
+                    "em": ev.get("em"),
+                    "retorno": ev.get("retorno"),
+                    "queda_s": ev.get("queda_s"),
+                    "duracao_observada_s": int((em - ini).total_seconds()) if em and ini else None,
+                    "origem_recuperacao": _origem_recuperacao(ev.get("retorno"), em, execucoes, m) if em else None,
+                }
+                aberta = None
+        saida[m] = {"quedas": quedas, "aberta": aberta is not None}
+    return saida
+
+
 def exportar(desde: datetime, ate: datetime, agora: datetime | None = None) -> dict:
     agora = (agora or conexao.agora_utc()).astimezone(timezone.utc)
     status = conexao.status_publico(agora)
@@ -291,6 +548,7 @@ def exportar(desde: datetime, ate: datetime, agora: datetime | None = None) -> d
     disp = status.get("disponibilidade") or {}
     sondas, sondas_truncado = _sondas(desde, ate)
     renovacoes, ren_truncado = _renovacoes(desde, ate)
+    execucoes = _todas_execucoes()
     return {
         "formato": FORMATO,
         "versao_formato": VERSAO_FORMATO,
@@ -311,6 +569,9 @@ def exportar(desde: datetime, ate: datetime, agora: datetime | None = None) -> d
         },
         "modulos": _modulos(status),
         "renovacao": _renovacao_estado(agora),
+        "versoes": _versoes(),
+        "publicacoes": _publicacoes(execucoes),
+        "quedas": _quedas(sondas, execucoes),
         "sondas": sondas,
         "renovacoes": renovacoes,
         "limites": {

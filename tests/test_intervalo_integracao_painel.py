@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from src import conexao, session_store
+from src import conexao, diagnostico, renovacao, session_store
 from src.session_service import app
 
 _PAINEL = Path(os.environ.get("PAINEL_DIR", Path(__file__).resolve().parents[2] / "dcz-crm-sync-intervalo"))
@@ -103,9 +103,17 @@ class PainelIntervaloComApiRealTest(unittest.TestCase):
         self.assertIn("attachment", r.headers.get("Content-Disposition", ""))
         self.assertEqual(r.headers.get("Cache-Control"), "no-store")
         d = json.loads(r.get_data(as_text=True))
-        self.assertEqual((d["formato"], d["versao_formato"]), ("conexao-siaa-diagnostico", 1))
+        self.assertEqual((d["formato"], d["versao_formato"]), ("conexao-siaa-diagnostico", diagnostico.VERSAO_FORMATO))
         self.assertEqual(d["intervalos"]["modo"], "aleatorio")
         self.assertEqual((d["intervalos"]["min_s"], d["intervalos"]["max_s"]), (300, 480))
+        if "_D_DIAG" in (_PAINEL / "routes" / "conexao_siaa.py").read_text(encoding="utf-8"):
+            # Painel com a lista branca do formato 2: as seções novas atravessam com a forma da API.
+            self.assertEqual(set(d["renovacao"]["orcamento"]), {"episodio_aberto", "limite", "execucoes", "saldo",
+                                                                "coleta_302", "totp", "proxima_em", "ultima_falha",
+                                                                "liberacoes"})
+            self.assertEqual(set(d["renovacao"]["elegibilidade"]), set(renovacao.MODULOS))
+            self.assertRegex(d["versoes"]["api"]["impressao_codigo"], r"^[0-9a-f]{16}$")
+            self.assertEqual(set(d["quedas"]), set(renovacao.MODULOS))
         texto = r.get_data(as_text=True) + json.dumps(self.chamadas)
         for segredo in (_TOKEN, _COOKIE, "jsid-ficticio-intervalo"):
             self.assertNotIn(segredo, texto)

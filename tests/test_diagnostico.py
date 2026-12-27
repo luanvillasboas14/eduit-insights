@@ -21,7 +21,8 @@ from tests.test_renovacao import EXECUTOR, PEDIDO, T0, _Base
 iso = conexao.iso
 
 CHAVES = {"formato", "versao_formato", "exportado_em", "periodo", "agenda", "intervalos", "worker",
-          "pausa_manual", "disponibilidade", "modulos", "renovacao", "sondas", "renovacoes", "limites"}
+          "pausa_manual", "disponibilidade", "modulos", "renovacao", "sondas", "renovacoes", "limites",
+          "versoes", "publicacoes", "quedas"}
 CHAVES_RENOVACAO = {"criada_em", "inicio", "fim", "tipo", "estado", "gatilho", "duracao_ms", "login", "modulos",
                     "erro", "janela_fechou_durante", "modulos_solicitados", "resultado"}
 CHAVES_RENOVACAO_MOD = {"coleta", "http", "publicacao", "vinculo", "sessao_validada", "situacao", "motivo_situacao"}
@@ -78,7 +79,7 @@ class PeriodoTest(_Diag):
         corpo = self.get().get_json()
         self.assertEqual(corpo["periodo"], {"desde": iso(T0 - timedelta(hours=24)), "ate": iso(T0)})
         self.assertEqual((corpo["formato"], corpo["versao_formato"], corpo["exportado_em"]),
-                         ("conexao-siaa-diagnostico", 1, iso(T0)))
+                         ("conexao-siaa-diagnostico", 2, iso(T0)))
         sete = self.get(f"?desde={iso(T0 - timedelta(days=7))}&ate={iso(T0)}")
         self.assertEqual(sete.status_code, 200)
         so_desde = self.get(f"?desde={iso(T0 - timedelta(hours=6))}").get_json()["periodo"]
@@ -209,10 +210,12 @@ class ListaBrancaTest(_Diag):
         self.assertTrue(all(set(e) == set(conexao._CAMPOS_EVENTO) for e in corpo["sondas"]))
         self.assertEqual(corpo["sondas"][-1]["motivo"], "outro")  # texto livre não passa
         ren = corpo["renovacao"]
-        self.assertEqual(set(ren), {"config", "estado", "motivo_estado", "ultima_renovacao_ok", "episodio"})
-        self.assertEqual(set(ren["config"]), {"ativa", "suspensa", "versao"})
-        self.assertEqual(set(ren["episodio"]), {"desde", "modulos", "motivo", "tentativas_automaticas", "bloqueado",
-                                                "bloqueio_motivo", "modulos_estado"})
+        self.assertEqual(set(ren), {"config", "estado", "motivo_estado", "ultima_renovacao_ok", "episodio",
+                                    "episodio_anterior", "orcamento", "elegibilidade", "coletor_remoto"})
+        self.assertEqual(set(ren["config"]), {"ativa", "suspensa", "versao", "atualizada_em"})
+        self.assertEqual(set(ren["episodio"]), {"desde", "idade_s", "modulos", "motivo", "tentativas_automaticas",
+                                                "bloqueado", "bloqueio_motivo", "modulos_estado"})
+        self.assertEqual(set(ren["coletor_remoto"]), {"visto_em", "visto_ha_s", "trava_livre", "execucao_em_andamento"})
         self.assertTrue(ren["episodio"]["modulos_estado"])
         for d in ren["episodio"]["modulos_estado"].values():
             self.assertEqual(set(d), CHAVES_MOD_ESTADO)
@@ -235,7 +238,8 @@ class ListaBrancaTest(_Diag):
         corpo = self.get().get_json()
         self.assertEqual((corpo["sondas"], corpo["renovacoes"]), ([], []))
         self.assertEqual(corpo["intervalos"]["modo"], "fixo")
-        self.assertEqual(corpo["renovacao"]["config"], {"ativa": False, "suspensa": False, "versao": 0})
+        self.assertEqual(corpo["renovacao"]["config"],
+                         {"ativa": False, "suspensa": False, "versao": 0, "atualizada_em": None})
         self.assertEqual({m["estado"] for k, m in corpo["modulos"].items() if k != "inscricoes"}, {"sem_dados"})
         self.assertEqual(sorted(p.name for p in Path(session_store.COOKIES_DIR).iterdir()
                                 if not p.name.startswith(".")), [])
