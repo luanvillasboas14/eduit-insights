@@ -346,6 +346,77 @@ _CREDENCIAL = re.compile(
 )
 # Intenção registrada antes de cada envio de credencial (instrumentação da prova).
 _INTENCAO = re.compile(r"^intencao credencial\b")
+
+# Classificação técnica das paradas do recurso (26/12/2026). Desligada por padrão.
+# Com a opção ligada, uma desconexão do Windows App DEPOIS do login local comprovadamente concluído
+# e ANTES de qualquer credencial do recurso ou do remoto deixa de ser ``login_falhou`` (que a API
+# trata como autenticação em aberto e que bloqueia também a abertura seguinte) e vira
+# ``canvas_indisponivel``, classe técnica que já existe no contrato. A evidência do contrato atual
+# não muda (a credencial local está na etapa). Os campos ``autenticacao_local`` e ``falha_tecnica``
+# só vão à API quando a própria atribuição os oferece (``classificacao_tecnica: true``): a API
+# implantada recusa campo desconhecido com 400.
+CLASSIFICACAO_TECNICA_ENV = "SIAA_RENOVACAO_CLASSIFICACAO_TECNICA"
+FALHAS_TECNICAS = ("desconectado", "canvas_indisponivel", "vm_inicializando", "conectando")
+_LOCAL_ENVIO = re.compile(r"^acao (?:senha|totp)\b")
+_LOCAL_INTENCAO = re.compile(r"^intencao credencial (\w+) local$")
+
+
+def classificacao_tecnica_ativa() -> bool:
+    return os.environ.get(CLASSIFICACAO_TECNICA_ENV, "").strip() == "1"
+
+
+def falha_tecnica_do_recurso(textos: list[str], paradas: list[str]) -> str | None:
+    """Tipo de falha técnica do recurso, ou None. Exige TODAS as condições:
+
+    - prova completa (``termino_execucao`` depois da parada) e instrumentada;
+    - a primeira parada é uma das do recurso (desconexão, canvas, prazo de fase);
+    - nenhuma linha de credencial ou intenção do recurso ou do remoto, nem leitura do Edge remoto,
+      antes da parada;
+    - toda intenção de credencial local seguida do próprio envio (``acao senha``/``acao totp``);
+    - ``observado retorno ao windows app`` depois do último envio local e antes da parada.
+    Recusa, incerteza, diálogo desconhecido e parada no login remoto ficam fora (None).
+    """
+    if not paradas:
+        return None
+    i_parada = next(i for i, t in enumerate(textos) if t.startswith("parado "))
+    if not any(t.startswith(_INSTRUMENTADA) for t in textos):
+        return None
+    if not any(t.startswith("termino_execucao") for t in textos[i_parada:]):
+        return None
+    primeira = paradas[0]
+    if primeira.startswith("desconectado"):
+        tipo = "desconectado"
+    elif primeira.startswith("canvas nao ficou pronto"):
+        tipo = "canvas_indisponivel"
+    elif primeira.startswith("tempo esgotado inicializando_vm"):
+        tipo = "vm_inicializando"
+    elif primeira.startswith(("tempo esgotado conectando", "tempo esgotado abrindo_porta")):
+        tipo = "conectando"
+    else:
+        return None
+    antes = textos[:i_parada]
+    if any(t.startswith("observado remoto estado=") for t in antes):
+        return None
+    ultimo_envio, pendente = None, None
+    for i, t in enumerate(antes):
+        m = _LOCAL_INTENCAO.match(t)
+        if m:
+            if pendente is not None:
+                return None  # intenção sem envio antes de outra: incerta
+            pendente = m.group(1)
+            continue
+        if _INTENCAO.match(t):
+            return None  # intenção do recurso ou do remoto
+        if _CREDENCIAL.match(t):
+            if pendente is None or not _LOCAL_ENVIO.match(t) or not t.startswith(f"acao {pendente}"):
+                return None  # envio fora de uma intenção local (recurso, entrar...)
+            pendente, ultimo_envio = None, i
+    if pendente is not None or ultimo_envio is None:
+        return None
+    if not any(t == "observado retorno ao windows app" for t in antes[ultimo_envio + 1 :]):
+        return None
+    return tipo
+
 _INSTRUMENTADA = "instrumentacao credencial ativa"
 ETAPAS_EVIDENCIA = ("login_local", "login_remoto", "desconhecida")
 # Única resposta que identifica a API anterior ao #43 (campo desconhecido no concluir).
@@ -626,7 +697,7 @@ def modulos_validos(valor) -> tuple[str, ...] | None:
 
 
 def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido: bool = False,
-                       modulos: Iterable[str] | None = None) -> Resultado:
+                       modulos: Iterable[str] | None = None, oferta_tecnica: bool = False) -> Resultado:
     """Traduz a saída da prova para o corpo de `concluir`. Puro: sem rede nem arquivo.
 
     ``modulos``: os solicitados (None = os dois). Só eles contam para `concluida`; os
@@ -754,12 +825,27 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
         return r("falhou", "navegador_falhou")
     if any(p.startswith("canvas nao ficou pronto") for p in paradas):
         # Prazo esgotado esperando o canvas do recurso: não é credencial recusada.
-        return r("falhou", "canvas_indisponivel")
+        resultado = r("falhou", "canvas_indisponivel")
+        if (oferta_tecnica and classificacao_tecnica_ativa()
+                and falha_tecnica_do_recurso(textos, paradas) == "canvas_indisponivel"):
+            resultado.evidencia = {**resultado.evidencia, "autenticacao_local": "concluida",
+                                   "falha_tecnica": "canvas_indisponivel"}
+        return resultado
     if not paradas and any(t.startswith("Traceback (most recent call last)") for t in textos):
         # Exceção não tratada na prova: erro do executor, não do login.
         return r("falhou", "saida_inesperada")
     if login_iniciado and not login_ok:
-        return r("falhou", _erro_de_login(textos, paradas))
+        erro = _erro_de_login(textos, paradas)
+        tecnica = falha_tecnica_do_recurso(textos, paradas) if classificacao_tecnica_ativa() else None
+        if tecnica is not None and erro in ("login_falhou", "canvas_indisponivel", "prazo_excedido"):
+            if tecnica == "desconectado":
+                erro = "canvas_indisponivel"
+            resultado = r("falhou", erro)
+            if oferta_tecnica:
+                resultado.evidencia = {**resultado.evidencia, "autenticacao_local": "concluida",
+                                       "falha_tecnica": tecnica}
+            return resultado
+        return r("falhou", erro)
     if login_ok:
         return r("falhou", "coleta_falhou")
     if rc is None or rc not in (0, 1):
@@ -914,9 +1000,13 @@ class Renovador:
             return "reentrega"
         # Sem `modulos` (API antiga): os dois, como antes.
         modulos = modulos_validos(resposta["modulos"]) if "modulos" in resposta else None
+        # Oferta da classificação técnica: só o booleano True da API vale (API anterior: ausente).
+        if resposta.get("classificacao_tecnica") is True and classificacao_tecnica_ativa():
+            return self.executar(execucao_id, modulos, oferta_tecnica=True)
         return self.executar(execucao_id, modulos)
 
-    def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None) -> str:
+    def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None, *,
+                 oferta_tecnica: bool = False) -> str:
         dep = self.dep
         inicio = dep.agora()
         dep.diretorio.mkdir(parents=True, exist_ok=True)
@@ -1066,7 +1156,8 @@ class Renovador:
         self._filho = None
         if etapa_atual != "finalizando" and not encerrada_na_api:
             dep.api.progresso(execucao_id, "finalizando")
-        resultado = resultado_da_prova(linhas, rc, prazo_excedido=excedeu, modulos=modulos)
+        resultado = resultado_da_prova(linhas, rc, prazo_excedido=excedeu, modulos=modulos,
+                                       oferta_tecnica=oferta_tecnica)
         resultado.credenciais_enviadas = resultado.credenciais_enviadas or credenciais
         if abandonada and not resultado.credenciais_enviadas:
             # Relato tardio de uma execução que a API já encerrou: sem credencial, nada publicado.

@@ -29,6 +29,8 @@ services:
       SIAA_RECONEXAO_WINDOWS_APP: ${SIAA_RECONEXAO_WINDOWS_APP:-}
       # Segunda leitura da Rede quando a primeira, válida, tomou a janela inteira. Vazio = como hoje.
       SIAA_REDE_CONFIRMACAO_LENTA: ${SIAA_REDE_CONFIRMACAO_LENTA:-}
+      # Classificação técnica das paradas do recurso (linux/executor/CLASSIFICACAO-TECNICA.md). Vazio = como hoje.
+      SIAA_RENOVACAO_CLASSIFICACAO_TECNICA: ${SIAA_RENOVACAO_CLASSIFICACAO_TECNICA:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos
