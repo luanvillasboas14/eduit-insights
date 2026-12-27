@@ -1021,6 +1021,16 @@ def _assinatura_tecnica(ex: dict) -> str:
     return "+".join(falhos) or "antes_da_coleta"
 
 
+def _tecnica_coerente(ex: dict, ev: dict) -> bool:
+    """O relato técnico só vale se o resto dele concorda: login não concluído, credencial local enviada,
+    nada depois do recurso e nenhum módulo executado. Contradição nunca repete."""
+    return (ex.get("login") == "falhou" and ex.get("credenciais_enviadas") is True
+            and ev.get("credencial_na_etapa") == "sim"
+            and (ex.get("_etapa_max") or 0) < ETAPA_AUTENTICADO
+            and all((ex["modulos"].get(m) or {}).get(c, "nao_executada") == "nao_executada"
+                    for m in _solicitados(ex) for c in ("coleta", "publicacao")))
+
+
 def _classe_repeticao(ex: dict, dados: dict) -> str | None:
     """Classe que permite repetir (política ativa), ou None. Sem presumir: erro genérico, resultado
     incerto, interrupção, recusa explícita e falta de evidência nunca repetem."""
@@ -1031,12 +1041,15 @@ def _classe_repeticao(ex: dict, dados: dict) -> str | None:
     if (erro in ERROS_TECNICOS_RECURSO and ex.get("_classificacao_tecnica") is True
             and classificacao_tecnica_ativa() and ev.get("etapa") == "login_local"
             and ev.get("autenticacao_local") == "concluida" and ev.get("falha_tecnica") in FALHAS_TECNICAS):
-        return "tecnica_recurso"
+        return "tecnica_recurso" if _tecnica_coerente(ex, ev) else None
     if erro in REPETIVEIS_SEM_CREDENCIAL:
         # Só com evidência explícita de que nenhuma credencial saiu na etapa afetada, e com a
         # etapa identificada. Sem etapa, ou com dúvida sobre o envio, não repete.
         etapa_ok = ev.get("etapa") in ("login_local", "login_remoto")
-        return "transitorio" if etapa_ok and ev.get("credencial_na_etapa") == "nao" else None
+        # ``login_local`` é a primeira etapa: "nao" com credencial enviada na execução é contraditório
+        # (recusa depois do reinício da transação expirada) e não repete.
+        contraditorio = ev.get("etapa") == "login_local" and ex.get("credenciais_enviadas")
+        return "transitorio" if etapa_ok and ev.get("credencial_na_etapa") == "nao" and not contraditorio else None
     if (erro == "coleta_falhou" and ex.get("login") == "ok" and dados.get("coleta") == "falhou"
             and dados.get("http") == 302):
         return "coleta_302"
