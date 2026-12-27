@@ -1464,3 +1464,19 @@ Relatório: [`AUTONOMIA-OPERACIONAL-2026-12-18.md`](AUTONOMIA-OPERACIONAL-2026-1
 - **Voltar atrás:** retirar as três linhas no Easypanel e fazer um deploy, ou subir as imagens `:pre-ativacao-116` (mesmo
   código, opções pela configuração) ou `:pre-116` (código anterior). Backup em `pre-ativacao-116-20261218`.
 - **#117 (executor):** rascunho, `2c904d2e`, suíte na imagem sem falha nova contra a versão implantada. Não implantado.
+
+## Rodada autônoma de janeiro (26 e 27/12/2026; nada implantado)
+
+Relatório: [`RODADA-JANEIRO-2026-12-26.md`](RODADA-JANEIRO-2026-12-26.md).
+
+- **Prova do #125:** não executada, porque o servidor ficou inacessível (SSH e session-api) da noite até o fim da
+  janela.
+- **Defeito encontrado e corrigido em rascunho:** com o #125, uma reconexão que falha bloqueava também o dia
+  seguinte. Correção: #126 (API) e #127 (executor), `SIAA_RENOVACAO_CLASSIFICACAO_TECNICA` desligada. Recusa e
+  incerteza continuam bloqueando, com 7 sequências testadas.
+- **Integrações definitivas, rascunho:** executor #128 `343cf6d`, API #129 `22ea516`. Suítes completas sem falha nova
+  contra a base implantada.
+- **Medido:** com pouca CPU, o Tesseract em paralelo deixa a leitura da Rede 2,7 vezes mais lenta. O #110 resolve, e
+  fica para depois das sete aberturas.
+- **Próximo passo:** prova supervisionada do executor integrado, depois o plano da §9 do relatório.
+

@@ -1,0 +1,60 @@
+## I. Sincronização API ↔ renovador ↔ prova (C + F ligados nos dois lados)
+- VM 200 s + reconexão, rede normal: concluida/- aca=ok/ok fin=ok/ok fim=654s sinais=- api: prazo=660 oferta=240 ext=200 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=None provas=1
+  - renovador: ['renovador execucao rn-c68ad96c8a4c249844f8c8327f85bec3 prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-c68ad96c8a4c249844f8c8327f85bec3 extensao_vm max=240', 'renovador execucao rn-c68ad96c8a4c249844f8c8327f85bec3 extensao_vm confirmada=10s', 'renovador execucao rn-c68ad96c8a4c249844f8c8327f85bec3 extensao_vm confirmada=20s']
+  - invariantes: ok
+- VM 300 s (acima do teto): concluida/- aca=ok/ok fin=ok/ok fim=754s sinais=- api: prazo=660 oferta=240 ext=240 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=None provas=1
+  - renovador: ['renovador execucao rn-cf9e4ea33155752daeb2f3264df29ad9 prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-cf9e4ea33155752daeb2f3264df29ad9 extensao_vm max=240', 'renovador execucao rn-cf9e4ea33155752daeb2f3264df29ad9 extensao_vm confirmada=10s', 'renovador execucao rn-cf9e4ea33155752daeb2f3264df29ad9 extensao_vm confirmada=20s']
+  - invariantes: ok
+- sem VM (extensão não se aplica): concluida/- aca=ok/ok fin=ok/ok fim=444s sinais=- api: prazo=660 oferta=240 ext=0 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=None provas=1
+  - renovador: ['renovador execucao rn-0179ecbce7f5ddf0654e43d00a8e29a9 prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-0179ecbce7f5ddf0654e43d00a8e29a9 extensao_vm max=240']
+  - invariantes: ok
+- tela desconhecida aos 55 s (extensão não se aplica): falhou/tela_desconhecida aca=nao_executada/nao_executada fin=nao_executada/nao_executada fim=56s sinais=- api: prazo=660 oferta=240 ext=0 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=None provas=1
+  - renovador: ['renovador execucao rn-7066ec6e73762bb319426017d8454cdc prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-7066ec6e73762bb319426017d8454cdc extensao_vm max=240']
+  - invariantes: ok
+- VM 200 s, rede de progresso fora 30–260 s (sem confirmação): interrompida/sem_heartbeat aca=nao_executada/nao_executada fin=nao_executada/nao_executada fim=300s sinais=- api: prazo=660 oferta=240 ext=0 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=falhou provas=1
+  - progresso recusado/perdido: [(32.5, 'progresso', 0), (39.0, 'progresso', 0), (49.0, 'progresso', 0), (59.0, 'progresso', 0), (69.0, 'progresso', 0), (79.0, 'progresso', 0)]
+  - renovador: ['renovador execucao rn-b9315757724a743fec661fbf4faf75b7 prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-b9315757724a743fec661fbf4faf75b7 extensao_vm max=240']
+  - invariantes: ok
+- VM 200 s, resposta de um progresso perdida: concluida/- aca=ok/ok fin=ok/ok fim=654s sinais=- api: prazo=660 oferta=240 ext=200 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=None provas=1
+  - renovador: ['renovador execucao rn-d946f4753f9f0cc933fb39e19b1ab714 prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-d946f4753f9f0cc933fb39e19b1ab714 extensao_vm max=240', 'renovador execucao rn-d946f4753f9f0cc933fb39e19b1ab714 extensao_vm confirmada=10s', 'renovador execucao rn-d946f4753f9f0cc933fb39e19b1ab714 extensao_vm confirmada=20s']
+  - invariantes: ok
+- VM 200 s + coleta longa sem linhas (heartbeat): concluida/- aca=ok/ok fin=ok/ok fim=700s sinais=- api: prazo=660 oferta=240 ext=200 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=None provas=1
+  - renovador: ['renovador execucao rn-e5c36083c3ca6f3ad18b06c0d5d647c6 prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-e5c36083c3ca6f3ad18b06c0d5d647c6 extensao_vm max=240', 'renovador execucao rn-e5c36083c3ca6f3ad18b06c0d5d647c6 extensao_vm confirmada=10s', 'renovador execucao rn-e5c36083c3ca6f3ad18b06c0d5d647c6 extensao_vm confirmada=20s']
+  - invariantes: ok
+- VM 240 s + coleta lenta (publicação parcial): falhou/coleta_falhou aca=ok/ok fin=nao_executada/nao_executada fim=900s sinais=- api: prazo=660 oferta=240 ext=240 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=None provas=1
+  - renovador: ['renovador execucao rn-a977c1698358c8786ee612c7b9ac36c1 prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-a977c1698358c8786ee612c7b9ac36c1 extensao_vm max=240', 'renovador execucao rn-a977c1698358c8786ee612c7b9ac36c1 extensao_vm confirmada=10s', 'renovador execucao rn-a977c1698358c8786ee612c7b9ac36c1 extensao_vm confirmada=20s']
+  - invariantes: ok
+- VM 240 s + prova travada (não sai no prazo): incerta/prazo_excedido aca=ok/ok fin=nao_executada/nao_executada fim=960s sinais=SIGTERM@960 api: prazo=660 oferta=240 ext=240 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=None provas=1
+  - renovador: ['renovador execucao rn-389ee4aaec571eb4935a4e54165bc8a7 prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-389ee4aaec571eb4935a4e54165bc8a7 extensao_vm max=240', 'renovador execucao rn-389ee4aaec571eb4935a4e54165bc8a7 extensao_vm confirmada=10s', 'renovador execucao rn-389ee4aaec571eb4935a4e54165bc8a7 extensao_vm confirmada=20s']
+  - invariantes: ok
+- VM 240 s + prova travada que ignora SIGINT: incerta/prazo_excedido aca=ok/ok fin=nao_executada/nao_executada fim=960s sinais=SIGTERM@960 api: prazo=660 oferta=240 ext=240 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=None provas=1
+  - renovador: ['renovador execucao rn-2cc71f8dbda4c5ecf3c095a69c9377c5 prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-2cc71f8dbda4c5ecf3c095a69c9377c5 extensao_vm max=240', 'renovador execucao rn-2cc71f8dbda4c5ecf3c095a69c9377c5 extensao_vm confirmada=10s', 'renovador execucao rn-2cc71f8dbda4c5ecf3c095a69c9377c5 extensao_vm confirmada=20s']
+  - invariantes: ok
+- execução fantasma: rede de progresso fora 1–200 s, VM 240, sem login local: interrompida/sem_heartbeat aca=nao_executada/nao_executada fin=nao_executada/nao_executada fim=204s sinais=SIGTERM@203 api: prazo=660 oferta=240 ext=0 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=cancelada provas=1
+  - progresso recusado/perdido: [(3.0, 'progresso', 0), (13.0, 'progresso', 0), (23.0, 'progresso', 0), (33.0, 'progresso', 0), (43.0, 'progresso', 0), (53.0, 'progresso', 0)]
+  - renovador: ['renovador execucao rn-cbbd995989e701349cc24fccc59b465d prazos=C prova=660 renovador=720 login=300', 'renovador execucao rn-cbbd995989e701349cc24fccc59b465d extensao_vm max=240']
+  - invariantes: ok
+
+## II. Versões misturadas e rollback (VM 200 s + reconexão)
+- API C+F, executor sem nada (executor anterior): falhou/prazo_excedido aca=nao_executada/nao_executada fin=nao_executada/nao_executada fim=180s sinais=- api: prazo=660 oferta=240 ext=0 | filho: - tardio=None provas=1
+  - invariantes: ok
+- API sem nada (API anterior), executor C+F: falhou/prazo_excedido aca=nao_executada/nao_executada fin=nao_executada/nao_executada fim=180s sinais=- api: prazo=480 oferta=None ext=None | filho: - tardio=None provas=1
+  - invariantes: ok
+- API só C, executor C+F: falhou/prazo_excedido aca=nao_executada/nao_executada fin=nao_executada/nao_executada fim=300s sinais=- api: prazo=660 oferta=None ext=None | filho: LOGIN_S=300 tardio=None provas=1
+  - invariantes: ok
+- API C+F, executor só C: falhou/prazo_excedido aca=nao_executada/nao_executada fin=nao_executada/nao_executada fim=300s sinais=- api: prazo=660 oferta=240 ext=0 | filho: LOGIN_S=300 tardio=None provas=1
+  - invariantes: ok
+- API só F, executor só F (sem C): falhou/prazo_excedido aca=nao_executada/nao_executada fin=nao_executada/nao_executada fim=180s sinais=- api: prazo=480 oferta=None ext=None | filho: - tardio=None provas=1
+  - invariantes: ok
+- API C+F, executor C+F: concluida/- aca=ok/ok fin=ok/ok fim=654s sinais=- api: prazo=660 oferta=240 ext=200 | filho: EXTENSAO_VM_ARQUIVO=<arq>,EXTENSAO_VM_MAX=240,LOGIN_S=300 tardio=None provas=1
+  - invariantes: ok
+- tudo desligado (produção hoje): falhou/prazo_excedido aca=nao_executada/nao_executada fin=nao_executada/nao_executada fim=180s sinais=- api: prazo=480 oferta=None ext=None | filho: - tardio=None provas=1
+  - invariantes: ok
+- rollback da API aos 60 s: execução em andamento → concluida/- prazo=660 ext=200; próxima → concluida prazo=480 oferta=None filho={}
+- rollback do executor aos 60 s: execução em andamento → concluida/- prazo=660 ext=200; próxima → concluida prazo=660 oferta=240 filho={}
+
+## III. Reinício, cancelamento e reentrega com a F ligada
+- reinício aos 120 s durante a VM: ciclo=encerrado ext_api_antes=90 arquivos_restantes=[] → reinício: ciclo=nenhuma API=interrompida/reinicio_executor provas=1
+- resposta do sondar perdida + renovar repetido: ciclos=api_indisponivel,concluida,reentrega provas=1 API=concluida ext=100
+- progresso fora de ordem/duplicado [30, 30, 10, 120, 60, 120] → API guarda [30, 30, 30, 120, 120, 120]
+
