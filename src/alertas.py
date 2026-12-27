@@ -44,7 +44,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Protocol
 
-from src import conexao, renovacao, session_store
+from src import alertas_escalonados, conexao, renovacao, session_store
+from src.alertas_escalonados import ConfigEscalonada
 
 FALHAS = ("falhou", "incerta", "interrompida")
 EXECUTOR_MAX_PADRAO_S = 180   # ~6 sondas perdidas (o renovador sonda a cada 30 s)
@@ -122,7 +123,7 @@ def motivo_txt(codigo) -> str:
     return _MOTIVO.get(str(codigo), str(codigo).replace("_", " "))
 # Fonte de dados de cada tipo de incidente: sem leitura da fonte, o incidente não abre nem fecha.
 FONTE = {"renovacao": "renovacao", "executor": "renovacao", "estado_ilegivel": "renovacao",
-         "keepalive": "status", "status_ilegivel": "status"}
+         "keepalive": "status", "status_ilegivel": "status", **alertas_escalonados.FONTE}
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,7 @@ class Config:
     executor_max_s: int = EXECUTOR_MAX_PADRAO_S
     keepalive_max_s: int = KEEPALIVE_MAX_PADRAO_S
     intervalo_s: int = INTERVALO_PADRAO_S
+    esc: ConfigEscalonada = ConfigEscalonada()  # alertas escalonados: desligados por padrão
 
     @classmethod
     def do_ambiente(cls) -> "Config":
@@ -143,6 +145,7 @@ class Config:
             executor_max_s=inteiro("SIAA_ALERTA_EXECUTOR_MAX_S", EXECUTOR_MAX_PADRAO_S, 60),
             keepalive_max_s=inteiro("SIAA_ALERTA_KEEPALIVE_MAX_S", KEEPALIVE_MAX_PADRAO_S, 60),
             intervalo_s=inteiro("SIAA_ALERTAS_INTERVALO_S", INTERVALO_PADRAO_S, 15),
+            esc=ConfigEscalonada.do_ambiente(),
         )
 
 
@@ -157,6 +160,7 @@ class Condicao:
     titulo: str = ""     # título curto do aviso
     modulo: str = ""     # módulo(s) afetado(s), legível
     motivo: str = ""     # motivo compreensível (sem dado sensível)
+    nivel: int = 0       # escalonados: 0 aviso, 1 atenção, 2 crítico (sobe sem trocar a ocorrência)
 
     @property
     def chave(self) -> str:
@@ -195,9 +199,11 @@ class TransporteRegistro:
 # Leitura (somente leitura dos arquivos da API/keepalive/executor)
 # ---------------------------------------------------------------------------
 
-def coletar() -> dict:
+def coletar(escalonados: bool = False) -> dict:
     """Recorte dos estados atuais. Fonte com erro de leitura fica ``None`` (= ilegível)."""
     instantaneo: dict = {}
+    if escalonados:  # estado real dos módulos (agenda/pausa resolvidas), só quando a proposta está ligada
+        instantaneo["status_publico"] = alertas_escalonados.coletar_status(datetime.now(timezone.utc))
     try:
         estado, ilegivel = renovacao.ler_estado()
         instantaneo["renovacao"] = None if ilegivel else estado
@@ -425,9 +431,37 @@ def ciclo(inst: dict, agora: datetime, cfg: Config, transporte: Transporte, esta
     - Incidente só fecha se a FONTE dele foi lida e a condição sumiu (fonte ilegível não fecha).
     - Incidente que some antes de ser avisado é descartado em silêncio.
     - ``persistir`` grava o estado logo após cada entrega confirmada (reinício não repete).
+    - Escalonados em modo ``observar``: avaliados num estado-sombra (``escalonados_observacao``),
+      só registrados no log; nada vai para ``incidentes`` nem para ``GET /alertas``.
     """
-    incidentes: dict = estado.setdefault("incidentes", {})
     ativas, fontes = condicoes(inst, agora, cfg)
+    congeladas: set = set()
+    sombra = None
+    if cfg.esc.ativo or cfg.esc.observar:
+        memoria = estado.setdefault("escalonados", {})
+        memoria["intervalo_s"] = cfg.intervalo_s
+        av = alertas_escalonados.avaliar(inst, agora, cfg.esc, memoria, Condicao)
+        if cfg.esc.ativo:
+            ativas.update(av.ativas)
+            fontes |= av.fontes
+            congeladas = av.congeladas
+        else:
+            sombra = av
+    cobertos = alertas_escalonados.cobertos(ativas, ativas)
+    enviadas = _processar(ativas, fontes, congeladas, cobertos, agora, cfg, transporte, estado, persistir,
+                          esc_ligado=cfg.esc.ativo)
+    if sombra is not None:
+        obs = estado.setdefault("escalonados_observacao", {})
+        sativas = dict(sombra.ativas)
+        _processar(sativas, fontes | sombra.fontes, sombra.congeladas,
+                   alertas_escalonados.cobertos(sativas, ativas), agora, cfg,
+                   alertas_escalonados.TransporteObservacao(), obs, None, esc_ligado=True)
+    return enviadas
+
+
+def _processar(ativas: dict, fontes: set, congeladas: set, cobertos: dict, agora: datetime, cfg: Config,
+               transporte: Transporte, estado: dict, persistir, *, esc_ligado: bool) -> list[dict]:
+    incidentes: dict = estado.setdefault("incidentes", {})
     enviadas: list[dict] = []
     for chave, cond in ativas.items():
         inc = incidentes.get(chave)
@@ -455,26 +489,56 @@ def ciclo(inst: dict, agora: datetime, cfg: Config, transporte: Transporte, esta
                     inc["atualizado_em"] = conexao.iso(agora)
                 inc[campo] = atual
         inc["ocorrencia"] = ocorrencia_id(cond.tipo, inc["referencia"])
+        if chave in cobertos and not inc["avisado"]:
+            # Mesma causa provável de um alerta já ativo (ex.: executor sem sinal): registrado para o
+            # diagnóstico, sem notificação própria. Se a cobertura sumir e isto continuar, é avisado.
+            if inc.get("coberto_por") != cobertos[chave]:
+                print(f"[alertas] {cond.tipo} coberto por {cobertos[chave]} (mesma causa provável)", flush=True)
+            inc["coberto_por"] = cobertos[chave]
+            continue
+        inc.pop("coberto_por", None)
+        escalonado = cond.tipo in alertas_escalonados.TIPOS
         if not inc["avisado"]:
             msg = {"evento": "alerta", "tipo": cond.tipo, "texto": cond.texto, "em": conexao.iso(agora),
                    "id_entrega": id_entrega(cond.tipo, inc["referencia"], "alerta")}
+            if escalonado:
+                msg["nivel"] = alertas_escalonados.NIVEIS.get(cond.nivel, "aviso")
             if _enviar(transporte, msg):
                 inc["avisado"] = True
+                inc["nivel"] = cond.nivel
+                enviadas.append(msg)
+                if persistir:
+                    persistir(estado)
+        elif escalonado and cond.nivel > int(inc.get("nivel") or 0):
+            # Subida de nível: um aviso por nível, com a MESMA ocorrência (o painel atualiza o aviso).
+            msg = {"evento": "escalado", "tipo": cond.tipo, "texto": cond.texto, "em": conexao.iso(agora),
+                   "nivel": alertas_escalonados.NIVEIS.get(cond.nivel, "aviso"),
+                   "id_entrega": id_entrega(cond.tipo, inc["referencia"], f"nivel:{cond.nivel}")}
+            if _enviar(transporte, msg):
+                inc["nivel"] = cond.nivel
+                inc["atualizado_em"] = conexao.iso(agora)
                 enviadas.append(msg)
                 if persistir:
                     persistir(estado)
     for chave in [k for k in incidentes if k not in ativas]:
         inc = incidentes[chave]
+        escalonado = inc.get("tipo") in alertas_escalonados.TIPOS
+        if escalonado and not esc_ligado:
+            del incidentes[chave]  # proposta desligada: some sem aviso (nada a confirmar)
+            continue
+        if chave in congeladas:
+            continue  # estado neutro (agenda fechada, pausa, sem dados): nem fecha nem recupera
         if FONTE.get(inc.get("tipo"), "") not in fontes:
             continue  # fonte ilegível neste ciclo: nem fecha nem recupera
-        if not inc.get("avisado"):
+        if not inc.get("avisado") or (escalonado and not cfg.esc.recuperacao):
             del incidentes[chave]
             continue
         aberto = conexao.parse_iso(inc.get("aberto_em"))
         msg = {"evento": "recuperado", "tipo": inc.get("tipo"), "em": conexao.iso(agora),
                "id_entrega": id_entrega(str(inc.get("tipo")), str(inc.get("referencia")), "recuperado"),
-               "texto": f"SIAA: {inc.get('rotulo', chave)} normalizado às {_hora(agora)} "
-                        f"(incidente aberto em {_hora(aberto)})."}
+               "texto": alertas_escalonados.texto_recuperado(inc, agora)
+               or f"SIAA: {inc.get('rotulo', chave)} normalizado às {_hora(agora)} "
+                  f"(incidente aberto em {_hora(aberto)})."}
         if _enviar(transporte, msg):
             del incidentes[chave]
             rec = estado.setdefault("recuperados", [])
@@ -494,7 +558,7 @@ def executar_uma_vez(cfg: Config, transporte: Transporte, agora: datetime | None
     path = path or estado_path()
     agora = agora or datetime.now(timezone.utc)
     estado = ler_incidentes(path)
-    enviadas = ciclo(coletar(), agora, cfg, transporte, estado,
+    enviadas = ciclo(coletar(cfg.esc.ativo), agora, cfg, transporte, estado,
                      persistir=lambda e: conexao.gravar_json_atomico(path, e))
     estado["avaliado_em"] = conexao.iso(agora)
     estado["intervalo_s"] = cfg.intervalo_s
@@ -520,13 +584,22 @@ def publico(path: Path | None = None) -> tuple[dict, int]:
     except (OSError, ValueError):
         return {"ok": False, "erro": "estado_ilegivel"}, 503
     abertos = [{k: inc.get(k) for k in _CAMPOS_ABERTO}
+               | ({"nivel": alertas_escalonados.NIVEIS.get(inc.get("nivel"), "aviso")}
+                  if inc.get("tipo") in alertas_escalonados.TIPOS else {})
                for inc in dados["incidentes"].values()
                if isinstance(inc, dict) and inc.get("avisado") and inc.get("ocorrencia")]
     abertos.sort(key=lambda x: str(x.get("aberto_em") or ""))
     rec = [r for r in dados.get("recuperados") or [] if isinstance(r, dict) and r.get("ocorrencia")]
-    return {"ok": True, "existe": True, "avaliado_em": dados.get("avaliado_em"),
-            "intervalo_s": dados.get("intervalo_s"), "abertos": abertos,
-            "recuperados": [{k: r.get(k) for k in _CAMPOS_RECUPERADO} for r in rec]}, 200
+    corpo = {"ok": True, "existe": True, "avaliado_em": dados.get("avaliado_em"),
+             "intervalo_s": dados.get("intervalo_s"), "abertos": abertos,
+             "recuperados": [{k: r.get(k) for k in _CAMPOS_RECUPERADO} for r in rec]}
+    cobertos = [{"tipo": inc.get("tipo"), "titulo": inc.get("titulo"), "aberto_em": inc.get("aberto_em"),
+                 "coberto_por": inc.get("coberto_por")}
+                for inc in dados["incidentes"].values()
+                if isinstance(inc, dict) and inc.get("coberto_por") and not inc.get("avisado")]
+    if cobertos:  # diagnóstico das causas encobertas (aditivo; só existe quando houver)
+        corpo["cobertos"] = cobertos
+    return corpo, 200
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -536,7 +609,9 @@ def main(argv: list[str] | None = None) -> int:
     cfg = Config.do_ambiente()
     transporte = TransporteRegistro()
     print(f"[alertas] destino=painel (GET /alertas) executor_max_s={cfg.executor_max_s} "
-          f"keepalive_max_s={cfg.keepalive_max_s} intervalo_s={cfg.intervalo_s}", flush=True)
+          f"keepalive_max_s={cfg.keepalive_max_s} intervalo_s={cfg.intervalo_s} "
+          f"escalonados={'ligados' if cfg.esc.ativo else 'observacao' if cfg.esc.observar else 'desligados'}",
+          flush=True)
     while True:
         try:
             executar_uma_vez(cfg, transporte)
