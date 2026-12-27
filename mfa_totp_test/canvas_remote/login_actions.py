@@ -517,7 +517,7 @@ def _finish_local(page, expected: str, configured: str, deadline: float, mark, *
 
     ``sinal``: estado compartilhado da execução; recebe as credenciais locais enviadas
     (``senha``/``totp``), inclusive quando a chamada termina em falha."""
-    from canvas_remote.local_microsoft import CREDENCIAIS_LOCAIS, complete_local, restart_after
+    from canvas_remote.local_microsoft import CREDENCIAIS_LOCAIS, complete_local, linha_de_retorno, restart_after
 
     sent: set[str] = set()
     try:
@@ -539,7 +539,7 @@ def _finish_local(page, expected: str, configured: str, deadline: float, mark, *
     mark("acao nova autenticacao apos desafio expirado")
     _goto_no_prazo(page, configured, deadline)
     if page_layer(page.url or "") != "autenticacao_microsoft":
-        mark("observado retorno ao windows app")
+        mark(linha_de_retorno(page.url or ""))
         return "ok"
     novo: set[str] = set()
     try:
