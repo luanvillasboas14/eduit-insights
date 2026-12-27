@@ -37,6 +37,43 @@ class ReinicioAutomaticoTest(unittest.TestCase):
             rv.gravar_atomico(Path(d) / "atual.json", "{}")
         self.assertEqual(ordem, ["arquivo", "replace", "dir"])
 
+    def _voltar(self, log, progresso="ok"):
+        ex, chamadas = "rn-" + "a" * 32, []
+
+        class Api:
+            def progresso(self, i, etapa):
+                chamadas.append(etapa)
+                return progresso
+
+            def interrompida(self, i, motivo):
+                chamadas.append(motivo)
+                return "ok"
+
+        with tempfile.TemporaryDirectory() as d:
+            dep = rv.Dependencias(api=Api(), diretorio=Path(d), executor_id="b" * 32, trava_livre=lambda: True,
+                                  iniciar=lambda *a: self.fail("nenhuma prova pode iniciar"))
+            r = rv.Renovador(dep)
+            r.gravar_atual({"execucao_id": ex, "fase": "em_execucao"})
+            if log is not None:
+                (Path(d) / f"{ex}.log").write_text(log, encoding="utf-8")
+            self.assertTrue(r.resolver_pendente())
+            self.assertIsNone(r.ler_atual())
+        return chamadas
+
+    def test_reenvia_as_etapas_do_log_antes_da_interrupcao(self):
+        log = "t=0.1s chrome ja_ativo\nt=0.1s login remoto\n2026-12-28T10:30:31 t=7.8s intencao credencial senha local\n"
+        chamadas = self._voltar(log)
+        self.assertEqual(chamadas[-1], "reinicio_executor")
+        self.assertEqual((chamadas[0], set(chamadas[1:-1])), ("navegador", {"login_local", "credenciais_enviadas"}))
+
+    def test_sem_credencial_no_log_nao_inventa_credencial(self):
+        self.assertEqual(self._voltar("t=0.1s chrome ja_ativo\n"), ["navegador", "reinicio_executor"])
+        self.assertEqual(self._voltar(None), ["reinicio_executor"])
+
+    def test_api_ja_encerrou_ou_fora_segue_para_a_interrupcao(self):
+        for r in ("encerrada", "falha"):
+            self.assertEqual(self._voltar("t=0.1s chrome ja_ativo\nt=0.1s login remoto\n", r), ["navegador", "reinicio_executor"])
+
 
 if __name__ == "__main__":
     unittest.main()
