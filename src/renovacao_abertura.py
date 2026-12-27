@@ -21,7 +21,9 @@ Não zera limites: o episódio herdado é arquivado e um novo nasce da evidênci
 
 Resultado incerto e execução interrompida entram só aqui, nunca no mesmo dia: a sonda nova prova que o
 cookie publicado, qualquer que seja, está expirado, então não há publicação boa a preservar. Se a credencial
-saiu e o login não foi confirmado, não entram: a dúvida é de autenticação e espera uma pessoa.
+saiu e o login não foi confirmado, não entram: a dúvida é de autenticação e espera uma pessoa. O mesmo vale
+para uma execução interrompida durante o login, mesmo sem o aviso de credencial (queda do servidor entre o
+envio e o aviso). Interrompida depois do login confirmado entra: a credencial foi aceita.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from src.conexao import iso, parse_iso
 
 ATIVA_ENV = "SIAA_RENOVACAO_ABERTURA"
 LIMITE_HERDADO = 2          # execuções automáticas do episódio reavaliado (comum: 3)
+ETAPAS_DE_LOGIN = ("login_local", "login_remoto", "credenciais_enviadas")
 MAX_SEM_SUCESSO = 5         # aberturas seguidas sem recuperar; depois, só uma pessoa
 ESPERA_SONDAS_S = 600       # espera as sondas de todos os módulos parados (um login só para os dois)
 
@@ -57,6 +60,18 @@ def inicio_da_janela(agora: datetime) -> datetime | None:
     return max(abertas) if abertas else None
 
 
+def _etapa(ex: dict) -> str | None:
+    return (ex.get("ultimo_progresso") or {}).get("etapa")
+
+
+def _autenticou(ex: dict) -> bool:
+    """O próprio executor informou etapa posterior ao login nesta execução."""
+    from src import renovacao as r
+
+    etapa = _etapa(ex)
+    return etapa in r.ETAPAS and r.ETAPAS.index(etapa) >= r.ETAPAS.index("autenticado")
+
+
 def autenticacao_em_aberto(execucoes: list[dict]) -> bool:
     """Depois do último login certo, houve recusa ou falha de login com credencial possivelmente enviada?"""
     from src import renovacao as r
@@ -71,7 +86,11 @@ def autenticacao_em_aberto(execucoes: list[dict]) -> bool:
             pendente = True
         elif ex.get("login") == "ok":
             pendente = False
-        elif ex.get("estado") in ("interrompida", "incerta") and ex.get("credenciais_enviadas"):
+        elif ex.get("estado") in ("interrompida", "incerta") and _autenticou(ex):
+            pendente = False  # o executor sumiu depois do login aceito: não há dúvida de credencial
+        elif ex.get("estado") in ("interrompida", "incerta") and (
+                ex.get("credenciais_enviadas") or _etapa(ex) in ETAPAS_DE_LOGIN):
+            # Queda no meio do login: a credencial pode ter saído sem que o aviso chegasse.
             pendente = True
         elif falha_login and ex.get("credenciais_enviadas") and not (
                 ev.get("credencial_na_etapa") == "nao" and ev.get("etapa") == "login_remoto"):

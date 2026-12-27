@@ -100,7 +100,9 @@ class SequenciasTest(tc.ClassificacaoTecnicaTest):
     def rodar(self, ex_id, t, dur, corpo):
         if not corpo.get("_reinicio"):
             return super().rodar(ex_id, t, dur, corpo)
-        renovacao.progresso(ex_id, {"etapa": "login_local"}, t + timedelta(seconds=5))
+        # Sem credencial: a queda foi antes do login. Já no login, sem o aviso, não dá para saber
+        # (test_queda_durante_login).
+        renovacao.progresso(ex_id, {"etapa": "login_local" if corpo["_cred"] else "navegador"}, t + timedelta(seconds=5))
         if corpo["_cred"]:
             renovacao.progresso(ex_id, {"etapa": "credenciais_enviadas"}, t + timedelta(seconds=20))
         fim = t + timedelta(seconds=dur)
