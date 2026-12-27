@@ -35,7 +35,21 @@ class RelatoContraditorioTest(tc.ClassificacaoTecnicaTest):
         return any(d["repetir"] for d in me.values())
 
     def test_relato_coerente_repete(self):
-        self.assertTrue(self._repetir(("login_local", "credenciais_enviadas", "login_remoto")))
+        """``finalizando`` antecede todo relato final do executor real: não é sinal de login aceito."""
+        self.assertTrue(self._repetir(("login_local", "credenciais_enviadas", "finalizando")))
+
+    def test_progresso_remoto_com_evidencia_local_nao(self):
+        """Em qualquer ordem, e mesmo sobrescrito por outra etapa."""
+        for etapas in (("credenciais_enviadas", "login_remoto"), ("login_remoto", "credenciais_enviadas"),
+                       ("login_remoto", "credenciais_enviadas", "login_local"),
+                       ("credenciais_enviadas", "login_remoto", "finalizando")):
+            with self.subTest(etapas):
+                self.assertFalse(self._repetir(etapas))
+                execs = list(renovacao._ler_execucoes_registradas().values())
+                self.assertIn("login_remoto", execs[-1]["etapas_vistas"])
+                self.assertTrue(renovacao_abertura.autenticacao_em_aberto(execs))
+                self.tearDown()
+                self.setUp()
 
     def test_login_ok_nao(self):
         self.assertFalse(self._repetir(login="ok"))

@@ -60,18 +60,6 @@ def inicio_da_janela(agora: datetime) -> datetime | None:
     return max(abertas) if abertas else None
 
 
-def _etapa(ex: dict) -> str | None:
-    return (ex.get("ultimo_progresso") or {}).get("etapa")
-
-
-def _autenticou(ex: dict) -> bool:
-    """O próprio executor informou etapa posterior ao login nesta execução."""
-    from src import renovacao as r
-
-    etapa = _etapa(ex)
-    return etapa in r.ETAPAS and r.ETAPAS.index(etapa) >= r.ETAPAS.index("autenticado")
-
-
 def autenticacao_em_aberto(execucoes: list[dict]) -> bool:
     """Depois do último login certo, houve recusa ou falha de login com credencial possivelmente enviada?"""
     from src import renovacao as r
@@ -86,19 +74,20 @@ def autenticacao_em_aberto(execucoes: list[dict]) -> bool:
             pendente = True
         elif ex.get("login") == "ok":
             pendente = False
-        elif ex.get("estado") in ("interrompida", "incerta") and _autenticou(ex):
-            pendente = False  # o executor sumiu depois do login aceito: não há dúvida de credencial
+        elif ex.get("estado") in ("interrompida", "incerta") and r.autenticou(ex):
+            pendente = False  # queda ou dúvida depois do login aceito: não há dúvida de credencial
         elif ex.get("estado") in ("interrompida", "incerta") and (
-                ex.get("credenciais_enviadas") or _etapa(ex) in ETAPAS_DE_LOGIN):
+                ex.get("credenciais_enviadas") or r.etapas_vistas(ex) & set(ETAPAS_DE_LOGIN)):
             # Queda no meio do login: a credencial pode ter saído sem que o aviso chegasse.
             pendente = True
         elif falha_login and ex.get("credenciais_enviadas") and not (
                 ev.get("credencial_na_etapa") == "nao" and ev.get("etapa") == "login_remoto"):
             # "nao" em ``login_local`` com credencial enviada é contraditório: conta como pendente.
             pendente = True
-        elif ex.get("credenciais_enviadas") and ex.get("login") != "ok" and ev.get("credencial_na_etapa") != "nao" and (
-                "login_remoto" in (ev.get("etapa"), (ex.get("ultimo_progresso") or {}).get("etapa"))):
-            # Falha técnica ou de prazo já no login remoto, sem confirmação da credencial.
+        elif ex.get("credenciais_enviadas") and (ev.get("etapa") == "login_remoto" or r.chegou_ao_remoto(ex)) and not (
+                ev.get("credencial_na_etapa") == "nao" and ev.get("etapa") == "login_remoto"):
+            # Chegou ao login remoto e nada confirma o destino da credencial. Evidência só da etapa local
+            # contradiz o progresso e não absolve.
             pendente = True
     return pendente
 
