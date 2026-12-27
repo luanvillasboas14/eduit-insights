@@ -6,8 +6,10 @@ Os cofres são os mesmos do login remoto; o fluxo do canvas não entra aqui.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from canvas_remote.login_gate import page_layer
 
@@ -185,6 +187,16 @@ def local_action(
     return LocalStep("esperar", "aguardando")
 
 
+def linha_de_retorno(url: str) -> str:
+    """Linha do fim do login local. Só a URL do próprio cliente, sem erro, comprova o retorno: página de
+    erro do navegador ou outro host também saem da Microsoft, mas não mostram que o login foi aceito."""
+    partes = urlsplit(url)
+    erro = re.search(r"(?:^|[?&#])error=", f"{partes.query}&{partes.fragment}") is not None
+    if page_layer(url) in ("sessao_avd", "conexao_recurso") and not erro:
+        return "observado retorno ao windows app"
+    return "observado saida do login local fora do windows app"
+
+
 def complete_local(page, expected: str, deadline: float, *, mark, sent: set[str] | None = None) -> str:
     """Conta, senha, MFA e permanecer conectado. Uma vez cada. Devolve ok ou o motivo.
 
@@ -198,7 +210,7 @@ def complete_local(page, expected: str, deadline: float, *, mark, sent: set[str]
     while time.monotonic() < deadline:
         try:
             if page_layer(page.url or "") != "autenticacao_microsoft":
-                mark("observado retorno ao windows app")
+                mark(linha_de_retorno(page.url or ""))
                 return "ok"
             view = read_local(page, expected)
         except Exception as exc:

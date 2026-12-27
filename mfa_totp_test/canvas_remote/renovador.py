@@ -473,7 +473,10 @@ def falha_tecnica_do_recurso(textos: list[str], paradas: list[str]) -> str | Non
     else:
         return None
     antes = textos[:i_parada]
-    if any(t.startswith("observado remoto estado=") for t in antes):
+    # Toda linha que vale progresso ``login_remoto`` ou posterior exclui a classe, mesmo sem leitura do Edge
+    # remoto: o relato não pode ficar "antes do recurso" depois de o progresso passar dele.
+    if any(t.startswith("observado remoto estado=")
+           or _ORDEM_ETAPA.get(etapa_da_linha(t) or "", 0) >= _ORDEM_ETAPA["login_remoto"] for t in textos):
         return None
     ultimo_envio, pendente = None, None
     for i, t in enumerate(antes):
@@ -491,7 +494,11 @@ def falha_tecnica_do_recurso(textos: list[str], paradas: list[str]) -> str | Non
             pendente, ultimo_envio = None, i
     if pendente is not None or ultimo_envio is None:
         return None
-    if not any(t == "observado retorno ao windows app" for t in antes[ultimo_envio + 1 :]):
+    retorno = next((i for i in range(ultimo_envio + 1, len(antes)) if antes[i] == "observado retorno ao windows app"), None)
+    if retorno is None:
+        return None
+    # Novo pedido de login local depois do retorno: o aceite não está comprovado.
+    if any(t.startswith(("observado local=", "observado autenticacao do windows app local")) for t in antes[retorno:]):
         return None
     return tipo
 
@@ -704,6 +711,16 @@ def corpo_compativel(corpo: dict) -> dict:
     return antigo
 
 
+_REINICIO_LOCAL = "acao nova autenticacao apos desafio expirado"
+
+
+def depois_do_reinicio(textos: list[str]) -> list[str]:
+    """Linhas da transação que valeu. O desafio expirado sem credencial reabre o login uma vez: a
+    parada anterior não encerrou a prova e não pode classificar as credenciais enviadas depois dela."""
+    i = next((i for i in range(len(textos) - 1, -1, -1) if textos[i] == _REINICIO_LOCAL), None)
+    return textos if i is None else [t for t in textos[:i] if t.startswith(_INSTRUMENTADA)] + textos[i:]
+
+
 def evidencia_da_etapa(textos: list[str], rc: int | None, *, prazo_excedido: bool = False) -> tuple[dict, str]:
     """(evidência, etapa afetada) a partir das linhas da prova, sem presumir.
 
@@ -717,10 +734,15 @@ def evidencia_da_etapa(textos: list[str], rc: int | None, *, prazo_excedido: boo
     - ``nao``: só com a instrumentação ativa, prova completa e nenhuma intenção nem envio na etapa.
       Ausência de linha, sozinha, nunca é "não enviada".
     """
+    textos = depois_do_reinicio(textos)
     parada = next((i for i, t in enumerate(textos) if t.startswith("parado ")), None)
-    if parada is None:
-        return {"credencial_na_etapa": "desconhecido", "etapa": "desconhecida"}, "desconhecida"
     remoto = next((i for i, t in enumerate(textos) if t.startswith("observado remoto estado=")), None)
+    if parada is None:
+        if remoto is None or "login concluido" in textos:
+            return {"credencial_na_etapa": "desconhecido", "etapa": "desconhecida"}, "desconhecida"
+        # Exceção durante o login remoto: a etapa é conhecida; "nao" nunca, porque a prova não terminou.
+        enviou = any(_CREDENCIAL.match(t) for t in textos[remoto:])
+        return {"credencial_na_etapa": "sim" if enviou else "desconhecido", "etapa": "login_remoto"}, "login_remoto"
     if remoto is not None and remoto < parada:
         inicio, etapa = remoto, "login_remoto"
     else:
@@ -738,6 +760,8 @@ def evidencia_da_etapa(textos: list[str], rc: int | None, *, prazo_excedido: boo
             and any(t.startswith("termino_execucao") for t in textos[parada:])
         )
         valor = "nao" if instrumentada and completo else "desconhecido"
+        if any(_CREDENCIAL.match(t) or _INTENCAO.match(t) for t in textos[parada:]):
+            valor = "sim"  # a primeira parada não encerrou a prova: credencial saiu depois dela
     return {"credencial_na_etapa": valor, "etapa": etapa}, etapa
 
 
@@ -919,7 +943,8 @@ def resultado_da_prova(linhas: Iterable[str], rc: int | None, *, prazo_excedido:
         # Exceção não tratada na prova: erro do executor, não do login.
         return r("falhou", "saida_inesperada")
     if login_iniciado and not login_ok:
-        erro = _erro_de_login(textos, paradas)
+        validas = depois_do_reinicio(textos)
+        erro = _erro_de_login(validas, _paradas(validas))
         tecnica = falha_tecnica_do_recurso(textos, paradas) if classificacao_tecnica_ativa() else None
         if tecnica is not None and erro in ("login_falhou", "canvas_indisponivel", "prazo_excedido"):
             if tecnica == "desconectado":
@@ -1177,6 +1202,7 @@ class Renovador:
             return self._concluir(execucao_id, estado_local, resultado)
         linhas: list[str] = []
         credenciais = False
+        credencial_na_api = False  # a API confirmou a etapa ``credenciais_enviadas``
         excedeu = False
         abandonada = False
         avisou_encerrada = False
@@ -1250,12 +1276,22 @@ class Renovador:
                     etapa = etapa_da_linha(linha)
                     if etapa is not None and etapa_avanca(etapa_atual, etapa):
                         etapa_atual = etapa
-                        if enviar(etapa) == "encerrada":
+                        situacao = enviar(etapa)
+                        if situacao == "encerrada":
                             encerrada_na_api = True
+                        elif etapa == "credenciais_enviadas" and situacao in ("ok", True):
+                            credencial_na_api = True
                         ultimo_envio = dep.agora()
                     elif novo_pedido:
                         if enviar(etapa_atual) == "encerrada":
                             encerrada_na_api = True
+                        ultimo_envio = dep.agora()
+                    if credenciais and not credencial_na_api and not encerrada_na_api:
+                        # Credencial só no remoto (a etapa já passou) ou envio perdido: sem isto um
+                        # reinício vira ``interrompida`` "sem credencial" e a API tenta de novo.
+                        situacao = enviar("credenciais_enviadas")
+                        credencial_na_api = situacao in ("ok", True)
+                        encerrada_na_api = situacao == "encerrada"
                         ultimo_envio = dep.agora()
                 if dep.agora() - ultimo_envio >= dep.heartbeat_s:
                     # Com extensão, o heartbeat reenvia o pedido ainda não confirmado (absoluto).

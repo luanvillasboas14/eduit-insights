@@ -142,6 +142,13 @@ class ProtecoesPreservadasTest(unittest.TestCase):
         linhas += ["termino_execucao x"]
         self.assertEqual(self._igual_desligado(linhas).erro, "login_falhou")
 
+    def test_progresso_remoto_sem_leitura_do_edge(self):
+        """A API já recebeu ``login_remoto``: o relato não pode dizer que parou antes do recurso."""
+        for linha in ("t=47.0s inicio captura canvas", "t=47.0s canvas remoto ja visivel; conexao do recurso nao repetida"):
+            with self.subTest(linha):
+                self.assertEqual(rv.etapa_da_linha(linha), "login_remoto")
+                self._igual_desligado(_base() + [linha] + _fim("desconectado persistente apos reconectar"))
+
     def test_recusas_continuam_recusas(self):
         for frase, erro in (("credencial rejeitada", "credencial_rejeitada"), ("conta bloqueada", "conta_bloqueada"),
                             ("tela antiga de mfa", "mfa_herdado_ou_ambiguo")):
