@@ -31,6 +31,8 @@ services:
       SIAA_REDE_CONFIRMACAO_LENTA: ${SIAA_REDE_CONFIRMACAO_LENTA:-}
       # Classificação técnica das paradas do recurso (linux/executor/CLASSIFICACAO-TECNICA.md). Vazio = como hoje.
       SIAA_RENOVACAO_CLASSIFICACAO_TECNICA: ${SIAA_RENOVACAO_CLASSIFICACAO_TECNICA:-}
+      # Tesseract com uma thread (mesmo texto; não degrada quando falta CPU). Vazio (padrão) = como hoje.
+      SIAA_OCR_UMA_THREAD: ${SIAA_OCR_UMA_THREAD:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos
