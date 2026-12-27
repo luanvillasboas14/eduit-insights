@@ -129,7 +129,8 @@ class AberturaTest(_Base):
 
     def rodar(self, ex_id, t, dur, corpo) -> datetime:
         for s in range(0, dur, 60):
-            renovacao.progresso(ex_id, {"etapa": "coleta_academico"}, t + timedelta(seconds=s))
+            renovacao.progresso(ex_id, {"etapa": "coleta_academico" if corpo["login"] == "ok" else "login_local"},
+                                 t + timedelta(seconds=s))
         fim = t + timedelta(seconds=dur)
         for m, d in corpo["modulos"].items():
             if d["publicacao"] in ("ok", "incerto"):

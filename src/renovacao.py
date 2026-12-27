@@ -40,6 +40,20 @@ LEASE_S = 90                 # atribuida sem nenhum progresso
 HEARTBEAT_MAX_S = 120        # em_execucao sem heartbeat
 PRAZO_S = 480                # prazo da prova (devolvido ao executor)
 FOLGA_PRAZO_S = 120          # inicio + 480 + 120 -> interrompida
+# Prazos C (desligados por padrão; linux/executor/PRAZOS-C.md no executor). Com a opção ligada,
+# cada execução NOVA grava ``_prazo_s`` = 660 e o devolve em ``prazo_s``; a expiração usa o prazo
+# gravado na execução (desligar a opção não encurta uma execução em andamento). Execução sem o
+# campo (opção desligada ou gravada pela versão anterior) segue PRAZO_S.
+PRAZOS_C_ENV = "SIAA_RENOVACAO_PRAZOS_C"
+PRAZO_C_S = 660
+# Extensão F (desligada por padrão; EXTENSAO-VM.md no executor). Com a opção ligada, cada execução
+# NOVA grava ``_extensao_max_s`` = 240 e ``_extensao_s`` = 0 e devolve ``extensao_max_s`` no renovar.
+# O executor informa no ``progresso`` o total ABSOLUTO comprovado (``extensao_s``); a API guarda
+# max(anterior, min(novo, teto)), nunca soma: repetição, atraso ou perda não duplicam nada. Depois de
+# ``autenticado`` nenhum aumento é aceito. A expiração soma o total confirmado. Sem a oferta na
+# execução, ``extensao_s`` no progresso continua 400 (campo nao permitido), como antes.
+EXTENSAO_VM_ENV = "SIAA_RENOVACAO_EXTENSAO_VM"
+EXTENSAO_MAX_S = 240
 PENDENTE_MAX_S = 600         # manual pendente que nenhum executor pegou -> cancelada
 FRESCOR_FOLGA_S = 60         # evidência fresca: agora - em <= 2*maior_intervalo + 60
 FUTURO_MAX_S = 60            # evidência com em > agora + 60 s é recusada (relógio)
@@ -147,6 +161,50 @@ PRIORIDADE_ENV = "SIAA_RENOVACAO_PRIORIDADE_ACADEMICO"
 MODULO_PRIORITARIO = "academico"
 LIMITE_SO_SECUNDARIO = 1
 
+# Classificação técnica do recurso (26/12/2026; desligada por padrão; só vale com a repetição ligada).
+# Uma falha do Windows App DEPOIS do login local comprovadamente concluído e ANTES de qualquer
+# credencial do recurso (desconexão, canvas indisponível, VM inicializando, conexão parada) não é
+# autenticação recusada nem incerta. Com a opção ligada, a atribuição oferece ``classificacao_tecnica``
+# e só essas execuções podem relatar ``autenticacao_local``/``falha_tecnica`` na evidência. A classe
+# ``tecnica_recurso`` repete uma vez por episódio, dentro do orçamento e das esperas de sempre: nenhum
+# limite de autenticação ou de tentativa muda. Recusas, incertezas, prazo duro e falha de login com
+# credencial do recurso ou do remoto continuam bloqueando como antes.
+CLASSIFICACAO_TECNICA_ENV = "SIAA_RENOVACAO_CLASSIFICACAO_TECNICA"
+FALHAS_TECNICAS = ("desconectado", "canvas_indisponivel", "vm_inicializando", "conectando")
+ERROS_TECNICOS_RECURSO = ("canvas_indisponivel", "prazo_excedido")
+LIMITE_TECNICA_RECURSO = 1
+# Proteção contra desconexão persistente (desligada por padrão): com a opção, o episódio que já foi
+# reavaliado numa abertura (a véspera falhou) não repete ``tecnica_recurso`` no mesmo dia. O primeiro
+# dia continua com a repetição que recupera a falha transitória. Só diminui execuções.
+TECNICA_UMA_POR_DIA_ENV = "SIAA_RENOVACAO_TECNICA_UMA_POR_DIA"
+
+
+def prazos_c_ativos() -> bool:
+    return os.environ.get(PRAZOS_C_ENV, "").strip() == "1"
+
+
+def _prazo_da_execucao(ex: dict) -> int:
+    prazo = ex.get("_prazo_s")
+    return prazo if prazo in (PRAZO_S, PRAZO_C_S) and type(prazo) is int else PRAZO_S
+
+
+def extensao_vm_ativa() -> bool:
+    return os.environ.get(EXTENSAO_VM_ENV, "").strip() == "1"
+
+
+def _oferta_extensao(ex: dict) -> bool:
+    """A F depende da C NEGOCIADA na própria execução: só há oferta com ``_extensao_max_s`` E prazo
+    660 gravados. Extensão gravada numa execução de perfil A (estado editado ou versão anterior) é
+    ignorada: sem oferta, sem campo no progresso, sem tempo a mais. Não fica ilegível por isso."""
+    return "_extensao_max_s" in ex and _prazo_da_execucao(ex) == PRAZO_C_S
+
+
+def _extensao_da_execucao(ex: dict) -> int:
+    """Total confirmado (0 sem oferta). Só cresce; limitado ao teto gravado na execução."""
+    if not _oferta_extensao(ex):
+        return 0
+    return min(ex.get("_extensao_s") or 0, ex["_extensao_max_s"])
+
 
 def repeticao_ativa() -> bool:
     return os.environ.get(REPETICAO_ENV, "").strip() == "1"
@@ -154,6 +212,14 @@ def repeticao_ativa() -> bool:
 
 def repeticao_tecnica_ativa() -> bool:
     return repeticao_ativa() and os.environ.get(REPETICAO_TECNICA_ENV, "").strip() == "1"
+def classificacao_tecnica_ativa() -> bool:
+    return repeticao_ativa() and os.environ.get(CLASSIFICACAO_TECNICA_ENV, "").strip() == "1"
+
+
+def tecnica_uma_por_dia() -> bool:
+    return os.environ.get(TECNICA_UMA_POR_DIA_ENV, "").strip() == "1"
+
+
 def prioridade_ativa() -> bool:
     return repeticao_ativa() and os.environ.get(PRIORIDADE_ENV, "").strip() == "1"
 
@@ -307,6 +373,13 @@ def _validar_execucao(ex) -> None:
     _checar(ex.get("episodio_id") is None or bool(_EP_ID_RE.match(str(ex.get("episodio_id")))))
     _checar(ex.get("proxima_acao") in PROXIMAS_ACOES)
     _checar(ex.get("_etapa_max") is None or (type(ex.get("_etapa_max")) is int and 0 <= ex["_etapa_max"] < len(ETAPAS)))
+    vistas = ex.get("etapas_vistas") if ex.get("_vistas") is None else ex["_vistas"]
+    _checar(vistas is None or (isinstance(vistas, list) and all(e in ETAPAS for e in vistas)))
+    _checar(ex.get("_prazo_s") is None or (type(ex.get("_prazo_s")) is int and ex["_prazo_s"] in (PRAZO_S, PRAZO_C_S)))
+    _checar(("_extensao_max_s" in ex) == ("_extensao_s" in ex))
+    if "_extensao_max_s" in ex:
+        _checar(type(ex["_extensao_max_s"]) is int and 0 < ex["_extensao_max_s"] <= EXTENSAO_MAX_S)
+        _checar(type(ex["_extensao_s"]) is int and 0 <= ex["_extensao_s"] <= ex["_extensao_max_s"])
     sol = ex.get("modulos_solicitados")
     _checar(sol is None or (isinstance(sol, list) and sol and all(m in MODULOS_POSSIVEIS for m in sol)
                             and len(set(sol)) == len(sol)))
@@ -422,11 +495,11 @@ def _anexar_execucoes(execs: list[dict], agora: datetime) -> None:
     if not execs:
         return
     path = execucoes_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        for ex in execs:
-            linha = {**execucao_publica(ex), "registrado_em": iso(agora, ms=True)}
-            fh.write(json.dumps(linha, ensure_ascii=True, sort_keys=True) + "\n")
+    # Este histórico diz se há recusa de credencial em aberto: não pode se perder numa queda.
+    conexao.anexar_duravel(path, "".join(
+        json.dumps({**execucao_publica(ex), "registrado_em": iso(agora, ms=True),
+                    "etapas_vistas": sorted(etapas_vistas(ex), key=ETAPAS.index)}, ensure_ascii=True, sort_keys=True) + "\n"
+        for ex in execs))
     try:
         linhas = path.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -758,6 +831,20 @@ def _modulos_vazios(extra=()) -> dict:
 
 
 def _nova_execucao(tipo: str, modulos: list[str], motivo: str, agora: datetime, episodio_id: str | None) -> dict:
+    ex = _nova_execucao_base(tipo, modulos, motivo, agora, episodio_id)
+    if classificacao_tecnica_ativa():
+        # Oferta gravada na criação: desligar a opção no meio não a retira desta execução.
+        ex["_classificacao_tecnica"] = True
+    if prazos_c_ativos():
+        ex["_prazo_s"] = PRAZO_C_S  # só com a opção ligada: desligada, a execução é idêntica à anterior
+    if extensao_vm_ativa() and ex.get("_prazo_s") == PRAZO_C_S:
+        # F só sobre a C efetivamente gravada nesta execução (F ligada sem C = execução como antes).
+        ex["_extensao_max_s"] = EXTENSAO_MAX_S
+        ex["_extensao_s"] = 0
+    return ex
+
+
+def _nova_execucao_base(tipo: str, modulos: list[str], motivo: str, agora: datetime, episodio_id: str | None) -> dict:
     return {
         "id": "rn-" + secrets.token_hex(16),
         "tipo": tipo,
@@ -784,6 +871,7 @@ def _nova_execucao(tipo: str, modulos: list[str], motivo: str, agora: datetime, 
         "_atribuida_em": None,
         "_heartbeat_em": None,
         "_etapa_max": None,
+        "_vistas": [],
     }
 
 
@@ -944,6 +1032,34 @@ def _assinatura_tecnica(ex: dict) -> str:
     return "+".join(falhos) or "antes_da_coleta"
 
 
+def etapas_vistas(ex: dict) -> set[str]:
+    """Todas as etapas informadas nesta execução, em qualquer ordem. A última não basta: ``finalizando`` e
+    ``credenciais_enviadas`` sobrescrevem ``login_remoto``. Registro antigo só tem a última."""
+    vistas = ex.get("etapas_vistas") if ex.get("_vistas") is None else ex["_vistas"]
+    return {e for e in [*(vistas or []), (ex.get("ultimo_progresso") or {}).get("etapa")] if e in ETAPAS}
+
+
+def autenticou(ex: dict) -> bool:
+    """Login aceito, segundo o próprio executor. ``finalizando`` não prova nada: o executor o envia antes de
+    qualquer relato final, com ou sem login."""
+    return ex.get("login") == "ok" or any(
+        ETAPA_AUTENTICADO <= ETAPAS.index(e) < ETAPAS.index("finalizando") for e in etapas_vistas(ex))
+
+
+def chegou_ao_remoto(ex: dict) -> bool:
+    return "login_remoto" in etapas_vistas(ex) or autenticou(ex)
+
+
+def _tecnica_coerente(ex: dict, ev: dict) -> bool:
+    """O relato técnico só vale se o resto dele concorda: login não concluído, credencial local enviada,
+    login remoto nunca alcançado e nenhum módulo executado. Contradição nunca repete."""
+    return (ex.get("login") == "falhou" and ex.get("credenciais_enviadas") is True
+            and ev.get("credencial_na_etapa") == "sim"
+            and not chegou_ao_remoto(ex)
+            and all((ex["modulos"].get(m) or {}).get(c, "nao_executada") == "nao_executada"
+                    for m in _solicitados(ex) for c in ("coleta", "publicacao")))
+
+
 def _classe_repeticao(ex: dict, dados: dict) -> str | None:
     """Classe que permite repetir (política ativa), ou None. Sem presumir: erro genérico, resultado
     incerto, interrupção, recusa explícita e falta de evidência nunca repetem."""
@@ -951,11 +1067,18 @@ def _classe_repeticao(ex: dict, dados: dict) -> str | None:
         return None
     erro = ex.get("erro")
     ev = ex.get("evidencia") or {}
+    if (erro in ERROS_TECNICOS_RECURSO and ex.get("_classificacao_tecnica") is True
+            and classificacao_tecnica_ativa() and ev.get("etapa") == "login_local"
+            and ev.get("autenticacao_local") == "concluida" and ev.get("falha_tecnica") in FALHAS_TECNICAS):
+        return "tecnica_recurso" if _tecnica_coerente(ex, ev) else None
     if erro in REPETIVEIS_SEM_CREDENCIAL:
         # Só com evidência explícita de que nenhuma credencial saiu na etapa afetada, e com a
         # etapa identificada. Sem etapa, ou com dúvida sobre o envio, não repete.
         etapa_ok = ev.get("etapa") in ("login_local", "login_remoto")
-        return "transitorio" if etapa_ok and ev.get("credencial_na_etapa") == "nao" else None
+        # ``login_local`` é a primeira etapa: "nao" com credencial enviada na execução é contraditório
+        # (recusa depois do reinício da transação expirada) e não repete.
+        contraditorio = ev.get("etapa") == "login_local" and ex.get("credenciais_enviadas")
+        return "transitorio" if etapa_ok and ev.get("credencial_na_etapa") == "nao" and not contraditorio else None
     if (erro == "coleta_falhou" and ex.get("login") == "ok" and dados.get("coleta") == "falhou"
             and dados.get("http") == 302):
         return "coleta_302"
@@ -975,16 +1098,18 @@ def _repetir_modulo(ep: dict, ex: dict, m: str, dados: dict, agora: datetime, re
     classe = _classe_repeticao(ex, dados)
     if classe is None:
         return False
+    if classe == "tecnica_recurso" and ep.get("reavaliado") and tecnica_uma_por_dia():
+        return False
     orc = ep["orcamento"]
-    limites = {"coleta_302": LIMITE_COLETA_302, "totp": LIMITE_TOTP}
+    limites = {"coleta_302": LIMITE_COLETA_302, "totp": LIMITE_TOTP, "tecnica_recurso": LIMITE_TECNICA_RECURSO}
     if orc["execucoes"] >= orc["limite"]:
         reservas["sem_orcamento"] = True
         return False
     if classe in limites and classe not in reservas:
-        if orc[classe] >= limites[classe]:
+        if orc.get(classe, 0) >= limites[classe]:
             reservas["sem_orcamento"] = True
             return False
-        orc[classe] += 1
+        orc[classe] = orc.get(classe, 0) + 1
         reservas[classe] = True
     if classe == "coleta_tecnica" and classe not in reservas:
         vistas, atual = orc.get("falhas_tecnicas") or [], _assinatura_tecnica(ex)
@@ -1136,7 +1261,7 @@ def _expirar(estado: dict, obs: dict, agora: datetime) -> None:
             _finalizar(estado, ex, "cancelada", "nao_atribuida", agora)
         return
     inicio = parse_iso(ex.get("inicio")) or criada
-    if (agora - inicio).total_seconds() > PRAZO_S + FOLGA_PRAZO_S:
+    if (agora - inicio).total_seconds() > _prazo_da_execucao(ex) + _extensao_da_execucao(ex) + FOLGA_PRAZO_S:
         _finalizar(estado, ex, "interrompida", "prazo_excedido", agora)
         return
     if ex["estado"] == "atribuida":
@@ -1807,7 +1932,12 @@ def sondar(corpo, agora: datetime | None = None) -> dict:
 
 
 def _resposta_renovar(ex: dict) -> dict:
-    return {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": PRAZO_S, "modulos": _solicitados(ex)}
+    resposta = {"acao": "renovar", "execucao_id": ex["id"], "prazo_s": _prazo_da_execucao(ex), "modulos": _solicitados(ex)}
+    if _oferta_extensao(ex):
+        resposta["extensao_max_s"] = ex["_extensao_max_s"]
+    if ex.get("_classificacao_tecnica") is True:
+        resposta["classificacao_tecnica"] = True
+    return resposta
 
 
 def _execucao_do_executor(tx: _Tx, execucao_id: str) -> dict:
@@ -1825,21 +1955,48 @@ def _execucao_do_executor(tx: _Tx, execucao_id: str) -> dict:
 
 def progresso(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
     validar_id_execucao(execucao_id)
-    corpo = _objeto(corpo, ("etapa",), ("etapa",))
+    permitidos: tuple[str, ...] = ("etapa",)
+    if isinstance(corpo, dict) and "extensao_s" in corpo and _extensao_oferecida(execucao_id):
+        permitidos = ("etapa", "extensao_s")
+    corpo = _objeto(corpo, permitidos, ("etapa",))
     etapa = corpo.get("etapa")
     if etapa not in ETAPAS:
         raise Recusa(400, "etapa: valor fora da lista")
+    pedido = corpo.get("extensao_s")
+    if "extensao_s" in corpo and (type(pedido) is not int or not 0 <= pedido <= EXTENSAO_MAX_S):
+        raise Recusa(400, f"extensao_s: inteiro 0..{EXTENSAO_MAX_S}")
     agora = _agora(agora)
     with _transacao(agora) as tx:
         ex = _execucao_do_executor(tx, execucao_id)
+        if "extensao_s" in corpo and _oferta_extensao(ex):
+            # Absoluto e monotônico; sem aumento depois de autenticado (a VM já subiu).
+            if (ex.get("_etapa_max") or 0) < ETAPAS.index("autenticado") and ETAPAS.index(etapa) < ETAPAS.index("autenticado"):
+                ex["_extensao_s"] = max(ex["_extensao_s"], min(pedido, ex["_extensao_max_s"]))
         tx.estado["executor"]["visto_em"] = iso(agora)
         ex["estado"] = "em_execucao"
         ex["_heartbeat_em"] = iso(agora, ms=True)
         ex["ultimo_progresso"] = {"etapa": etapa, "em": iso(agora, ms=True)}
         ex["_etapa_max"] = max(ex.get("_etapa_max") or 0, ETAPAS.index(etapa))
+        ex["_vistas"] = sorted(etapas_vistas(ex) | {etapa}, key=ETAPAS.index)
         if etapa == "credenciais_enviadas":
             ex["credenciais_enviadas"] = True
+        if _oferta_extensao(ex):
+            return {"ok": True, "estado": ex["estado"], "extensao_s": ex["_extensao_s"]}
         return {"ok": True, "estado": ex["estado"]}
+
+
+def _extensao_oferecida(execucao_id: str) -> bool:
+    """Leitura sem trava, só para decidir se ``extensao_s`` é campo permitido (o valor é conferido
+    de novo dentro da transação). Recusa (400, como antes) só a execução ATUAL sem a oferta. Execução
+    encerrada ou desconhecida segue para a transação e recebe 409/404 como qualquer progresso: o
+    renovador precisa desses códigos para reconhecer a execução fantasma."""
+    try:
+        ex = ler_estado()[0].get("execucao_atual")
+    except Exception:  # noqa: BLE001
+        return True  # a transação decide (503 estado_ilegivel, 404, 409)
+    if isinstance(ex, dict) and ex.get("id") == execucao_id:
+        return _oferta_extensao(ex)
+    return True
 
 
 def _validar_modulos(valor) -> dict:
@@ -1886,7 +2043,8 @@ def _validar_evidencia(valor) -> dict:
         return {"credencial_na_etapa": "desconhecido", "etapa": "desconhecida"}
     if not isinstance(valor, dict):
         raise Recusa(400, "evidencia: deve ser um objeto")
-    extras = sorted(set(valor) - {"credencial_na_etapa", "etapa", "relogio_verificado", "codigo_novo"})
+    extras = sorted(set(valor) - {"credencial_na_etapa", "etapa", "relogio_verificado", "codigo_novo",
+                                  "autenticacao_local", "falha_tecnica"})
     if extras:
         raise Recusa(400, "evidencia: campo nao permitido")
     cred = valor.get("credencial_na_etapa", "desconhecido")
@@ -1901,6 +2059,14 @@ def _validar_evidencia(valor) -> dict:
             if type(valor[campo]) is not bool:
                 raise Recusa(400, f"evidencia.{campo}: deve ser booleano")
             saida[campo] = valor[campo]
+    tecnicos = {"autenticacao_local", "falha_tecnica"} & set(valor)
+    if tecnicos:
+        # Os dois juntos, com valores da lista. A oferta da execução é conferida em ``concluir``.
+        if tecnicos != {"autenticacao_local", "falha_tecnica"} or valor["autenticacao_local"] != "concluida" \
+                or valor["falha_tecnica"] not in FALHAS_TECNICAS:
+            raise Recusa(400, "evidencia: classificacao tecnica invalida")
+        saida["autenticacao_local"] = "concluida"
+        saida["falha_tecnica"] = valor["falha_tecnica"]
     return saida
 
 
@@ -1937,6 +2103,9 @@ def concluir(execucao_id: str, corpo, agora: datetime | None = None) -> dict:
                 if atual is not None and atual["id"] == execucao_id and atual.get("relato_tardio") is None:
                     atual["relato_tardio"] = relatado
             raise
+        if "falha_tecnica" in evidencia and ex.get("_classificacao_tecnica") is not True:
+            # Sem oferta nesta execução: como a API anterior, campo não permitido.
+            raise Recusa(400, "evidencia: campo nao permitido")
         tx.estado["executor"]["visto_em"] = iso(agora)
         cred = cred or ex["credenciais_enviadas"]
         solicitados = _solicitados(ex)

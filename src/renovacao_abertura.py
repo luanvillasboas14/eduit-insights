@@ -21,7 +21,9 @@ Não zera limites: o episódio herdado é arquivado e um novo nasce da evidênci
 
 Resultado incerto e execução interrompida entram só aqui, nunca no mesmo dia: a sonda nova prova que o
 cookie publicado, qualquer que seja, está expirado, então não há publicação boa a preservar. Se a credencial
-saiu e o login não foi confirmado, não entram: a dúvida é de autenticação e espera uma pessoa.
+saiu e o login não foi confirmado, não entram: a dúvida é de autenticação e espera uma pessoa. O mesmo vale
+para uma execução interrompida durante o login, mesmo sem o aviso de credencial (queda do servidor entre o
+envio e o aviso). Interrompida depois do login confirmado entra: a credencial foi aceita.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from src.conexao import iso, parse_iso
 
 ATIVA_ENV = "SIAA_RENOVACAO_ABERTURA"
 LIMITE_HERDADO = 2          # execuções automáticas do episódio reavaliado (comum: 3)
+ETAPAS_DE_LOGIN = ("login_local", "login_remoto", "credenciais_enviadas")
 MAX_SEM_SUCESSO = 5         # aberturas seguidas sem recuperar; depois, só uma pessoa
 ESPERA_SONDAS_S = 600       # espera as sondas de todos os módulos parados (um login só para os dois)
 
@@ -71,10 +74,20 @@ def autenticacao_em_aberto(execucoes: list[dict]) -> bool:
             pendente = True
         elif ex.get("login") == "ok":
             pendente = False
-        elif ex.get("estado") in ("interrompida", "incerta") and ex.get("credenciais_enviadas"):
+        elif ex.get("estado") in ("interrompida", "incerta") and r.autenticou(ex):
+            pendente = False  # queda ou dúvida depois do login aceito: não há dúvida de credencial
+        elif ex.get("estado") in ("interrompida", "incerta") and (
+                ex.get("credenciais_enviadas") or r.etapas_vistas(ex) & set(ETAPAS_DE_LOGIN)):
+            # Queda no meio do login: a credencial pode ter saído sem que o aviso chegasse.
             pendente = True
         elif falha_login and ex.get("credenciais_enviadas") and not (
-                ev.get("credencial_na_etapa") == "nao" and ev.get("etapa") in ("login_local", "login_remoto")):
+                ev.get("credencial_na_etapa") == "nao" and ev.get("etapa") == "login_remoto"):
+            # "nao" em ``login_local`` com credencial enviada é contraditório: conta como pendente.
+            pendente = True
+        elif ex.get("credenciais_enviadas") and (ev.get("etapa") == "login_remoto" or r.chegou_ao_remoto(ex)) and not (
+                ev.get("credencial_na_etapa") == "nao" and ev.get("etapa") == "login_remoto"):
+            # Chegou ao login remoto e nada confirma o destino da credencial. Evidência só da etapa local
+            # contradiz o progresso e não absolve.
             pendente = True
     return pendente
 
