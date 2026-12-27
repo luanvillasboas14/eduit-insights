@@ -1,0 +1,61 @@
+<!doctype html>
+<!--
+  RECONSTRUÇÃO sanitizada do diálogo "Desconectado" do Windows App (incidente de 23/12/2026).
+
+  Fatos preservados (captura passiva da aba: texto visível, canvases, elemento no centro, imagem):
+  - viewport 1919x879; título "Microsoft Edge"; nenhum elemento com role=dialog/aria-modal;
+  - texto visível, nesta ordem: "Desconectado", a frase de desconexão, "Reconectar", "Capturar logs";
+  - quatro canvases ocultos: "canvas a0" e "canvas b0" (classe "canvas from-client unused") e
+    "watermarkingCanvas a/b" (classe "watermarkingcanvas unused"), todos display:none, 300x150,
+    sob um DIV com opacidade 0;
+  - elemento no centro da tela: IMG (o ícone dos cones);
+  - imagem: cartão escuro (~#2b2b2b) de 600x466 em (660,207) com faixa azul no topo, contendo ícone,
+    título, frase e o botão azul "Reconectar"; "Capturar logs" é um link no rodapé, FORA do cartão;
+    controle de minimizar no canto superior direito, fora do cartão; fundo claro em degradê.
+
+  NÃO preservado (inferido): a árvore exata de elementos, as classes do cartão e se o fundo escuro
+  está no mesmo elemento que contém o texto. Esta fixture supõe que sim; a variante com o fundo numa
+  camada irmã fica em test_reconexao_navegador e é RECUSADA (parada segura, sem clique).
+  Sem e-mail, URL, nome de usuário ou dado do aluno.
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Microsoft Edge</title>
+<style>
+  html, body { margin: 0; height: 100%; font-family: "Segoe UI", sans-serif; }
+  #fundo { position: fixed; inset: 0; background-image: linear-gradient(135deg, #eef3f8, #c9def2 60%, #e8eef6); }
+  #sessao { opacity: 0; }
+  #sessao canvas { display: none; }
+  #minimizar { position: fixed; top: 34px; right: 38px; width: 20px; height: 20px; background: none; border: 0; }
+  #cartao { position: fixed; left: 660px; top: 207px; width: 600px; height: 466px; box-sizing: border-box;
+            background: #2b2b2b; color: #fff; border-top: 4px solid #0f6cbd; text-align: center;
+            padding-top: 84px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+  #cartao img { width: 190px; height: 170px; }
+  #cartao h2 { font-size: 20px; margin: 48px 0 6px; }
+  #cartao p { font-size: 13px; width: 340px; margin: 0 auto 20px; line-height: 20px; }
+  #cartao button { background: #0f6cbd; color: #fff; border: 0; padding: 8px 13px; font-weight: 600; }
+  #logs { position: fixed; left: 0; right: 0; bottom: 20px; text-align: center; }
+  #logs a { color: #4f8fd6; font-size: 13px; }
+</style>
+<script>window.cliques=[];document.addEventListener('click',e=>{const t=e.target.closest('[id]');
+window.cliques.push(t?t.id:'?')},true);</script>
+</head>
+<body>
+<div id="fundo"></div>
+<div id="sessao">
+  <canvas id="canvas a0" class="canvas from-client unused" width="300" height="150"></canvas>
+  <canvas id="canvas b0" class="canvas from-client unused" width="300" height="150"></canvas>
+  <canvas id="watermarkingCanvas a" class="watermarkingcanvas unused" width="300" height="150"></canvas>
+  <canvas id="watermarkingCanvas b" class="watermarkingcanvas unused" width="300" height="150"></canvas>
+</div>
+<button id="minimizar" aria-label="Sair da tela inteira"></button>
+<div id="cartao">
+  <img id="icone" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='190' height='170'/%3E">
+  <h2>Desconectado</h2>
+  <p>Sua sessão foi desconectada. Se isso continuar acontecendo, peça ajuda ao seu administrador ou ao suporte técnico.</p>
+  <button id="real">Reconectar</button>
+</div>
+<div id="logs"><a id="capturar" href="#">Capturar logs</a></div>
+</body>
+</html>

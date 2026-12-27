@@ -26,9 +26,22 @@ services:
       # continua 0 no serviço; o renovador liga publicação e URL de produção só no processo
       # filho da prova. O token vem de /segredos/session_token, nunca do Environment.
       SIAA_RENOVACAO: ${SIAA_RENOVACAO:-}
+      # Reconexão única do Windows App diante do diálogo "Desconectado" e espera do canvas oculto
+      # na etapa do recurso (canvas_remote/reconexao.py). Vazio (padrão) = como hoje.
+      SIAA_RECONEXAO_WINDOWS_APP: ${SIAA_RECONEXAO_WINDOWS_APP:-}
+      # Segunda leitura da Rede quando a primeira, válida, tomou a janela inteira. Vazio = como hoje.
+      SIAA_REDE_CONFIRMACAO_LENTA: ${SIAA_REDE_CONFIRMACAO_LENTA:-}
+      # Classificação técnica das paradas do recurso (linux/executor/CLASSIFICACAO-TECNICA.md). Vazio = como hoje.
+      SIAA_RENOVACAO_CLASSIFICACAO_TECNICA: ${SIAA_RENOVACAO_CLASSIFICACAO_TECNICA:-}
+      # Tesseract com uma thread (mesmo texto; não degrada quando falta CPU). Vazio (padrão) = como hoje.
+      SIAA_OCR_UMA_THREAD: ${SIAA_OCR_UMA_THREAD:-}
       SIAA_STATE_DIR: /estado
       SIAA_PROFILE_DIR: /perfil
       SIAA_SECRET_DIR: /segredos
+      # Prazos C (PRAZOS-C.md): vazio = prazos atuais. Só vale com a API concedendo prazo_s=660.
+      SIAA_RENOVACAO_PRAZOS_C: ${SIAA_RENOVACAO_PRAZOS_C:-}
+      # Extensão F (EXTENSAO-VM.md): vazio = sem extensão. Só vale com a API oferecendo extensao_max_s.
+      SIAA_RENOVACAO_EXTENSAO_VM: ${SIAA_RENOVACAO_EXTENSAO_VM:-}
       DISPLAY: ":99"
       # O Environment do serviço fornece o link e a conta. Senha e TOTP
       # continuam só nos arquivos montados em /segredos.
