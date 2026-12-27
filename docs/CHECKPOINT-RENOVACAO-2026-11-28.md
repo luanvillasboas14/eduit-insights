@@ -1490,3 +1490,13 @@ Relatório: [`VALIDACAO-JANEIRO-2026-12-27.md`](VALIDACAO-JANEIRO-2026-12-27.md)
 - **Prova do #128:** não executada (executor parado). Pacote validado e pronto.
 - **#130 (executor) e #131 (API), rascunho:** corrigem repetição indevida de credencial, possível também no código implantado.
 - **#110:** 0 decisões diferentes em 2.484 leituras; ganho grande com 1 ou 2 CPUs, nenhum com 4.
+
+## Autonomia e plano definitivo (27/12/2026)
+
+Relatório: [`AUTONOMIA-JANEIRO-2026-12-27.md`](AUTONOMIA-JANEIRO-2026-12-27.md).
+
+- **Executor religado** às 08:17 com um `docker start` autorizado; estável, sem login.
+- **#132:** volta sozinho após reboot ou queda. **#133:** queda durante o login espera uma pessoa; históricos com `fsync`. **#134:** limite
+  opcional da desconexão persistente. Todos rascunhos.
+- **Dependência:** ligar a classificação técnica na API antes do executor novo.
+- **Prova #128 + #130:** pacote e roteiro prontos, com a recomendação de incluir o #110. Não executada.
