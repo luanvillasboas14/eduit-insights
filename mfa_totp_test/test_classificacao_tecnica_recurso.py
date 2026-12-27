@@ -171,3 +171,11 @@ class ProtecoesPreservadasTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ComposeTest(unittest.TestCase):
+    def test_opcao_encaminhada_vazia_por_padrao(self):
+        from pathlib import Path
+        texto = (Path(__file__).resolve().parents[1] / "linux" / "executor" / "compose.yml").read_text(encoding="utf-8")
+        self.assertIn("      SIAA_RENOVACAO_CLASSIFICACAO_TECNICA: ${SIAA_RENOVACAO_CLASSIFICACAO_TECNICA:-}\n",
+                      texto.replace("\r\n", "\n"))
