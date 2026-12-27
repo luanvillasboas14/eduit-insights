@@ -1,0 +1,20 @@
+[Unit]
+Description=Observador da abertura SIAA (somente leitura)
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /usr/local/lib/siaa-observador/observar.py 2026-12-28T10:25:00Z 2026-12-28T11:45:00Z /var/lib/siaa-retencao/abertura-20261228
+SuccessExitStatus=1
+RuntimeMaxSec=5100
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=20%
+MemoryMax=200M
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/siaa-retencao
+InaccessiblePaths=-/run/docker.sock -/var/lib/siaa-executor-linux
+UMask=0077
+[Install]
+WantedBy=multi-user.target

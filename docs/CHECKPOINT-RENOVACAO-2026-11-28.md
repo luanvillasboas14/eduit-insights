@@ -1,5 +1,14 @@
 # Checkpoint — renovação automática (28/11–05/12/2026)
 
+## 27/12 (12:45, Brasília) — API #134 e executor #135 em produção
+
+- **API:** `main` 9e577a0. **Executor:** `feat/executor-linux` 194b072, com reconexão, confirmação lenta, classificação técnica e OCR com uma thread. C e F desligadas; #132 fora.
+- **Renovação:** ligada, versão 91. Abertura de segunda, 28/12, às 07:30, habilitada, sem depender de computador ligado.
+- **Observador:** `siaa-observador.timer`, 07:25 a 08:45 de 28/12; relatório em `/var/lib/siaa-retencao/abertura-20261228/relatorio.md`.
+- **Sem comprovação real:** clique em Reconectar, confirmação lenta e uma renovação completa pelo renovador novo.
+- **Risco aberto:** se o servidor reiniciar, o executor não volta sozinho.
+- **Próximo passo:** ler o relatório da abertura. Detalhes e volta em `IMPLANTACAO-EXECUTOR-JANEIRO-2026-12-27.md`.
+
 ## 15/12 (19:40) — #82 implantado no executor; Acadêmico e Financeiro recuperados
 
 Ponto retomável. **Atualizado em 15/12/2026 19:40 UTC.** API sem alteração (`main`). Executor no merge `e3955801b8d7f199d3be9b8fc9b9c4473184f2ed`.

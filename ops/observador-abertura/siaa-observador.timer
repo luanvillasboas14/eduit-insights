@@ -1,0 +1,8 @@
+[Unit]
+Description=Observador da abertura SIAA em 28/12/2026
+[Timer]
+OnCalendar=2026-12-28 10:24:00 UTC
+AccuracySec=1s
+Persistent=true
+[Install]
+WantedBy=timers.target

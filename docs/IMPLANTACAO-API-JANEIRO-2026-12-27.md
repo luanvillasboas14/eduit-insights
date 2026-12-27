@@ -40,6 +40,8 @@ Nenhum caso repete mais. O zero espera uma pessoa: menos autonomia, em troca de 
 
 ## Segunda, 28/12, 07:30
 
+> Atualização às 12:41: o executor novo entrou em produção. Vale a tabela de `IMPLANTACAO-EXECUTOR-JANEIRO-2026-12-27.md`; a linha da desconexão abaixo descreve o executor antigo.
+
 **Habilitada.** Numa cópia do estado real: 07:29, nada; 07:30:20, com as sessões expiradas, `renovar` Acadêmico e Financeiro.
 Tudo roda no servidor. Nada depende de computador ligado.
 
