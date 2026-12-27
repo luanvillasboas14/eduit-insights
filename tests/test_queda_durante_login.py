@@ -72,6 +72,19 @@ class OrdemTest(unittest.TestCase):
     def _ex(n, **k):
         return {"criada_em": f"2026-12-{n}T10:30:00Z", "estado": "interrompida", "credenciais_enviadas": True, **k}
 
+    def test_finalizando_nao_prova_login(self):
+        """O executor informa ``finalizando`` antes de todo relato final, inclusive sem ter entrado."""
+        for estado in ("incerta", "interrompida"):
+            for vistas in (["login_local", "credenciais_enviadas", "finalizando"],
+                           ["login_remoto", "credenciais_enviadas", "finalizando"], None):
+                with self.subTest(estado=estado, vistas=vistas):
+                    ex = self._ex(17, estado=estado, ultimo_progresso={"etapa": "finalizando"})
+                    if vistas:
+                        ex["etapas_vistas"] = vistas
+                    self.assertTrue(ra.autenticacao_em_aberto([ex]))
+        aceito = self._ex(17, etapas_vistas=["autenticado", "finalizando"], ultimo_progresso={"etapa": "finalizando"})
+        self.assertFalse(ra.autenticacao_em_aberto([aceito]))
+
     def test_queda_autenticada_nao_apaga_recusa_posterior(self):
         ok = self._ex(17, ultimo_progresso={"etapa": "coleta_academico"})
         recusa = self._ex(18, estado="falhou", login="falhou", erro="credencial_rejeitada")
