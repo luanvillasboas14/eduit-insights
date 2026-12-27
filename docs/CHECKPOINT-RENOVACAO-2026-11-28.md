@@ -1500,3 +1500,5 @@ Relatório: [`AUTONOMIA-JANEIRO-2026-12-27.md`](AUTONOMIA-JANEIRO-2026-12-27.md)
   opcional da desconexão persistente. Todos rascunhos.
 - **Dependência:** ligar a classificação técnica na API antes do executor novo.
 - **Prova #128 + #130:** pacote e roteiro prontos, com a recomendação de incluir o #110. Não executada.
+- **Revisão da tarde:** progresso remoto com evidência local corrigido em #130, #131, #133 e #134; o pacote da prova passou a `18842ad`
+  (§4.1 do relatório).

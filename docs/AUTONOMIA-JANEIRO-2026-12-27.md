@@ -64,7 +64,7 @@ SL/TL = senha e TOTP locais; SR = senha do recurso; SM/TM = senha e TOTP remotos
 | Só a senha local enviada, retorno por host externo | 1/0/0/0/0 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 |
 | Desconexão persistente do Windows App | 1/1/0/0/0 | 1 / 6 | 1 / 1 | 1 / 6 | 1 / 1 | 2 / 7 |
 | TOTP remoto sem confirmação, prazo esgotado | 1/1/1/1/1 | 1 / 6 | 1 / 6 | 1 / 1 | 1 / 1 | = |
-| Exceção depois do TOTP remoto | 1/1/1/1/1 | 1 / 6 | 1 / 6 | 1 / 6 | 1 / 1 | 1 / 1 |
+| Exceção depois do TOTP remoto | 1/1/1/1/1 | 1 / 6 | 1 / 6 | 1 / 1 | 1 / 1 | 1 / 1 |
 | Credencial rejeitada | 1/1/1/1/0 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | = |
 | Queda no login local, sem aviso | 1/1/0/0/0 | 1 / 6 | 1 / 6 | 1 / 6 | 1 / 6 | 1 / 1 |
 | Queda no login remoto, sem aviso | 1/1/1/1/1 | 1 / 6 | 1 / 6 | 1 / 6 | 1 / 6 | 1 / 1 |
@@ -87,6 +87,30 @@ Desconexão com as duas opções técnicas ligadas, sem a proteção: (2, 12)
 - **Desconexão persistente:** as duas execuções por dia vêm da repetição técnica no episódio herdado. O #134
   (`SIAA_RENOVACAO_TECNICA_UMA_POR_DIA`, desligada) mantém a repetição só no primeiro dia: 12 → 7 em 7 dias. A falha transitória do
   primeiro dia continua recuperada no mesmo dia.
+
+### 4.1 Revisão: progresso remoto com evidência local
+
+Apontada por uma auditoria independente e reproduzida com `Renovador` e API reais, offline
+([`ponta_a_ponta.py`](https://github.com/luanvillasboas14/eduit-insights/blob/fix/evidencia-credencial-exec/ops/ponta_a_ponta.py)).
+Execuções em 7 dias de falha repetida; a coluna "depois" usa #130 + #131 + #133 + #134 com as duas opções.
+
+| Cenário | Produção | Rascunhos antes | Depois |
+|---|---|---|---|
+| Desconexão real de 22, 23 e 25/12: tentativas no primeiro dia | 1 | **1, sem recuperar** | 2, recupera |
+| Progresso remoto e evidência técnica local, em qualquer ordem | não se aplica | **6** | 1 |
+| Idem, com o aviso do remoto perdido na rede | não se aplica | **6** | 1 |
+| Senha e TOTP remotos, depois exceção | **6** | 1 | 1 |
+| Senha e TOTP remotos, prazo do renovador | 1 | **6** (#133) | 1 |
+| Senha local, prazo do renovador | não medido | **6** (#133) | 1 |
+
+- **Alcançável hoje?** Não foi encontrado caminho no executor: a primeira leitura do Edge remoto é registrada logo após a captura que gera o
+  progresso `login_remoto`, e ela já excluía a classe. Isso vale por leitura do código e nos 8 logs reais que chegaram ao remoto. A API, porém,
+  aceitava a contradição.
+- **Causa:** a API só guardava a última etapa. `credenciais_enviadas` e `finalizando` sobrescreviam `login_remoto`.
+- **Segundo defeito:** o executor envia `finalizando` antes de todo relato final. No #131 isso barrava a recuperação legítima; no #133
+  fazia uma execução incerta passar por autenticada. Os simuladores anteriores não enviavam essa etapa, por isso não apareceu.
+- **Correção:** a API guarda todas as etapas vistas, também no histórico; `finalizando` não prova login. O executor não classifica como falha
+  do recurso nada que tenha chegado ao progresso remoto, o que cobre o aviso perdido.
 
 ## 5. OCR
 
@@ -111,8 +135,8 @@ Roteiro em [`ops/prova-128-130`](../ops/prova-128-130): gerar, validar, backup, 
 
 | Pacote | Origem | Arquivos | Imports |
 |---|---|---|---|
-| #128 + #130 | `d7c87f5` | 218 | 42 de 42 |
-| #128 + #130 + #110 | `d7c87f5` + `fae0cd0` | 219 | 42 de 42 |
+| #128 + #130 | `18842ad` | 218 | 42 de 42 |
+| #128 + #130 + #110 | `18842ad` + `fae0cd0` | 219 | 42 de 42 |
 
 - Ensaiado inteiro em contêineres fictícios sem rede: recusa sem backup, com pendência, com trava ocupada e na segunda execução. O ensaio
   corrigiu um erro que impediria a prova de começar. Imports validados na imagem local; o passo 1 repete na imagem de produção.
