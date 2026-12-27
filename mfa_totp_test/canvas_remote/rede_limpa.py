@@ -41,6 +41,7 @@ RemoteApp, indicador diferente dá ``sem_indicador`` e botão não localizado d�
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -56,6 +57,10 @@ TOL_LINHA = 6            # px: mesma linha da lista entre capturas
 # duas "não vazia" seguidas param na hora (linhas não somem sozinhas). O prazo da coleta continua valendo.
 LEITURAS_LIMPEZA = 5
 ESPERA_LINHA_NOVA_S = 20.0
+# 10/12/2026 (rn-ec45a913): a única leitura do Buscar levou 26,8 s, saiu válida e parou como "ok", porque a
+# janela de 20 s já tinha acabado e a confirmação não foi feita. Com a opção ligada, uma leitura válida que
+# esgota a janela ganha UMA leitura a mais. As duas leituras iguais continuam obrigatórias.
+CONFIRMACAO_LENTA_ENV = "SIAA_REDE_CONFIRMACAO_LENTA"
 
 # Nome exato na coluna Nome (o OCR pode perder o ponto): "wsvcon01.jsf" ou "wsvcon01jsf".
 _NOME_EXATO = re.compile(r"^wsvcon01\.?jsf$")
@@ -833,6 +838,10 @@ def _desselecionar_se_preciso(page, view, spec: dict, log, motivo: str, usada: b
     return True
 
 
+def confirmacao_lenta_ligada() -> bool:
+    return os.environ.get(CONFIRMACAO_LENTA_ENV, "").strip() == "1"
+
+
 def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova:
     """Linhas novas do Buscar (quantidade validada, todas válidas) nas mesmas posições em duas capturas
     seguidas. Escolha determinística: a primeira de cima (a mais antiga na ordem do DevTools)."""
@@ -843,7 +852,7 @@ def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova
         limite = min(limite, deadline)
     anteriores: tuple[float, ...] = ()
     motivo, total, n, inicio, view = "sem_requisicao", 0, 0, time.perf_counter(), None
-    desselecao = False
+    desselecao = extra = False
     while True:
         cf.ensure_deadline(deadline)
         n += 1
@@ -874,7 +883,9 @@ def _aguardar_buscar(page, spec: dict, log, deadline: float | None) -> LinhaNova
             return LinhaNova(ys[0], ys)
         anteriores = ys
         if time.perf_counter() + 0.5 >= limite:
-            break
+            if extra or not confirmacao_lenta_ligada() or not ys:
+                break
+            extra = True  # leitura válida que tomou a janela inteira: falta só a segunda, que confirma
         cf._pause(0.5, deadline)
     _aviso_antes_da_parada(view, spec, log, motivo, total)
     _parar_com_recorte(view, spec, log, motivo, linhas_depois=total)
@@ -1125,7 +1136,7 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
         limite = min(limite, deadline)
     anterior: float | None = None
     motivo, total, n, inicio = "sem_requisicao", 0, 0, time.perf_counter()
-    desselecao = False
+    desselecao = extra = False
     while True:
         cf.ensure_deadline(deadline)
         n += 1
@@ -1155,7 +1166,9 @@ def aguardar_requisicao_nova(page, spec: dict, log, deadline: float | None) -> L
             return LinhaNova(y)
         anterior = y
         if time.perf_counter() + 0.5 >= limite:
-            break
+            if extra or not confirmacao_lenta_ligada() or y is None:
+                break
+            extra = True  # leitura válida que tomou a janela inteira: falta só a segunda, que confirma
         cf._pause(0.5, deadline)
     _parar(log, motivo, spec["modulo"], linhas_depois=total)
     raise AssertionError("inalcançável")
