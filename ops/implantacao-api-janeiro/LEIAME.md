@@ -1,4 +1,6 @@
-# Implantação da API de janeiro: pacote pronto, não implantado
+# Implantação da API de janeiro: implantada em 27/12/2026
+
+Resultado: [`docs/IMPLANTACAO-API-JANEIRO-2026-12-27.md`](../../docs/IMPLANTACAO-API-JANEIRO-2026-12-27.md). O roteiro abaixo fica como registro.
 
 Candidato: `990ea19` (#134), que já contém #129, #131 e #133 e parte direto da `main` em produção (`9ed4a4c`). Árvore `0b561586`.
 Mudam quatro arquivos de `src` e o `docker-compose.yml`; Dockerfile e dependências são os mesmos. O executor não muda.

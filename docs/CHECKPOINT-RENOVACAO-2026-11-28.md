@@ -1503,3 +1503,5 @@ Relatório: [`AUTONOMIA-JANEIRO-2026-12-27.md`](AUTONOMIA-JANEIRO-2026-12-27.md)
 - **Revisão da tarde:** progresso remoto com evidência local corrigido em #130, #131, #133 e #134; o pacote da prova passou a `18842ad`
   (§4.1 do relatório).
 - **Prova única executada:** `rc=0`, 282 s, dois módulos com HTTP 200, publicação 0. [Relatório](PROVA-CANDIDATO-JANEIRO-2026-12-27.md). Próximo passo: a API.
+
+- **API de janeiro implantada em 27/12** (`9e577a0`): [relatório, acompanhamento e critérios de volta](IMPLANTACAO-API-JANEIRO-2026-12-27.md). Executor: pacote #135, não implantado.
