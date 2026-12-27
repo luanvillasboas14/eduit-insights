@@ -99,3 +99,16 @@ A prova não cobre a API, o renovador nem a publicação: a primeira abertura co
 
 Riscos que ficam: reconexão e confirmação lenta sem prova real; ganho medido em servidor calmo; picos de roubo de CPU; causa da queda de 26/12 desconhecida.
 Até a implantação, a produção segue com o código atual, inclusive na segunda às 07:30.
+
+## Depois: renovação oficial com a mesma sessão
+
+Autorizada para liberar a Ficha 360°, com o código em produção (`9039eae`), publicação real e uma única tentativa: `rn-55e0f09a…`.
+
+- 10:48:25 pedido; 10:52 fim, `rc=0`, 205 s. API: `concluida`, sem erro.
+- **Sessão da prova reaproveitada 39 minutos depois:** `login nao reiniciado`, nenhuma credencial enviada.
+- Publicados Acadêmico (10:50:31) e Financeiro (10:51:58). Teste oficial dos dois gravados: HTTP 200. Painel: `disponivel`, consulta online `completa`.
+- Uma guarda (`ops/guarda_sem_login.py`) encerraria a prova antes de senha ou código local ou do SIAA. Não foi acionada.
+- Com a agenda fechada não há ping: quanto a sessão dura parada não foi medido.
+- A frente da Ficha 360° informou a homologação concluída com essa sessão.
+
+Pacote da API: [`ops/implantacao-api-janeiro`](../ops/implantacao-api-janeiro/LEIAME.md).
