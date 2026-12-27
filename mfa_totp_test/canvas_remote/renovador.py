@@ -473,7 +473,10 @@ def falha_tecnica_do_recurso(textos: list[str], paradas: list[str]) -> str | Non
     else:
         return None
     antes = textos[:i_parada]
-    if any(t.startswith("observado remoto estado=") for t in antes):
+    # Toda linha que vale progresso ``login_remoto`` ou posterior exclui a classe, mesmo sem leitura do Edge
+    # remoto: o relato não pode ficar "antes do recurso" depois de o progresso passar dele.
+    if any(t.startswith("observado remoto estado=")
+           or _ORDEM_ETAPA.get(etapa_da_linha(t) or "", 0) >= _ORDEM_ETAPA["login_remoto"] for t in textos):
         return None
     ultimo_envio, pendente = None, None
     for i, t in enumerate(antes):
