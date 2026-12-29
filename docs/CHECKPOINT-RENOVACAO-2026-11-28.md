@@ -1,5 +1,11 @@
 # Checkpoint — renovação automática (28/11–05/12/2026)
 
+## 29/12 — abertura de 28/12 conferida e auditoria das sessões concluída
+
+- **Abertura de 28/12:** renovação das 07:30 concluída na primeira execução, os dois módulos de volta às 07:35:54. O SIAA mostrou "módulo indisponível" uma vez e o executor reabriu sozinho.
+- **Auditoria:** `CICLO-DE-VIDA-SESSOES-2026-12-27.md`. Sem teto de 8 h; lote e horário das 18 h sem relação com as quedas; sinal de causa comum aos dois módulos.
+- **Próximo passo:** copiar os dados em 31/12 e 4/01. Produção sem alteração.
+
 ## 27/12 (tarde) — trabalho offline, produção intocada
 
 - **#132** (rascunho, `31ff87d`): atualizado sobre o #135. Simulação de 630 quedas sem nenhuma duplicidade. Corrigida uma lacuna: com a API fora durante o login, a credencial não era registrada.
