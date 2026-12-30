@@ -1,5 +1,30 @@
 # Checkpoint — renovação automática (28/11–05/12/2026)
 
+## 30/12 (10:45, Brasília) — incidente do executor apagado e #132 em produção
+
+**Estado:** API `main` 9e577a0, sem alteração. Executor `feat/executor-linux` `cd510af` (merge do #132, conteúdo idêntico a `ca20978`), no ar desde 10:26:03. As quatro opções do #135 ligadas; C e F desligadas; publicação 0 no serviço.
+
+**Incidente**
+- 29/12 20:13:58: a camada do provedor pediu o desligamento do servidor, que voltou às 20:14:54. O executor, com `restart: "no"`, ficou parado.
+- 23:00: a limpeza diária do EasyPanel apagou o contêiner e a imagem. Volumes, segredos e configuração não foram afetados.
+- 30/12 07:30: os dois módulos em HTTP 302, sem executor para renovar.
+- 09:32: executor recriado em `194b072`, com autorização. Renovação automática em 5 min, uma execução, dois módulos publicados. Pings 200 às 09:38 e 09:44.
+- Origem do pedido de desligamento: depende do provedor.
+
+**Implantação do #132**
+- Antes: sem renovação em andamento e sem consulta de aluno nos 3 min anteriores; imagem em arquivo conferida; caminho de volta validado sem aplicar.
+- Um deploy. Só o contêiner do executor mudou. `unless-stopped`; `keep=true` no contêiner e na rede; mesmos volumes, permissões e bibliotecas.
+- 15 min: 17 leituras, nenhum reinício, cerca de 530 MiB. Pings 200 nos dois módulos às 10:29, 10:35 e 10:41. Nenhum login.
+
+**Recuperação** (em `/var/lib/siaa-retencao`, com SHA-256; tag no Docker não resiste às limpezas)
+- `imagem-194b072-20261230`: versão anterior. `imagem-cd510af-20261230`: versão atual.
+- `pre-recriacao-20261230`: volumes com o executor parado. `pre-132-20261230`: volumes e configuração antes do #132.
+- Passos de volta: `linux/executor/IMPLANTACAO-132.md`, no `feat/executor-linux`.
+
+**Sem comprovação real:** volta após reinício do servidor, passagem pela limpeza das 23h e renovação completa com o #132. Os dois primeiros foram ensaiados em Docker isolado.
+
+**Próximo passo:** em 31/12, conferir que o contêiner (iniciado em 30/12 13:26:03Z) passou das 23h e que a renovação das 07:30 terminou. Copiar os dados das aberturas em 31/12 e 4/01.
+
 ## 29/12 — abertura de 28/12 conferida e auditoria das sessões concluída
 
 - **Abertura de 28/12:** renovação das 07:30 concluída na primeira execução, os dois módulos de volta às 07:35:54. O SIAA mostrou "módulo indisponível" uma vez e o executor reabriu sozinho.
