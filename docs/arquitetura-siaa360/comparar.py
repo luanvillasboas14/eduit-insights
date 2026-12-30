@@ -1,4 +1,4 @@
-"""Compara as arquiteturas A a E em um expediente simulado, usando o protótipo sessoes_prototipo.Gestor. Sem rede, sem esperar o relógio.
+"""Compara as arquiteturas em um expediente simulado, usando o protótipo sessoes_prototipo.Gestor. Sem rede, sem esperar o relógio.
 
 python comparar.py [consultas_por_hora]
 Medido: duração das consultas (simulador.py), taxa de queda (CICLO-DE-VIDA-SESSOES-2026-12-27.md) e duração da renovação.
@@ -17,13 +17,16 @@ ARQ = {  # (sessões: [(conta, servidor)], por módulo, mesma conta)
     "B. Acad. e Fin. juntos": ([("c1", "s1")], True),
     "C. Duas sessões, mesma conta": ([("c1", "s1")] * 2, False),
     "D. C + módulos juntos": ([("c1", "s1")] * 2, True),
-    "E. Segunda conta, segunda VPS": ([("c1", "s1"), ("c2", "s2")], False),
-    "E + módulos juntos": ([("c1", "s1"), ("c2", "s2")], True)}
-CENARIOS = ("normal", "ruim", "conta", "servidor", "login_derruba")
+    "E1. Segunda conta, mesma VPS": ([("c1", "s1"), ("c2", "s1")], False),
+    "E1 + módulos juntos": ([("c1", "s1"), ("c2", "s1")], True),
+    "E2. Segunda conta, segunda VPS": ([("c1", "s1"), ("c2", "s2")], False),
+    "E2 + módulos juntos": ([("c1", "s1"), ("c2", "s2")], True)}
+CENARIOS = ("normal", "ruim", "conta", "servidor", "login_derruba", "so_uma")
 
 class Dia:
     def __init__(self, arq, cenario, por_hora, semente):
-        ss, self.pm = ARQ[arq]; self.t = 0.0; self.ev, self.n, self.r = [], itertools.count(), random.Random(semente); self.cen = cenario
+        ss, self.pm = ARQ[arq]; ss = ss[:1] if cenario == "so_uma" else ss   # a segunda conta ainda não existe
+        self.t = 0.0; self.ev, self.n, self.r = [], itertools.count(), random.Random(semente); self.cen = cenario
         self.g = Gestor([Sessao("ab"[i], c, s) for i, (c, s) in enumerate(ss)], lambda: self.t, self.pm, mesma_conta_experimental=True)
         self.fila, self.andando, self.feitas, self.todas, self.descartes, self.sem, self.ultimo, self.pedidas = [], {}, [], [], 0, 0.0, 0.0, set()
         t = 0; k = itertools.count(self.r.randrange(8))
@@ -71,7 +74,7 @@ class Dia:
             if v.sessao == nome and m in v.modulos: del self.andando[i]; self.g.liberar(v); self.fila.append(x); self.descartes += 1
     # ---- sessões
     def ping(self, s):
-        if not self.g.S[s].fora: [self.g.confirmar(s, m, self.g.S[s].modulos[m].geracao) for m in MODULOS]
+        if not self.g.S[s].fora: [self.g.confirmar(s, m, self.g.S[s].modulos[m].geracao) for m in MODULOS if self.g.S[s].modulos[m].valida]
         self.em(self.t + 390, lambda: self.ping(s)); self.anda()
     def cai(self, s, m, junto=False):
         x = self.g.S[s].modulos[m]
@@ -106,9 +109,9 @@ class Dia:
     def servidor(self, fora):
         for s in self.g.S.values():
             if s.servidor == "s1":
-                s.fora = fora
+                self.g.servidor(s.nome, fora)
                 if fora: [self.corta(s.nome, m) for m in MODULOS]
-                else: [self.g.confirmar(s.nome, m, s.modulos[m].geracao) for m in MODULOS]; self.renova(s.nome)
+                else: [self.g.confirmar(s.nome, m, s.modulos[m].geracao) for m in MODULOS if s.modulos[m].valida]; self.renova(s.nome)
         self.anda()
     def rodar(self):
         while self.ev and self.ev[0][0] <= HORAS * H:
@@ -125,8 +128,8 @@ def main(q=80):
     with ProcessPoolExecutor(4) as ex: V = dict(zip(J, ex.map(uma, J)))
     n = lambda s: f"{s:.0f} s" if s < 120 else f"{s / 60:.0f} min"
     print(f"{q} consultas por hora, 10 h, 6 dias sorteados. Atraso P95 / minutos por dia sem consulta completa.\n")
-    print("| Arquitetura | Dia normal | Dia instável | Conta principal bloqueada 1 h | Servidor principal fora 1 h | Se um login derruba a outra sessão da conta |\n|" + "---|" * 6)
+    print("| Arquitetura | Dia normal | Dia instável | Conta principal bloqueada 1 h | Servidor principal fora 1 h | Se um login derruba a outra sessão da conta | Só a primeira sessão existe |\n|" + "---|" * 7)
     for a in ARQ: print(f"| {a} | " + " | ".join(f"{n(V[a, c, q][0])} / {V[a, c, q][1]:.0f} min" for c in CENARIOS) + " |")
-    print("\nLogins automáticos por dia, dia normal / instável / se um login derruba a outra: " + "; ".join(f"{a[:1] if a[1] == '.' else a} {V[a, 'normal', q][2]:.1f} / {V[a, 'ruim', q][2]:.1f} / {V[a, 'login_derruba', q][2]:.1f}".replace(".", ",") for a in ARQ))
+    print("\nLogins automáticos por dia, dia normal / instável / se um login derruba a outra: " + "; ".join(f"{a.split('.')[0]} {V[a, 'normal', q][2]:.1f} / {V[a, 'ruim', q][2]:.1f} / {V[a, 'login_derruba', q][2]:.1f}".replace(".", ",") for a in ARQ))
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8"); main(*map(int, sys.argv[1:]))
