@@ -10,7 +10,7 @@ A fila e o painel são de outra frente. As seções 4 e 5 são subsídio para el
 | [PROVA-PARALELISMO.md](PROVA-PARALELISMO.md) | protocolo da prova entre Acadêmico e Financeiro |
 | [CONTRATO-SESSOES.md](CONTRATO-SESSOES.md) | o que a infraestrutura vai oferecer ao painel |
 | [COMPARACAO.md](COMPARACAO.md) | as cinco arquiteturas: capacidade, falhas e riscos |
-| [SEGUNDA-SESSAO.md](SEGUNDA-SESSAO.md) | mesma conta ou segunda conta em segunda VPS |
+| [SEGUNDA-SESSAO.md](SEGUNDA-SESSAO.md) | por que não duas sessões na mesma conta; segunda conta na mesma VPS ou em outra |
 | [PROVA-SEGUNDA-CONTA.md](PROVA-SEGUNDA-CONTA.md) | roteiro da prova com a segunda conta |
 
 ## 1. Resposta
