@@ -35,7 +35,7 @@ printf %s "$SIAA_LOGIN_ACCOUNT" | tr 'A-Z' 'a-z' | sha256sum | cut -d' ' -f1
 ```
 
 ## Uma renovação por vez
-Na mesma VPS, os dois executores montam `/var/lib/siaa-vez`. Só um renova de cada vez, qualquer que tenha começado primeiro.
+Na mesma VPS, os dois executores montam `/var/lib/siaa-vez`. Só um renova de cada vez, qualquer que tenha começado primeiro. **Exceção: depois de 780 s a principal segue mesmo com a trava ocupada.** As alternativas estão em [DECISAO-ESPERA.md](DECISAO-ESPERA.md), à espera de decisão.
 
 | | Principal | Adicional |
 |---|---|---|
