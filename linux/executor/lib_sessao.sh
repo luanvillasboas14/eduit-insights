@@ -42,6 +42,9 @@ KILL_ESPERA=2
 # Renovador (só com SIAA_RENOVACAO=1): no SIGTERM ele encerra a prova em curso (SIGINT 2 s,
 # SIGKILL 1 s) e sai. Conta no orçamento mesmo desligado, para o pior caso não depender dele.
 RENOV_GRACE=4
+# Conta adicional: o guardião espera o renovador, confere que não sobrou processo e só então solta a trava.
+conta_adicional() { [ "${SIAA_EXECUTOR_ADICIONAL:-}" = 1 ] || { [ -n "${SIAA_CONTA_ID:-}" ] && [ "$SIAA_CONTA_ID" != principal ]; }; }
+conta_adicional && RENOV_GRACE=8
 GRACE_TOTAL=$(( (RENOV_GRACE + KILL_ESPERA) + (ABRIR_GRACE + KILL_ESPERA) + (CHROME_GRACE + KILL_ESPERA) + 2 * (AUX_GRACE + KILL_ESPERA) + (XVFB_GRACE + KILL_ESPERA) ))
 
 so_digitos() {

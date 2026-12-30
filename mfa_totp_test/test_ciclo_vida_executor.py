@@ -20,7 +20,7 @@ from unittest.mock import patch
 from canvas_remote import trava_executor
 
 _ROTEIRO = Path(__file__).resolve().parents[1] / "linux" / "executor" / "tests" / "test_ciclo_vida.sh"
-_ESPERADOS = 33  # PASS + SKIP; o SKIP do flock real so ocorre fora do Linux
+_ESPERADOS = 37  # PASS + SKIP; o SKIP do flock real so ocorre fora do Linux
 
 
 def _shell() -> str | None:

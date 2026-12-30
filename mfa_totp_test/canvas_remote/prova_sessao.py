@@ -246,8 +246,11 @@ def main(argv: list[str] | None = None) -> int:
 
     from canvas_remote.session_publish import capture_publish_config
     from canvas_remote.conta import vez_da_prova
+    from canvas_remote.guardiao import morrer_com_o_pai
     from canvas_remote.trava_executor import prova_exclusiva
 
+    # Só na conta adicional: filha do renovador ou, na prova manual, do guardião.
+    morrer_com_o_pai("SIAA_VEZ_PAI" if os.environ.get("SIAA_VEZ_PAI") else "SIAA_GUARDIAO_PID")
     config = capture_publish_config()
     args = sys.argv[1:] if argv is None else list(argv)
     try:

@@ -812,7 +812,54 @@ t_partidas_normais_nao_esperam() {
   exigir "encerra" esperar_saida 8
 }
 
-TESTES="t_inicio_normal_e_encerramento_ordenado
+# Python de mentira só para o renovador e o guardião: anota quem foi chamado e fica vivo.
+python_falso() {
+  cat >"$T/bin/python" <<EOF
+#!/bin/sh
+case "\$1 \${2:-}" in "-m canvas_remote."*) echo "\$2" >>"$T/chamados"; exec sleep 60 ;; esac
+exec "$(command -v python)" "\$@"
+EOF
+  chmod +x "$T/bin/python"
+}
+chamados() { [ "$(cat "$T/chamados" 2>/dev/null | tr '\n' ' ')" = "$1" ]; }
+
+t_conta_unica_usa_so_o_renovador() {
+  for id in "" principal; do
+    novo_ambiente
+    python_falso
+    export SIAA_RENOVACAO=1 SIAA_CONTA_ID="$id"
+    iniciar_supervisor
+    exigir "renovador direto" esperar_ate 30 chamados "canvas_remote.renovador "
+    exigir "pid registrado" esperar_ate 5 tem_texto "renovador=iniciado" "$T/sup.log"
+    exigir "orcamento de antes (37 s com os valores reais)" test "$(env -u SIAA_CHROME_GRACE -u SIAA_AUX_GRACE -u SIAA_XVFB_GRACE sh -c '. "$1/lib_sessao.sh"; echo $GRACE_TOTAL' _ "$EXEC")" = 37
+    kill -KILL "$(pid_de renovador)"
+    exigir "renovador morto: so avisa, como antes" esperar_ate 5 tem_texto "o executor segue sem ele" "$T/sup.log"
+    exigir "nao inicia outro" chamados "canvas_remote.renovador "
+    kill -TERM "$SUP"
+    exigir "encerra" esperar_saida 8
+  done
+}
+
+t_conta_adicional_tem_guardiao_e_ele_volta_se_morrer() {
+  novo_ambiente
+  python_falso
+  export SIAA_RENOVACAO=1 SIAA_EXECUTOR_ADICIONAL=1 SIAA_CONTA_ID=conta2
+  iniciar_supervisor
+  exigir "guardiao no lugar do renovador" esperar_ate 30 chamados "canvas_remote.guardiao "
+  esperar_ate 5 tem_texto "renovador=iniciado" "$T/sup.log"
+  kill -KILL "$(pid_de renovador)"
+  exigir "outro guardiao" esperar_ate 10 chamados "canvas_remote.guardiao canvas_remote.guardiao "
+  exigir "supervisor continua" vivo "$SUP"
+  kill -TERM "$SUP"
+  exigir "encerra" esperar_saida 8
+  tot=$(env -u SIAA_CHROME_GRACE -u SIAA_AUX_GRACE -u SIAA_XVFB_GRACE sh -c '. "$1/lib_sessao.sh"; echo $GRACE_TOTAL' _ "$EXEC")
+  seg=$(sed -n 's/^ *stop_grace_period: *\([0-9]*\)s.*/\1/p' "$EXEC/compose.conta.yml")
+  exigir "folga de 5 s no compose da conta ($tot s)" test "${seg:-0}" -ge $((tot + 5))
+}
+
+TESTES="t_conta_unica_usa_so_o_renovador
+t_conta_adicional_tem_guardiao_e_ele_volta_se_morrer
+t_inicio_normal_e_encerramento_ordenado
 t_prontidao_falsa_xvfb_recusa_e_nao_abre_navegador
 t_xvfb_vivo_sem_trava_propria_nao_e_pronto
 t_xvfb_morre_no_meio_derruba_o_executor

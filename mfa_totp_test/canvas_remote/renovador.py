@@ -261,7 +261,8 @@ def ambiente_filho(base: dict[str, str] | None = None, perfil: "Perfil | None" =
     # O token vem só do arquivo de segredos, lido pelo próprio filho.
     env.pop("SIAA_SESSION_TOKEN", None)
     env.pop("SIAA_RENOVACAO", None)
-    env.pop("SIAA_VEZ_HERDADA", None)
+    for chave in ("SIAA_VEZ_HERDADA", "SIAA_VEZ_LIMITE", "SIAA_VEZ_PAI"):
+        env.pop(chave, None)
     env["PYTHONUNBUFFERED"] = "1"
     return env
 
@@ -1185,6 +1186,8 @@ class Renovador:
             extensao_max = None  # F só sobre a C negociada (a mesma regra de ``ciclo``)
         # A: exatamente o prazo injetado (510 s em produção). C: o mesmo + a diferença do perfil.
         prazo_total = dep.prazo_total_s + (perfil.prova_s + perfil.margem_s) - (PERFIL_A.prova_s + PERFIL_A.margem_s)
+        if dep.vez is not None:
+            prazo_total = dep.vez.prazo(prazo_total)
         dep.diretorio.mkdir(parents=True, exist_ok=True)
         estado_local = {
             "execucao_id": execucao_id,
@@ -1263,7 +1266,11 @@ class Renovador:
         iniciar = dep.iniciar or _iniciar_padrao
         if dep.vez is not None and dep.iniciar is None:
             def iniciar(argv, env, fd=dep.vez.fd):
-                return _iniciar_padrao(argv, {**env, "SIAA_VEZ_HERDADA": "1"}, fd)
+                dep.vez.comecar()
+                env = {**env, "SIAA_VEZ_HERDADA": "1"}
+                if dep.vez.limite() is not None:   # só na conta adicional
+                    env.update(SIAA_VEZ_LIMITE=repr(dep.vez.limite()), SIAA_VEZ_PAI=str(os.getpid()))
+                return _iniciar_padrao(argv, env, fd)
         try:
             if ext is not None:
                 env_filho = ambiente_filho(dep.env_base, perfil)
@@ -1515,8 +1522,9 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get("SIAA_RENOVACAO", "").strip() != "1":
         _log("desligado (SIAA_RENOVACAO diferente de 1)")
         return 0
-    from canvas_remote import conta
+    from canvas_remote import conta, guardiao
 
+    guardiao.morrer_com_o_pai("SIAA_GUARDIAO_PID")   # só existe na conta adicional
     motivo = conta.recusa()
     if motivo:
         _log(f"recusa {motivo}")

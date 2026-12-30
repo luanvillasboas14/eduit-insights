@@ -140,7 +140,7 @@ class VezTest(Base):
 
     def renovador(self, principal, api, executar=None):
         d = self.d / ("p" if principal else f"a{id(api)}")
-        vez = conta.Vez(self.d / "vez", principal, self.avisos.append, self.tempo)
+        vez = conta.Vez(self.d / "vez", principal, self.avisos.append, self.tempo, incidentes=d / "incidente_vez.json" if principal else None)
         r = rv.Renovador(rv.Dependencias(api=api, diretorio=d, executor_id="b" * 32, trava_livre=lambda: True, vez=vez))
         r.parar = vez.parar = self.tempo
         r.executar = executar or (lambda *a, **k: "ok")
@@ -189,21 +189,110 @@ class VezTest(Base):
         self.assertEqual((api.livres, principal.ciclo()), ([False], "ok"))
         self.assertEqual(self.renovador(False, api).ciclo(), "ok")
 
-    def test_adicional_travado_nao_prende_a_principal(self):
+    def incidente(self):
+        f = self.d / "p" / "incidente_vez.json"
+        return json.loads(f.read_text()) if f.exists() else None
+
+    def test_779_780_781_a_principal_nunca_segue_sem_a_trava(self):
+        """Revisão do Codex: aos 781 s ela era autorizada com a trava ocupada."""
         self.participa()
         travado = conta.Vez(self.d / "vez", False, relogio=self.tempo)
         self.assertTrue(travado.pedir())
-        self.addCleanup(travado.terminar)
-        principal, inicio = self.renovador(True, Api(trabalho=1)), self.tempo.t
-        while principal.ciclo() != "ok":
-            self.tempo.t += 30
-            self.assertLess(self.tempo.t - inicio, conta.ESPERA_MAX_S + 60)
-        self.assertGreaterEqual(self.tempo.t - inicio, conta.ESPERA_MAX_S)
-        self.assertEqual(self.avisos, ["vez vencida: a principal segue sem esperar"])
+        api = Api(trabalho=1)
+        principal, vistos = self.renovador(True, api), {}
+        principal.dep.vez._desde = self.tempo.t
+        inicio = self.tempo.t
+        with mock.patch.object(conta, "ESPERA_CICLO_S", 0):   # uma tentativa por ciclo, no segundo exato
+            for s in (0, 749, 750, 779, 780, 781, 5000):
+                self.tempo.t = inicio + s
+                self.assertEqual(principal.ciclo(), "nenhuma", s)
+                vistos[s] = self.incidente()
+        self.assertEqual((api.livres, api.trabalho), ([False] * 7, 1))
+        self.assertEqual([vistos[s] for s in (0, 749, 750, 779)], [None] * 4)
+        self.assertEqual([(vistos[s]["aberto"], vistos[s]["motivo"]) for s in (780, 781, 5000)], [(True, "exclusividade_nao_obtida")] * 3)
+        self.assertEqual(self.avisos, ["CRITICO renovacao da principal bloqueada motivo=exclusividade_nao_obtida"] * 2)   # repetido, não a cada ciclo
+        travado.terminar()
+        self.assertEqual(principal.ciclo(), "ok")
+        self.assertFalse(self.incidente()["aberto"])
 
-    def test_espera_cobre_o_pior_caso_do_adicional(self):
-        pior = rv.PRAZO_PROVA_C_S + rv.MARGEM_PRAZO_C_S + rv.ESPERA_SIGINT_S + rv.ESPERA_SIGTERM_S + rv.ESPERA_SIGKILL_S
-        self.assertGreaterEqual(conta.ESPERA_MAX_S, pior + 2 * sum(rv.TIMEOUT_HTTP))
+    def test_trava_livre_com_posse_nao_e_exclusividade(self):
+        """O guardião morreu e a trava caiu, mas ninguém provou que os processos dele acabaram."""
+        self.participa()
+        t = conta.Travas(self.d / "vez", "conta2")
+        for conteudo in ('{"conta": "conta2", "fase": "renovando", "desde": 0}', "", "[]"):
+            with self.subTest(conteudo):
+                t._posse.write_text(conteudo)
+                self.assertEqual(self.renovador(True, Api(trabalho=1)).ciclo(), "nenhuma")
+                self.assertEqual(self.renovador(False, Api(trabalho=1)).ciclo(), "nenhuma")
+                with mock.patch.dict(os.environ, {"SIAA_VEZ_DIR": str(self.d / "vez")}), self.assertRaises(RuntimeError), conta.vez_da_prova():
+                    pass
+        t.gravar_posse(fase="vez")
+        with mock.patch.dict(os.environ, {"SIAA_VEZ_DIR": str(self.d / "vez")}), redirect_stdout(io.StringIO()):
+            self.assertEqual([conta.main(["liberar", c, *x]) for c, *x in (("conta3", "--conteiner-encerrado"), ("conta2",), ("conta2", "--conteiner-encerrado"))], [1, 1, 0])
+        self.assertEqual(self.renovador(True, Api(trabalho=1)).ciclo(), "ok")
+
+    def test_suspensa_nao_renova_ate_uma_pessoa_liberar(self):
+        self.participa()
+        t = conta.Travas(self.d / "vez", "adicional")
+        t.suspender("x")
+        r = self.renovador(False, Api(trabalho=1))
+        self.assertEqual(r.ciclo(), "nenhuma")
+        self.assertEqual(self.renovador(True, Api(trabalho=1)).ciclo(), "ok")   # a principal não depende disso
+        env = {"SIAA_VEZ_DIR": str(self.d / "vez")}
+        presa = conta.Vez(self.d / "vez", True)
+        self.assertTrue(presa.pedir())
+        with mock.patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+            self.assertEqual([conta.main(["liberar", "adicional"]), conta.main(["liberar", "principal"]), conta.main(["outra"])], [1, 2, 2])
+            presa.terminar()
+            self.assertEqual(conta.main(["liberar", "adicional"]), 0)
+        self.assertEqual(r.ciclo(), "ok")
+
+    def test_pasta_trocada_nao_da_duas_travas(self):
+        """Recriar a pasta com a trava presa daria um arquivo novo a cada lado."""
+        self.participa()
+        v = conta.Vez(self.d / "vez", True, self.avisos.append)
+        with mock.patch.object(conta.Travas, "mesma", return_value=False):
+            self.assertFalse(v.pedir())
+        self.assertTrue(v.pedir())
+        v.fechar()
+
+    def test_disco_falha_ao_soltar_a_vez(self):
+        self.participa()
+        r = self.renovador(False, Api(trabalho=1))
+        with mock.patch.object(conta.Travas, "apagar_posse", side_effect=OSError):
+            self.assertEqual(r.ciclo(), "ok")
+            self.assertEqual(self.renovador(True, Api(trabalho=1)).ciclo(), "nenhuma")
+            self.assertEqual(r.ciclo(), "nenhuma")   # nem a própria conta usa uma vez retida
+        self.assertEqual(r.ciclo(), "nenhuma")       # solta neste ciclo
+        self.assertEqual(self.renovador(True, Api(trabalho=1)).ciclo(), "ok")
+
+    def test_prazo_da_adicional_acaba_antes_do_guardiao(self):
+        self.participa()
+        a, p = (conta.Vez(self.d / "vez", x, relogio=self.tempo) for x in (False, True))
+        self.assertTrue(a.pedir())
+        self.tempo.t += 45
+        self.assertEqual((a.prazo(720), a.prazo(510)), (645, 510))
+        fim = 15 + sum((rv.ESPERA_SIGINT_S, rv.ESPERA_SIGTERM_S, rv.ESPERA_SIGKILL_S)) + 1 + 2 * sum(rv.TIMEOUT_HTTP)
+        self.assertLess(fim, conta.FIM_DA_PROVA_S)
+        a.terminar()
+        self.assertTrue(p.pedir())
+        self.assertEqual(p.prazo(720), 720)   # a principal não muda
+        p.terminar()
+
+    def test_credencial_so_dentro_da_vez(self):
+        env = {"SIAA_VEZ_DIR": str(self.d), "SIAA_CONTA_ID": "conta2"}
+        conta.conferir_limite()   # principal ou conta única: sem a variável, nada é conferido
+        agora = conta.agora_do_servidor()
+        for limite, pode in ((agora + 60, True), (agora - 1, False), ("x", False)):
+            with self.subTest(limite), mock.patch.dict(os.environ, {**env, "SIAA_VEZ_LIMITE": str(limite)}):
+                conta.conferir_limite() if pode else self.assertRaises(RuntimeError, conta.conferir_limite)
+        from canvas_remote import login_actions as la
+        conta.Travas(self.d, "conta2").suspender("x")
+        with mock.patch.dict(os.environ, {**env, "SIAA_VEZ_LIMITE": str(agora + 60)}), mock.patch("login_password_store.load_password_utf8") as senha, mock.patch("protected_store.load_secret_bytes") as totp:
+            self.assertRaises(RuntimeError, la._load_password)
+            with mock.patch.object(la, "seconds_remaining", return_value=30):
+                self.assertRaises(RuntimeError, la._load_code)
+            senha.assert_not_called(), totp.assert_not_called()
 
     def test_adicional_ocupado_continua_dando_sinal(self):
         self.participa()
@@ -291,13 +380,21 @@ class VezTest(Base):
         self.assertEqual((pico[0], [a.trabalho for a in apis]), (1, [0] * 4))
 
     def test_pasta_da_vez_quebrada(self):
-        """A principal segue; o adicional fica parado e avisa uma vez."""
+        """Sem travas não há exclusividade: ninguém renova. A principal registra o incidente e volta sozinha quando a pasta volta."""
         (self.d / "vez").write_text("arquivo no lugar da pasta")
         api_a = Api(trabalho=1)
-        self.assertEqual(self.renovador(True, Api(trabalho=1)).ciclo(), "ok")
+        api_p = Api(trabalho=1)
+        p = self.renovador(True, api_p)
+        self.assertEqual([p.ciclo(), p.ciclo()], ["nenhuma", "nenhuma"])
+        self.assertEqual((api_p.livres, api_p.trabalho, self.incidente()["motivo"]), ([False, False], 1, "travas_indisponiveis"))
         r = self.renovador(False, api_a)
         self.assertEqual([r.ciclo(), r.ciclo()], ["nenhuma", "nenhuma"])
-        self.assertEqual((api_a.livres, len(self.avisos)), ([False, False], 2))
+        self.assertEqual((api_a.livres, len(self.avisos)), ([False, False], 3))
+        with mock.patch.dict(os.environ, {"SIAA_VEZ_DIR": str(self.d / "vez")}), self.assertRaises(RuntimeError), conta.vez_da_prova():
+            pass
+        (self.d / "vez").unlink()
+        self.assertEqual(p.ciclo(), "ok")
+        self.assertFalse(self.incidente()["aberto"])
 
     def test_prova_iniciada_por_uma_pessoa(self):
         self.participa()
@@ -305,7 +402,7 @@ class VezTest(Base):
         self.assertTrue(outra.pedir())
         for env in ({"SIAA_CONTA_ID": "conta2"}, {}):
             with self.subTest(env), mock.patch.dict(os.environ, {"SIAA_VEZ_DIR": str(self.d / "vez"), **env}):
-                with self.assertRaisesRegex(RuntimeError, "outra conta renovando"), conta.vez_da_prova():
+                with self.assertRaisesRegex(RuntimeError, "sem guardiao" if env else "outra conta renovando"), conta.vez_da_prova():
                     pass
                 with mock.patch.dict(os.environ, {"SIAA_VEZ_HERDADA": "1"}), conta.vez_da_prova():
                     pass
@@ -317,7 +414,7 @@ class VezTest(Base):
 
     @unittest.skipIf(os.name == "nt", "a herança da trava só existe no Linux")
     def test_renovador_morto_com_a_prova_viva(self):
-        """SIGKILL no renovador: enquanto a prova viver, ninguém mais renova."""
+        """SIGKILL no renovador, sem guardião por perto: ninguém renova enquanto a prova viver, nem depois, até alguém conferir."""
         self.participa()
         codigo = ("import sys,os;from pathlib import Path;from canvas_remote import conta,renovador as rv;v=conta.Vez(Path(sys.argv[1]),False);assert v.pedir();"
                   "p=rv._iniciar_padrao([sys.executable,'-c','import time;time.sleep(60)'],dict(os.environ),v.fd);print(p.pid,flush=True);os.kill(os.getpid(),9)")
@@ -329,8 +426,11 @@ class VezTest(Base):
         finally:
             os.kill(prova, 9)
         principal = conta.Vez(self.d / "vez", True)
+        self.addCleanup(principal.fechar)
+        with mock.patch.object(conta, "ESPERA_CICLO_S", 0):
+            self.assertFalse(principal.pedir())
+        conta.Travas(self.d / "vez", "adicional").apagar_posse()
         self.assertTrue(principal.pedir())
-        principal.terminar()
 
 
 class Implantacao(unittest.TestCase):

@@ -14,7 +14,7 @@ services:
     restart: unless-stopped
     labels:
       keep: "true"
-    stop_grace_period: 45s
+    stop_grace_period: 50s
     # A principal tem preferência: esta conta não toma o servidor inteiro. Medido na renovação: até 2,06 GB e 1,77 núcleo.
     cpus: 2.0
     mem_limit: 3g

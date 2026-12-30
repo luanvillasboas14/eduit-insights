@@ -35,17 +35,18 @@ printf %s "$SIAA_LOGIN_ACCOUNT" | tr 'A-Z' 'a-z' | sha256sum | cut -d' ' -f1
 ```
 
 ## Uma renovação por vez
-Na mesma VPS, os dois executores montam `/var/lib/siaa-vez`. Só um renova de cada vez, qualquer que tenha começado primeiro. **Exceção: depois de 780 s a principal segue mesmo com a trava ocupada.** As alternativas estão em [DECISAO-ESPERA.md](DECISAO-ESPERA.md), à espera de decisão.
+Na mesma VPS, os dois executores montam `/var/lib/siaa-vez`. Só um renova de cada vez, qualquer que tenha começado primeiro. **Ninguém começa sem a trava, nem a principal.** O que acontece quando algo falha está em [DECISAO-ESPERA.md](DECISAO-ESPERA.md).
 
 | | Principal | Adicional |
 |---|---|---|
 | Outra conta renovando | espera, com preferência: nenhum adicional começa antes dela | não pede trabalho |
 | Durante a espera | dá sinal à API como ocupado, a cada 55 s no máximo. Sem alerta | igual, a cada 30 s |
 | Entra quando a outra termina | em até 1 s se estiver no meio da espera; no pior caso, 30 s | no ciclo seguinte |
-| Limite da espera | **780 s**; depois segue sem a trava e registra | não tem |
-| Pasta com defeito | segue normal | não renova e registra |
-| Renovador morre com a prova rodando | a trava continua presa até a prova acabar | igual |
-| Prova iniciada por uma pessoa | recusa se a outra estiver renovando | igual |
+| Limite | aos **780 s** registra incidente crítico e **continua esperando** | aos **750 s** é encerrada à força e fica suspensa |
+| Pasta com defeito | não renova e registra incidente | não renova e registra |
+| Renovador morre com a prova rodando | a trava continua presa até a prova acabar | o guardião encerra tudo, confere, solta a trava e suspende a conta |
+| Suspensa | não se aplica | não renova até uma pessoa rodar `python -m canvas_remote.conta liberar <id>` |
+| Prova iniciada por uma pessoa | recusa se a outra estiver renovando | igual, e só por `python -m canvas_remote.guardiao prova …` |
 
 **Com uma conta só, nada muda.** Sem `SIAA_VEZ_DIR`, o executor principal nem olha para a pasta. O adicional, por sua vez, não renova enquanto a principal não participar.
 
@@ -65,7 +66,8 @@ Pelas durações já medidas de uma renovação: 3,8 min na mediana, 6,1 no p90 
 - **Abertura das 07:30:** por isso a adicional abre às 07:40. Uma nova tentativa da principal depois disso ainda pode encontrar a adicional no meio.
 - **"Renovar agora"** pedido durante a espera é cancelado pela API depois de 10 min sem ser atendido. Basta pedir de novo.
 - **O painel** mostra o executor da principal como ocupado enquanto espera.
-- **780 s** cobrem o pior caso do adicional: 720 s de prazo, 14 s para encerrar e o relato final. A extensão de prazo fica desligada nele por isso.
+- **Falha da adicional:** se ela travar de um jeito que o guardião não resolva, a principal fica parada até alguém agir. Hoje ninguém é avisado além do log.
+- **A prova da adicional** tem até 690 s, e não 720, para acabar antes do guardião. A extensão de prazo fica desligada nela.
 
 ## Recursos e portas
 Limite de 2 núcleos e 3 GB. Tela remota só em `127.0.0.1`, porta 6081 (`SIAA_CONTA_NOVNC` muda). O principal usa 6080.
