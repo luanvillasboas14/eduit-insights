@@ -15,7 +15,8 @@ ESPERADO = {
     "some": ("inconclusiva", {"incompleta"}), "login": ("inconclusiva", {"sessao_recusada"}), "acesso_negado": ("inconclusiva", {"sessao_recusada"}), "erro500": ("inconclusiva", {"erro_do_siaa"}),
     "renova_sessao_viva": ("inconclusiva", {"geracao_mudou"}), "renova_sessao_morta": ("inconclusiva", {"geracao_mudou", "sessao_recusada"}), "renovando": ("inconclusiva", {"renovacao_em_curso"}),
     "ping_limpa_tela": ("inconclusiva", {"aluno_nao_abriu", "incompleta"}), "ping_sem_efeito": ("aprovada", {None}), "pings_repetidos": ("inconclusiva", {"pings_no_meio"}), "lento": ("inconclusiva", {"lentidao"}),
-    "instavel": ("inconclusiva", {"tela_instavel_a_sos"}), "iguais": ("inconclusiva", {"pessoas_parecidas_demais"}), "sem_geracao": ("inconclusiva", {"geracao_desconhecida"}),
+    "instavel": ("inconclusiva", {"tela_instavel_a_sos"}), "iguais": ("inconclusiva", {"pessoas_parecidas_demais"}), "sem_selecao": ("inconclusiva", {"empresa_original_desconhecida"}), "seletor_fixo": ("inconclusiva", {"seletor_nao_confiavel"}),
+    "nao_restaura": ("inconclusiva", {"empresa_nao_restaurada"}), "atrasado": ("inconclusiva", {"sem_resposta"}), "sem_geracao": ("inconclusiva", {"geracao_desconhecida"}),
     "mesma_sessao": ("inconclusiva", {"modulos_com_a_mesma_sessao"}), "coluna": ("inconclusiva", {"tela_nao_reconhecida"}), "total": ("inconclusiva", {"tela_incompleta"})}
 
 class Conteudo(unittest.TestCase):
@@ -48,7 +49,46 @@ class Sessao(unittest.TestCase):
         r = self.R["ping_sem_efeito"]; self.assertEqual((r["_prova"].descartados, r["pares_validos"]), (1, 5))
     def test_sem_simultaneo_antes_das_checagens(self):
         """Tela instável, pessoas parecidas ou geração desconhecida: a prova acaba sem nenhum pedido em paralelo."""
-        for d in ("instavel", "iguais", "sem_geracao", "mesma_sessao", "coluna", "total"): self.assertFalse(self.R[d]["simultaneos"], d)
+        for d in ("instavel", "iguais", "sem_selecao", "seletor_fixo", "sem_geracao", "mesma_sessao", "coluna", "total"): self.assertFalse(self.R[d]["simultaneos"], d)
+
+    def test_sem_devolver_a_empresa_nao_aprova(self):
+        """Achado do Codex: 5 pares certos, cobertura completa e empresa trocada saíam como aprovada."""
+        r = self.R["nao_restaura"]; self.assertEqual((r["pares_validos"], r["empresa_restaurada"]), (5, False)); self.assertNotEqual(r["_mundo"].estado("academico")["empresa"], "12")
+        self.assertTrue(pp.conferir_autorizacao({**Regras.A, "plano": "completa", "fim": "18:00"}, Regras.AG, Regras.C, True, r))
+    def test_sessao_trocada_nao_conta_como_devolvida(self):
+        for d in ("renova_sessao_viva", "renovando", "seletor_fixo"): self.assertFalse(self.R[d]["empresa_restaurada"], d)
+
+class Devolucao(unittest.TestCase):
+    """Empresa original, fim da autorização e pedido sem resposta."""
+    def test_volta_para_a_original(self):
+        for o in ("12", "7", "24", "-1"):
+            with self.subTest(o): r = ss.ensaiar("par", original=o); self.assertEqual((r["resultado"], r["empresa_restaurada"], r["_mundo"].estado("academico")["empresa"]), ("aprovada", True, o))
+    def janela(self, seq):
+        """A autorização acaba no meio: ``seq(n)`` diz quantos segundos restam na pergunta n."""
+        n = iter(range(10 ** 6)); return ss.ensaiar("piloto", original="7", restante=lambda: seq(next(n)))
+    def test_autorizacao_acaba_no_meio_do_bloco(self):
+        r = self.janela(lambda n: 9999 if n < 220 else 149); self.assertEqual((r["resultado"], r["motivo"], r["empresa_restaurada"]), ("inconclusiva", "autorizacao_encerrada", True)); self.assertEqual(r["_mundo"].estado("academico")["empresa"], "7")
+        self.assertGreater(sum(r["simultaneos"].values()), 0, "tinha de estar em um par")
+    def test_autorizacao_some_e_nada_mais_e_pedido(self):
+        """Arquivo apagado: nem a devolução é feita, e o resultado diz isso."""
+        r = self.janela(lambda n: 9999 if n < 220 else 0); self.assertFalse(r["empresa_restaurada"]); self.assertLessEqual(len(r["_mundo"].log), 220)
+    def test_sem_tempo_para_um_bloco_nao_comeca(self): r = self.janela(lambda n: pp.PING_MINIMO_S + pp.RESERVA_FIM_S - 1); self.assertEqual((r["motivo"], r["simultaneos"], r["empresa_restaurada"]), ("autorizacao_encerrada", {}, True))
+    def test_pedido_sem_resposta_espera_antes_de_devolver(self):
+        """O SIAA termina o pedido depois de desistirmos. Sem esperar, a troca atrasada desfaria a devolução."""
+        dormiu = []; import time as t
+        r = ss.ensaiar("par", "atrasado", dormir=lambda s: (dormiu.append(s), t.sleep(2))); self.assertEqual((r["motivo"], r["pedido_sem_resposta"], r["empresa_restaurada"], dormiu), ("sem_resposta", True, True, [pp.QUARENTENA_S])); self.assertEqual(r["_mundo"].estado("academico")["empresa"], "12")
+    def test_pedido_sem_resposta_sem_tempo_de_esperar(self):
+        """Restam só 200 s: não cabe esperar e devolver. Não tenta, e avisa."""
+        t = [1e9]; import requests; antigo = requests.Session.request
+        def pede(s, *a, **k):
+            try: return antigo(s, *a, **k)
+            except Exception: t[0] = 200; raise
+        from unittest import mock
+        with mock.patch.object(requests.Session, "request", pede): r = ss.ensaiar("par", "atrasado", restante=lambda: t[0])
+        self.assertEqual((r["motivo"], r["pedido_sem_resposta"], r["empresa_restaurada"]), ("sem_resposta", True, False))
+    def test_um_par_ja_mostra_estado_comum(self):
+        for d in ("comum", "aba", "aba_academico", "duplica", "valor"):
+            with self.subTest(d): self.assertEqual(ss.ensaiar("par", d)["resultado"], "reprovada")
 
 class Limpa(unittest.TestCase):
     def test_completa_e_registro_sem_dado(self):
@@ -67,14 +107,26 @@ class Limpa(unittest.TestCase):
 class Regras(unittest.TestCase):
     AG = datetime(2027, 1, 5, 14, 30, tzinfo=timezone(timedelta(hours=-3))); C = "a" * 40
     A = {"plano": "piloto", "data": "2027-01-05", "inicio": "14:00", "fim": "15:00", "commit": C, "autorizado_por": "responsavel", "fila_do_painel_pausada": True, "insights_api_sem_uso": True, "acompanhante_presente": True}
-    def aut(self, limpo=True, piloto=None, agora=None, **k): return pp.conferir_autorizacao({**self.A, **k}, agora or self.AG, self.C, limpo, piloto)
+    PAR = {"etapa": "fim", "plano": "par", "resultado": "aprovada", "empresa_restaurada": True}
+    def aut(self, limpo=True, anterior=PAR, agora=None, **k): return pp.conferir_autorizacao({**self.A, **k}, agora or self.AG, self.C, limpo, anterior)
     def test_autorizacao(self):
         self.assertEqual(self.aut(), [])
         for k in ({"data": "2027-01-04"}, {"fim": "14:20"}, {"commit": "b" * 40}, {"limpo": False}, {"autorizado_por": " "}, {"fila_do_painel_pausada": "sim"}, {"insights_api_sem_uso": False}, {"acompanhante_presente": False}, {"plano": "outro"}, {"extra": 1}):
             with self.subTest(k): self.assertTrue(self.aut(**k))
         for h, m in ((7, 30), (8, 59), (23, 0)): self.assertTrue(self.aut(agora=self.AG.replace(hour=h, minute=m), inicio="00:00", fim="23:59"))
-    def test_completa_exige_piloto(self):
-        self.assertTrue(self.aut(plano="completa")); self.assertTrue(self.aut(plano="completa", piloto={"plano": "piloto", "resultado": "inconclusiva"})); self.assertEqual(self.aut(plano="completa", piloto={"plano": "piloto", "resultado": "aprovada"}), [])
+    def test_cada_etapa_exige_a_anterior(self):
+        P = {**self.PAR, "plano": "piloto"}; self.assertEqual(self.aut(plano="par", anterior=None), []); self.assertEqual(self.aut(plano="completa", fim="18:00", anterior=P), [])
+        for plano, ant in (("piloto", None), ("piloto", {**self.PAR, "resultado": "inconclusiva"}), ("piloto", {**self.PAR, "empresa_restaurada": False}), ("completa", self.PAR), ("completa", {**P, "empresa_restaurada": False}), ("completa", {k: v for k, v in P.items() if k != "empresa_restaurada"})):
+            with self.subTest(plano=plano, ant=ant): self.assertTrue(self.aut(plano=plano, fim="18:00", anterior=ant))
+    def test_janela_curta_nao_comeca(self): self.assertTrue(self.aut(fim="14:50")); self.assertTrue(self.aut(plano="completa", anterior={**self.PAR, "plano": "piloto"}, fim="15:30"))
+    def test_restante(self):
+        r = lambda h, m, **k: pp.restante({**self.A, **k}, self.AG.replace(hour=h, minute=m)); self.assertEqual((r(14, 30), r(14, 59), r(15, 0), r(13, 59)), (1800, 60, 0, 0))
+        self.assertEqual(r(21, 0, fim="23:30"), 3600); self.assertEqual(r(6, 0, inicio="05:00", fim="10:00"), 1800); self.assertEqual(r(7, 0, inicio="05:00", fim="10:00"), 0); self.assertEqual(pp.restante(self.A, self.AG + timedelta(days=1)), 0)
+    def test_autorizacao_mudada_ou_apagada_encerra(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as t:
+            f = os.path.join(t, "a"); open(f, "w").write(json.dumps(self.A)); p = pp.Permissao(f, lambda: self.AG); self.assertEqual(p(), 1800)
+            open(f, "w").write(json.dumps({**self.A, "fim": "20:00"})); self.assertEqual(p(), 0); open(f, "w").write(json.dumps(self.A)); self.assertEqual(p(), 1800); os.remove(f); self.assertEqual(p(), 0)
     def test_pessoas(self):
         self.assertEqual(pp.conferir_pessoas(ss.pessoas(2), "piloto"), []); self.assertEqual(pp.conferir_pessoas(ss.pessoas(4), "completa"), []); self.assertTrue(pp.conferir_pessoas(ss.pessoas(2), "completa"))
         p = ss.pessoas(2); p[0]["matriculas"].pop(); self.assertTrue(pp.conferir_pessoas(p, "piloto")); p = ss.pessoas(2); p[0]["nome"] = "x"; p[0]["matriculas"][0]["cpf"] = "1"; self.assertTrue(pp.conferir_pessoas(p, "piloto"))

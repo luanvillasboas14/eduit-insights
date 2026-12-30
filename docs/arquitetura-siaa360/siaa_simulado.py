@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 DEFEITOS = ("comum", "aba", "aba_academico", "duplica", "some", "valor", "portador", "matricula", "nome", "login", "acesso_negado", "erro500", "renova_sessao_viva", "renova_sessao_morta",
-            "renovando", "ping_limpa_tela", "ping_sem_efeito", "pings_repetidos", "lento", "instavel", "iguais", "sem_geracao", "mesma_sessao", "coluna", "total")
+            "renovando", "ping_limpa_tela", "ping_sem_efeito", "pings_repetidos", "lento", "instavel", "iguais", "sem_selecao", "seletor_fixo", "nao_restaura", "atrasado", "sem_geracao", "mesma_sessao", "coluna", "total")
 NOMES = "ALFA BETA GAMA DELTA".split()
 def pessoas(n):
     """p1 tem duas matrículas em empresas diferentes, com uma parcela idêntica nas duas e outra duplicada. p4 é presencial (só na completa)."""
@@ -27,7 +27,8 @@ def _titulos(rgm):
 def _portador(rgm, n): return "" if n == 2 else f"{40 + n} - COBRADORA {NOMES[int(rgm[1]) - 1]}"
 
 class Mundo:
-    def __init__(self, ps, defeito=None, depois=0, lat=.03, semente=1):
+    def __init__(self, ps, defeito=None, depois=0, lat=.03, semente=1, original="12"):
+        self.original = original
         assert defeito in (None, *DEFEITOS); self.ps, self.defeito, self.depois, self.lat, self.r = ps, defeito, depois, lat, random.Random(semente)
         self.M = {m["rgm"]: (p, m) for p in ps for m in p["matriculas"]}; self.t = threading.RLock(); self.sess, self.andando = {}, {"academico": [], "financeiro": []}; self.eu = threading.local()
         self.cookie, self.geracao, self.quadro, self.conta, self.disparou, self.log = {}, {}, [], 0, 0, []
@@ -35,7 +36,7 @@ class Mundo:
         self.hist, self.ts = [], 0; self.ping()
     def publica(self, m, matar=True):
         if matar and m in self.cookie: self.sess.pop(self.cookie[m], None)
-        self.cookie[m] = f"{m[:2]}{self.r.getrandbits(64):016x}"; self.geracao[m] = f"{self.r.getrandbits(128):032x}"; self.sess[self.cookie[m]] = {"m": m, "aluno": None, "empresa": "12"}
+        self.cookie[m] = f"{m[:2]}{self.r.getrandbits(64):016x}"; self.geracao[m] = f"{self.r.getrandbits(128):032x}"; self.sess[self.cookie[m]] = {"m": m, "aluno": None, "empresa": self.original}
     def ping(self, limpa=False):
         self.ts += 1   # o keepalive atualiza cookies auxiliares; a sessão e a geração continuam as mesmas
         n = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"); self.hist += [{"ts_utc": n, "module": m, "status": "200", "estado": "VIVO"} for m in self.andando]
@@ -48,6 +49,7 @@ class Mundo:
     def uma_vez(self, nome):
         if self.defeito != nome or self.conta <= self.depois or self.disparou: return False
         self.disparou = 1; return True
+    acabou = staticmethod(lambda: False)   # o ensaio troca: True quando a prova já está só devolvendo a empresa
     # ---- páginas
     def aluno(self, s):
         """Quem a sessão mostra agora. Nos defeitos de estado comum, o outro módulo interfere."""
@@ -59,7 +61,7 @@ class Mundo:
     def instavel(self): return f"<p>{self.r.random()}</p>" if self.defeito == "instavel" else ""
     def get(self, s, u, q):
         rgm = self.aluno(s); nome = u.rsplit("/", 1)[-1]
-        if nome == "consultaAcademico.jsf": s["aluno"] = None; return f"<html>{self.seletor(s)}{self.VS}</html>"
+        if nome == "consultaAcademico.jsf": s["aluno"] = None; return f"<html>{self.seletor(s, True)}{self.VS}</html>"
         if nome == "consultaTesouraria.jsf":
             alvo = q["rgm_alun"][0]; p, m = self.M.get(alvo, (None, None)); certo = m and (m["inst"], m["empresa"]) == (q["cod_inst"][0], q["cod_empr"][0])
             if certo and not (self.vale("matricula") and s["aluno"] and self.M[s["aluno"]][0] is p): s["aluno"] = alvo
@@ -89,13 +91,17 @@ class Mundo:
         q, self.quadro = self.quadro, [x[3] for x in ls]; quadro = '<div id="f:dataTabletot"><table><tr><th aria-label="Total/Nominal">x</th></tr>' + "".join(f'<tr data-ri="{i}"><td>{x}</td></tr>' for i, x in enumerate(q)) + "</table></div>"
         n = len(ls) + (self.defeito == "total" and t == "vencidos"); fim = "" if t == "a_vencer" else f'<script>cw({{id:"x",scrollLimit:{n},f:1}})</script>'
         return f'<html>{self.VS}<div id="form:{"dtVencidos" if t == "vencidos" else "dt"}"><table><tr>{ths}</tr></table><table>{trs or "<tr><td>Nenhum registro encontrado</td></tr>"}</table></div>{fim}{quadro}</html>'
-    def seletor(self, s): return '<select name="formPrincipal:empresas_input">' + "".join(f'<option value="{e}"{" selected=" + chr(34) + "selected" + chr(34) if e == s["empresa"] else ""}>{e}</option>' for e in ("-1", "12", "7", "24")) + "</select>"
+    def seletor(self, s, pagina=False):
+        """"sem_selecao": a página não marca nenhuma. "seletor_fixo": a página mostra sempre 12, mude o que mudar."""
+        s = {"empresa": "?"} if pagina and self.defeito == "sem_selecao" else {"empresa": "12"} if pagina and self.defeito == "seletor_fixo" else s
+        return '<select name="formPrincipal:empresas_input">' + "".join(f'<option value="{e}"{" selected=" + chr(34) + "selected" + chr(34) if e == s["empresa"] else ""}>{e}</option>' for e in ("-1", "12", "7", "24")) + "</select>"
     def parcial(self, h): return f'<partial-response><changes><update id="formPrincipal"><![CDATA[{h}]]></update><update id="j:ViewState"><![CDATA[vs]]></update></changes></partial-response>'
     def post(self, s, d):
         o = d["javax.faces.source"][0]
         if "dtVencidos" in o:
             i = int(d[f"{o}_expandedRowIndex"][0]); rgm = self.aluno(s); x = _titulos(rgm if self.defeito != "iguais" else "9200001")["vencidos"][i]; por = "99 - OUTRA" if self.vale("portador") else _portador(rgm, i)
             return self.parcial(f"<tr><td><b>Número Título</b><span>{x[1]}</span><b>Data Vencimento</b><span>{x[2]}</span>" + (f"<b>Portador</b><span>{por}</span>" if por else "") + "</td></tr>")
+        if self.defeito == "nao_restaura" and self.acabou(): return self.parcial(self.seletor(s))
         s["empresa"] = d["formPrincipal:empresas_input"][0]
         if o == "formPrincipal:empresas": return self.parcial(self.seletor(s))
         rgm = d["formPrincipal:filterAluno"][0]; achou = rgm in self.M and s["empresa"] in ("-1", self.M[rgm][1]["empresa"])
@@ -126,8 +132,9 @@ def servir(mundo):
                 if w.uma_vez("ping_limpa_tela"): w.ping(limpa=True)
                 if w.uma_vez("ping_sem_efeito"): w.ping()
                 if w.defeito == "pings_repetidos" and w.conta % 40 == 0: w.ping()
+                atrasar = w.uma_vez("atrasado")
             try:
-                time.sleep(w.lat * w.r.uniform(.8, 1.2) * (3 if "Tesouraria" in p else 1)); time.sleep(6 * w.lat if w.defeito == "lento" and eu["junto"] else 0)
+                time.sleep(1.5 if atrasar else 0); time.sleep(w.lat * w.r.uniform(.8, 1.2) * (3 if "Tesouraria" in p else 1)); time.sleep(6 * w.lat if w.defeito == "lento" and eu["junto"] else 0)
                 with w.t:
                     s = w.sess.get(ck)
                     if not s or s["m"] != m or w.vale("login"): return self._r(302, "", Location="/login")
@@ -148,11 +155,20 @@ def servir(mundo):
     class S(ThreadingHTTPServer): daemon_threads = True
     s = S(("127.0.0.1", 0), H); threading.Thread(target=s.serve_forever, kwargs={"poll_interval": .05}, daemon=True).start(); return s
 
-def ensaiar(plano="piloto", defeito=None, registro=None, depois=None, lat=.03, **k):
+def ensaiar(plano="piloto", defeito=None, registro=None, depois=None, lat=.03, original="12", tempo=None, **k):
     import prova_paralela as pp
-    ps = pessoas(2 if plano == "piloto" else 4); m = Mundo(ps, defeito, 0, lat); s = servir(m); base = f"http://127.0.0.1:{s.server_port}"
-    m.depois = (180 if defeito in ("renova_sessao_viva", "renova_sessao_morta", "renovando", "ping_limpa_tela", "ping_sem_efeito") else 0) if depois is None else depois
+    ps = pessoas(4 if plano == "completa" else 2)
+    if plano == "par": ps[0]["matriculas"].pop()   # um par só: uma matrícula por pessoa, em empresas diferentes
+    m = Mundo(ps, defeito, 0, lat, original=original); s = servir(m); base = f"http://127.0.0.1:{s.server_port}"
+    m.depois = (180 if defeito in ("renova_sessao_viva", "renova_sessao_morta", "renovando", "ping_limpa_tela", "ping_sem_efeito", "atrasado") else 0) if depois is None else depois
+    def cliente(mod, ck, parar):
+        c = pp.Cliente(mod, ck, parar, base); c.tempo = tempo or ((10, .6) if defeito == "atrasado" else c.tempo); return c
+    if plano == "par": m.depois = min(m.depois, 34)
+    k.setdefault("dormir", lambda s: time.sleep(min(s, 2)))
     try:
-        pr = pp.Prova(ps, pp.Vigia(base, "ficticio"), lambda mod, ck, parar: pp.Cliente(mod, ck, parar, base), registro or pp.Registro(tela=lambda _l: None), plano, esperar_ping=False, **k)
+        pr = pp.Prova(ps, pp.Vigia(base, "ficticio"), cliente, registro or pp.Registro(tela=lambda _l: None), plano, esperar_ping=False, **k)
+        devolver = pr.devolver_empresa
+        def fim_da_prova(motivo): m.acabou = lambda: True; return devolver(motivo)
+        pr.devolver_empresa = fim_da_prova
         fim = pr.rodar(); fim["_mundo"], fim["_prova"] = m, pr; return fim
     finally: s.shutdown(); s.server_close()

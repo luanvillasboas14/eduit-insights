@@ -1,6 +1,6 @@
 """Prova: Acadêmico e Financeiro ao mesmo tempo, na mesma sessão. Só leitura. Protocolo em PROVA-PARALELISMO.md.
 
-python prova_paralela.py simulado [piloto|completa] [--defeito NOME]     ensaio contra o SIAA simulado, em 127.0.0.1
+python prova_paralela.py simulado [par|piloto|completa] [--defeito NOME]     ensaio contra o SIAA simulado, em 127.0.0.1
 python prova_paralela.py conferir --autorizacao A.json --alunos P.json   só confere a autorização; não toca em nada
 python prova_paralela.py real --autorizacao A.json --alunos P.json       PROVA REAL; exige pessoa no terminal
 
@@ -18,6 +18,8 @@ import detector_mistura as dm
 RAIZ = Path(__file__).resolve().parents[2]
 MODULOS = ("academico", "financeiro")
 PORTADORES = 3                 # detalhes de título abertos por matrícula
+QUARENTENA_S = 180             # SUPOSTO: espera depois de um pedido sem resposta, que o SIAA ainda pode terminar
+RESERVA_FIM_S, UM_PEDIDO_S = 150, 40   # fim da janela guardado para devolver a empresa; maior duração de um pedido (10 s + 30 s)
 PING_FRESCO_S, PING_MINIMO_S, PING_FOLGA_S = 90, 300, 90   # o keepalive sonda a cada 5 a 8 min; o bloco começa logo depois de um ping
 SL, LS, SS = ("selecao", "leitura"), ("leitura", "selecao"), ("selecao", "selecao")   # (op no Acadêmico, op no Financeiro)
 
@@ -35,7 +37,7 @@ class Tela(HTMLParser):
     """
     VAZIAS = {"input", "br", "img", "hr", "meta", "link", "col", "area", "base", "source", "wbr"}
     def __init__(self, html):
-        super().__init__(convert_charrefs=True); self.itens, self.linhas, self.cabecalho, self.campos = [], [], [], {}
+        super().__init__(convert_charrefs=True); self.itens, self.linhas, self.cabecalho, self.campos, self.selecoes, self._sel = [], [], [], {}, {}, ""
         self._pilha, self._fora, self._linha, self._cel, self._th = [], 0, None, None, None
         self.feed(html); self.close()
     def handle_starttag(self, tag, attrs):
@@ -46,7 +48,8 @@ class Tela(HTMLParser):
             return
         fora = tag in ("script", "style") or a.get("id", "").endswith("dataTabletot"); self._pilha.append((tag, fora)); self._fora += fora
         if self._fora: return
-        if tag == "option" and "selected" in a: self.itens.append(("opcao", a.get("value", ""), ""))
+        if tag == "select": self._sel = a.get("name", "")
+        if tag == "option" and "selected" in a: self.selecoes[self._sel] = a.get("value", ""); self.itens.append(("opcao", a.get("value", ""), ""))
         if tag == "tr" and "data-ri" in a: self._linha = []
         elif tag == "td" and self._linha is not None: self._cel = []
         elif tag == "th": self._th = [a["aria-label"]] if a.get("aria-label") else []
@@ -92,18 +95,20 @@ class Cliente:
         sys.path.insert(0, str(RAIZ)) if str(RAIZ) not in sys.path else None
         from src import siaa_http_client as c
         self.c, self.modulo, self.parar, self.base, self.relogio = c, modulo, parar, base, relogio
+        self.nao_enviado = requests.exceptions.ConnectTimeout
         self.s = requests.Session(); self.s.trust_env = False; self.s.headers.update({**c.DEFAULT_HEADERS, "Cookie": cookie})
-        self.pedidos, self.ritmo, self.contador, self.empresa = [], None, None, None
+        self.pedidos, self.ritmo, self.contador, self.viu, self.trocou, self.tempo = [], None, None, lambda e: None, lambda e: None, (10, 30)
     def pede(self, op, metodo, url, referer=None, dados=None, etapa=""):
         if op in dm.CRITICAS and self.ritmo: self.ritmo(op)
         if self.parar.is_set(): raise Parar("outra_parte_parou")
-        if self.contador and not self.contador(): raise Parar("teto_de_pedidos")
+        if self.contador and (m := self.contador()): raise Parar(m)
         c = self.c; alvo = url.replace(c.ORIGIN, self.base, 1) if self.base else url
         if self.base and not alvo.startswith("http://127.0.0.1:"): raise Parar("ensaio_fora_do_computador")
         cab = {**c._ajax_headers(), "Referer": referer or url} if dados else {**c.GET_EXTRA_HEADERS, **({"Referer": referer} if referer else {})}
         i = self.relogio(); r = None
-        try: r = self.s.request(metodo, alvo, headers=cab, data=dados, timeout=(10, 30), allow_redirects=False)
-        except Exception: raise Parar("sem_resposta") from None
+        try: r = self.s.request(metodo, alvo, headers=cab, data=dados, timeout=self.tempo, allow_redirects=False)
+        except self.nao_enviado: raise Parar("sem_conexao") from None
+        except Exception: raise Parar("sem_resposta") from None   # o SIAA pode ter recebido e ainda estar executando
         finally:
             ok = r is not None and r.status_code == 200
             self.pedidos.append({"op": op, "inicio": i, "fim": self.relogio(), "ok": ok, "etapa": etapa})
@@ -174,16 +179,21 @@ class Leitura:
         up = c._parse_partial_response(x); return "\n".join(h for u, h in up.items() if "ViewState" not in u), c._view_state_from_updates(up, x) or vs
     def abrir_academico(self, m):
         c, emp = self.cli.c, "-1" if m.get("presencial") else m["empresa"]
-        vs = c._extract_view_state_from_html(self.cli.pede("acessorio", "GET", c.ENDPOINT, etapa="ac_tela"))
-        if not vs: raise Parar("tela_nao_reconhecida")
-        self.cli.empresa = emp; vs = self.trocar_empresa(emp, vs)
+        vs = self.tela_academica()
+        vs = self.trocar_empresa(emp, vs)
         f = {**c._build_search_form(m["rgm"], vs), "formPrincipal:empresas_input": emp}; f.pop("javax.faces.ViewState")
         h, vs = self._posta("selecao", f, vs, "ac_buscar"); linhas = Tela(h).linhas
         i = [n for n, ln in enumerate(linhas) if m["rgm"].lstrip("0") in [w.lstrip("0") for w in ln] and m["inst"] in ln]
         if len(i) != 1: raise Parar("aluno_nao_abriu")
         f = {**c._build_load_form(m["rgm"], vs, i[0]), "formPrincipal:empresas_input": emp}; f.pop("javax.faces.ViewState")
         h, _ = self._posta("selecao", f, vs, "ac_carregar"); return linhas[i[0]], Tela(h)
+    def tela_academica(self):
+        """Abre a tela e informa qual empresa o seletor mostra, antes de qualquer troca."""
+        c = self.cli.c; h = self.cli.pede("acessorio", "GET", c.ENDPOINT, etapa="ac_tela"); vs = c._extract_view_state_from_html(h)
+        if not vs: raise Parar("tela_nao_reconhecida")
+        self.cli.viu(Tela(h).selecoes.get("formPrincipal:empresas_input")); return vs
     def trocar_empresa(self, emp, vs):
+        self.cli.trocou(emp)
         sel = "formPrincipal:empresas"
         h, vs = self._posta("selecao", {"javax.faces.partial.ajax": "true", "formPrincipal": "formPrincipal", "formPrincipal:empresas_input": emp, "formPrincipal:filterAluno": "",
             "formPrincipal:tipoEnade_input": "1", "javax.faces.source": sel, "javax.faces.partial.execute": sel, "javax.faces.partial.render": "formPrincipal",
@@ -196,12 +206,10 @@ class Leitura:
             chave = f"{k}:{nome}" + ("#2" if f"{k}:{nome}" in self.r["telas"] else "")
             self._guarda(chave, self._quem(self.cli.pede("leitura", "GET", urljoin(c.IFRAME_BASE_URL, nome), c.ENDPOINT, etapa="ac_" + nome.split(".")[0])))
 
-def restaurar(cli, chave):
-    """Devolve o seletor de empresa à Graduação, como a tela costuma ficar."""
-    if cli.empresa in (None, "12"): return True
-    try:
-        l = Leitura(cli, {"id": "-", "matriculas": []}, chave); cli.parar.clear(); cli.ritmo = None
-        l.trocar_empresa("12", cli.c._extract_view_state_from_html(cli.pede("acessorio", "GET", cli.c.ENDPOINT, etapa="ac_tela"))); cli.empresa = "12"; return True
+def restaurar(cli, chave, original):
+    """Devolve o seletor à empresa que estava lá antes da prova e confere abrindo a tela de novo."""
+    visto = []; cli.ritmo = None; cli.viu = visto.append; l = Leitura(cli, {"id": "-", "matriculas": []}, chave)
+    try: l.trocar_empresa(original, l.tela_academica()); l.tela_academica(); return visto[-1] == original
     except Parar: return False
 
 # ---------------------------------------------------------------- vigia: geração, renovação e pings
@@ -250,7 +258,8 @@ PROVAS = {
 def plano(nome, ids, presencial=None):
     """[(prova, pessoa no Acadêmico, pessoa no Financeiro)]. Os papéis se invertem e as duplas rodam a cada par."""
     duplas = [(a, b) for i, a in enumerate(ids) for b in ids[i + 1:]]; duplas = [d for x in duplas for d in (x, x[::-1])]; i = iter(range(10 ** 6)); o = []
-    q = {"piloto": dict.fromkeys(("abertura_x_abertura", "busca_x_titulos", "matricula_x_abertura", "aba_no_academico", "aba_no_financeiro"), 1),
+    q = {"par": {"abertura_x_abertura": 1},
+         "piloto": dict.fromkeys(("abertura_x_abertura", "busca_x_titulos", "matricula_x_abertura", "aba_no_academico", "aba_no_financeiro"), 1),
          "completa": {"abertura_x_abertura": 7, "busca_x_titulos": 7, "matricula_x_abertura": 6, "aba_no_academico": 4, "aba_no_financeiro": 4, "mesma_pessoa": 3, "pior_caso": 4}}[nome]
     if q.get("pior_caso") and not presencial: raise ValueError("a prova completa precisa de uma pessoa presencial")
     for p, n in q.items():
@@ -261,26 +270,40 @@ def plano(nome, ids, presencial=None):
             else: o.append((p, a, b))
     return o
 
-LIMITES = {"piloto": {"pedidos": 700, "segundos": 1800, "bloco": 5}, "completa": {"pedidos": 2600, "segundos": 7200, "bloco": 6}}   # ensaio: 336 e 1.762 pedidos; a folga permite refazer um bloco
+# ensaio: 88, 339 e 1.765 pedidos; a folga permite refazer um bloco. "janela": tempo autorizado mínimo para começar
+LIMITES = {"par": {"pedidos": 200, "segundos": 1500, "bloco": 1, "janela": 1200, "pessoas": 2, "antes": None}, "piloto": {"pedidos": 700, "segundos": 1800, "bloco": 5, "janela": 1800, "pessoas": 2, "antes": "par"},
+           "completa": {"pedidos": 2600, "segundos": 7200, "bloco": 6, "janela": 5400, "pessoas": 4, "antes": "piloto"}}
 
 class Prova:
-    def __init__(self, pessoas, vigia, cliente, registro, nome="piloto", relogio=time.monotonic, dormir=time.sleep, agora=lambda: datetime.now(timezone.utc), esperar_ping=True):
+    def __init__(self, pessoas, vigia, cliente, registro, nome="piloto", relogio=time.monotonic, dormir=time.sleep, agora=lambda: datetime.now(timezone.utc), esperar_ping=True, restante=lambda: float("inf")):
+        """``restante``: segundos que ainda faltam da autorização. É perguntado antes de CADA pedido."""
         self.P = {p["id"]: p for p in pessoas}; self.vigia, self.cliente, self.reg, self.nome = vigia, cliente, registro, nome
         self.rel, self.dormir, self.agora, self.esperar_ping, self.lim = relogio, dormir, agora, esperar_ping, LIMITES[nome]
         pres = next((p["id"] for p in pessoas if any(m.get("presencial") for m in p["matriculas"])), None)
-        self.fila = deque(plano(nome, [i for i in self.P if i != pres or nome == "piloto"], pres)); self.total = len(self.fila)
+        self.fila = deque(plano(nome, [i for i in self.P if i != pres or nome != "completa"], pres)); self.total = len(self.fila)
         self.chave, self.parar, self.vereditos, self.cobertura, self.tempos = dm.nova_chave(), threading.Event(), [], Counter(), defaultdict(list)
-        self.n, self.trava, self.t0, self.descartados, self.lentos, self.refeitos, self.empresa = 0, threading.Lock(), relogio(), 0, 0, 0, None
+        self.n, self.trava, self.t0, self.descartados, self.lentos, self.refeitos = 0, threading.Lock(), relogio(), 0, 0, 0
+        self.restante, self.original, self.empresa, self.incerto = restante, None, None, False   # empresa antes da prova; última pedida por nós; pedido sem resposta
     def _conta(self):
-        with self.trava: self.n += 1; return self.n <= self.lim["pedidos"] and self.rel() - self.t0 <= self.lim["segundos"]
-    def _cli(self, m): c = self.cliente(m, self.vigia.cookies[m], self.parar); c.contador = self._conta; return c
+        """Motivo para não fazer o próximo pedido, ou None."""
+        if self.restante() < RESERVA_FIM_S: return "autorizacao_encerrada"
+        with self.trava: self.n += 1; return None if self.n <= self.lim["pedidos"] and self.rel() - self.t0 <= self.lim["segundos"] else "teto_de_pedidos"
+    def _conta_devolucao(self): self.n += 1; return "autorizacao_encerrada" if self.restante() < UM_PEDIDO_S else None
+    def _cli(self, m): c = self.cliente(m, self.vigia.cookies[m], self.parar); c.contador, c.viu, c.trocou = self._conta, self._viu, self._trocou; return c
+    def _viu(self, e):
+        """A primeira tela diz a empresa original. As seguintes têm de mostrar a última que pedimos; senão o seletor não serve de prova."""
+        if not e: raise Parar("empresa_original_desconhecida")
+        if self.empresa is None: self.original = e
+        elif e != self.empresa: raise Parar("seletor_nao_confiavel")
+    def _trocou(self, e): self.empresa = e
+    def _anota(self, motivo): self.incerto |= motivo == "sem_resposta"; return motivo
     def _confere(self, foto, base):
         if foto["renovando"]: raise Parar("renovacao_em_curso")
         if foto["geracao"] != base["geracao"] or foto["jsess"] != base["jsess"]: raise Parar("geracao_mudou")
         if foto["ruins"]: raise Parar("modulo_sem_confirmacao")
     # --- a sós
     def sozinha(self, pid, m):
-        cli = self._cli(m); l = Leitura(cli, self.P[pid], self.chave); r = l.ler(); self.empresa = cli.empresa if m == "academico" else self.empresa
+        cli = self._cli(m); l = Leitura(cli, self.P[pid], self.chave); r = l.ler()
         for p in cli.pedidos: self.tempos[p["etapa"]].append(p["fim"] - p["inicio"])
         return r
     def referencias(self, ids):
@@ -288,14 +311,16 @@ class Prova:
         return {(i, m): self.sozinha(i, m) for m in MODULOS for i in ids}
     def preparar(self):
         """Antes de qualquer pedido simultâneo: telas estáveis e pessoas diferentes o bastante para a troca aparecer."""
-        a, b = self.referencias(self.P), self.referencias(self.P); cegas = 0
+        a, b = self.referencias(self.P), self.referencias(self.P)
         if any(a[k]["telas"] != b[k]["telas"] for k in a): raise Parar("tela_instavel_a_sos")
-        ids = list(self.P)
+        self.diferentes(a); return b
+    def diferentes(self, a):
+        ids, cegas = list(self.P), 0
         for i, x in enumerate(ids):
             for y in ids[i + 1:]:
                 if not all(dm.discrimina(a[x, m], a[y, m], self.chave) for m in MODULOS): raise Parar("pessoas_parecidas_demais")
                 cegas += len(dm.telas_cegas(a[x, "financeiro"], a[y, "financeiro"], self.chave))
-        self.reg({"etapa": "preparo", "pessoas": len(ids), "titulos": sum(len(a[i, "financeiro"]["titulos"]) for i in ids), "telas_em_que_a_troca_nao_apareceria": cegas}); return b
+        self.reg({"etapa": "preparo", "pessoas": len(ids), "titulos": sum(len(a[i, "financeiro"]["titulos"]) for i in ids), "telas_em_que_a_troca_nao_apareceria": cegas})
     # --- juntos
     def par(self, prova, pa, pf, outra=None, refs=None):
         anc, exig, abre = PROVAS[prova]; comp = Compasso(anc); saida, erros = {}, {}
@@ -304,9 +329,9 @@ class Prova:
             try:
                 if abre == m: getattr(l, "abrir_" + m)(self.P[outra]["matriculas"][0])
                 l.ler()
-            except Parar as e: erros[m] = e.motivo; self.parar.set()
+            except Parar as e: erros[m] = self._anota(e.motivo); self.parar.set()
             except Exception as e: erros[m] = "falha_" + type(e).__name__; self.parar.set()
-            finally: comp.fim(); self.empresa = cli.empresa if m == "academico" else self.empresa
+            finally: comp.fim()
         T = [threading.Thread(target=lado, args=x) for x in zip(MODULOS, (pa, pf))]; [t.start() for t in T]; [t.join() for t in T]
         erros = {m: e for m, e in erros.items() if e != "outra_parte_parou"} or erros
         ra, rf = saida["academico"].r, saida["financeiro"].r; self.ultimo = saida; faltam = dm.falta_evidencia(ra, rf, exig)
@@ -330,6 +355,7 @@ class Prova:
         """Espera o keepalive passar pelos dois módulos, para o bloco caber entre dois pings."""
         fim = self.rel() + 720
         while True:
+            if self.restante() < PING_MINIMO_S + RESERVA_FIM_S: raise Parar("autorizacao_encerrada")   # um bloco não caberia mais
             f = self.vigia.foto()
             if not self.esperar_ping: return f
             idade = max((self.agora() - _hora(p)).total_seconds() for p in f["pings"].values())
@@ -346,6 +372,7 @@ class Prova:
         ids = sorted(dupla)
         if len(ids) < 2: ids += [i for i in self.P if i not in ids][:1]    # sem segunda pessoa não há com o que comparar
         antes, feitos, adiados = self.referencias(ids), [], []
+        if self.nome == "par": self.diferentes(antes)   # sem a segunda leitura a sós: menos pedidos; a de depois mostra se a tela é estável
         for p in pares:
             if self._acabando(foto): adiados.append(p); continue
             self._confere(self.vigia.foto(), base); feitos.append((p, self.par(*p[:3], outra=p[3] if len(p) > 3 else None, refs=antes)))
@@ -364,26 +391,36 @@ class Prova:
         r = dm.resumo(self.vereditos); self.reg({"etapa": "bloco", "bloco": k, "validos": r["validos"], "faltam": len(self.fila)})
         if r["parar"]: raise Parar(next(x for x in self.vereditos if x not in dm.CONTINUAM))
     def rodar(self):
-        motivo = None; voltou = True
+        motivo = None
         try:
-            base = self.vigia.foto(); self._confere(base, base); self.preparar(); k = 0
+            base = self.vigia.foto(); self._confere(base, base); k = 0
+            if self.nome != "par": self.preparar()
             while self.fila: k += 1; self.bloco(k, base)
-        except Parar as e: motivo = e.motivo
+        except Parar as e: motivo = self._anota(e.motivo)
         except KeyboardInterrupt: motivo = "interrompida_pela_pessoa"; self.parar.set()
         except Exception as e: motivo = "falha_" + type(e).__name__
-        if motivo not in ("sessao_recusada", "geracao_mudou", "renovacao_em_curso", "session_api_sem_resposta") and self.empresa:
-            c = self.cliente("academico", self.vigia.cookies["academico"], threading.Event()); c.empresa = self.empresa; voltou = restaurar(c, self.chave)
-        r = dm.resumo(self.vereditos); cobriu = all(self.cobertura[f"{a}_x_{b}"] for a, b in (SS, SL, LS))
-        res = "reprovada" if motivo in ("mistura", "associacao", "divergente", "detalhe_de_outro_titulo") else "aprovada" if motivo is None and r["validos"] == self.total and cobriu else "inconclusiva"
+        voltou = self.devolver_empresa(motivo)
+        if motivo is None and not voltou: motivo = "empresa_nao_restaurada"
+        r = dm.resumo(self.vereditos); cobriu = all(self.cobertura[f"{a}_x_{b}"] for a, b in ((SS,) if self.nome == "par" else (SS, SL, LS)))
+        res = "reprovada" if motivo in ("mistura", "associacao", "divergente", "detalhe_de_outro_titulo") else "aprovada" if motivo is None and voltou and r["validos"] == self.total and cobriu else "inconclusiva"
         fim = {"etapa": "fim", "plano": self.nome, "resultado": res, "motivo": motivo, "pares_validos": r["validos"], "pares_previstos": self.total, "teto_95": r["teto_95"] and round(r["teto_95"], 3),
-               "simultaneos": dict(self.cobertura), "pedidos": self.n, "segundos": round(self.rel() - self.t0), "empresa_restaurada": voltou}
+               "simultaneos": dict(self.cobertura), "pedidos": self.n, "segundos": round(self.rel() - self.t0), "empresa_restaurada": voltou, "pedido_sem_resposta": self.incerto}
         self.reg(fim); return fim
+    def devolver_empresa(self, motivo):
+        """True se nada foi trocado ou se a empresa original voltou, conferida na tela. Só com a mesma sessão e dentro da autorização."""
+        if self.empresa is None: return True
+        if motivo in ("sessao_recusada", "geracao_mudou", "renovacao_em_curso", "session_api_sem_resposta", "seletor_nao_confiavel"): return False
+        if self.incerto:   # o pedido atrasado poderia desfazer a troca: espera antes, se ainda couber
+            if self.restante() < QUARENTENA_S + 3 * UM_PEDIDO_S: return False
+            self.dormir(QUARENTENA_S)
+        c = self.cliente("academico", self.vigia.cookies["academico"], threading.Event()); c.contador = self._conta_devolucao
+        return restaurar(c, self.chave, self.original)
 
 def _hora(t): return datetime.fromisoformat(t.replace("Z", "+00:00")) if t else datetime(2000, 1, 1, tzinfo=timezone.utc)
 
 # ---------------------------------------------------------------- registro e autorização
 PERMITIDAS = {"etapa", "prova", "academico", "financeiro", "vereditos", "simultaneos", "pedidos", "lentidao_maxima", "erros", "pessoas", "titulos", "telas_em_que_a_troca_nao_apareceria", "bloco", "descartado",
-              "validos", "faltam", "plano", "resultado", "motivo", "pares_validos", "pares_previstos", "teto_95", "segundos", "empresa_restaurada"}
+              "validos", "faltam", "plano", "resultado", "motivo", "pares_validos", "pares_previstos", "teto_95", "segundos", "empresa_restaurada", "pedido_sem_resposta"}
 class Registro:
     """Só chaves conhecidas; todo texto tem de ser código em minúsculas. Qualquer outra coisa é erro, não linha."""
     def __init__(self, arquivo=None, tela=print): self.f, self.tela, self.linhas = arquivo, tela, []
@@ -399,27 +436,42 @@ class Registro:
 
 def conferir_pessoas(ps, nome):
     e = []
-    if len(ps) != {"piloto": 2, "completa": 4}[nome]: e.append("quantidade de pessoas errada")
+    if len(ps) != LIMITES[nome]["pessoas"]: e.append("quantidade de pessoas errada")
     if [p.get("id") for p in ps] != [f"p{i + 1}" for i in range(len(ps))]: e.append("ids devem ser p1, p2...")
     ms = [m for p in ps for m in p.get("matriculas", [])]
     if any(set(m) - {"rgm", "inst", "empresa", "presencial"} or not all(str(m.get(k, "")).isdigit() for k in ("rgm", "inst", "empresa")) for m in ms) or not all(p.get("matriculas") for p in ps): e.append("matricula incompleta")
     if len({m.get("empresa") for m in ms}) < 2: e.append("precisa de ao menos duas empresas")
-    if not any(len(p.get("matriculas", [])) > 1 for p in ps): e.append("ao menos uma pessoa com duas matriculas")
+    if nome != "par" and not any(len(p.get("matriculas", [])) > 1 for p in ps): e.append("ao menos uma pessoa com duas matriculas")
     if nome == "completa" and not any(m.get("presencial") for m in ms): e.append("precisa de uma pessoa presencial")
     return e
-def conferir_autorizacao(a, agora, commit, limpo, piloto=None):
+PROIBIDO = (("06:30", "09:00"), ("22:00", "24:00"))   # abertura e limpeza do servidor
+def restante(a, agora):
+    """Segundos até o fim da autorização ou até o próximo horário proibido. Zero fora da data ou da janela."""
+    h = agora.strftime("%H:%M"); s = lambda x: int(x[:2]) * 3600 + int(x[3:]) * 60
+    if a["data"] != agora.strftime("%Y-%m-%d") or not a["inicio"] <= h < a["fim"] or any(i <= h < f for i, f in PROIBIDO): return 0
+    return min([s(a["fim"])] + [s(i) for i, _ in PROIBIDO if i > h]) - (agora.hour * 3600 + agora.minute * 60 + agora.second)
+class Permissao:
+    """A autorização vale durante a prova toda: relê o arquivo e o relógio a cada pergunta. Apagar ou mudar o arquivo encerra a prova."""
+    def __init__(self, arquivo, agora=lambda: datetime.now(timezone(timedelta(hours=-3)))): self.f, self.agora = Path(arquivo), agora; self.b = self.f.read_bytes(); self.a = json.loads(self.b)
+    def __call__(self):
+        try: return restante(self.a, self.agora()) if self.f.read_bytes() == self.b else 0
+        except OSError: return 0
+def conferir_autorizacao(a, agora, commit, limpo, anterior=None):
     """Lista de impedimentos. Vazia = pode. ``agora`` no horário de Brasília."""
     e = []; campos = {"plano", "data", "inicio", "fim", "commit", "autorizado_por", "fila_do_painel_pausada", "insights_api_sem_uso", "acompanhante_presente"}
     if set(a) != campos: return ["campos da autorizacao diferentes do esperado"]
     if a["plano"] not in LIMITES: e.append("plano desconhecido")
     if a["data"] != agora.strftime("%Y-%m-%d"): e.append("autorizacao de outro dia")
     if not (re.fullmatch(r"\d\d:\d\d", a["inicio"]) and re.fullmatch(r"\d\d:\d\d", a["fim"]) and a["inicio"] <= agora.strftime("%H:%M") < a["fim"]): e.append("fora do horario autorizado")
-    if "06:30" <= agora.strftime("%H:%M") < "09:00" or agora.strftime("%H:%M") >= "22:00": e.append("horario proibido: abertura ou limpeza do servidor")
+    elif any(i <= agora.strftime("%H:%M") < f for i, f in PROIBIDO): e.append("horario proibido: abertura ou limpeza do servidor")
+    elif a["plano"] in LIMITES and restante(a, agora) < LIMITES[a["plano"]]["janela"]: e.append("o tempo que resta da janela e menor que o minimo do plano")
     if not re.fullmatch(r"[0-9a-f]{40}", a["commit"]) or a["commit"] != commit: e.append("commit diferente do autorizado")
     if not limpo: e.append("codigo alterado depois do commit")
     if not str(a["autorizado_por"]).strip(): e.append("sem responsavel")
     e += [f"{k} nao confirmado" for k in ("fila_do_painel_pausada", "insights_api_sem_uso", "acompanhante_presente") if a[k] is not True]
-    if a["plano"] == "completa" and not (piloto and piloto.get("plano") == "piloto" and piloto.get("resultado") == "aprovada"): e.append("a prova completa exige o piloto aprovado")
+    quer = LIMITES.get(a["plano"], {}).get("antes")
+    if quer and not (anterior and anterior.get("etapa") == "fim" and anterior.get("plano") == quer and anterior.get("resultado") == "aprovada" and anterior.get("empresa_restaurada") is True):
+        e.append(f"exige a etapa anterior ({quer}) aprovada e com a empresa restaurada")
     return e
 def _git(*a): return subprocess.run(["git", "-C", str(RAIZ), *a], capture_output=True, text=True).stdout.strip()
 def fora_do_repositorio(f): return subprocess.run(["git", "-C", str(Path(f).resolve().parent), "rev-parse"], capture_output=True).returncode != 0
@@ -427,15 +479,15 @@ def fora_do_repositorio(f): return subprocess.run(["git", "-C", str(Path(f).reso
 def main(argv=None):
     logging.disable(logging.CRITICAL)     # requests e urllib3 escreveriam o endereço, que tem a matrícula
     ap = argparse.ArgumentParser(); ap.add_argument("modo", choices=("simulado", "conferir", "real")); ap.add_argument("plano", nargs="?", default="piloto", choices=tuple(LIMITES))
-    for x in ("--defeito", "--autorizacao", "--alunos", "--piloto", "--registro"): ap.add_argument(x)
+    for x in ("--defeito", "--autorizacao", "--alunos", "--anterior", "--registro"): ap.add_argument(x)
     a = ap.parse_args(argv)
     if a.modo == "simulado":
         import siaa_simulado
         fim = siaa_simulado.ensaiar(a.plano, a.defeito, Registro(a.registro)); return 0 if fim["resultado"] == "aprovada" else 1
     if not a.autorizacao or not a.alunos: print("faltam --autorizacao e --alunos"); return 2
     aut, ps = (json.loads(Path(f).read_text(encoding="utf-8")) for f in (a.autorizacao, a.alunos)); br = datetime.now(timezone(timedelta(hours=-3)))
-    pil = json.loads(Path(a.piloto).read_text(encoding="utf-8").splitlines()[-1]) if a.piloto else None
-    e = conferir_autorizacao(aut, br, _git("rev-parse", "HEAD"), _git("status", "--porcelain", "--untracked-files=no") == "", pil)
+    ant = json.loads(Path(a.anterior).read_text(encoding="utf-8").splitlines()[-1]) if a.anterior else None
+    e = conferir_autorizacao(aut, br, _git("rev-parse", "HEAD"), _git("status", "--porcelain", "--untracked-files=no") == "", ant)
     e += conferir_pessoas(ps, aut["plano"]) if aut.get("plano") in LIMITES else []
     if not fora_do_repositorio(a.alunos): e.append("o arquivo de alunos nao pode ficar dentro de um repositorio")
     if not (os.environ.get("SIAA_SESSION_URL") and os.environ.get("SIAA_SESSION_TOKEN")): e.append("sem SIAA_SESSION_URL ou SIAA_SESSION_TOKEN")
@@ -444,7 +496,7 @@ def main(argv=None):
     if not a.registro: print("falta --registro"); return 2
     frase = f"AUTORIZO {aut['plano'].upper()} {aut['data']}"
     if not sys.stdin.isatty() or input(f"Prova REAL, so leitura. Digite {frase}: ").strip() != frase: print("Cancelado. Nada foi consultado."); return 2
-    fim = Prova(ps, Vigia(os.environ["SIAA_SESSION_URL"], os.environ["SIAA_SESSION_TOKEN"]), Cliente, Registro(a.registro), aut["plano"]).rodar()
+    fim = Prova(ps, Vigia(os.environ["SIAA_SESSION_URL"], os.environ["SIAA_SESSION_TOKEN"]), Cliente, Registro(a.registro), aut["plano"], restante=Permissao(a.autorizacao)).rodar()
     return 0 if fim["resultado"] == "aprovada" else 1
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8"); raise SystemExit(main())
