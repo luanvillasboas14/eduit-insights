@@ -70,7 +70,7 @@ Campo desconhecido deve ser ignorado. `versao` maior que 1, campo obrigatório a
 2. Pegar a trava exclusiva: da sessão inteira, ou do módulo quando `modulos_em_paralelo` for `true`.
 3. **Ler o estado de novo, já com a trava**, e guardar `geracao`.
 4. Buscar o cookie em `GET /session/<modulo>`. O `publicacao_id` da resposta tem de ser igual à `geracao`.
-5. Fazer a leitura inteira na mesma sessão.
+5. Fazer a leitura inteira na mesma sessão. **Antes de cada pedido ao SIAA,** conferir se o tempo máximo dele cabe no prazo da trava. Um pedido que termina depois troca o aluno de quem pegou a vez em seguida, e a `geracao` não acusa ([COMPARACAO.md](COMPARACAO.md), seção 4).
 6. Antes de entregar, conferir a `geracao`. Se mudou, **descartar** e refazer.
 7. Soltar a trava.
 

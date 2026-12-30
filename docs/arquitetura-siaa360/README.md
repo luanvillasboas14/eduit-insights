@@ -9,6 +9,9 @@ A fila e o painel são de outra frente. As seções 4 e 5 são subsídio para el
 | [SESSOES.md](SESSOES.md) | uma ou mais contas, logins novos, várias sessões, consumo e recomendação |
 | [PROVA-PARALELISMO.md](PROVA-PARALELISMO.md) | protocolo da prova entre Acadêmico e Financeiro |
 | [CONTRATO-SESSOES.md](CONTRATO-SESSOES.md) | o que a infraestrutura vai oferecer ao painel |
+| [COMPARACAO.md](COMPARACAO.md) | as cinco arquiteturas: capacidade, falhas e riscos |
+| [SEGUNDA-SESSAO.md](SEGUNDA-SESSAO.md) | mesma conta ou segunda conta em segunda VPS |
+| [PROVA-SEGUNDA-CONTA.md](PROVA-SEGUNDA-CONTA.md) | roteiro da prova com a segunda conta |
 
 ## 1. Resposta
 
@@ -231,5 +234,7 @@ Outro modelo (Claude Sonnet) tentou refutar o estudo, sem ver o raciocínio que 
 | `detector_mistura.py`, `test_detector.py` | decide se uma leitura da prova trouxe dado de outra pessoa |
 | `ensaio_duas_sessoes.py` | duas session-api isoladas, sem rede externa: `python ensaio_duas_sessoes.py ../..` |
 | `../../ops/logins_e_sessoes.py` | efeito de logins novos sobre sessões vivas |
+| `sessoes_prototipo.py`, `test_sessoes.py` | protótipo: seleção, reserva, renovação e geração de várias sessões |
+| `comparar.py` | arquiteturas A a E com quedas, bloqueio de conta e servidor fora |
 
 Os ensaios que usam o código do painel não estão aqui, porque aquele repositório é privado. Por isso os números da seção 2 não podem ser refeitos só com este repositório.
