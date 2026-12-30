@@ -1,0 +1,450 @@
+"""Prova: Acadêmico e Financeiro ao mesmo tempo, na mesma sessão. Só leitura. Protocolo em PROVA-PARALELISMO.md.
+
+python prova_paralela.py simulado [piloto|completa] [--defeito NOME]     ensaio contra o SIAA simulado, em 127.0.0.1
+python prova_paralela.py conferir --autorizacao A.json --alunos P.json   só confere a autorização; não toca em nada
+python prova_paralela.py real --autorizacao A.json --alunos P.json       PROVA REAL; exige pessoa no terminal
+
+Não faz login, não renova, não grava cookie e não escreve no SIAA. O cookie vem da session-api e fica na memória.
+A tela e o arquivo de registro só recebem apelidos (p1, p2), vereditos, contagens e tempos. Erros mostram o tipo, nunca a mensagem.
+"""
+import argparse, hashlib, json, logging, os, re, statistics as st, subprocess, sys, threading, time
+from collections import Counter, defaultdict, deque
+from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urljoin
+import detector_mistura as dm
+
+RAIZ = Path(__file__).resolve().parents[2]
+MODULOS = ("academico", "financeiro")
+PORTADORES = 3                 # detalhes de título abertos por matrícula
+PING_FRESCO_S, PING_MINIMO_S, PING_FOLGA_S = 90, 300, 90   # o keepalive sonda a cada 5 a 8 min; o bloco começa logo depois de um ping
+SL, LS, SS = ("selecao", "leitura"), ("leitura", "selecao"), ("selecao", "selecao")   # (op no Acadêmico, op no Financeiro)
+
+class Parar(Exception):
+    """Interrompe a prova. ``motivo`` é um código fixo, sem dado."""
+    def __init__(self, motivo): super().__init__(motivo); self.motivo = motivo
+class Descartar(Exception): pass
+
+# ---------------------------------------------------------------- leitura das telas
+class Tela(HTMLParser):
+    """Tudo o que a tela mostra: textos, valores de campo, opções marcadas e linhas de tabela.
+
+    Fora: script, estilo, ViewState e o quadro "Total de Pendências" (id terminado em dataTabletot), que o SIAA guarda na sessão e
+    repete na tela do aluno seguinte mesmo em uso sequencial.
+    """
+    VAZIAS = {"input", "br", "img", "hr", "meta", "link", "col", "area", "base", "source", "wbr"}
+    def __init__(self, html):
+        super().__init__(convert_charrefs=True); self.itens, self.linhas, self.cabecalho, self.campos = [], [], [], {}
+        self._pilha, self._fora, self._linha, self._cel, self._th = [], 0, None, None, None
+        self.feed(html); self.close()
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        if tag in self.VAZIAS:
+            if tag == "input" and not self._fora and "ViewState" not in a.get("name", "") + a.get("id", "") and a.get("type") not in ("submit", "button"):
+                self.itens.append(("campo", a.get("name") or a.get("id", ""), a.get("value", ""))); self.campos[a.get("id") or a.get("name", "")] = a.get("value", "")
+            return
+        fora = tag in ("script", "style") or a.get("id", "").endswith("dataTabletot"); self._pilha.append((tag, fora)); self._fora += fora
+        if self._fora: return
+        if tag == "option" and "selected" in a: self.itens.append(("opcao", a.get("value", ""), ""))
+        if tag == "tr" and "data-ri" in a: self._linha = []
+        elif tag == "td" and self._linha is not None: self._cel = []
+        elif tag == "th": self._th = [a["aria-label"]] if a.get("aria-label") else []
+    def handle_endtag(self, tag):
+        if tag in self.VAZIAS or tag not in [t for t, _ in self._pilha]: return
+        while self._pilha:
+            t, fora = self._pilha.pop(); self._fora -= fora
+            if not (self._fora or fora): self._fim(t)
+            if t == tag: break
+    def _fim(self, tag):
+        if tag == "td" and self._cel is not None: self._linha.append(" ".join(self._cel)); self._cel = None
+        elif tag == "tr" and self._linha is not None: self.linhas.append(self._linha); self.itens.append(("linha", *self._linha)); self._linha = None
+        elif tag == "th" and self._th is not None: self.cabecalho.append(self._th[0] if self._th else ""); self._th = None
+    def handle_data(self, x):
+        x = " ".join(x.split())
+        if not x or self._fora: return
+        if self._cel is not None: self._cel.append(x)
+        elif self._th is not None: self._th.append(x)
+        else: self.itens.append(("texto", x))
+    def textos(self): return [v for i in self.itens for v in i[1:] if v]
+
+def _chave(x): return re.sub(r"[^a-z]", "", x.lower().translate(str.maketrans("áàãâéêíóôõúçº", "aaaaeeiooouco")))
+COLUNAS = {"numero": ("nrtitulo", "numerotitulo"), "vencimento": ("vencimento", "datapagamento"), "valor": ("total", "valorpago")}
+def titulos_da_tela(tela, html, nome, vinculo):
+    """Cada linha vira um título com a matrícula PEDIDA. Coluna que falta ou total que não bate para a prova: nunca vira lista vazia."""
+    cab = [_chave(c) for c in tela.cabecalho]; o = []
+    if not cab: raise Parar("tela_nao_reconhecida")
+    col = {k: next((cab.index(x) for x in v if x in cab), None) for k, v in COLUNAS.items()}
+    if None in col.values(): raise Parar("tela_nao_reconhecida")
+    for ln in tela.linhas:
+        ajuste = len(cab) - len(ln)
+        if ajuste not in (0, 1) or (ajuste and cab[0] not in ("zoom", "")): raise Parar("tela_nao_reconhecida")
+        o.append({**vinculo, "tela": nome, "portador": "nao_lido", **{k: ln[i - ajuste] for k, i in col.items()}})
+    m = re.search(r"scrollLimit:(\d+)", html)
+    if m and int(m.group(1)) != len(o): raise Parar("tela_incompleta")
+    return o
+
+# ---------------------------------------------------------------- pedidos
+class Cliente:
+    """Um lado da prova: um módulo, uma conexão, cookie fixo. ``ritmo(op)`` é chamado antes de cada pedido crítico."""
+    def __init__(self, modulo, cookie, parar, base=None, relogio=time.monotonic):
+        import requests
+        sys.path.insert(0, str(RAIZ)) if str(RAIZ) not in sys.path else None
+        from src import siaa_http_client as c
+        self.c, self.modulo, self.parar, self.base, self.relogio = c, modulo, parar, base, relogio
+        self.s = requests.Session(); self.s.trust_env = False; self.s.headers.update({**c.DEFAULT_HEADERS, "Cookie": cookie})
+        self.pedidos, self.ritmo, self.contador, self.empresa = [], None, None, None
+    def pede(self, op, metodo, url, referer=None, dados=None, etapa=""):
+        if op in dm.CRITICAS and self.ritmo: self.ritmo(op)
+        if self.parar.is_set(): raise Parar("outra_parte_parou")
+        if self.contador and not self.contador(): raise Parar("teto_de_pedidos")
+        c = self.c; alvo = url.replace(c.ORIGIN, self.base, 1) if self.base else url
+        if self.base and not alvo.startswith("http://127.0.0.1:"): raise Parar("ensaio_fora_do_computador")
+        cab = {**c._ajax_headers(), "Referer": referer or url} if dados else {**c.GET_EXTRA_HEADERS, **({"Referer": referer} if referer else {})}
+        i = self.relogio(); r = None
+        try: r = self.s.request(metodo, alvo, headers=cab, data=dados, timeout=(10, 30), allow_redirects=False)
+        except Exception: raise Parar("sem_resposta") from None
+        finally:
+            ok = r is not None and r.status_code == 200
+            self.pedidos.append({"op": op, "inicio": i, "fim": self.relogio(), "ok": ok, "etapa": etapa})
+        if 300 <= r.status_code < 400 or r.status_code in (401, 403): self._cai("sessao_recusada")
+        if r.status_code != 200: self._cai("erro_do_siaa")
+        t = r.text.lower()
+        if "j_username" in t or "my.policy" in t or "login.microsoftonline" in t or c._is_access_denied_html(r.text): self._cai("sessao_recusada")
+        if "<error-name>" in t: self._cai("erro_do_siaa")
+        return r.text
+    def _cai(self, motivo): self.pedidos[-1]["ok"] = False; raise Parar(motivo)
+
+class Leitura:
+    """Lê uma pessoa inteira em um módulo e devolve o formato do detector. ``esperado``: {tela: contagem} da leitura a sós.
+
+    Com ``esperado``, cada tela é comparada assim que chega: a primeira diferença impede o próximo pedido dos dois lados.
+    """
+    def __init__(self, cli, pessoa, chave, esperado=None):
+        self.cli, self.p, self.chave, self.esperado = cli, pessoa, chave, esperado
+        self.r = {"pessoa": pessoa["id"], "modulo": cli.modulo, "campos": [], "titulos": [], "pedidos": cli.pedidos, "telas": {}}
+        self.diferente = False
+    def _guarda(self, nome, itens, titulos=()):
+        tela = nome.split(":", 1)[1]; self.r["campos"] += [(f"{tela}:{i[0]}", repr(i[1:])) for i in itens]; self.r["titulos"] += titulos
+        parte = {"modulo": self.cli.modulo, "campos": [(i[0], repr(i[1:])) for i in itens], "titulos": list(titulos)}
+        self.r["telas"][nome] = dm.impressao(parte, self.chave)
+        if self.esperado is not None and self.r["telas"][nome] != self.esperado.get(nome):
+            self.diferente = True; self.cli.parar.set(); raise Parar("conteudo_diferente")
+    def ler(self):
+        for k, m in enumerate(self.p["matriculas"]): getattr(self, self.cli.modulo)(k, m)
+        return self.r
+    # Financeiro: abrir é um GET com a matrícula no endereço; as telas de títulos não dizem de quem são
+    def abrir_financeiro(self, m):
+        c = self.cli.c; url = f"{c.FIN_CONSULTA}?init=1&cod_empr={m['empresa']}&cod_inst={m['inst']}&rgm_alun={m['rgm']}"
+        t = Tela(self.cli.pede("selecao", "GET", url, c.ORIGIN + "/", etapa="fin_abrir"))
+        if not any(m["rgm"].lstrip("0") in x for x in t.textos()): raise Parar("aluno_nao_abriu")
+        return url, t
+    def financeiro(self, k, m):
+        c, cli = self.cli.c, self.cli; url, t = self.abrir_financeiro(m); self._guarda(f"{k}:abertura", t.itens)
+        v = {x: m[x] for x in ("rgm", "inst", "empresa")}; dados = c.FIN_BASE + "dadosCadastrais.xhtml"
+        self._guarda(f"{k}:quem_antes", self._quem(cli.pede("leitura", "GET", dados, url, etapa="fin_quem")))
+        for nome, alvo in (("vencidos", c.FIN_VENCIDOS), ("a_vencer", c.FIN_AVENCER), ("pagos", c.FIN_PAGOS)):
+            html = cli.pede("leitura", "GET", alvo, url, etapa=f"fin_{nome}"); t = Tela(html); ts = titulos_da_tela(t, html, nome, v)
+            det = self._portadores(html, ts) if nome == "vencidos" else []
+            self._guarda(f"{k}:{nome}", [i for i in t.itens if i[0] != "linha"] + det, ts)
+            self.r["campos"] += [(f"{nome}:linha", repr(ln)) for ln in t.linhas]
+        self._guarda(f"{k}:quem_depois", self._quem(cli.pede("leitura", "GET", dados, url, etapa="fin_quem")))
+    def _quem(self, html):
+        t = Tela(html)
+        if not t.textos(): raise Parar("aluno_nao_abriu")
+        return t.itens + [("linha", *ln) for ln in t.linhas]
+    def _portadores(self, html, ts):
+        """Abre o detalhe de cada vencido (a seta da linha). Número e vencimento do detalhe têm de ser os da linha."""
+        c = self.cli.c; m = re.search(r'id="([\w:]+:dtVencidos)"', html); vs = c._extract_view_state_from_html(html); o = []
+        if ts and not (m and vs): raise Parar("tela_nao_reconhecida")
+        for n, t in enumerate(ts[:PORTADORES]):
+            tid = m.group(1); form = tid.split(":")[0]
+            x = self.cli.pede("leitura", "POST", c.FIN_VENCIDOS, c.FIN_VENCIDOS, etapa="fin_detalhe", dados={
+                "javax.faces.partial.ajax": "true", "javax.faces.source": tid, "javax.faces.partial.execute": tid, "javax.faces.partial.render": tid, tid: tid,
+                f"{tid}_rowExpansion": "true", f"{tid}_expandedRowIndex": str(n), f"{tid}_encodeFeature": "true", f"{tid}_skipChildren": "true", form: form, "javax.faces.ViewState": vs})
+            up = c._parse_partial_response(x); vs = c._view_state_from_updates(up, x) or vs
+            tx = [w for u, h in up.items() if "ViewState" not in u for i in [Tela(h)] for w in i.textos() + [z for ln in i.linhas for z in ln]]
+            depois = lambda rot: next((tx[i + 1] for i, w in enumerate(tx[:-1]) if _chave(w) == rot), None)
+            if depois("numerotitulo") not in (t["numero"], t["numero"].partition(" - ")[0]) or depois("datavencimento") != t["vencimento"]: raise Parar("detalhe_de_outro_titulo")
+            t["portador"] = depois("portador") or "nao_informado"; o += [("detalhe", n, w) for w in tx]
+        return o
+    # Acadêmico: a empresa e o aluno ficam guardados na sessão; ViewState não separa
+    def _posta(self, op, campos, vs, etapa):
+        c = self.cli.c; x = self.cli.pede(op, "POST", c.ENDPOINT, c.ENDPOINT, {**campos, "javax.faces.ViewState": vs}, etapa)
+        up = c._parse_partial_response(x); return "\n".join(h for u, h in up.items() if "ViewState" not in u), c._view_state_from_updates(up, x) or vs
+    def abrir_academico(self, m):
+        c, emp = self.cli.c, "-1" if m.get("presencial") else m["empresa"]
+        vs = c._extract_view_state_from_html(self.cli.pede("acessorio", "GET", c.ENDPOINT, etapa="ac_tela"))
+        if not vs: raise Parar("tela_nao_reconhecida")
+        self.cli.empresa = emp; vs = self.trocar_empresa(emp, vs)
+        f = {**c._build_search_form(m["rgm"], vs), "formPrincipal:empresas_input": emp}; f.pop("javax.faces.ViewState")
+        h, vs = self._posta("selecao", f, vs, "ac_buscar"); linhas = Tela(h).linhas
+        i = [n for n, ln in enumerate(linhas) if m["rgm"].lstrip("0") in [w.lstrip("0") for w in ln] and m["inst"] in ln]
+        if len(i) != 1: raise Parar("aluno_nao_abriu")
+        f = {**c._build_load_form(m["rgm"], vs, i[0]), "formPrincipal:empresas_input": emp}; f.pop("javax.faces.ViewState")
+        h, _ = self._posta("selecao", f, vs, "ac_carregar"); return linhas[i[0]], Tela(h)
+    def trocar_empresa(self, emp, vs):
+        sel = "formPrincipal:empresas"
+        h, vs = self._posta("selecao", {"javax.faces.partial.ajax": "true", "formPrincipal": "formPrincipal", "formPrincipal:empresas_input": emp, "formPrincipal:filterAluno": "",
+            "formPrincipal:tipoEnade_input": "1", "javax.faces.source": sel, "javax.faces.partial.execute": sel, "javax.faces.partial.render": "formPrincipal",
+            "javax.faces.behavior.event": "change", "javax.faces.partial.event": "change"}, vs, "ac_empresa")
+        if ("opcao", emp, "") not in Tela(h).itens: raise Parar("empresa_nao_trocou")
+        return vs
+    def academico(self, k, m):
+        c = self.cli.c; linha, t = self.abrir_academico(m); self._guarda(f"{k}:abertura", [("linha", *linha), *t.itens])
+        for nome in ("dados.xhtml", "matricula.xhtml", "documentoPendente.xhtml", "dados.xhtml"):
+            chave = f"{k}:{nome}" + ("#2" if f"{k}:{nome}" in self.r["telas"] else "")
+            self._guarda(chave, self._quem(self.cli.pede("leitura", "GET", urljoin(c.IFRAME_BASE_URL, nome), c.ENDPOINT, etapa="ac_" + nome.split(".")[0])))
+
+def restaurar(cli, chave):
+    """Devolve o seletor de empresa à Graduação, como a tela costuma ficar."""
+    if cli.empresa in (None, "12"): return True
+    try:
+        l = Leitura(cli, {"id": "-", "matriculas": []}, chave); cli.parar.clear(); cli.ritmo = None
+        l.trocar_empresa("12", cli.c._extract_view_state_from_html(cli.pede("acessorio", "GET", cli.c.ENDPOINT, etapa="ac_tela"))); cli.empresa = "12"; return True
+    except Parar: return False
+
+# ---------------------------------------------------------------- vigia: geração, renovação e pings
+class Vigia:
+    """Fala só com a session-api, só com GET. O cookie nunca sai deste objeto e do Cliente."""
+    def __init__(self, url, token):
+        import requests
+        self.s = requests.Session(); self.s.trust_env = False; self.s.headers["Authorization"] = f"Bearer {token}"; self.url = url.rstrip("/")
+    def _le(self, caminho):
+        try: r = self.s.get(self.url + caminho, timeout=6, allow_redirects=False); assert r.status_code == 200; return r.json()
+        except Exception: raise Parar("session_api_sem_resposta") from None
+    def foto(self):
+        """Geração = publicação de que o cookie descende. O keepalive que só atualiza cookies não a muda; uma renovação muda."""
+        ger, jsess, self.cookies = {}, {}, {}
+        for m in MODULOS:
+            d = self._le(f"/session/{m}"); p = d.get("publicacao") or {}; j = re.search(r"(?:^|;\s*)JSESSIONID=([^;]+)", d.get("cookie") or "")
+            if not j or not p.get("publicacao_id") or not p.get("consistente"): raise Parar("geracao_desconhecida")
+            ger[m], jsess[m], self.cookies[m] = p["publicacao_id"], hashlib.sha256(j.group(1).encode()).hexdigest(), d["cookie"]
+        if jsess["academico"] == jsess["financeiro"]: raise Parar("modulos_com_a_mesma_sessao")
+        linhas = self._le("/history?limit=40").get("rows", []); pings = {m: max((x["ts_utc"] for x in linhas if x["module"] == m), default="") for m in MODULOS}
+        ruins = {m for m in MODULOS if next((x["estado"] for x in reversed(linhas) if x["module"] == m), "") not in ("VIVO", "disponivel")}
+        return {"geracao": ger, "jsess": jsess, "pings": pings, "ruins": ruins, "renovando": self._le("/renovacao/status").get("estado") == "em_execucao"}
+
+# ---------------------------------------------------------------- pares
+class Compasso:
+    """Alinha os dois lados. Cada lado corre até a sua âncora; dali em diante os pedidos críticos saem juntos, até um acabar."""
+    def __init__(self, ancoras, espera=45): self.b = threading.Barrier(2); self.anc = dict(zip(MODULOS, ancoras)); self.espera, self.on = espera, set()
+    def ritmo(self, modulo):
+        def f(op):
+            if modulo not in self.on and op != self.anc[modulo]: return
+            self.on.add(modulo)
+            try: self.b.wait(self.espera)
+            except threading.BrokenBarrierError: pass
+        return f
+    def fim(self): self.b.abort()
+
+# nome: (âncoras, combinações exigidas (op no Acadêmico, op no Financeiro), quem abre outra pessoa antes)
+PROVAS = {
+    "abertura_x_abertura": (SS, [SS], None),
+    "busca_x_titulos": (SL, [SL], None),
+    "matricula_x_abertura": (LS, [LS], None),
+    "aba_no_academico": (SL, [SL], "academico"),     # o Acadêmico abre 2 e volta para 1 enquanto o Financeiro lê 1
+    "aba_no_financeiro": (LS, [LS], "financeiro"),   # o Financeiro abre 2 e volta para 1 enquanto o Acadêmico lê 1
+    "mesma_pessoa": (SL, [SL], None),
+}
+def plano(nome, ids, presencial=None):
+    """[(prova, pessoa no Acadêmico, pessoa no Financeiro)]. Os papéis se invertem e as duplas rodam a cada par."""
+    duplas = [(a, b) for i, a in enumerate(ids) for b in ids[i + 1:]]; duplas = [d for x in duplas for d in (x, x[::-1])]; i = iter(range(10 ** 6)); o = []
+    q = {"piloto": dict.fromkeys(("abertura_x_abertura", "busca_x_titulos", "matricula_x_abertura", "aba_no_academico", "aba_no_financeiro"), 1),
+         "completa": {"abertura_x_abertura": 7, "busca_x_titulos": 7, "matricula_x_abertura": 6, "aba_no_academico": 4, "aba_no_financeiro": 4, "mesma_pessoa": 3, "pior_caso": 4}}[nome]
+    if q.get("pior_caso") and not presencial: raise ValueError("a prova completa precisa de uma pessoa presencial")
+    for p, n in q.items():
+        for v in range(n):
+            a, b = duplas[next(i) % len(duplas)]
+            if p == "pior_caso": o.append(("matricula_x_abertura", a, presencial) if v % 2 else ("busca_x_titulos", presencial, a))   # no Acadêmico, a presencial exige busca sem empresa
+            elif p in ("mesma_pessoa", "aba_no_academico", "aba_no_financeiro"): o.append((p, a, a) if p == "mesma_pessoa" else (p, a, a, b))
+            else: o.append((p, a, b))
+    return o
+
+LIMITES = {"piloto": {"pedidos": 700, "segundos": 1800, "bloco": 5}, "completa": {"pedidos": 2600, "segundos": 7200, "bloco": 6}}   # ensaio: 336 e 1.762 pedidos; a folga permite refazer um bloco
+
+class Prova:
+    def __init__(self, pessoas, vigia, cliente, registro, nome="piloto", relogio=time.monotonic, dormir=time.sleep, agora=lambda: datetime.now(timezone.utc), esperar_ping=True):
+        self.P = {p["id"]: p for p in pessoas}; self.vigia, self.cliente, self.reg, self.nome = vigia, cliente, registro, nome
+        self.rel, self.dormir, self.agora, self.esperar_ping, self.lim = relogio, dormir, agora, esperar_ping, LIMITES[nome]
+        pres = next((p["id"] for p in pessoas if any(m.get("presencial") for m in p["matriculas"])), None)
+        self.fila = deque(plano(nome, [i for i in self.P if i != pres or nome == "piloto"], pres)); self.total = len(self.fila)
+        self.chave, self.parar, self.vereditos, self.cobertura, self.tempos = dm.nova_chave(), threading.Event(), [], Counter(), defaultdict(list)
+        self.n, self.trava, self.t0, self.descartados, self.lentos, self.refeitos, self.empresa = 0, threading.Lock(), relogio(), 0, 0, 0, None
+    def _conta(self):
+        with self.trava: self.n += 1; return self.n <= self.lim["pedidos"] and self.rel() - self.t0 <= self.lim["segundos"]
+    def _cli(self, m): c = self.cliente(m, self.vigia.cookies[m], self.parar); c.contador = self._conta; return c
+    def _confere(self, foto, base):
+        if foto["renovando"]: raise Parar("renovacao_em_curso")
+        if foto["geracao"] != base["geracao"] or foto["jsess"] != base["jsess"]: raise Parar("geracao_mudou")
+        if foto["ruins"]: raise Parar("modulo_sem_confirmacao")
+    # --- a sós
+    def sozinha(self, pid, m):
+        cli = self._cli(m); l = Leitura(cli, self.P[pid], self.chave); r = l.ler(); self.empresa = cli.empresa if m == "academico" else self.empresa
+        for p in cli.pedidos: self.tempos[p["etapa"]].append(p["fim"] - p["inicio"])
+        return r
+    def referencias(self, ids):
+        """Alterna pessoa e módulo: nunca duas leituras seguidas da mesma pessoa no mesmo módulo."""
+        return {(i, m): self.sozinha(i, m) for m in MODULOS for i in ids}
+    def preparar(self):
+        """Antes de qualquer pedido simultâneo: telas estáveis e pessoas diferentes o bastante para a troca aparecer."""
+        a, b = self.referencias(self.P), self.referencias(self.P); cegas = 0
+        if any(a[k]["telas"] != b[k]["telas"] for k in a): raise Parar("tela_instavel_a_sos")
+        ids = list(self.P)
+        for i, x in enumerate(ids):
+            for y in ids[i + 1:]:
+                if not all(dm.discrimina(a[x, m], a[y, m], self.chave) for m in MODULOS): raise Parar("pessoas_parecidas_demais")
+                cegas += len(dm.telas_cegas(a[x, "financeiro"], a[y, "financeiro"], self.chave))
+        self.reg({"etapa": "preparo", "pessoas": len(ids), "titulos": sum(len(a[i, "financeiro"]["titulos"]) for i in ids), "telas_em_que_a_troca_nao_apareceria": cegas}); return b
+    # --- juntos
+    def par(self, prova, pa, pf, outra=None, refs=None):
+        anc, exig, abre = PROVAS[prova]; comp = Compasso(anc); saida, erros = {}, {}
+        def lado(m, pid):
+            cli = self._cli(m); cli.ritmo = comp.ritmo(m); l = Leitura(cli, self.P[pid], self.chave, refs[pid, m]["telas"]); saida[m] = l
+            try:
+                if abre == m: getattr(l, "abrir_" + m)(self.P[outra]["matriculas"][0])
+                l.ler()
+            except Parar as e: erros[m] = e.motivo; self.parar.set()
+            except Exception as e: erros[m] = "falha_" + type(e).__name__; self.parar.set()
+            finally: comp.fim(); self.empresa = cli.empresa if m == "academico" else self.empresa
+        T = [threading.Thread(target=lado, args=x) for x in zip(MODULOS, (pa, pf))]; [t.start() for t in T]; [t.join() for t in T]
+        erros = {m: e for m, e in erros.items() if e != "outra_parte_parou"} or erros
+        ra, rf = saida["academico"].r, saida["financeiro"].r; self.ultimo = saida; faltam = dm.falta_evidencia(ra, rf, exig)
+        v = {m: dm.julgar(r, refs[r["pessoa"], m], refs[r["pessoa"], m], [refs[i, m] for i in self.P if (i, m) in refs], self.chave, faltam) for m, r in zip(MODULOS, (ra, rf))}
+        # um lado interrompido por causa do outro fica com telas a menos: isso não é uma segunda falha
+        for m in MODULOS:
+            if v[m] == "incompleta" and not saida[m].diferente: v[m] = "interrompida"
+        juntos = dm.simultaneidade(ra, rf); self.cobertura.update({f"{a}_x_{b}": n for (a, b), n in juntos.items()})
+        lento = max([(p["fim"] - p["inicio"]) / max(st.median(self.tempos[p["etapa"]]), .001) for r in (ra, rf) for p in r["pedidos"] if self.tempos[p["etapa"]]], default=0)
+        self.reg({"etapa": "par", "prova": prova, "academico": pa, "financeiro": pf, "vereditos": v, "simultaneos": {f"{a}_x_{b}": n for (a, b), n in juntos.items()},
+                  "pedidos": len(ra["pedidos"]) + len(rf["pedidos"]), "lentidao_maxima": round(lento, 1), **({"erros": erros} if erros else {})})
+        ruim = [x for x in dm.VEREDITOS if x in v.values() and x not in dm.CONTINUAM]
+        if ruim: self.vereditos.append(ruim[0]); raise Parar(ruim[0])
+        if erros: raise Parar(next(iter(erros.values())))
+        # Lentidão compara a mediana do par com a mediana a sós: um pedido lento isolado não para a prova
+        med = st.median([(p["fim"] - p["inicio"]) / max(st.median(self.tempos[p["etapa"]]), .001) for r in (ra, rf) for p in r["pedidos"] if self.tempos[p["etapa"]]])
+        self.lentos += med > 2
+        if self.lentos >= 3: raise Parar("lentidao")
+        return ra, rf, "sem_sobreposicao" if faltam else "igual"
+    def _janela(self):
+        """Espera o keepalive passar pelos dois módulos, para o bloco caber entre dois pings."""
+        fim = self.rel() + 720
+        while True:
+            f = self.vigia.foto()
+            if not self.esperar_ping: return f
+            idade = max((self.agora() - _hora(p)).total_seconds() for p in f["pings"].values())
+            if idade <= PING_FRESCO_S and not f["renovando"]: return f
+            if self.rel() > fim: raise Parar("sem_janela_entre_pings")
+            self.dormir(5)
+    def _acabando(self, foto):
+        return self.esperar_ping and (self.agora() - min(_hora(p) for p in foto["pings"].values())).total_seconds() > PING_MINIMO_S - PING_FOLGA_S
+    def bloco(self, k, base):
+        foto = self._janela(); self._confere(foto, base)
+        # um bloco usa uma dupla só: menos referências, menos pedidos ao SIAA e cabe entre dois pings
+        dupla = set(max(self.fila, key=lambda p: len(set(p[1:])))[1:]); pares = [p for p in self.fila if set(p[1:]) <= dupla][:self.lim["bloco"]]
+        for p in pares: self.fila.remove(p)
+        ids = sorted(dupla)
+        if len(ids) < 2: ids += [i for i in self.P if i not in ids][:1]    # sem segunda pessoa não há com o que comparar
+        antes, feitos, adiados = self.referencias(ids), [], []
+        for p in pares:
+            if self._acabando(foto): adiados.append(p); continue
+            self._confere(self.vigia.foto(), base); feitos.append((p, self.par(*p[:3], outra=p[3] if len(p) > 3 else None, refs=antes)))
+        depois = self.referencias(ids); final = self.vigia.foto(); self._confere(final, base)
+        if final["pings"] != foto["pings"]:
+            self.descartados += 1; self.reg({"etapa": "bloco", "bloco": k, "descartado": "ping_no_meio"})
+            if self.descartados > 1: raise Parar("pings_no_meio")
+            self.fila.extendleft(reversed(pares)); return
+        self.fila.extendleft(reversed(adiados))
+        for p, (ra, rf, quase) in feitos:
+            v = [dm.julgar(r, antes[r["pessoa"], m], depois[r["pessoa"], m], [x[i, m] for x in (antes, depois) for i in ids], self.chave, [1] if quase != "igual" else ()) for m, r in zip(MODULOS, (ra, rf))]
+            pior = next((x for x in dm.VEREDITOS[1:] if x in v), "igual"); self.vereditos.append(pior)
+            if pior == "sem_sobreposicao":
+                self.refeitos += 1; self.fila.append(p)
+                if self.refeitos > 5: raise Parar("sem_simultaneidade")
+        r = dm.resumo(self.vereditos); self.reg({"etapa": "bloco", "bloco": k, "validos": r["validos"], "faltam": len(self.fila)})
+        if r["parar"]: raise Parar(next(x for x in self.vereditos if x not in dm.CONTINUAM))
+    def rodar(self):
+        motivo = None; voltou = True
+        try:
+            base = self.vigia.foto(); self._confere(base, base); self.preparar(); k = 0
+            while self.fila: k += 1; self.bloco(k, base)
+        except Parar as e: motivo = e.motivo
+        except KeyboardInterrupt: motivo = "interrompida_pela_pessoa"; self.parar.set()
+        except Exception as e: motivo = "falha_" + type(e).__name__
+        if motivo not in ("sessao_recusada", "geracao_mudou", "renovacao_em_curso", "session_api_sem_resposta") and self.empresa:
+            c = self.cliente("academico", self.vigia.cookies["academico"], threading.Event()); c.empresa = self.empresa; voltou = restaurar(c, self.chave)
+        r = dm.resumo(self.vereditos); cobriu = all(self.cobertura[f"{a}_x_{b}"] for a, b in (SS, SL, LS))
+        res = "reprovada" if motivo in ("mistura", "associacao", "divergente", "detalhe_de_outro_titulo") else "aprovada" if motivo is None and r["validos"] == self.total and cobriu else "inconclusiva"
+        fim = {"etapa": "fim", "plano": self.nome, "resultado": res, "motivo": motivo, "pares_validos": r["validos"], "pares_previstos": self.total, "teto_95": r["teto_95"] and round(r["teto_95"], 3),
+               "simultaneos": dict(self.cobertura), "pedidos": self.n, "segundos": round(self.rel() - self.t0), "empresa_restaurada": voltou}
+        self.reg(fim); return fim
+
+def _hora(t): return datetime.fromisoformat(t.replace("Z", "+00:00")) if t else datetime(2000, 1, 1, tzinfo=timezone.utc)
+
+# ---------------------------------------------------------------- registro e autorização
+PERMITIDAS = {"etapa", "prova", "academico", "financeiro", "vereditos", "simultaneos", "pedidos", "lentidao_maxima", "erros", "pessoas", "titulos", "telas_em_que_a_troca_nao_apareceria", "bloco", "descartado",
+              "validos", "faltam", "plano", "resultado", "motivo", "pares_validos", "pares_previstos", "teto_95", "segundos", "empresa_restaurada"}
+class Registro:
+    """Só chaves conhecidas; todo texto tem de ser código em minúsculas. Qualquer outra coisa é erro, não linha."""
+    def __init__(self, arquivo=None, tela=print): self.f, self.tela, self.linhas = arquivo, tela, []
+    def _limpo(self, v):
+        if v is None or isinstance(v, (bool, int, float)): return True
+        if isinstance(v, str): return bool(re.fullmatch(r"p\d{1,2}|(?!.*\d{4})[A-Za-z0-9_]{1,50}", v))
+        return isinstance(v, dict) and all(self._limpo(k) and self._limpo(x) for k, x in v.items())
+    def __call__(self, d):
+        if set(d) - PERMITIDAS or not self._limpo(d): raise ValueError("registro com conteudo nao permitido")
+        ln = json.dumps(d, ensure_ascii=False); self.linhas.append(d); self.tela(ln)
+        if self.f:
+            with open(self.f, "a", encoding="utf-8") as f: f.write(ln + "\n")
+
+def conferir_pessoas(ps, nome):
+    e = []
+    if len(ps) != {"piloto": 2, "completa": 4}[nome]: e.append("quantidade de pessoas errada")
+    if [p.get("id") for p in ps] != [f"p{i + 1}" for i in range(len(ps))]: e.append("ids devem ser p1, p2...")
+    ms = [m for p in ps for m in p.get("matriculas", [])]
+    if any(set(m) - {"rgm", "inst", "empresa", "presencial"} or not all(str(m.get(k, "")).isdigit() for k in ("rgm", "inst", "empresa")) for m in ms) or not all(p.get("matriculas") for p in ps): e.append("matricula incompleta")
+    if len({m.get("empresa") for m in ms}) < 2: e.append("precisa de ao menos duas empresas")
+    if not any(len(p.get("matriculas", [])) > 1 for p in ps): e.append("ao menos uma pessoa com duas matriculas")
+    if nome == "completa" and not any(m.get("presencial") for m in ms): e.append("precisa de uma pessoa presencial")
+    return e
+def conferir_autorizacao(a, agora, commit, limpo, piloto=None):
+    """Lista de impedimentos. Vazia = pode. ``agora`` no horário de Brasília."""
+    e = []; campos = {"plano", "data", "inicio", "fim", "commit", "autorizado_por", "fila_do_painel_pausada", "insights_api_sem_uso", "acompanhante_presente"}
+    if set(a) != campos: return ["campos da autorizacao diferentes do esperado"]
+    if a["plano"] not in LIMITES: e.append("plano desconhecido")
+    if a["data"] != agora.strftime("%Y-%m-%d"): e.append("autorizacao de outro dia")
+    if not (re.fullmatch(r"\d\d:\d\d", a["inicio"]) and re.fullmatch(r"\d\d:\d\d", a["fim"]) and a["inicio"] <= agora.strftime("%H:%M") < a["fim"]): e.append("fora do horario autorizado")
+    if "06:30" <= agora.strftime("%H:%M") < "09:00" or agora.strftime("%H:%M") >= "22:00": e.append("horario proibido: abertura ou limpeza do servidor")
+    if not re.fullmatch(r"[0-9a-f]{40}", a["commit"]) or a["commit"] != commit: e.append("commit diferente do autorizado")
+    if not limpo: e.append("codigo alterado depois do commit")
+    if not str(a["autorizado_por"]).strip(): e.append("sem responsavel")
+    e += [f"{k} nao confirmado" for k in ("fila_do_painel_pausada", "insights_api_sem_uso", "acompanhante_presente") if a[k] is not True]
+    if a["plano"] == "completa" and not (piloto and piloto.get("plano") == "piloto" and piloto.get("resultado") == "aprovada"): e.append("a prova completa exige o piloto aprovado")
+    return e
+def _git(*a): return subprocess.run(["git", "-C", str(RAIZ), *a], capture_output=True, text=True).stdout.strip()
+def fora_do_repositorio(f): return subprocess.run(["git", "-C", str(Path(f).resolve().parent), "rev-parse"], capture_output=True).returncode != 0
+
+def main(argv=None):
+    logging.disable(logging.CRITICAL)     # requests e urllib3 escreveriam o endereço, que tem a matrícula
+    ap = argparse.ArgumentParser(); ap.add_argument("modo", choices=("simulado", "conferir", "real")); ap.add_argument("plano", nargs="?", default="piloto", choices=tuple(LIMITES))
+    for x in ("--defeito", "--autorizacao", "--alunos", "--piloto", "--registro"): ap.add_argument(x)
+    a = ap.parse_args(argv)
+    if a.modo == "simulado":
+        import siaa_simulado
+        fim = siaa_simulado.ensaiar(a.plano, a.defeito, Registro(a.registro)); return 0 if fim["resultado"] == "aprovada" else 1
+    if not a.autorizacao or not a.alunos: print("faltam --autorizacao e --alunos"); return 2
+    aut, ps = (json.loads(Path(f).read_text(encoding="utf-8")) for f in (a.autorizacao, a.alunos)); br = datetime.now(timezone(timedelta(hours=-3)))
+    pil = json.loads(Path(a.piloto).read_text(encoding="utf-8").splitlines()[-1]) if a.piloto else None
+    e = conferir_autorizacao(aut, br, _git("rev-parse", "HEAD"), _git("status", "--porcelain", "--untracked-files=no") == "", pil)
+    e += conferir_pessoas(ps, aut["plano"]) if aut.get("plano") in LIMITES else []
+    if not fora_do_repositorio(a.alunos): e.append("o arquivo de alunos nao pode ficar dentro de um repositorio")
+    if not (os.environ.get("SIAA_SESSION_URL") and os.environ.get("SIAA_SESSION_TOKEN")): e.append("sem SIAA_SESSION_URL ou SIAA_SESSION_TOKEN")
+    if e: print("NAO AUTORIZADO:"); [print(" -", x) for x in e]; return 2
+    if a.modo == "conferir": print("Autorizacao em ordem. Nada foi consultado."); return 0
+    if not a.registro: print("falta --registro"); return 2
+    frase = f"AUTORIZO {aut['plano'].upper()} {aut['data']}"
+    if not sys.stdin.isatty() or input(f"Prova REAL, so leitura. Digite {frase}: ").strip() != frase: print("Cancelado. Nada foi consultado."); return 2
+    fim = Prova(ps, Vigia(os.environ["SIAA_SESSION_URL"], os.environ["SIAA_SESSION_TOKEN"]), Cliente, Registro(a.registro), aut["plano"]).rodar()
+    return 0 if fim["resultado"] == "aprovada" else 1
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8"); raise SystemExit(main())

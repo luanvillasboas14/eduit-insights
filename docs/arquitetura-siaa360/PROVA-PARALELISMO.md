@@ -1,85 +1,118 @@
-# Prova controlada: Acadêmico e Financeiro ao mesmo tempo
+# Prova real: Acadêmico e Financeiro ao mesmo tempo
 
-Protocolo. **Não executado.** Precisa de autorização para data, hora e alunos.
+Roteiro. **Não executado.** O programa está pronto e só foi usado contra um SIAA simulado, com pessoas fictícias.
+Usa as sessões que já existem: não faz login, não renova e não grava cookie.
 
 **Pergunta:** na mesma sessão, uma leitura no Acadêmico e outra no Financeiro, ao mesmo tempo, trazem sempre o dado da pessoa certa?
 
-## 1. Condições
-| Item | Exigência |
-|---|---|
-| Sessão | os dois módulos válidos na última sonda; nenhuma renovação em curso ou marcada |
-| Painel | fila vazia e pausada pela frente do painel; a prova segura a mesma trava |
-| `insights-api` | sem chamadas, conferido antes e depois |
-| Horário | fora do pico e longe da abertura das 07:30 |
-| Alunos | 4, escolhidos por você: ao menos 3 títulos cada, valores e vencimentos diferentes, empresas diferentes, um presencial |
-| Ações | só leitura. Sem login, renovação, saída, mudança de agenda ou de pings |
-| Presença | uma pessoa acompanhando do começo ao fim |
+## 1. Duas etapas, cada uma com autorização própria
+| | Piloto | Completa |
+|---|---|---|
+| Pares simultâneos | 5 | 35 |
+| Alunos | 2 | 4, um deles presencial |
+| Pedidos ao SIAA, no ensaio | 336 | 1.762 |
+| Teto do programa | 700 pedidos ou 30 min | 2.600 pedidos ou 2 h |
+| Duração esperada | 5 a 20 min | cerca de 1 h |
+| Só começa se | autorizada | autorizada e com o piloto aprovado |
 
-## 2. Roteiro
-Cada bloco leva cerca de 1 min e começa logo depois de um ping, porque o keepalive usa a mesma sessão.
+A estimativa anterior, de 460 pedidos em 15 min, estava errada. Ela não contava as referências completas nem a espera entre os pings: cada bloco cabe entre dois pings do keepalive, e a prova completa tem 9 blocos.
 
-1. **Referência antes:** cada aluno do bloco, em cada módulo, a sós.
-2. **5 pares simultâneos.** O disparo é sincronizado pedido a pedido.
-3. **Referência depois:** igual ao passo 1. Serve também de referência inicial do bloco seguinte.
-
-| Prova | Acadêmico | Financeiro | Pares |
+## 2. Pares
+| Prova | O que coincide | Piloto | Completa |
 |---|---|---|---|
-| A, abertura com abertura | pessoa 1 abrindo | pessoa 2 abrindo | 7 |
-| A, busca durante leitura | pessoa 1 buscando | títulos da pessoa 2 | 7 |
-| A, leitura durante abertura | matrícula da pessoa 1 | pessoa 2 abrindo | 6 |
-| A2, pior caso | busca sem empresa e volta do seletor | títulos da pessoa 2 | 10 |
-| B, uso real | conferência das empresas da pessoa 1 | débitos da mesma pessoa 1 | 5 |
+| abertura × abertura | os dois módulos abrindo pessoas diferentes | 1 | 7 |
+| busca × títulos | Acadêmico abrindo a pessoa 1, Financeiro lendo a pessoa 2 | 1 | 7 |
+| matrícula × abertura | Acadêmico lendo, Financeiro abrindo outra pessoa | 1 | 6 |
+| A-B-A no Acadêmico | Acadêmico abre 2 e volta para 1 enquanto o Financeiro lê 1 | 1 | 4 |
+| A-B-A no Financeiro | o inverso | 1 | 4 |
+| mesma pessoa | os dois módulos na mesma pessoa | – | 3 |
+| pior caso | pessoa presencial, com busca sem empresa | – | 4 |
 
-Os papéis das pessoas se invertem a cada par. São 35 pares, perto de 460 pedidos em 10 a 15 min. É um ritmo menor que o de consultas seguidas no painel hoje.
-Na prova B a pessoa é a mesma; o bloco precisa das referências de uma segunda pessoa para o detector ter com o que comparar.
+Pessoas, empresas e papéis se alternam. Cada bloco usa uma dupla de alunos.
 
-## 3. Como detectar a mistura
-Conferir o nome antes e depois **não basta**: na troca 1 → 2 → 1, as duas conferências veem a pessoa 1 e os títulos são da pessoa 2.
+## 3. O que o programa faz
+1. **Confere a sessão:** geração conhecida, JSESSIONID diferente em cada módulo, última sonda boa e nenhuma renovação.
+2. **Lê cada aluno duas vezes a sós.** Tela que muda sozinha ou alunos parecidos demais: acaba aqui, sem nenhum pedido em paralelo.
+3. **Por bloco:** espera um ping, lê as referências, roda os pares, lê as referências de novo e confere a geração e os pings.
+4. **Compara tudo o que a tela mostra:** textos, campos, tabelas, títulos e o detalhe com o portador de até 3 vencidos por matrícula. Ficam fora o ViewState e o quadro "Total de Pendências", que o SIAA repete na tela do aluno seguinte mesmo em uso normal.
+5. **No fim,** volta o seletor do Acadêmico para Graduação, se a sessão ainda for boa. É o único pedido feito depois de uma parada.
 
-A prova compara o **conteúdo** com leituras feitas a sós (`detector_mistura.py`):
+**Seleção e leitura precisam coincidir de verdade.** Os dois lados esperam um pelo outro antes de cada pedido crítico. Só vale o par em que a combinação da prova aconteceu, com o pedido mais curto ao menos metade dentro do outro.
 
+## 4. Vereditos (`detector_mistura.py`)
 | Veredito | Significa | Ação |
 |---|---|---|
 | `igual` | tudo igual às referências, com seleção e leitura realmente simultâneas | conta a favor |
 | `mistura` | há valor de outra pessoa da prova | **parar** |
-| `associacao` | os títulos são os certos, mas em outra matrícula, instituição, empresa ou portador | **parar** |
-| `divergente` | há valor que não é de ninguém da prova, ou um título repetido a mais | **parar** |
+| `associacao` | títulos certos em outra matrícula, instituição, empresa ou portador | **parar** |
+| `divergente` | valor de ninguém da prova, ou título repetido a mais | **parar** |
 | `incompleta` | faltou dado, inclusive uma cópia de um título repetido | **parar** |
 | `mudou_no_siaa` | a referência mudou entre antes e depois | **parar** |
-| `nao_discrimina` | os alunos são parecidos demais: a troca não apareceria | **parar** e trocar os alunos |
-| `sem_sobreposicao` | faltou a combinação de seleção e leitura exigida pela prova | refazer; não testou nada |
+| `nao_discrimina` | alunos parecidos demais | **parar** |
+| `sem_sobreposicao` | faltou a combinação exigida | refazer, até 5 vezes |
 
-- **Cada página lida** também tem a identidade conferida, quando a mostra.
-- **Quantidade:** dois títulos idênticos contam como dois. Uma cópia a mais ou a menos aparece.
-- **Vínculo:** cada título leva matrícula, instituição, empresa e portador.
-- **Tempo:** só contam pedidos de seleção (abrir aluno, trocar empresa, buscar) e de leitura. O mais curto dos dois precisa ficar ao menos metade dentro do outro, por no mínimo 20 ms. Abrir uma tela qualquer ao mesmo tempo não vale.
-- **Dados:** os valores viram códigos com uma chave sorteada na hora e nunca gravada. O registro guarda só vereditos, contagens e tempos.
-- **O detector foi testado:** em 6 mil sorteios com seis tipos de defeito, acusou todos e não acusou nenhuma leitura certa. Também cobre a troca 1 → 2 → 1, parcelas iguais, lista vazia, terceira pessoa e pagamento durante a prova.
+Cada tela é comparada assim que chega. Na primeira diferença, nenhum dos dois lados começa outro pedido.
 
-**O que ele não vê:** um valor alheio igual ao da própria pessoa. Por isso os alunos precisam ser diferentes. O tempo é medido no nosso lado: que o SIAA atendeu os dois pedidos juntos é indício, não prova.
-
-## 4. Parar na hora
-- qualquer veredito diferente de `igual` e `sem_sobreposicao`;
-- tela de login, redirecionamento, 403 ou 5xx;
-- tempo de resposta acima do dobro da referência em 3 pares;
-- ping, renovação ou consulta de terceiros dentro de um bloco: descartar o bloco; na segunda vez, parar.
-
-Ao parar: nenhuma nova leitura, soltar a trava e avisar. Não há o que desfazer, porque a prova só lê. Antes de liberar o painel, abrir uma busca acadêmica com empresa e conferir que a tela ficou normal.
+Também param a prova: tela de login, redirecionamento, erro do SIAA, geração trocada, renovação em curso, session-api sem resposta, lentidão acima do dobro em 3 pares e dois blocos com ping no meio.
 
 ## 5. Resultado
 | Resultado | Condição |
 |---|---|
-| **Aprovada** | 35 pares `igual`; lentidão até 30 %; nenhum módulo cai na prova nem nos 60 min seguintes |
+| **Aprovada** | todos os pares `igual` e as três combinações de seleção e leitura exercitadas |
 | **Reprovada** | qualquer `mistura`, `associacao` ou `divergente` |
-| **Inconclusiva** | qualquer outro caso, inclusive queda de sessão: pode ser coincidência, e repetir exige nova autorização |
+| **Inconclusiva** | qualquer outro motivo. Repetir exige nova autorização |
 
-**O que a aprovação garante:** 35 pares sem erro ainda admitem até 8,2 % de falha, com 95 % de confiança. Ela libera só a fase observada: 300 pares em uso real, restritos a administradores, cada um relido a sós e comparado. Com zero erro nos 300, o teto cai para 1 %.
+- **Piloto aprovado prova pouco:** 5 pares certos ainda admitem até 45 % de falha. Ele serve para ver se o programa funciona no SIAA real, nada mais.
+- **Completa aprovada:** até 8,2 % de falha, com 95 % de confiança. Libera só a fase observada: 300 pares em uso real, só para administradores, cada um relido a sós. Com zero erro nos 300, o teto cai para 1 %.
+- Depois da prova, observar os dois módulos por 60 min. Uma queda nesse período torna o resultado inconclusivo.
 
-## 6. Quem faz o quê
-| Parte | Responsável |
+## 6. Como autorizar e rodar
+**Condições:** fila do painel pausada, `insights-api` sem uso, uma pessoa acompanhando, fora de 06:30–09:00 e depois de 22:00.
+
+1. **Você** escolhe os alunos e grava um arquivo fora de qualquer repositório. É preciso ao menos duas empresas e um aluno com duas matrículas. Formato: `[{"id": "p1", "matriculas": [{"rgm": "…", "inst": "…", "empresa": "…"}]}, …]`, com `"presencial": true` quando for o caso.
+2. **Você** grava a autorização:
+
+```json
+{
+  "plano": "piloto",
+  "data": "AAAA-MM-DD",
+  "inicio": "14:00",
+  "fim": "15:00",
+  "commit": "SHA completo revisado",
+  "autorizado_por": "responsável",
+  "fila_do_painel_pausada": true,
+  "insights_api_sem_uso": true,
+  "acompanhante_presente": true
+}
+```
+
+3. `python prova_paralela.py conferir --autorizacao A.json --alunos P.json` não consulta nada; só lista o que falta.
+4. `python prova_paralela.py real --autorizacao A.json --alunos P.json --registro R.jsonl` pede uma frase digitada no terminal. Sem pessoa no terminal, não roda. A completa pede também `--piloto` com o registro do piloto.
+5. Apagar o arquivo de alunos no fim.
+
+**O programa não consegue conferir** se a fila está mesmo pausada: isso depende da frente do painel. Se alguém consultar no meio, a diferença aparece e a prova para.
+
+**Privacidade:** o registro só aceita apelidos (`p1`), vereditos, contagens e tempos. Texto livre, número longo ou endereço é recusado. Os valores viram códigos com chave sorteada na hora e nunca gravada.
+
+## 7. Ensaio
+`python prova_paralela.py simulado piloto` ou `simulado completa`, com `--defeito NOME`.
+
+O ensaio passa pelo mesmo código da prova real, por HTTP em `127.0.0.1`.
+
+| Situação injetada | Resultado |
 |---|---|
-| Autorizar e escolher alunos | você |
-| Pausar a fila e ceder a trava | frente do painel |
-| Programa da prova, registro e parada | infraestrutura, em PR próprio antes da prova |
+| Nenhum defeito, piloto e completa | aprovada |
+| Módulos dividindo o aluno, troca A-B-A nos dois sentidos, nome trocado | reprovada |
+| Título duplicado, valores trocados, portador trocado, matrícula trocada | reprovada |
+| Título sumido, login no meio, acesso negado, erro 500 | inconclusiva, parada na hora |
+| Renovação com a sessão antiga viva ou morta, renovação em curso | inconclusiva |
+| Ping que limpa a tela | inconclusiva |
+| Ping sem efeito | bloco descartado e refeito; aprovada |
+| Pings repetidos, SIAA lento, tela instável, alunos iguais, sessão ou geração duvidosa, coluna ou total diferente | inconclusiva |
 
-O programa que faz as leituras reais ainda não existe. Só o detector está pronto.
+Testes: `python -m unittest test_prova.Conteudo`, e o mesmo com `Sessao`, `Limpa`, `Regras`, `Janela` e `Telas`. Podem rodar ao mesmo tempo, em cerca de 1 min.
+
+## 8. O que só a prova real dirá
+- Se as telas verdadeiras passam pelo leitor do programa. Ele foi feito pela estrutura conhecida; uma diferença para a prova em vez de virar lista vazia.
+- Se o SIAA atende os dois módulos juntos ou põe um na espera do outro. O tempo é medido do nosso lado; a lentidão registrada dá o indício.
+- Um valor alheio igual ao da própria pessoa continua invisível. O programa conta em quantas telas isso poderia ocorrer.
