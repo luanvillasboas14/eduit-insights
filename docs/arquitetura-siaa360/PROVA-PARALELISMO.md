@@ -52,6 +52,8 @@ Com alunos sem vencidos, cai para 70. Reler no fim só o que o par leu baixaria 
 
 No caso normal são de 1 a 2 min.
 
+Pausar a fila sai dos 203 s: até 20 s, normalmente 2 ou 3. Se as confirmações da pausa ficarem lentas (até 5 s cada) ou ela tiver de ser retomada, a segunda devolução pode não caber. Nesse caso ela não começa: os 600 s valem sempre, e resta o `devolver`.
+
 **O prazo de cada pedido é absoluto** (`pedido_isolado.py`). O `timeout` do `requests` não serve para isso: ele recomeça a cada pedaço recebido, e uma resposta pingada passa do limite. Agora cada conexão vive em um processo próprio, e no prazo o sistema mata o processo. Isso vale para DNS, conexão, cabeçalhos, corpo e enxurrada de dados.
 
 | Trecho | Prazo | Mais a confirmação de que o processo morreu |
@@ -72,6 +74,8 @@ No caso normal são de 1 a 2 min.
 **Um par aprovado não prova segurança.** Uma falha que aparecesse em metade das vezes ainda passaria metade das vezes.
 
 O tempo de consulta é estimado: 0,3 s por pedido no Acadêmico e 1 s no Financeiro, a partir das consultas medidas em 28 e 29/12.
+
+**A fila do painel é pausada pela própria prova** (`pausa_fila.py`), e a pausa é confirmada antes de cada pedido ao SIAA. Se ela se perder, nenhum pedido novo começa, o resultado é inconclusivo e a empresa só é devolvida depois de a fila ser pausada de novo. Detalhes e riscos em [ROTEIRO-PRIMEIRA-PROVA.md](ROTEIRO-PRIMEIRA-PROVA.md).
 
 ## 2. Pares
 | Prova | O que coincide | Piloto | Completa |
@@ -106,7 +110,7 @@ O arquivo e o relógio são conferidos **antes de cada pedido**. Mudar ou apagar
 - Horários proibidos (06:30–09:00 e após 22:00) contam como fim da janela.
 
 ### Pedido sem resposta
-Quando o tempo se esgota do nosso lado, o SIAA pode terminar o pedido depois. A prova para, espera 180 s e só então devolve a empresa. Se a espera não couber na janela, não devolve e avisa. **Nesse caso, manter a fila pausada por pelo menos 3 min.** Os 180 s são suposição: ninguém mediu quanto o SIAA demora para largar um pedido.
+Quando o tempo se esgota do nosso lado, o SIAA pode terminar o pedido depois. A prova para, espera 180 s e só então devolve a empresa. Se a espera não couber na janela, não devolve e avisa. O programa ainda segura a fila por mais 3 min depois do fim. Os 180 s são suposição: ninguém mediu quanto o SIAA demora para largar um pedido.
 
 **Seleção e leitura precisam coincidir de verdade.** Os dois lados esperam um pelo outro antes de cada pedido crítico. Só vale o par em que a combinação da prova aconteceu, com o pedido mais curto ao menos metade dentro do outro.
 
@@ -114,13 +118,14 @@ Quando o tempo se esgota do nosso lado, o SIAA pode terminar o pedido depois. A 
 | Situação | O que fazer |
 |---|---|
 | Quero parar | **Ctrl+C uma vez.** Nenhum pedido novo começa, o que está em andamento termina e a empresa é devolvida. Não fechar a janela |
-| Terminou com `empresa_restaurada: true` | liberar a fila |
-| Terminou com `empresa_restaurada: false` | manter a fila pausada e rodar `devolver` (abaixo) |
-| A janela fechou, o computador caiu ou perdeu a rede | manter a fila pausada e rodar `devolver` |
+| Terminou com `empresa_restaurada: true` | nada: a fila é solta sozinha |
+| Terminou com `empresa_restaurada: false` | rodar `devolver` (abaixo), que pausa a fila de novo |
+| A janela fechou ou o computador caiu | rodar `devolver`. A fila volta ao normal em cerca de 40 s |
+| `pausa_perdida` | nada, se a empresa voltou; senão, `devolver` |
 | `sessao_recusada`, `geracao_mudou` ou `renovacao_em_curso` | a sessão da prova já não é a em uso: não há o que devolver. Não forçar renovação; o automático segue sozinho |
-| `pedido_sem_resposta: true` | manter a fila pausada por mais 3 min |
+| `pedido_sem_resposta: true` | esperar: o programa segura a fila por mais 3 min |
 
-`python prova_paralela.py devolver --autorizacao A.json --registro R.jsonl` espera o que faltar para 207 s desde o último registro, confere se a sessão ainda é a mesma e faz até 3 pedidos. Exige pessoa no terminal, a mesma autorização e o mesmo dia. Autorizar a prova inclui esta recuperação.
+`python prova_paralela.py devolver --autorizacao A.json --pausa F.json --registro R.jsonl` pausa a fila, espera o que faltar para 207 s desde o último registro, confere se a sessão ainda é a mesma e faz até 3 pedidos. Exige pessoa no terminal, a mesma autorização e o mesmo dia. Autorizar a prova inclui esta recuperação.
 
 ## 4. Vereditos (`detector_mistura.py`)
 | Veredito | Significa | Ação |
@@ -151,7 +156,7 @@ Também param a prova: tela de login, redirecionamento, erro do SIAA, geração 
 - Depois da prova, observar os dois módulos por 60 min. Uma queda nesse período torna o resultado inconclusivo.
 
 ## 6. Como autorizar e rodar
-**Condições:** fila do painel pausada, `insights-api` sem uso, uma pessoa acompanhando, fora de 06:30–09:00 e depois de 22:00.
+**Condições:** fila do painel sem consulta em andamento, `insights-api` sem uso, uma pessoa acompanhando, fora de 06:30–09:00 e depois de 22:00.
 
 1. **Você** escolhe os alunos e grava um arquivo fora de qualquer repositório. É preciso ao menos duas empresas e um aluno com duas matrículas. Formato: `[{"id": "p1", "matriculas": [{"rgm": "…", "inst": "…", "empresa": "…"}]}, …]`, com `"presencial": true` quando for o caso.
 2. **Você** grava a autorização:
@@ -164,15 +169,16 @@ Também param a prova: tela de login, redirecionamento, erro do SIAA, geração 
   "fim": "15:00",
   "commit": "SHA completo revisado",
   "alunos": "impressão do arquivo de alunos",
+  "pausa": "impressão do arquivo da pausa",
   "autorizado_por": "responsável",
-  "fila_do_painel_pausada": true,
+  "pausar_fila_do_painel": true,
   "insights_api_sem_uso": true,
   "acompanhante_presente": true
 }
 ```
 
-3. `python prova_paralela.py conferir --autorizacao A.json --alunos P.json` não consulta nada; só lista o que falta, inclusive a impressão do arquivo de alunos.
-4. `python prova_paralela.py real --autorizacao A.json --alunos P.json --registro R.jsonl` pede uma frase digitada no terminal. Sem pessoa no terminal, não roda. Na primeira prova, ele antes espera o keepalive passar (até 10 min, sem tocar no SIAA) e só então pede a frase; os 10 minutos começam aí. Se o momento passar, nada é consultado e a autorização continua valendo. O piloto e a completa pedem também `--anterior`, com o registro inteiro da etapa anterior. Cada autorização serve **uma vez** (fica marcada em `A.json.usada`) e cada prova usa um registro novo.
+3. `python prova_paralela.py conferir --autorizacao A.json --alunos P.json --pausa F.json` não consulta nada; só lista o que falta, inclusive as impressões dos dois arquivos.
+4. `python prova_paralela.py real --autorizacao A.json --alunos P.json --pausa F.json --registro R.jsonl` pede uma frase digitada no terminal. Sem pessoa no terminal, não roda. Na primeira prova, ele antes espera o keepalive passar (até 10 min, sem tocar no SIAA) e só então pede a frase; os 10 minutos começam aí. Se o momento passar, nada é consultado e a autorização continua valendo. O piloto e a completa pedem também `--anterior`, com o registro inteiro da etapa anterior. Cada autorização serve **uma vez** (fica marcada em `A.json.usada`) e cada prova usa um registro novo.
 5. Apagar o arquivo de alunos no fim.
 
 ### O que a etapa anterior precisa provar
@@ -185,13 +191,14 @@ O programa lê o registro inteiro e recusa se faltar qualquer item:
 | Commit | o mesmo da nova autorização. Mudou o código, volta à primeira etapa |
 | Data | entre 60 min e 7 dias atrás; os 60 min são a observação dos dois módulos |
 | Empresa | devolvida e conferida; nenhum pedido sem resposta |
+| Fila | pausada do começo ao fim, sem nenhuma perda |
 | Arquivo | uma prova só, inteira, sem corte ou edição |
 
 A origem não é declarada por quem chama: o programa só aceita `real` com o cliente e o vigia de verdade. A conferência do arquivo protege contra engano, não contra falsificação de propósito; quem barra isso é a pessoa que autoriza.
 
-**Como pausar a fila.** O painel não tem botão de pausa. Cada consulta dele pega uma trava no banco antes de falar com o SIAA; segurar essa trava durante a prova faz as outras esperarem, sem mudar código, configuração ou dado. Ela se solta sozinha se a conexão cair. É ação em produção e precisa de autorização própria.
+**Pausar a fila é ação em produção** e faz parte do que a autorização cobre. A pausa tem 15 min e só serve à primeira prova: o piloto e a completa ficam recusados no modo `real` até alguém decidir por quanto tempo a fila pode parar.
 
-**O programa não consegue conferir** se a fila está mesmo pausada. Se alguém consultar no meio, a diferença aparece e a prova para.
+**O programa não consegue conferir** se algo fora da fila do painel, como a `insights-api`, está usando a sessão. Isso continua declarado por quem autoriza.
 
 **Privacidade:** o registro só aceita apelidos (`p1`), vereditos, contagens e tempos. Texto livre, número longo ou endereço é recusado. Os valores viram códigos com chave sorteada na hora e nunca gravada.
 
@@ -214,9 +221,10 @@ O ensaio passa pelo mesmo código da prova real, por HTTP em `127.0.0.1`.
 | Ping sem efeito | na primeira prova, inconclusiva; nas outras, bloco descartado e refeito |
 | Orçamento esgotado em vários pontos, Ctrl+C em vários pontos, session-api fora do ar | inconclusiva, com a empresa devolvida |
 | Falha ao devolver a empresa | segunda tentativa; se falhar, inconclusiva |
+| Pausa da fila perdida, em qualquer ponto | inconclusiva; para no pedido seguinte e só devolve com a pausa retomada |
 | Pings repetidos, SIAA lento, tela instável, alunos iguais, sessão ou geração duvidosa, coluna ou total diferente | inconclusiva |
 
-Testes: `python -m unittest test_prova.Conteudo`, e o mesmo com `Primeira`, `Sessao`, `Devolucao`, `Limpa`, `Regras`, `Janela` e `Telas`, e `test_pedido_isolado`, com um servidor local que responde devagar. Podem rodar ao mesmo tempo, em cerca de 1 min.
+Testes: `python -m unittest test_prova.Conteudo`, e o mesmo com `Primeira`, `Sessao`, `Devolucao`, `Limpa`, `Regras`, `Janela` e `Telas`, e `test_pedido_isolado`, com um servidor local que responde devagar, e `test_pausa` (`Consulta`, `Volta`, `Ponta` e `Janela`), com um painel que disputa a trava. Podem rodar ao mesmo tempo, em 1 a 2 min. Em máquina muito carregada, os testes de prazo curto podem falhar sozinhos.
 
 ## 8. O que só a prova real dirá
 - Se as telas verdadeiras passam pelo leitor do programa. Ele foi feito pela estrutura conhecida; uma diferença para a prova em vez de virar lista vazia.

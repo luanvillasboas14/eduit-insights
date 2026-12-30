@@ -3,7 +3,7 @@
 Guarda estado como o SIAA: um aluno e uma empresa por JSESSIONID. ``defeito`` injeta um problema, quase sempre só enquanto os dois
 módulos têm pedido em andamento, que é quando a prova real poderia encontrá-lo.
 """
-import json, random, re, threading, time
+import json, os, random, re, shutil, socket, sys, tempfile, threading, time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -31,6 +31,7 @@ class Mundo:
         self.original = original
         assert defeito in (None, *DEFEITOS); self.ps, self.defeito, self.depois, self.lat, self.r = ps, defeito, depois, lat, random.Random(semente)
         self.M = {m["rgm"]: (p, m) for p in ps for m in p["matriculas"]}; self.t = threading.RLock(); self.sess, self.andando = {}, {"academico": [], "financeiro": []}; self.eu = threading.local()
+        self.quando, self.gatilho = [], lambda n: None   # hora em que cada pedido chegou; chamado com o número do pedido
         self.cookie, self.geracao, self.quadro, self.conta, self.disparou, self.log = {}, {}, [], 0, 0, []
         for m in self.andando: self.publica(m)
         self.hist, self.ts = [], 0; self.ping()
@@ -129,7 +130,7 @@ def servir(mundo):
             if not p.startswith("/siaa_"): return self.api(p)
             m = "academico" if "/siaa_academico/" in p else "financeiro"; ck = re.search(r"JSESSIONID=(\w+)", self.headers.get("Cookie", "")).group(1)
             with w.t:
-                w.conta += 1; eu = w.eu.p = {"junto": False}; outro = w.andando["financeiro" if m == "academico" else "academico"]; w.andando[m].append(eu); [x.update(junto=True) for x in (eu, *outro) if outro]; w.log.append((m, self.command, p.rsplit("/", 1)[-1]))
+                w.conta += 1; eu = w.eu.p = {"junto": False}; outro = w.andando["financeiro" if m == "academico" else "academico"]; w.andando[m].append(eu); [x.update(junto=True) for x in (eu, *outro) if outro]; w.log.append((m, self.command, p.rsplit("/", 1)[-1])); w.quando.append(time.monotonic()); n = len(w.log)
                 if w.uma_vez("renova_sessao_viva"): w.publica("academico", matar=False)
                 if w.uma_vez("renova_sessao_morta"): w.publica("academico")
                 if w.uma_vez("ping_limpa_tela"): w.ping(limpa=True)
@@ -137,7 +138,7 @@ def servir(mundo):
                 if w.defeito == "pings_repetidos" and w.conta % 40 == 0: w.ping()
                 atrasar = w.uma_vez("atrasado"); self.pingar = w.uma_vez("pingado")
             try:
-                time.sleep(1.5 if atrasar else 0); time.sleep(w.lat * w.r.uniform(.8, 1.2) * (3 if "Tesouraria" in p else 1)); time.sleep(6 * w.lat if w.defeito == "lento" and eu["junto"] else 0)
+                w.gatilho(n); time.sleep(1.5 if atrasar else 0); time.sleep(w.lat * w.r.uniform(.8, 1.2) * (3 if "Tesouraria" in p else 1)); time.sleep(6 * w.lat if w.defeito == "lento" and eu["junto"] else 0)
                 with w.t:
                     s = w.sess.get(ck)
                     if not s or s["m"] != m or w.vale("login"): return self._r(302, "", Location="/login")
@@ -160,7 +161,64 @@ def servir(mundo):
         def handle_error(self, *_): pass   # o outro lado cortou a conexão: é o que se espera de um prazo vencido
     s = S(("127.0.0.1", 0), H); threading.Thread(target=s.serve_forever, kwargs={"poll_interval": .05}, daemon=True).start(); return s
 
-def ensaiar(plano="piloto", defeito=None, registro=None, depois=None, lat=.03, original="12", tempo=None, **k):
+SSH = """
+import os, subprocess, sys, threading
+p = subprocess.Popen([sys.executable, "-c", sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+def ida():
+    while b := os.read(0, 4096): p.stdin.write(b)
+    p.stdin.close()
+threading.Thread(target=ida, daemon=True).start()
+while b := p.stdout.read(4096): os.write(1, b)
+os._exit(p.wait())
+"""   # no lugar do ssh: se ele morrer, a ponta remota continua viva, sem entrada e sem saída
+class Painel:
+    """O outro lado da fila: uma trava de verdade (uma porta local, que o sistema solta se o dono morrer) e consultas que a disputam.
+
+    ``trava``: o código que a ponta remota da pausa executa. ``sinal(nome)`` provoca uma falha nela: caiu (o banco solta a trava na hora) ou mudo.
+    """
+    def __init__(self, mundo=None):
+        self.dir, self.mundo, self.usos, self.parar = tempfile.mkdtemp(), mundo, [], threading.Event()
+        with socket.socket() as s: s.bind(("127.0.0.1", 0)); self.porta = s.getsockname()[1]
+        self.trava = f"""
+import os, socket, threading, time
+class _T:
+    def __init__(self, s): self.s, self.ok = s, True; threading.Thread(target=self.olha, daemon=True).start()
+    def olha(self):
+        while not os.path.exists(os.path.join({self.dir!a}, "caiu")): time.sleep(.01)
+        self.ok = False; self.s.close()
+    def viva(self):
+        while os.path.exists(os.path.join({self.dir!a}, "mudo")): time.sleep(.05)
+        return self.ok
+    def soltar(self): self.s.close()
+def TRAVA_DA_FILA():
+    s = socket.socket()
+    try: s.bind(("127.0.0.1", {self.porta}))
+    except OSError: s.close(); return None
+    return _T(s)
+"""
+    def pausa(self, minutos=15, **k):
+        import pausa_fila as pf
+        return pf.Pausa([sys.executable, "-c", SSH, pf.CARREGAR], self.trava, minutos, **k)
+    def sinal(self, nome): open(os.path.join(self.dir, nome), "w").close()
+    def passou(self, nome): os.remove(os.path.join(self.dir, nome))
+    def pega(self):
+        s = socket.socket()
+        try: s.bind(("127.0.0.1", self.porta)); return s
+        except OSError: s.close(); return None
+    def livre(self):
+        s = self.pega(); s and s.close(); return s is not None
+    def consultar_sempre(self, dura=.3, vezes=1):
+        """Uma pessoa pediu uma consulta: entra assim que a trava ficar livre e troca aluno e empresa. Anota (começo, fim)."""
+        def f():
+            while len(self.usos) < vezes and not self.parar.wait(.01):
+                if s := self.pega():
+                    i = time.monotonic(); w = self.mundo
+                    with w.t: w.estado("academico").update(empresa="24", aluno=None); w.estado("financeiro").update(aluno=None)
+                    self.parar.wait(dura); s.close(); self.usos.append((i, time.monotonic()))
+        self.t = threading.Thread(target=f, daemon=True); self.t.start()
+    def fechar(self): self.parar.set(); getattr(self, "t", threading.current_thread()) is threading.current_thread() or self.t.join(5); shutil.rmtree(self.dir, ignore_errors=True)
+
+def ensaiar(plano="piloto", defeito=None, registro=None, depois=None, lat=.03, original="12", tempo=None, preparar=None, **k):
     import prova_paralela as pp
     ps = pessoas(4 if plano == "completa" else 2)
     if plano == "par": ps[0]["matriculas"].pop()   # um par só: uma matrícula por pessoa, em empresas diferentes
@@ -168,6 +226,7 @@ def ensaiar(plano="piloto", defeito=None, registro=None, depois=None, lat=.03, o
     m.depois = (180 if defeito in ("renova_sessao_viva", "renova_sessao_morta", "renovando", "ping_limpa_tela", "ping_sem_efeito", "atrasado", "pingado") else 0) if depois is None else depois
     def cliente(mod, ck, parar):
         c = pp.Cliente(mod, ck, parar, base); c.tempo = tempo or ((10, .6) if defeito == "atrasado" else c.tempo); c.prazo = 1.5 if defeito == "pingado" else c.prazo; return c
+    if preparar: k["pausa"] = preparar(m)
     if plano == "par": m.depois = min(m.depois, 34)
     k.setdefault("dormir", lambda s: time.sleep(min(s, 2)))
     try:

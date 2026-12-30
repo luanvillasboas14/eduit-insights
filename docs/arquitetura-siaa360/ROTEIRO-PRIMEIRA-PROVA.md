@@ -23,90 +23,70 @@ Depois da abertura das 07:30 e, pelo uso visto em um dia, antes do movimento do 
 5. Responsável no terminal até o fim, com dois alunos de empresas diferentes, uma matrícula cada.
 
 ## Passo a passo
-1. **Janela A:** pausar a fila por 30 min. Esperar **PAUSADA**. Se der **OCUPADA**, tentar mais tarde.
-2. **Janela B:** `python prova_paralela.py conferir --autorizacao A.json --alunos P.json`. Não consulta nada.
-3. O mesmo com `real` e `--registro R.jsonl`. Ele espera o ping, até 10 min, sem tocar no SIAA, e pede a frase.
-4. **Digitada a frase, correm os 10 min.**
-5. No fim, conferir `empresa_restaurada: true` e só então liberar a fila com ENTER na janela A.
-6. Observar os dois módulos por 60 min. Apagar o arquivo de alunos.
+Uma janela só. A própria prova pausa a fila, acompanha a pausa e a solta no fim.
 
-A pausa de 30 min cobre 10 de espera, 10 de prova e 10 de recuperação.
+1. `python prova_paralela.py conferir --autorizacao A.json --alunos P.json --pausa F.json`. Não consulta nada nem pausa a fila.
+2. O mesmo com `real` e `--registro R.jsonl`. Ele espera o ping, até 10 min, sem tocar no SIAA nem na fila, e pede a frase.
+3. **Digitada a frase, correm os 10 min.** A primeira coisa é pausar a fila. Se ela estiver em uso, o programa sai: nada foi consultado e a autorização continua valendo.
+4. No fim, a fila é solta sozinha. Conferir `empresa_restaurada: true` e `pausa: "mantida"`.
+5. Observar os dois módulos por 60 min. Apagar o arquivo de alunos.
+
+A pausa dura no máximo 15 min: 10 de prova, até 3 de espera final e folga. No caso normal, 1 a 2 min.
 
 ## Interromper e recuperar
-| Situação | Ação |
-|---|---|
-| Parar | Ctrl+C uma vez na janela B. O pedido em andamento acaba em até 27 s e a empresa é devolvida |
-| `empresa_restaurada: false`, janela fechada ou queda de rede | manter a pausa e rodar `python prova_paralela.py devolver --autorizacao A.json --registro R.jsonl` |
-| **PAUSA PERDIDA** na janela A | Ctrl+C na janela B |
-| Sessão caiu ou renovação começou | não insistir nem renovar à mão; o automático segue |
-| `pedido_sem_resposta: true` | manter a pausa por mais 3 min |
+| Situação | O que acontece | O que fazer |
+|---|---|---|
+| Parar | Ctrl+C uma vez: o pedido em andamento acaba em até 27 s, a empresa é devolvida e a fila é solta | nada |
+| Pausa perdida | a prova para sozinha, tenta pausar de novo e só então devolve a empresa. Resultado **inconclusivo** | nada |
+| `empresa_restaurada: false` ou janela fechada | a fila volta ao normal em até cerca de 40 s | `python prova_paralela.py devolver --autorizacao A.json --pausa F.json --registro R.jsonl` |
+| Sessão caiu ou renovação começou | a empresa não é devolvida: a sessão já é outra | não insistir nem renovar à mão; o automático segue |
+| `pedido_sem_resposta: true` | a fila fica presa por mais 3 min antes de ser solta | esperar |
 
-`devolver` só age se o registro for desta autorização e do mesmo dia, e se a sessão ainda for a mesma. Espera 207 s desde o último registro, pede outra frase e faz até 3 pedidos.
+`devolver` só age se o registro for desta autorização e do mesmo dia, e se a sessão ainda for a mesma. Pede outra frase, **pausa a fila de novo**, espera 207 s desde o último registro e faz até 3 pedidos. Sem conseguir a pausa, não pede nada.
 
-## Pausa da fila
-O painel não tem botão de pausa. Antes de falar com o SIAA, cada consulta dele pega uma trava no banco. O comando segura essa mesma trava. Não muda código, configuração nem dado.
+## Pausa da fila (`pausa_fila.py`)
+O painel não tem botão de pausa. Antes de falar com o SIAA, cada consulta dele pega uma trava no banco, que dura enquanto a conexão durar. A prova segura essa mesma trava. Não muda código, configuração nem dado do painel.
 
-| Situação | O que acontece |
-|---|---|
-| Consulta em andamento | avisa **OCUPADA** e sai. Nunca espera nem interrompe |
-| Consulta pedida durante a pausa | fica na fila e entra ao liberar, ou desiste pelo prazo do próprio painel |
-| ENTER, ou fim do tempo | solta |
-| Janela fechada, SSH caído ou computador desligado | o sinal de vida para e a trava se solta em cerca de 20 s |
-| Conexão com o banco perdida | avisa **PAUSA PERDIDA**. **A prova não percebe sozinha:** quem acompanha dá Ctrl+C |
+**Antes de cada pedido ao SIAA, a prova pergunta se a trava ainda é nossa.** A ponta remota só responde depois de consultar o banco. Resposta antiga não serve, e sem resposta em 5 s a pausa conta como perdida. A mesma pergunta é feita depois da última consulta e depois da devolução.
 
-- **Ensaiado** com o código da fila do painel e um banco local: esperar, liberar, ocupada e perda do sinal.
-- **Não ensaiado** no painel real nem por SSH.
-- **Lacuna:** entre a pausa se perder e o Ctrl+C, uma consulta do painel pode coincidir com a prova. Ela apareceria como diferença ou como seletor inesperado, e a prova pararia.
+**Perdeu uma vez, a prova é inconclusiva**, mesmo com todas as telas certas ou com uma diferença encontrada: outra consulta pode ter mexido na sessão.
 
-### Código da pausa
-Igual ao que será usado, com dois marcadores: `TRAVA_DA_FILA` e `CONTEINER_DO_PAINEL`.
+| O que falha | Como a prova percebe | O que acontece com a trava |
+|---|---|---|
+| Conexão com o banco | a resposta seguinte diz que se perdeu | solta na hora; outra consulta pode entrar |
+| SSH ou rede | a conexão fecha, o envio falha (`BrokenPipeError`) ou a resposta não chega em 5 s | a ponta remota segura por 40 s e solta |
+| Janela fechada ou programa morto | os pedidos morrem junto | igual: 40 s |
+| Este programa congela | sem sinal de vida | igual: 40 s |
+| Tempo da pausa | a consulta para antes, com os 397 s da devolução garantidos | solta no prazo |
 
-```python
-import subprocess, sys
+Os 40 s existem para cobrir o último pedido, que pode levar 27 s, mais os 5 s da confirmação.
 
-REMOTO = r'''
-import sys, threading, time
-t = TRAVA_DA_FILA()          # a mesma que cada consulta do painel pega; None se ocupada
-if t is None:
-    print("OCUPADA: ha uma consulta em andamento. Nada foi pausado.", flush=True); raise SystemExit(1)
-print("PAUSADA", flush=True)
-fim, sinal = threading.Event(), [time.monotonic()]
-def ouvir():
-    while sys.stdin.read(1) == ".": sinal[0] = time.monotonic()
-    fim.set()
-threading.Thread(target=ouvir, daemon=True).start()
-limite, perdeu = time.monotonic() + 60 * MINUTOS, False
-while not fim.wait(2) and time.monotonic() < min(limite, sinal[0] + 20):
-    if not t.viva(): perdeu = True; print("PAUSA PERDIDA: interrompa a prova.", flush=True); break
-t.soltar()
-print("ENCERRADA COM FALHA" if perdeu else "LIBERADA", flush=True)
-'''
-CARREGAR = "import sys;n=int(sys.stdin.readline());exec(sys.stdin.read(n))"
+**Retomar:** a cada 10 s, enquanto ainda couber uma devolução inteira nos 600 s. Os tetos não mudam: 85 pedidos de consulta e 6 de devolução.
 
-def pausar(comando, minutos, esperar=input):
-    p = subprocess.Popen(comando, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
-    codigo = REMOTO.replace("MINUTOS", str(minutos)); p.stdin.write(f"{len(codigo)}\n{codigo}"); p.stdin.flush()
-    primeira = p.stdout.readline().strip(); print(primeira or "Falhou: nada foi pausado.", flush=True)
-    if primeira == "PAUSADA":
-        import threading
-        parou = threading.Event()
-        def sinal():
-            while not parou.wait(4):
-                try: p.stdin.write("."); p.stdin.flush()
-                except (OSError, ValueError): return
-        s = threading.Thread(target=sinal, daemon=True); s.start()
-        threading.Thread(target=lambda: [print(x, end="", flush=True) for x in p.stdout], daemon=True).start()
-        try: esperar(f"Fila pausada por ate {minutos} min. ENTER para liberar.\n")
-        except (EOFError, KeyboardInterrupt): pass
-        parou.set(); s.join()
-    p.stdin.close(); return p.wait(timeout=30)
+### Risco que resta
+- **Pedido já enviado quando o banco cai.** Ele não pode ser chamado de volta. Por até 27 s pode coincidir com uma consulta do painel. O resultado sai inconclusivo, mas a consulta do painel pode ter sido afetada.
+- **SIAA terminando um pedido que cortamos.** Com a janela fechada, a fila só fica presa por 40 s, não por 3 min.
+- **Reinício do contêiner do painel** solta a trava na hora, como a queda do banco.
 
-if __name__ == "__main__":
-    if len(sys.argv) < 2: raise SystemExit(__doc__)
-    alvo, minutos = sys.argv[1], min(30, max(1, int(sys.argv[2]) if len(sys.argv) > 2 else 30))
-    remoto = f"docker exec -i CONTEINER_DO_PAINEL python -c '{CARREGAR}'"
-    raise SystemExit(pausar(["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", alvo, remoto], minutos))
+**Proposta, não implementada:** para fechar o primeiro caso, o painel teria de respeitar uma pausa com prazo gravada no banco, que sobrevivesse à queda da conexão. Muda o código do painel e depende de decisão. **Não é necessária para a primeira prova.**
+
+### O que foi ensaiado
+- **Prova inteira contra o SIAA simulado, com um painel que disputa a trava de verdade:** queda do banco, do SSH, silêncio da ponta remota, expiração, `BrokenPipeError`, sinal de vida parado e programa morto. Com a pausa caindo na leitura a sós, nos dois módulos juntos, na última resposta, em cada pedido da devolução e na espera de 180 s.
+- **Trava real de Postgres, em contêiner local:** conexão derrubada pelo servidor, conexão cortada, fila ocupada e liberação.
+- **Não ensaiado:** o painel real, o SSH real e se o processo dentro do contêiner sobrevive à queda do SSH. Se não sobreviver, a trava se solta na hora, em vez de em 40 s.
+
+### Arquivo da pausa
+Fica fora de qualquer repositório, e a impressão dele entra na autorização. `CARREGAR`, `TRAVA_DA_FILA`, `CONTEINER_DO_PAINEL` e `USUARIO@SERVIDOR` são marcadores; o primeiro é trocado pelo programa.
+
+```json
+{
+  "comando": ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "USUARIO@SERVIDOR",
+              "docker exec -i CONTEINER_DO_PAINEL python -c 'CARREGAR'"],
+  "trava": "def TRAVA_DA_FILA(): ...  # a mesma trava das consultas; None se ocupada; objeto com viva() e soltar()"
+}
 ```
 
+O código dos dois lados está em `pausa_fila.py`, sem partes ocultas além dessa função.
+
 ## O que a autorização precisa dizer
-Data e horário, commit, dois alunos, até 91 pedidos em 10 min (85 de consulta e até 6 de devolução), a pausa da fila por até 30 min e a recuperação com até 3 pedidos.
+Data e horário, commit, dois alunos, a impressão do arquivo da pausa, até 91 pedidos em 10 min (85 de consulta e até 6 de devolução), a pausa da fila por até 15 min e a recuperação, com nova pausa e até 3 pedidos.
