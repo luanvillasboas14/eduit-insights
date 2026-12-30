@@ -10,6 +10,10 @@ services:
     # Volta sozinho depois de reboot ou queda do servidor. Uma parada manual (docker stop, Stop do
     # EasyPanel) continua parada. Um segundo executor não sobe: o flock de /estado recusa.
     restart: unless-stopped
+    # A limpeza diária do EasyPanel (23h de Brasília) roda `docker system prune --all` e apaga contêiner parado,
+    # imagem e rede, menos o que tiver keep=true. Foi o que apagou o executor em 29/12/2026.
+    labels:
+      keep: "true"
     # Encerramento ordenado do supervisor (sessao_virtual.sh). Pior caso, com cada processo
     # ignorando o SIGTERM: renovador 6 s + abrir_chrome 4 s + Chromium 14 s + noVNC 4 s +
     # x11vnc 4 s + Xvfb 5 s = 37 s (GRACE_TOTAL em lib_sessao.sh). O caso normal leva poucos segundos. Sem isto o
@@ -58,6 +62,12 @@ services:
       - "127.0.0.1:6080:6080"
     # O diretório de segredos fica fora do checkout. Os nomes reais dos
     # volumes são os que o contêiner do EasyPanel mostrar.
+
+# Rede sem contêiner em execução também é apagada; sem ela o `docker start` falha.
+networks:
+  default:
+    labels:
+      keep: "true"
 
 volumes:
   executor_perfil:

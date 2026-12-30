@@ -19,6 +19,13 @@ class ReinicioAutomaticoTest(unittest.TestCase):
         linhas = (RAIZ / "linux/executor/compose.yml").read_text(encoding="utf-8").splitlines()
         self.assertEqual([x.strip() for x in linhas if x.strip().startswith("restart:")], ["restart: unless-stopped"])
 
+    def test_conteiner_e_rede_ficam_fora_da_limpeza_do_easypanel(self):
+        # `docker system prune --all --filter label!=keep=true` só poupa o que tiver exatamente keep=true.
+        texto = (RAIZ / "linux/executor/compose.yml").read_text(encoding="utf-8")
+        servico, resto = texto.split("\nnetworks:\n")
+        self.assertIn('\n    labels:\n      keep: "true"\n', servico)
+        self.assertIn('  default:\n    labels:\n      keep: "true"\n', resto)
+
     @unittest.skipIf(sys.platform == "win32", "fsync de diretório só existe no Linux")
     def test_registro_chega_ao_disco_com_o_diretorio(self):
         ordem = []

@@ -773,6 +773,45 @@ t_flock_real_so_o_supervisor_segura_e_orfaos_nao() {
   echo "$XP $CP" >"$T/pids_extra"
 }
 
+t_partidas_demais_esperam_sem_navegador_e_depois_abrem() {
+  novo_ambiente
+  a=$(date +%s)
+  # Cinco partidas recentes, mais lixo de queda (NUL, texto, linha cortada), uma antiga e uma no futuro.
+  { for d in 50 40 30 20 10; do echo $((a - d)); done; printf '\0\0abc\n12\n'; echo $((a - 9000)); echo $((a + 9000)); } >"$T/estado/partidas"
+  SIAA_PARTIDAS_ESPERA=4
+  export SIAA_PARTIDAS_ESPERA
+  iniciar_supervisor
+  exigir "avisa a contencao com 5 partidas" esperar_ate 5 tem_texto "contencao: 5 partidas" "$T/sup.log"
+  exigir_nao "sem Xvfb durante a espera" tem_texto "xvfb=pronto" "$T/sup.log"
+  exigir "abre depois da espera" esperar_ate 30 pronto
+  exigir "registro recomeca com uma partida" test "$(wc -l <"$T/estado/partidas")" -eq 1
+  kill -TERM "$SUP"
+  exigir "encerra" esperar_saida 8
+  # SIGTERM durante a espera sai logo, sem abrir nada.
+  a=$(date +%s)
+  for d in 50 40 30 20 10; do echo $((a - d)); done >"$T/estado/partidas"
+  SIAA_PARTIDAS_ESPERA=600
+  iniciar_supervisor
+  exigir "contencao de novo" esperar_ate 5 tem_texto "contencao: 5 partidas" "$T/sup.log"
+  kill -TERM "$SUP"
+  exigir "SIGTERM encerra a espera" esperar_saida 5
+  exigir "codigo 143" test "${RC:-x}" = 143
+  unset SIAA_PARTIDAS_ESPERA
+}
+
+t_partidas_normais_nao_esperam() {
+  novo_ambiente
+  a=$(date +%s)
+  # Quatro recentes, uma fora da janela e lixo: ainda abre direto.
+  { for d in 40 30 20 10; do echo $((a - d)); done; echo $((a - 1801)); printf '\0\0\0'; } >"$T/estado/partidas"
+  iniciar_supervisor
+  exigir "abre sem espera" esperar_ate 30 pronto
+  exigir_nao "sem contencao" tem_texto "contencao:" "$T/sup.log"
+  exigir "guarda as cinco da janela" test "$(wc -l <"$T/estado/partidas")" -eq 5
+  kill -TERM "$SUP"
+  exigir "encerra" esperar_saida 8
+}
+
 TESTES="t_inicio_normal_e_encerramento_ordenado
 t_prontidao_falsa_xvfb_recusa_e_nao_abre_navegador
 t_xvfb_vivo_sem_trava_propria_nao_e_pronto
@@ -805,7 +844,9 @@ t_chrome_pid_velho_nao_e_encerrado_em_saida_antecipada
 t_fd_invalido_recusa_e_ausente_avisa
 t_ganchos_de_teste_so_com_siaa_teste
 t_processo_e_compara_o_executavel_e_nao_a_substring
-t_flock_real_so_o_supervisor_segura_e_orfaos_nao"
+t_flock_real_so_o_supervisor_segura_e_orfaos_nao
+t_partidas_demais_esperam_sem_navegador_e_depois_abrem
+t_partidas_normais_nao_esperam"
 
 if [ $# -gt 0 ]; then TESTES="$*"; fi
 for t in $TESTES; do rodar "$t"; done

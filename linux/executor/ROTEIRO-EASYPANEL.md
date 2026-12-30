@@ -147,6 +147,16 @@ contêiner e o supervisor limpa as travas órfãs. Um executor parado de propós
 travas. Com o atual, `docker start` de um executor **parado** é seguro, desde que nenhum outro contêiner use os
 volumes. Para trocar código, continue usando o Deploy do EasyPanel.
 
+**Limpeza das 23h.** Com "Daily Docker Cleanup" ligado, o EasyPanel roda às 02:00 UTC
+`docker system prune --volumes --all --force --filter label!=keep=true`: apaga contêiner parado, imagem sem contêiner e
+rede sem contêiner em execução. Em 29/12/2026 isso apagou o executor, parado por um reinício do servidor. O Compose marca
+o contêiner e a rede com `keep=true`; os dois são necessários, porque sem a rede o `docker start` falha.
+
+**Contenção.** O Docker religa sem número máximo. Na 6ª partida em 30 min, o supervisor espera 15 min sem navegador nem
+renovador (`contencao:` no log) e recomeça a contagem (`/estado/partidas`). Um `docker stop` durante a espera sai na hora.
+
+Implantação e volta: [IMPLANTACAO-132.md](IMPLANTACAO-132.md).
+
 ## Primeira migração (código `97cfbb1` → esta versão)
 
 Nomes reais (conferidos no host): projeto EasyPanel `banco`, serviço `siaa-executor-linux`, projeto
