@@ -9,10 +9,14 @@
 | Uma conta pode ter duas sessões independentes no **mesmo módulo**? | Não sabemos. Nada do que vimos impede, nada comprova | Lacuna |
 | Um login novo derruba o **outro módulo**, já vivo? | Não de imediato: 23 de 23 continuaram vivos | Comprovado no histórico |
 | Dois executores podem usar a mesma conta ao mesmo tempo? | Não é seguro: o Windows App leva os dois à mesma área remota | Documentado pela Microsoft |
+| Acesso remoto concorrente na mesma conta já deu problema? | **Sim:** novos pedidos de MFA e dificuldade de acesso, várias vezes | Relato da operação, 30/12; sem registro técnico guardado |
 | Dois conjuntos completos, com contas diferentes, ficam isolados? | Sim, do nosso lado | Comprovado offline |
 | O servidor atual comporta mais sessões? | Memória para até 4 no total; CPU só com renovações em horários separados | Calculado |
 
-**Recomendação: pedir uma segunda conta autorizada e montar um conjunto completo para ela.** Não tentar duas sessões com a mesma conta sem autorização escrita da instituição.
+**Recomendação:**
+1. **Acadêmico e Financeiro juntos, com as sessões que já existem.** Não precisa de login novo. É a prioridade.
+2. **Segunda conta autorizada, em outra VPS,** com um conjunto completo.
+3. **Duas sessões na mesma conta: só em ensaio offline.** A estabilidade da conta principal vem antes de qualquer ganho.
 
 ## 2. O que diz a regra da instituição
 
@@ -54,6 +58,7 @@ Em algumas renovações o executor fez login para um módulo enquanto o outro se
 - **Há um sinal fraco de quedas a mais na hora seguinte:** 7 contra 3,1 esperadas (p = 0,04). Aparece com e sem credencial, então aponta mais para a navegação do executor do que para o login. São poucos casos.
 
 ### O que isso não prova
+- **Que logins novos são seguros para a conta.** O histórico mostra que o outro módulo sobreviveu, em execuções seguidas de um único executor. A operação relata MFA e dificuldade de acesso quando há acessos **concorrentes**. São situações diferentes, e o relato pesa mais: o prejuízo seria a conta principal.
 - **Duas sessões do mesmo módulo.** Quando um módulo vivo é trocado, o keepalive passa a sondar só a versão nova. A antiga nunca mais foi observada.
 - **Uso ao mesmo tempo.** Os casos são de sobrevivência, não de consultas simultâneas.
 
@@ -135,7 +140,7 @@ Nada disso foi implementado.
 
 | | Uma conta, uma sessão (hoje) | Uma conta, duas sessões | Duas contas |
 |---|---|---|---|
-| Autorização | existente | precisa ser pedida | precisa ser pedida |
+| Autorização | existente | não será pedida: só ensaio offline | precisa ser pedida |
 | Comprovação técnica | sim | falta o mesmo módulo | falta a prova com a conta nova |
 | Montagem | pronta | dois perfis isolados no mesmo Edge remoto; o executor não faz isso | repetição do conjunto atual |
 | Conta bloqueada | para tudo | **para tudo** | a outra atende |
@@ -149,7 +154,7 @@ Nada disso foi implementado.
 | Acadêmico e Financeiro juntos | 175 | mistura, se a prova falhar | provar primeiro |
 | **Segunda conta** | 237 | mais uma automação para operar | **recomendada** |
 | Segunda conta e módulos juntos | 421 | soma dos dois | depois das duas provas |
-| Mesma conta, duas sessões | 237, se funcionar | bloqueio único; regra desconhecida | só com autorização escrita |
+| Mesma conta, duas sessões | 237, se funcionar | MFA e perda de acesso já relatados; um bloqueio para as duas | **só ensaio offline** |
 | Copiar cookies ou trocar o JSESSIONID à mão | nenhum | mistura de alunos | descartada |
 | Dois executores com a mesma conta | nenhum | disputa da mesma tela remota | descartada |
 | API ou relatório oficial | não medido | depende da instituição | pedir junto, para lotes |
@@ -158,18 +163,13 @@ Nada disso foi implementado.
 
 ## 7. Ordem recomendada
 
-1. **Enviar as seis perguntas à instituição** e pedir a segunda conta.
-2. **Fazer a prova Acadêmico + Financeiro** ([protocolo](PROVA-PARALELISMO.md)). Não precisa de login novo.
+1. **Fazer a prova Acadêmico + Financeiro** ([protocolo](PROVA-PARALELISMO.md)). Não precisa de login novo.
+2. **Enviar as perguntas à instituição** e pedir a segunda conta. A pergunta 1 serve só para conhecer a regra, não para usar duas sessões na conta principal.
 3. **Publicar o estado das sessões** conforme o contrato, com uma sessão só. Não muda o comportamento atual.
 4. **Com a conta aprovada:** montar o conjunto desligado, fazer um login supervisionado, observar 5 dias sem consumidor e então rodar a prova no mesmo módulo com duas sessões.
 5. **Terceira e quarta sessões** só com necessidade medida e com a trava de renovação.
 
-**Se a instituição autorizar duas sessões na mesma conta**, a prova mínima usa um login a mais, supervisionado, em um perfil isolado do mesmo Edge remoto:
-1. Guardar só na memória o cookie atual de um módulo e conferir que está vivo.
-2. Fazer o login no perfil isolado e abrir o mesmo módulo.
-3. Conferir que os dois JSESSIONID são diferentes e que ambos respondem.
-4. Abrir a pessoa 1 em uma e a pessoa 2 na outra; reler as duas. Cada sessão tem de manter a sua.
-5. Observar as duas por 60 min. Se a antiga cair, a resposta é não, e a produção se recupera pelo caminho normal.
+**Duas sessões na mesma conta: sem prova real.** A versão anterior deste documento trazia um roteiro com um login a mais em um perfil isolado. Ele foi retirado em 30/12, depois do relato de MFA e perda de acesso com acessos concorrentes.
 
 ## 8. Limites
 - O histórico é de uma conta só e de um período instável do Acadêmico.

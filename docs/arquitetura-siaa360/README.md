@@ -144,7 +144,7 @@ Teto de operações por minuto e por sessão, com 30 % guardados para P0 e P1. O
 |---|---|---|
 | Sessão atual, vez por módulo | de 1,9 a 3 vezes o ritmo atual | mudança média, nos quatro pontos acima; prova A |
 | **Segunda conta do SIAA** | 2 simultâneas em qualquer módulo | pedido à instituição; ver [SESSOES.md](SESSOES.md) |
-| Segundo login da mesma conta | igual, se o SIAA aceitar | não comprovado no mesmo módulo; ver [SESSOES.md](SESSOES.md) |
+| Segundo login da mesma conta | igual, se o SIAA aceitar | **só ensaio offline:** a operação já teve MFA e perda de acesso; ver [SESSOES.md](SESSOES.md) |
 | Copiar cookies ou forçar outro JSESSIONID | não resolve | descartado: não isola, e abrir módulo por endereço já derrubou a sessão |
 | API ou relatório oficial | a melhor para P3 e P4 | depende da instituição |
 
@@ -194,7 +194,7 @@ Antes de 50 consultores a própria fila precisa mudar: hoje ela aceita 60 consul
 |---|---|---|
 | Sessão guarda um aluno e uma empresa por módulo | Capacidade, espera e P95 | Acadêmico e Financeiro ao mesmo tempo |
 | Clientes separados não isolam | Efeito de campanha no atendimento | Quanto o SIAA desacelera com leituras juntas |
-| A trava atual impede mistura dentro do painel (teste offline) | Frequência das misturas sem trava | Duas sessões vivas, com contas diferentes ou a mesma |
+| A trava atual impede mistura dentro do painel (teste offline) | Frequência das misturas sem trava | Duas sessões vivas, com contas diferentes |
 | Pedido velho de lote passa na frente | Ganho do reaproveitamento | Ritmo real de uso por consultor |
 
 ## 8. Prova real e liberação

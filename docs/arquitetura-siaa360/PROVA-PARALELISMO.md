@@ -40,24 +40,26 @@ A prova compara o **conteúdo** com leituras feitas a sós (`detector_mistura.py
 
 | Veredito | Significa | Ação |
 |---|---|---|
-| `igual` | tudo igual às referências, com pedidos realmente simultâneos | conta a favor |
+| `igual` | tudo igual às referências, com seleção e leitura realmente simultâneas | conta a favor |
 | `mistura` | há valor de outra pessoa da prova | **parar** |
-| `divergente` | há valor que não é de ninguém da prova | **parar** |
-| `incompleta` | faltou dado | parar na segunda |
-| `mudou_no_siaa` | a referência mudou entre antes e depois | refazer |
-| `sem_sobreposicao` | os pedidos não coincidiram no tempo | refazer; não testou nada |
-| `nao_discrimina` | os alunos são parecidos demais | trocar os alunos |
+| `associacao` | os títulos são os certos, mas em outra matrícula, instituição, empresa ou portador | **parar** |
+| `divergente` | há valor que não é de ninguém da prova, ou um título repetido a mais | **parar** |
+| `incompleta` | faltou dado, inclusive uma cópia de um título repetido | **parar** |
+| `mudou_no_siaa` | a referência mudou entre antes e depois | **parar** |
+| `nao_discrimina` | os alunos são parecidos demais: a troca não apareceria | **parar** e trocar os alunos |
+| `sem_sobreposicao` | faltou a combinação de seleção e leitura exigida pela prova | refazer; não testou nada |
 
 - **Cada página lida** também tem a identidade conferida, quando a mostra.
-- **Tempo:** início e fim de cada pedido ficam registrados. Sem coincidência comprovada, o par não vale.
+- **Quantidade:** dois títulos idênticos contam como dois. Uma cópia a mais ou a menos aparece.
+- **Vínculo:** cada título leva matrícula, instituição, empresa e portador.
+- **Tempo:** só contam pedidos de seleção (abrir aluno, trocar empresa, buscar) e de leitura. O mais curto dos dois precisa ficar ao menos metade dentro do outro, por no mínimo 20 ms. Abrir uma tela qualquer ao mesmo tempo não vale.
 - **Dados:** os valores viram códigos com uma chave sorteada na hora e nunca gravada. O registro guarda só vereditos, contagens e tempos.
-- **O detector foi testado:** em 5 mil sorteios com dado alheio em metade deles, acusou todos e não acusou nenhuma leitura certa. Também cobre a troca 1 → 2 → 1, lista vazia, terceira pessoa e pagamento durante a prova.
+- **O detector foi testado:** em 6 mil sorteios com seis tipos de defeito, acusou todos e não acusou nenhuma leitura certa. Também cobre a troca 1 → 2 → 1, parcelas iguais, lista vazia, terceira pessoa e pagamento durante a prova.
 
-**O que ele não vê:** um valor alheio igual ao da própria pessoa. Por isso os alunos precisam ser diferentes.
+**O que ele não vê:** um valor alheio igual ao da própria pessoa. Por isso os alunos precisam ser diferentes. O tempo é medido no nosso lado: que o SIAA atendeu os dois pedidos juntos é indício, não prova.
 
 ## 4. Parar na hora
-- `mistura` ou `divergente`, uma vez;
-- segunda leitura `incompleta`;
+- qualquer veredito diferente de `igual` e `sem_sobreposicao`;
 - tela de login, redirecionamento, 403 ou 5xx;
 - tempo de resposta acima do dobro da referência em 3 pares;
 - ping, renovação ou consulta de terceiros dentro de um bloco: descartar o bloco; na segunda vez, parar.
@@ -67,8 +69,8 @@ Ao parar: nenhuma nova leitura, soltar a trava e avisar. Não há o que desfazer
 ## 5. Resultado
 | Resultado | Condição |
 |---|---|
-| **Aprovada** | 35 pares `igual`; no máximo 1 incompleta, refeita; lentidão até 30 %; nenhum módulo cai na prova nem nos 60 min seguintes |
-| **Reprovada** | qualquer `mistura` ou `divergente` |
+| **Aprovada** | 35 pares `igual`; lentidão até 30 %; nenhum módulo cai na prova nem nos 60 min seguintes |
+| **Reprovada** | qualquer `mistura`, `associacao` ou `divergente` |
 | **Inconclusiva** | qualquer outro caso, inclusive queda de sessão: pode ser coincidência, e repetir exige nova autorização |
 
 **O que a aprovação garante:** 35 pares sem erro ainda admitem até 8,2 % de falha, com 95 % de confiança. Ela libera só a fase observada: 300 pares em uso real, restritos a administradores, cada um relido a sós e comparado. Com zero erro nos 300, o teto cai para 1 %.
