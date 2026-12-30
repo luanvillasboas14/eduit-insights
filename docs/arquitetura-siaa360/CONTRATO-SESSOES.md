@@ -1,6 +1,6 @@
 # Contrato: sessões do SIAA para o painel
 
-Versão 1, **proposta, não implementada**. Só acrescenta: nenhuma rota atual muda.
+Versão 1. Implementada em rascunho em [eduit-insights#139](https://github.com/luanvillasboas14/eduit-insights/pull/139); **não está em produção**. Só acrescenta: nenhuma rota atual muda.
 
 ## 1. Divisão de responsabilidades
 | Infraestrutura (este repositório) | Consumidor (painel) |
@@ -28,13 +28,15 @@ Autenticação igual à das rotas atuais. Não consulta o SIAA.
       "estado": "valida",
       "pode_iniciar": true,
       "geracao": "3f0c…",
-      "ultima_confirmacao": "2026-12-29T17:56:10Z"
+      "ultima_confirmacao": "2026-12-29T17:56:10Z",
+      "ultima_queda": null
     },
     "financeiro": {
       "estado": "expirada",
       "pode_iniciar": false,
       "geracao": "91ab…",
-      "ultima_confirmacao": "2026-12-29T17:20:41Z"
+      "ultima_confirmacao": "2026-12-29T17:20:41Z",
+      "ultima_queda": "2026-12-29T17:28:02Z"
     }
   },
   "manutencao": {
@@ -59,6 +61,7 @@ Autenticação igual à das rotas atuais. Não consulta o SIAA.
 | `estado` | os mesmos valores por módulo de `/conexao/status` |
 | `pode_iniciar` | a única permissão para começar. Só é `true` com estado `valida`, confirmação recente e sem manutenção no módulo |
 | `geracao` | identifica a publicação. Nula = origem indeterminada: não começar. Muda quando a sessão é trocada; **não** muda quando o keepalive só atualiza cookies |
+| `ultima_queda` | hora da última vez que o SIAA mostrou o login. Se mudou durante a leitura, a sessão caiu, mesmo que a `geracao` seja a mesma |
 | `por_modulo` | sempre 1 na versão 1 |
 | `modulos_em_paralelo` | `false` até a [prova](PROVA-PARALELISMO.md) e a fase observada passarem |
 | `operacoes_por_minuto` | `null` = sem limite definido |
@@ -70,9 +73,9 @@ Campo desconhecido deve ser ignorado. `versao` maior que 1, campo obrigatório a
 2. Pegar a trava exclusiva: da sessão inteira, ou do módulo quando `modulos_em_paralelo` for `true`.
 3. **Ler o estado de novo, já com a trava**, e guardar `geracao`.
 4. Buscar o cookie em `GET /session/<modulo>`. O `publicacao_id` da resposta tem de ser igual à `geracao`.
-5. Fazer a leitura inteira na mesma sessão.
-6. Antes de entregar, conferir a `geracao`. Se mudou, **descartar** e refazer.
-7. Soltar a trava.
+5. Fazer a leitura inteira na mesma sessão. **Antes de cada pedido ao SIAA,** conferir se o tempo máximo dele cabe no prazo da trava. Um pedido que termina depois troca o aluno de quem pegou a vez em seguida, e a `geracao` não acusa ([COMPARACAO.md](COMPARACAO.md), seção 4).
+6. Antes de cada pedido e antes de entregar, conferir `geracao`, `ultima_queda` e `pode_iniciar`. Se algo mudou, a API saiu do ar ou um pedido ficou sem resposta, **descartar**. A reserva não volta a valer se a sessão voltar.
+7. Soltar a trava. **Se um pedido ficou sem resposta, a sessão espera 180 s antes do próximo uso:** o SIAA pode ainda estar processando e trocar o aluno. O valor é suposição.
 
 O consumidor nunca grava cookie, nunca abre login e nunca guarda o cookie depois da operação. O token e o cookie não podem aparecer em log.
 
@@ -80,7 +83,7 @@ O consumidor nunca grava cookie, nunca abre login e nunca guarda o cookie depois
 | Fase | Significa | O consumidor |
 |---|---|---|
 | `nenhuma` | normal | usa |
-| `drenando` | vai renovar esses módulos | não começa; termina o que está em curso |
+| `drenando` | (reservado: a versão em rascunho ainda não emite) vai renovar esses módulos | não começa; termina o que está em curso |
 | `em_curso` | o executor está usando a sessão | não toca nos módulos listados |
 
 - A drenagem dura no máximo **30 s**. Passado o prazo, a renovação segue: ela não pode depender do painel.
