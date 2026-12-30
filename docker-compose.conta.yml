@@ -1,0 +1,98 @@
+# API de UMA conta adicional do SIAA. Opcional e desligada: sem COMPOSE_PROFILES=conta nenhum contêiner é criado.
+# Não crie este serviço antes de ter a segunda conta. Procedimento em docs/CONTAS-SIAA.md.
+# Mesmos serviços da principal, com cookies, token, agenda, limites de login e alertas próprios. Nenhuma porta publicada:
+# o acesso é pela rede interna ou por um domínio HTTPS do proxy.
+name: siaa-conta-${SIAA_CONTA_ID:-adicional}
+
+services:
+  keepalive:
+    profiles: ["conta"]
+    build: .
+    # Dormente até SIAA_CONTA_ATIVA=1: conta desativada não gera ping nem alerta.
+    command: ["python", "-m", "src.contas", "rodar", "src.session_keepalive", "--interval", "180", "--modo", "jsf"]
+    environment:
+      - SIAA_CONTA_ATIVA=${SIAA_CONTA_ATIVA:-0}
+      # Renovação (PRs #43/#45): desligadas por padrão (0). Ligar só na ordem do checkpoint.
+      - SIAA_RENOVACAO_REPETICAO=${SIAA_RENOVACAO_REPETICAO:-0}
+      - SIAA_RENOVACAO_PRIORIDADE_ACADEMICO=${SIAA_RENOVACAO_PRIORIDADE_ACADEMICO:-0}
+      - SIAA_RENOVACAO_ABERTURA=${SIAA_RENOVACAO_ABERTURA:-0}
+      - SIAA_RENOVACAO_REPETICAO_TECNICA=${SIAA_RENOVACAO_REPETICAO_TECNICA:-0}
+      - SIAA_RENOVACAO_CLASSIFICACAO_TECNICA=${SIAA_RENOVACAO_CLASSIFICACAO_TECNICA:-0}
+      - SIAA_RENOVACAO_TECNICA_UMA_POR_DIA=${SIAA_RENOVACAO_TECNICA_UMA_POR_DIA:-0}
+      - SIAA_KEEPALIVE_ESPACAMENTO=${SIAA_KEEPALIVE_ESPACAMENTO:-0}
+      - SIAA_RENOVACAO_INSCRICOES=${SIAA_RENOVACAO_INSCRICOES:-0}
+      # Prazos C (#120): desligada por padrão (0). Ligar na API antes do executor.
+      - SIAA_RENOVACAO_PRAZOS_C=${SIAA_RENOVACAO_PRAZOS_C:-0}
+      # Extensão F (#122): desligada por padrão (0). Ligar na API antes do executor.
+      - SIAA_RENOVACAO_EXTENSAO_VM=${SIAA_RENOVACAO_EXTENSAO_VM:-0}
+    restart: unless-stopped
+    volumes:
+      - cookies:/app/cookies
+
+  session-api:
+    profiles: ["conta"]
+    build: .
+    command: ["python", "-m", "src.session_service"]
+    environment:
+      - SIAA_SESSION_TOKEN=${SIAA_SESSION_TOKEN:-}
+      - SIAA_CONTA_ID=${SIAA_CONTA_ID:-}
+      # Código da conta, igual em instâncias da mesma conta. Vazio = o próprio SIAA_CONTA_ID.
+      - SIAA_GRUPO_CONTA=${SIAA_GRUPO_CONTA:-}
+      # Renovação (PRs #43/#45/#46): desligadas por padrão (0).
+      - SIAA_RENOVACAO_REPETICAO=${SIAA_RENOVACAO_REPETICAO:-0}
+      - SIAA_RENOVACAO_PRIORIDADE_ACADEMICO=${SIAA_RENOVACAO_PRIORIDADE_ACADEMICO:-0}
+      - SIAA_RENOVACAO_ABERTURA=${SIAA_RENOVACAO_ABERTURA:-0}
+      - SIAA_RENOVACAO_REPETICAO_TECNICA=${SIAA_RENOVACAO_REPETICAO_TECNICA:-0}
+      - SIAA_RENOVACAO_CLASSIFICACAO_TECNICA=${SIAA_RENOVACAO_CLASSIFICACAO_TECNICA:-0}
+      - SIAA_RENOVACAO_TECNICA_UMA_POR_DIA=${SIAA_RENOVACAO_TECNICA_UMA_POR_DIA:-0}
+      - SIAA_KEEPALIVE_ESPACAMENTO=${SIAA_KEEPALIVE_ESPACAMENTO:-0}
+      - SIAA_RENOVACAO_INSCRICOES=${SIAA_RENOVACAO_INSCRICOES:-0}
+      # Prazos C (#120): desligada por padrão (0). Ligar na API antes do executor.
+      - SIAA_RENOVACAO_PRAZOS_C=${SIAA_RENOVACAO_PRAZOS_C:-0}
+      # Extensão F (#122): desligada por padrão (0). Ligar na API antes do executor.
+      - SIAA_RENOVACAO_EXTENSAO_VM=${SIAA_RENOVACAO_EXTENSAO_VM:-0}
+    restart: unless-stopped
+    expose:
+      - "5056"
+    volumes:
+      - cookies:/app/cookies
+    networks:
+      default: {}
+      easypanel:
+        aliases:
+          - siaa-${SIAA_CONTA_ID:-adicional}-session-api
+
+  alertas:
+    profiles: ["conta"]
+    build: .
+    # Dormente até SIAA_CONTA_ATIVA=1: conta desativada não gera ping nem alerta.
+    command: ["python", "-m", "src.contas", "rodar", "src.alertas"]
+    environment:
+      - SIAA_CONTA_ATIVA=${SIAA_CONTA_ATIVA:-0}
+      # Só avalia e grava cookies/alertas_estado.json; o painel lê via GET /alertas (session-api).
+      - SIAA_ALERTA_EXECUTOR_MAX_S=${SIAA_ALERTA_EXECUTOR_MAX_S:-180}
+      - SIAA_ALERTA_KEEPALIVE_MAX_S=${SIAA_ALERTA_KEEPALIVE_MAX_S:-300}
+      - SIAA_ALERTAS_INTERVALO_S=${SIAA_ALERTAS_INTERVALO_S:-60}
+      # Alertas cientes da política de repetição (PR #46): desligada por padrão (0).
+      - SIAA_RENOVACAO_REPETICAO=${SIAA_RENOVACAO_REPETICAO:-0}
+      - SIAA_RENOVACAO_PRIORIDADE_ACADEMICO=${SIAA_RENOVACAO_PRIORIDADE_ACADEMICO:-0}
+      - SIAA_RENOVACAO_ABERTURA=${SIAA_RENOVACAO_ABERTURA:-0}
+      - SIAA_RENOVACAO_REPETICAO_TECNICA=${SIAA_RENOVACAO_REPETICAO_TECNICA:-0}
+      - SIAA_RENOVACAO_CLASSIFICACAO_TECNICA=${SIAA_RENOVACAO_CLASSIFICACAO_TECNICA:-0}
+      - SIAA_RENOVACAO_TECNICA_UMA_POR_DIA=${SIAA_RENOVACAO_TECNICA_UMA_POR_DIA:-0}
+      - SIAA_RENOVACAO_INSCRICOES=${SIAA_RENOVACAO_INSCRICOES:-0}
+      # Prazos C (#120): desligada por padrão (0). Ligar na API antes do executor.
+      - SIAA_RENOVACAO_PRAZOS_C=${SIAA_RENOVACAO_PRAZOS_C:-0}
+      # Extensão F (#122): desligada por padrão (0). Ligar na API antes do executor.
+      - SIAA_RENOVACAO_EXTENSAO_VM=${SIAA_RENOVACAO_EXTENSAO_VM:-0}
+    restart: unless-stopped
+    volumes:
+      - cookies:/app/cookies
+
+volumes:
+  cookies:
+
+networks:
+  easypanel:
+    external: true
+    name: easypanel

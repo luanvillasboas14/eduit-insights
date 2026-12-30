@@ -586,6 +586,88 @@ def renovacao_executor_interrompida(execucao_id: str):
 
 
 # ---------------------------------------------------------------------------
+# Contas (docs/CONTAS-SIAA.md)
+# ---------------------------------------------------------------------------
+
+@app.route("/sessao/estado", methods=["GET"])
+def sessao_estado():
+    """Estado desta conta para quem consome. Só leitura; sem cookie, conta ou dado de aluno."""
+    err = _check_auth()
+    if err:
+        return err
+    from src import contas
+
+    return jsonify(contas.estado_local())
+
+
+def _contas(chamada, sucesso: int = 200):
+    """Rotas do gestor. Com ``SIAA_GESTOR_CONTAS`` diferente de 1 (padrão) elas não existem."""
+    from src import contas
+
+    if not contas.gestor_ativo():
+        return jsonify({"error": "nao encontrado"}), 404
+    err = _check_auth()
+    if err:
+        return err
+    try:
+        return jsonify(chamada(contas.gestor())), sucesso
+    except contas.Recusa as exc:
+        return jsonify({"error": exc.motivo}), exc.http
+
+
+def _campos(*permitidos) -> dict:
+    from src import contas
+
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict) or set(d) - set(permitidos):
+        raise contas.Recusa("corpo_invalido", 400)
+    return d
+
+
+@app.route("/contas", methods=["GET"])
+def contas_resumo():
+    return _contas(lambda g: g.resumo())
+
+
+@app.route("/contas/reservas", methods=["POST"])
+def contas_reservar():
+    def chamada(g):
+        d = _campos("modulos", "segundos", "conta")
+        return g.reservar(d.get("modulos"), d.get("segundos", 90), d.get("conta"))
+
+    return _contas(chamada, 201)
+
+
+@app.route("/contas/reservas/<reserva>/cookie/<modulo>", methods=["GET"])
+def contas_cookie(reserva: str, modulo: str):
+    return _contas(lambda g: g.cookie(reserva, modulo))
+
+
+@app.route("/contas/reservas/<reserva>/pedido", methods=["POST"])
+def contas_pedido(reserva: str):
+    return _contas(lambda g: g.pedido(reserva, _campos("limite_s").get("limite_s")))
+
+
+@app.route("/contas/reservas/<reserva>/resposta", methods=["POST"])
+def contas_resposta(reserva: str):
+    def chamada(g):
+        d = _campos("pedido", "resultado")
+        return g.resposta(reserva, d.get("pedido"), d.get("resultado"))
+
+    return _contas(chamada)
+
+
+@app.route("/contas/reservas/<reserva>/entregar", methods=["POST"])
+def contas_entregar(reserva: str):
+    return _contas(lambda g: g.entregar(reserva))
+
+
+@app.route("/contas/reservas/<reserva>", methods=["DELETE"])
+def contas_liberar(reserva: str):
+    return _contas(lambda g: g.liberar(reserva))
+
+
+# ---------------------------------------------------------------------------
 # Página de semeadura manual
 # ---------------------------------------------------------------------------
 

@@ -25,6 +25,8 @@ services:
     command: ["python", "-m", "src.session_service"]
     environment:
       - SIAA_SESSION_TOKEN=${SIAA_SESSION_TOKEN:-}
+      # Reserva de contas (docs/CONTAS-SIAA.md): desligada por padrão (0). Sem ela, /contas não existe.
+      - SIAA_GESTOR_CONTAS=${SIAA_GESTOR_CONTAS:-0}
       # Renovação (PRs #43/#45/#46): desligadas por padrão (0).
       - SIAA_RENOVACAO_REPETICAO=${SIAA_RENOVACAO_REPETICAO:-0}
       - SIAA_RENOVACAO_PRIORIDADE_ACADEMICO=${SIAA_RENOVACAO_PRIORIDADE_ACADEMICO:-0}
