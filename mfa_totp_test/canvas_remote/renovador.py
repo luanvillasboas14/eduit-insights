@@ -178,12 +178,18 @@ def id_execucao_valido(valor) -> bool:
 
 
 def url_api() -> str:
-    """A mesma URL de produção permitida para a publicação. Não há outra fonte."""
+    """A mesma URL de produção permitida para a publicação. Conta adicional: só o destino próprio dela."""
+    from canvas_remote import conta
     from canvas_remote.prova_sessao import (
         _URL_PRODUCAO_PUBLICACAO,
         urls_de_publicacao_permitidas,
     )
 
+    if conta.adicional():
+        destino = conta.destino_publicacao()
+        if not destino:
+            raise RuntimeError("destino da conta adicional ausente")
+        return destino
     if _URL_PRODUCAO_PUBLICACAO not in urls_de_publicacao_permitidas():
         raise RuntimeError("url de producao recusada")
     return _URL_PRODUCAO_PUBLICACAO
@@ -984,6 +990,7 @@ class Dependencias:
     diretorio: Path
     executor_id: str
     trava_livre: Callable[[], bool] = trava_prova_livre
+    vez: object | None = None  # canvas_remote.conta.Vez; None = um executor só, como sempre
     iniciar: Callable | None = None  # (argv, env) -> processo tipo Popen
     env_base: dict | None = None
     agora: Callable[[], float] = time.monotonic
@@ -1116,9 +1123,22 @@ class Renovador:
 
     # -- um ciclo ----------------------------------------------------------------------
     def ciclo(self) -> str:
+        if self.dep.vez is None:
+            return self._ciclo(True)
+        with self.dep.vez.pedir_trabalho() as minha_vez:
+            return self._ciclo(minha_vez)
+
+    def _executar_na_vez(self, *args, **kw) -> str:
+        if self.dep.vez is None:
+            return self.executar(*args, **kw)
+        with self.dep.vez.renovando():
+            return self.executar(*args, **kw)
+
+    def _ciclo(self, minha_vez: bool) -> str:
         if not self.resolver_pendente():
             return "pendente"
-        livre = bool(self.dep.trava_livre())
+        # Sem a vez, o executor continua dando sinal à API, mas como ocupado: ela não atribui nada.
+        livre = bool(self.dep.trava_livre()) and minha_vez
         resposta = self.dep.api.sondar(self.dep.executor_id, livre)
         if resposta is None:
             return "api_indisponivel"
@@ -1146,10 +1166,10 @@ class Renovador:
         oferta = resposta.get("classificacao_tecnica") is True and classificacao_tecnica_ativa()
         extra = {"oferta_tecnica": True} if oferta else {}
         if extensao is not None:
-            return self.executar(execucao_id, modulos, perfil, extensao_max=extensao, **extra)
+            return self._executar_na_vez(execucao_id, modulos, perfil, extensao_max=extensao, **extra)
         if perfil is PERFIL_A:
-            return self.executar(execucao_id, modulos, **extra)
-        return self.executar(execucao_id, modulos, perfil, **extra)
+            return self._executar_na_vez(execucao_id, modulos, **extra)
+        return self._executar_na_vez(execucao_id, modulos, perfil, **extra)
 
     def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None, perfil: Perfil = PERFIL_A,
                  *, extensao_max: int | None = None, oferta_tecnica: bool = False) -> str:
@@ -1484,6 +1504,12 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get("SIAA_RENOVACAO", "").strip() != "1":
         _log("desligado (SIAA_RENOVACAO diferente de 1)")
         return 0
+    from canvas_remote import conta
+
+    motivo = conta.recusa()
+    if motivo:
+        _log(f"recusa {motivo}")
+        return 2
     try:
         base = url_api()
     except RuntimeError:
@@ -1496,7 +1522,8 @@ def main(argv: list[str] | None = None) -> int:
     diretorio = diretorio_renovacao()
     diretorio.mkdir(parents=True, exist_ok=True)
     renovador = Renovador(
-        Dependencias(api=ApiRenovacao(base, token), diretorio=diretorio, executor_id=id_executor(diretorio))
+        Dependencias(api=ApiRenovacao(base, token), diretorio=diretorio, executor_id=id_executor(diretorio),
+                     vez=conta.vez_do_ambiente(_log))
     )
 
     def ao_sinal(_numero, _quadro) -> None:

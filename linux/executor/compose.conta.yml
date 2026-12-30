@@ -1,0 +1,58 @@
+# Executor de UMA conta adicional. Opcional e desligado: sem COMPOSE_PROFILES=conta nenhum contêiner é criado.
+# Não crie este serviço antes de ter a segunda conta. Procedimento em linux/executor/CONTAS.md.
+# Outra conta = outro serviço, com outro SIAA_CONTA_ID, outra pasta de segredos e outra porta. O principal continua em compose.yml.
+name: siaa-executor-${SIAA_CONTA_ID:-adicional}
+
+services:
+  executor-conta:
+    profiles: ["conta"]
+    build:
+      context: ../..
+      dockerfile: linux/executor/Dockerfile
+    init: true
+    shm_size: 1gb
+    restart: unless-stopped
+    labels:
+      keep: "true"
+    stop_grace_period: 45s
+    # A principal tem preferência: esta conta não toma o servidor inteiro. Medido na renovação: até 2,06 GB e 1,77 núcleo.
+    cpus: 2.0
+    mem_limit: 3g
+    environment:
+      SIAA_EXECUTOR_ADICIONAL: "1"
+      SIAA_CONTA_ID: ${SIAA_CONTA_ID:-}
+      # Dormente até valer 1 E os arquivos de /segredos conferirem.
+      SIAA_CONTA_ATIVA: ${SIAA_CONTA_ATIVA:-0}
+      # Mesmo servidor da principal: /vez. Outra VPS: vazio.
+      SIAA_VEZ_DIR: ${SIAA_VEZ_DIR:-/vez}
+      # A publicação continua 0 no serviço. O destino vem de /segredos/destino_publicacao, nunca daqui.
+      SIAA_SESSION_PUBLISH: "0"
+      SIAA_RENOVACAO: ${SIAA_RENOVACAO:-}
+      SIAA_RECONEXAO_WINDOWS_APP: ${SIAA_RECONEXAO_WINDOWS_APP:-}
+      SIAA_REDE_CONFIRMACAO_LENTA: ${SIAA_REDE_CONFIRMACAO_LENTA:-}
+      SIAA_RENOVACAO_CLASSIFICACAO_TECNICA: ${SIAA_RENOVACAO_CLASSIFICACAO_TECNICA:-}
+      SIAA_OCR_UMA_THREAD: ${SIAA_OCR_UMA_THREAD:-}
+      SIAA_RENOVACAO_PRAZOS_C: ${SIAA_RENOVACAO_PRAZOS_C:-}
+      SIAA_RENOVACAO_EXTENSAO_VM: ${SIAA_RENOVACAO_EXTENSAO_VM:-}
+      SIAA_AVD_URL: ${SIAA_AVD_URL:-}
+      SIAA_LOGIN_ACCOUNT: ${SIAA_LOGIN_ACCOUNT:-}
+      SIAA_STATE_DIR: /estado
+      SIAA_PROFILE_DIR: /perfil
+      SIAA_SECRET_DIR: /segredos
+      DISPLAY: ":99"
+    volumes:
+      - conta_perfil:/perfil
+      - conta_estado:/estado
+      - /var/lib/siaa-contas/${SIAA_CONTA_ID:-nao-configurada}/segredos:/segredos:ro
+      - /var/lib/siaa-vez:/vez
+    ports:
+      - "127.0.0.1:${SIAA_CONTA_NOVNC:-6081}:6080"
+
+networks:
+  default:
+    labels:
+      keep: "true"
+
+volumes:
+  conta_perfil:
+  conta_estado:
