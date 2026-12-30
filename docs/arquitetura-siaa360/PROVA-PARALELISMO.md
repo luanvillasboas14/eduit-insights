@@ -110,8 +110,22 @@ Também param a prova: tela de login, redirecionamento, erro do SIAA, geração 
 ```
 
 3. `python prova_paralela.py conferir --autorizacao A.json --alunos P.json` não consulta nada; só lista o que falta.
-4. `python prova_paralela.py real --autorizacao A.json --alunos P.json --registro R.jsonl` pede uma frase digitada no terminal. Sem pessoa no terminal, não roda. O piloto e a completa pedem também `--anterior`, com o registro da etapa anterior.
+4. `python prova_paralela.py real --autorizacao A.json --alunos P.json --registro R.jsonl` pede uma frase digitada no terminal. Sem pessoa no terminal, não roda. O piloto e a completa pedem também `--anterior`, com o registro inteiro da etapa anterior. Cada autorização serve **uma vez** (fica marcada em `A.json.usada`) e cada prova usa um registro novo.
 5. Apagar o arquivo de alunos no fim.
+
+### O que a etapa anterior precisa provar
+O programa lê o registro inteiro e recusa se faltar qualquer item:
+
+| Item | Exigência |
+|---|---|
+| Origem | `real`. **Ensaio simulado nunca autoriza uma etapa real** |
+| Plano | a etapa imediatamente anterior, com todos os pares válidos |
+| Commit | o mesmo da nova autorização. Mudou o código, volta à primeira etapa |
+| Data | entre 60 min e 7 dias atrás; os 60 min são a observação dos dois módulos |
+| Empresa | devolvida e conferida; nenhum pedido sem resposta |
+| Arquivo | uma prova só, inteira, sem corte ou edição |
+
+A origem não é declarada por quem chama: o programa só aceita `real` com o cliente e o vigia de verdade. A conferência do arquivo protege contra engano, não contra falsificação de propósito; quem barra isso é a pessoa que autoriza.
 
 **O programa não consegue conferir** se a fila está mesmo pausada: isso depende da frente do painel. Se alguém consultar no meio, a diferença aparece e a prova para.
 

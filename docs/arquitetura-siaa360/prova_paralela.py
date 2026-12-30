@@ -273,10 +273,14 @@ def plano(nome, ids, presencial=None):
 # ensaio: 88, 339 e 1.765 pedidos; a folga permite refazer um bloco. "janela": tempo autorizado mínimo para começar
 LIMITES = {"par": {"pedidos": 200, "segundos": 1500, "bloco": 1, "janela": 1200, "pessoas": 2, "antes": None}, "piloto": {"pedidos": 700, "segundos": 1800, "bloco": 5, "janela": 1800, "pessoas": 2, "antes": "par"},
            "completa": {"pedidos": 2600, "segundos": 7200, "bloco": 6, "janela": 5400, "pessoas": 4, "antes": "piloto"}}
+PARES = {"par": 1, "piloto": 5, "completa": 35}
 
 class Prova:
-    def __init__(self, pessoas, vigia, cliente, registro, nome="piloto", relogio=time.monotonic, dormir=time.sleep, agora=lambda: datetime.now(timezone.utc), esperar_ping=True, restante=lambda: float("inf")):
-        """``restante``: segundos que ainda faltam da autorização. É perguntado antes de CADA pedido."""
+    def __init__(self, pessoas, vigia, cliente, registro, nome="piloto", relogio=time.monotonic, dormir=time.sleep, agora=lambda: datetime.now(timezone.utc), esperar_ping=True, restante=lambda: float("inf"), origem="simulada", commit=None, autorizacao=None):
+        """``restante``: segundos que ainda faltam da autorização. É perguntado antes de CADA pedido.
+        ``origem``: "real" só com o cliente e o vigia de verdade; qualquer ensaio é "simulada", mesmo que ninguém diga."""
+        if origem != "simulada" and not (origem == "real" and cliente is Cliente and type(vigia) is Vigia and commit and autorizacao): raise ValueError("origem real so com cliente, vigia, commit e autorizacao de verdade")
+        self.quem = {"origem": origem, "commit": commit, "autorizacao": autorizacao}
         self.P = {p["id"]: p for p in pessoas}; self.vigia, self.cliente, self.reg, self.nome = vigia, cliente, registro, nome
         self.rel, self.dormir, self.agora, self.esperar_ping, self.lim = relogio, dormir, agora, esperar_ping, LIMITES[nome]
         pres = next((p["id"] for p in pessoas if any(m.get("presencial") for m in p["matriculas"])), None)
@@ -391,7 +395,7 @@ class Prova:
         r = dm.resumo(self.vereditos); self.reg({"etapa": "bloco", "bloco": k, "validos": r["validos"], "faltam": len(self.fila)})
         if r["parar"]: raise Parar(next(x for x in self.vereditos if x not in dm.CONTINUAM))
     def rodar(self):
-        motivo = None
+        motivo = None; self.reg({"etapa": "inicio", "plano": self.nome, **self.quem, "hora": self._hora_utc()})
         try:
             base = self.vigia.foto(); self._confere(base, base); k = 0
             if self.nome != "par": self.preparar()
@@ -404,8 +408,9 @@ class Prova:
         r = dm.resumo(self.vereditos); cobriu = all(self.cobertura[f"{a}_x_{b}"] for a, b in ((SS,) if self.nome == "par" else (SS, SL, LS)))
         res = "reprovada" if motivo in ("mistura", "associacao", "divergente", "detalhe_de_outro_titulo") else "aprovada" if motivo is None and voltou and r["validos"] == self.total and cobriu else "inconclusiva"
         fim = {"etapa": "fim", "plano": self.nome, "resultado": res, "motivo": motivo, "pares_validos": r["validos"], "pares_previstos": self.total, "teto_95": r["teto_95"] and round(r["teto_95"], 3),
-               "simultaneos": dict(self.cobertura), "pedidos": self.n, "segundos": round(self.rel() - self.t0), "empresa_restaurada": voltou, "pedido_sem_resposta": self.incerto}
-        self.reg(fim); return fim
+               "simultaneos": dict(self.cobertura), "pedidos": self.n, "segundos": round(self.rel() - self.t0), "empresa_restaurada": voltou, "pedido_sem_resposta": self.incerto, **self.quem, "hora": self._hora_utc()}
+        return self.reg.fechar(fim)
+    def _hora_utc(self): return self.agora().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     def devolver_empresa(self, motivo):
         """True se nada foi trocado ou se a empresa original voltou, conferida na tela. Só com a mesma sessão e dentro da autorização."""
         if self.empresa is None: return True
@@ -420,17 +425,21 @@ def _hora(t): return datetime.fromisoformat(t.replace("Z", "+00:00")) if t else 
 
 # ---------------------------------------------------------------- registro e autorização
 PERMITIDAS = {"etapa", "prova", "academico", "financeiro", "vereditos", "simultaneos", "pedidos", "lentidao_maxima", "erros", "pessoas", "titulos", "telas_em_que_a_troca_nao_apareceria", "bloco", "descartado",
-              "validos", "faltam", "plano", "resultado", "motivo", "pares_validos", "pares_previstos", "teto_95", "segundos", "empresa_restaurada", "pedido_sem_resposta"}
+              "validos", "faltam", "plano", "resultado", "motivo", "pares_validos", "pares_previstos", "teto_95", "segundos", "empresa_restaurada", "pedido_sem_resposta", "origem", "commit", "autorizacao", "hora", "linhas", "conferencia"}
+FORMATO = {"commit": r"[0-9a-f]{40}", "autorizacao": r"[0-9a-f]{64}", "conferencia": r"[0-9a-f]{64}", "hora": r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"}   # os únicos textos fora da regra geral
 class Registro:
-    """Só chaves conhecidas; todo texto tem de ser código em minúsculas. Qualquer outra coisa é erro, não linha."""
-    def __init__(self, arquivo=None, tela=print): self.f, self.tela, self.linhas = arquivo, tela, []
+    """Só chaves conhecidas; todo texto tem de ser código em minúsculas. Qualquer outra coisa é erro, não linha.
+    A última linha leva a contagem e o resumo das anteriores: arquivo cortado, juntado ou editado por engano não serve de evidência."""
+    def __init__(self, arquivo=None, tela=print): self.f, self.tela, self.linhas, self.h = arquivo, tela, [], hashlib.sha256()
+    def fechar(self, fim): fim = {**fim, "linhas": len(self.linhas), "conferencia": self._resumo(fim)}; self(fim); return fim
+    def _resumo(self, fim): h = self.h.copy(); h.update(json.dumps(fim, ensure_ascii=False).encode()); return h.hexdigest()
     def _limpo(self, v):
         if v is None or isinstance(v, (bool, int, float)): return True
         if isinstance(v, str): return bool(re.fullmatch(r"p\d{1,2}|(?!.*\d{4})[A-Za-z0-9_]{1,50}", v))
         return isinstance(v, dict) and all(self._limpo(k) and self._limpo(x) for k, x in v.items())
     def __call__(self, d):
-        if set(d) - PERMITIDAS or not self._limpo(d): raise ValueError("registro com conteudo nao permitido")
-        ln = json.dumps(d, ensure_ascii=False); self.linhas.append(d); self.tela(ln)
+        if set(d) - PERMITIDAS or not self._limpo({k: v for k, v in d.items() if k not in FORMATO}) or not all(d.get(k) is None or re.fullmatch(f, str(d[k])) for k, f in FORMATO.items()): raise ValueError("registro com conteudo nao permitido")
+        ln = json.dumps(d, ensure_ascii=False); self.linhas.append(d); self.h.update((ln + "\n").encode()); self.tela(ln)
         if self.f:
             with open(self.f, "a", encoding="utf-8") as f: f.write(ln + "\n")
 
@@ -456,8 +465,33 @@ class Permissao:
     def __call__(self):
         try: return restante(self.a, self.agora()) if self.f.read_bytes() == self.b else 0
         except OSError: return 0
+EVIDENCIA_DIAS, OBSERVACAO_MIN = 7, 60
+def conferir_evidencia(texto, plano, commit, agora):
+    """Impedimentos do registro da etapa anterior, lido inteiro. Só serve prova REAL, do mesmo commit, recente, aprovada e com a empresa devolvida.
+    Protege contra engano; quem quiser falsificar o arquivo consegue. A barreira contra isso é a pessoa que autoriza."""
+    if not isinstance(texto, str): return ["registro da etapa anterior ausente"]
+    try: L = [json.loads(x) for x in texto.splitlines()]; ini, fim = L[0], L[-1]; corpo = {k: v for k, v in fim.items() if k not in ("linhas", "conferencia")}
+    except (ValueError, IndexError, AttributeError): return ["registro da etapa anterior ilegivel"]
+    if not all(isinstance(x, dict) for x in L) or [x.get("etapa") for x in L].count("inicio") != 1 or ini.get("etapa") != "inicio" or [x.get("etapa") for x in L].count("fim") != 1 or fim.get("etapa") != "fim": return ["o registro anterior precisa ter uma prova inteira, e so uma"]
+    e = []
+    if any(x.get("origem") != "real" for x in (ini, fim)): e.append("a etapa anterior foi simulada: so vale prova real")
+    h = hashlib.sha256("".join(x + "\n" for x in texto.splitlines()[:-1]).encode()); h.update(json.dumps(corpo, ensure_ascii=False).encode())
+    if fim.get("linhas") != len(L) - 1 or fim.get("conferencia") != h.hexdigest(): e.append("registro anterior cortado ou alterado")
+    if any(ini.get(k) != fim.get(k) for k in ("plano", "origem", "commit", "autorizacao")) or not re.fullmatch(FORMATO["autorizacao"], str(fim.get("autorizacao"))): e.append("inicio e fim do registro anterior nao combinam")
+    if fim.get("plano") != plano: e.append(f"exige a etapa anterior ({plano})")
+    if not commit or fim.get("commit") != commit: e.append("a etapa anterior rodou com outro commit")
+    try: a, b = (datetime.strptime(x["hora"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) for x in (ini, fim))
+    except (KeyError, TypeError, ValueError): e.append("hora da etapa anterior invalida")
+    else:
+        if not a <= b <= agora: e.append("hora da etapa anterior invalida")
+        elif agora - b > timedelta(days=EVIDENCIA_DIAS): e.append(f"a etapa anterior tem mais de {EVIDENCIA_DIAS} dias")
+        elif agora - b < timedelta(minutes=OBSERVACAO_MIN): e.append(f"faltam os {OBSERVACAO_MIN} minutos de observacao depois da etapa anterior")
+    n = PARES.get(plano)
+    if fim.get("resultado") != "aprovada" or fim.get("motivo") is not None or fim.get("pedido_sem_resposta") is not False or not (fim.get("pares_validos") == fim.get("pares_previstos") == n): e.append("a etapa anterior nao foi aprovada por inteiro")
+    if fim.get("empresa_restaurada") is not True: e.append("a etapa anterior nao devolveu a empresa")
+    return e
 def conferir_autorizacao(a, agora, commit, limpo, anterior=None):
-    """Lista de impedimentos. Vazia = pode. ``agora`` no horário de Brasília."""
+    """Lista de impedimentos. Vazia = pode. ``agora`` no horário de Brasília. ``anterior``: o texto inteiro do registro da etapa anterior."""
     e = []; campos = {"plano", "data", "inicio", "fim", "commit", "autorizado_por", "fila_do_painel_pausada", "insights_api_sem_uso", "acompanhante_presente"}
     if set(a) != campos: return ["campos da autorizacao diferentes do esperado"]
     if a["plano"] not in LIMITES: e.append("plano desconhecido")
@@ -470,8 +504,7 @@ def conferir_autorizacao(a, agora, commit, limpo, anterior=None):
     if not str(a["autorizado_por"]).strip(): e.append("sem responsavel")
     e += [f"{k} nao confirmado" for k in ("fila_do_painel_pausada", "insights_api_sem_uso", "acompanhante_presente") if a[k] is not True]
     quer = LIMITES.get(a["plano"], {}).get("antes")
-    if quer and not (anterior and anterior.get("etapa") == "fim" and anterior.get("plano") == quer and anterior.get("resultado") == "aprovada" and anterior.get("empresa_restaurada") is True):
-        e.append(f"exige a etapa anterior ({quer}) aprovada e com a empresa restaurada")
+    if quer: e += conferir_evidencia(anterior, quer, commit, agora)
     return e
 def _git(*a): return subprocess.run(["git", "-C", str(RAIZ), *a], capture_output=True, text=True).stdout.strip()
 def fora_do_repositorio(f): return subprocess.run(["git", "-C", str(Path(f).resolve().parent), "rev-parse"], capture_output=True).returncode != 0
@@ -486,17 +519,23 @@ def main(argv=None):
         fim = siaa_simulado.ensaiar(a.plano, a.defeito, Registro(a.registro)); return 0 if fim["resultado"] == "aprovada" else 1
     if not a.autorizacao or not a.alunos: print("faltam --autorizacao e --alunos"); return 2
     aut, ps = (json.loads(Path(f).read_text(encoding="utf-8")) for f in (a.autorizacao, a.alunos)); br = datetime.now(timezone(timedelta(hours=-3)))
-    ant = json.loads(Path(a.anterior).read_text(encoding="utf-8").splitlines()[-1]) if a.anterior else None
+    ant = Path(a.anterior).read_text(encoding="utf-8") if a.anterior else None; usada = Path(a.autorizacao + ".usada")
     e = conferir_autorizacao(aut, br, _git("rev-parse", "HEAD"), _git("status", "--porcelain", "--untracked-files=no") == "", ant)
     e += conferir_pessoas(ps, aut["plano"]) if aut.get("plano") in LIMITES else []
     if not fora_do_repositorio(a.alunos): e.append("o arquivo de alunos nao pode ficar dentro de um repositorio")
+    if usada.exists(): e.append("autorizacao ja usada: cada prova precisa de uma nova")
+    if a.registro and Path(a.registro).exists(): e.append("o registro ja existe: use um arquivo novo")
     if not (os.environ.get("SIAA_SESSION_URL") and os.environ.get("SIAA_SESSION_TOKEN")): e.append("sem SIAA_SESSION_URL ou SIAA_SESSION_TOKEN")
     if e: print("NAO AUTORIZADO:"); [print(" -", x) for x in e]; return 2
     if a.modo == "conferir": print("Autorizacao em ordem. Nada foi consultado."); return 0
     if not a.registro: print("falta --registro"); return 2
     frase = f"AUTORIZO {aut['plano'].upper()} {aut['data']}"
     if not sys.stdin.isatty() or input(f"Prova REAL, so leitura. Digite {frase}: ").strip() != frase: print("Cancelado. Nada foi consultado."); return 2
-    fim = Prova(ps, Vigia(os.environ["SIAA_SESSION_URL"], os.environ["SIAA_SESSION_TOKEN"]), Cliente, Registro(a.registro), aut["plano"], restante=Permissao(a.autorizacao)).rodar()
+    perm = Permissao(a.autorizacao)
+    if perm.a != aut: print("A autorizacao mudou. Nada foi consultado."); return 2
+    try: usada.touch(exist_ok=False)      # antes de tudo: dois terminais nao rodam com a mesma autorizacao
+    except OSError: print("Autorizacao ja usada. Nada foi consultado."); return 2
+    fim = Prova(ps, Vigia(os.environ["SIAA_SESSION_URL"], os.environ["SIAA_SESSION_TOKEN"]), Cliente, Registro(a.registro), aut["plano"], restante=perm, origem="real", commit=aut["commit"], autorizacao=hashlib.sha256(perm.b).hexdigest()).rodar()
     return 0 if fim["resultado"] == "aprovada" else 1
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8"); raise SystemExit(main())

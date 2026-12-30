@@ -107,18 +107,42 @@ class Limpa(unittest.TestCase):
 class Regras(unittest.TestCase):
     AG = datetime(2027, 1, 5, 14, 30, tzinfo=timezone(timedelta(hours=-3))); C = "a" * 40
     A = {"plano": "piloto", "data": "2027-01-05", "inicio": "14:00", "fim": "15:00", "commit": C, "autorizado_por": "responsavel", "fila_do_painel_pausada": True, "insights_api_sem_uso": True, "acompanhante_presente": True}
-    PAR = {"etapa": "fim", "plano": "par", "resultado": "aprovada", "empresa_restaurada": True}
-    def aut(self, limpo=True, anterior=PAR, agora=None, **k): return pp.conferir_autorizacao({**self.A, **k}, agora or self.AG, self.C, limpo, anterior)
+    def evidencia(self, plano="par", origem="real", commit=C, horas=2, ini=None, **k):
+        """Registro como o da prova real, sem ter havido prova: só para testar a conferência."""
+        g = pp.Registro(tela=lambda _: None); h = lambda m: (self.AG - timedelta(hours=horas) + timedelta(minutes=m)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"); q = {"origem": origem, "commit": commit, "autorizacao": "d" * 64}; n = pp.PARES[plano]
+        g({"etapa": "inicio", "plano": plano, **q, "hora": h(-5), **(ini or {})}); g.fechar({"etapa": "fim", "plano": plano, "resultado": "aprovada", "motivo": None, "pares_validos": n, "pares_previstos": n, "empresa_restaurada": True, "pedido_sem_resposta": False, **q, "hora": h(0), **k})
+        return "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in g.linhas)
+    def aut(self, limpo=True, anterior="", agora=None, **k):
+        if anterior == "": anterior = self.evidencia()
+        return pp.conferir_autorizacao({**self.A, **k}, agora or self.AG, self.C, limpo, anterior)
     def test_autorizacao(self):
         self.assertEqual(self.aut(), [])
         for k in ({"data": "2027-01-04"}, {"fim": "14:20"}, {"commit": "b" * 40}, {"limpo": False}, {"autorizado_por": " "}, {"fila_do_painel_pausada": "sim"}, {"insights_api_sem_uso": False}, {"acompanhante_presente": False}, {"plano": "outro"}, {"extra": 1}):
             with self.subTest(k): self.assertTrue(self.aut(**k))
         for h, m in ((7, 30), (8, 59), (23, 0)): self.assertTrue(self.aut(agora=self.AG.replace(hour=h, minute=m), inicio="00:00", fim="23:59"))
     def test_cada_etapa_exige_a_anterior(self):
-        P = {**self.PAR, "plano": "piloto"}; self.assertEqual(self.aut(plano="par", anterior=None), []); self.assertEqual(self.aut(plano="completa", fim="18:00", anterior=P), [])
-        for plano, ant in (("piloto", None), ("piloto", {**self.PAR, "resultado": "inconclusiva"}), ("piloto", {**self.PAR, "empresa_restaurada": False}), ("completa", self.PAR), ("completa", {**P, "empresa_restaurada": False}), ("completa", {k: v for k, v in P.items() if k != "empresa_restaurada"})):
+        E = self.evidencia; self.assertEqual(self.aut(plano="par", anterior=None), []); self.assertEqual(self.aut(plano="completa", fim="18:00", anterior=E("piloto")), [])
+        for plano, ant in (("piloto", None), ("piloto", E(resultado="inconclusiva")), ("piloto", E(empresa_restaurada=False)), ("completa", E()), ("completa", E("piloto", empresa_restaurada=False)), ("completa", E("piloto", empresa_restaurada=None)), ("piloto", json.loads(E().splitlines()[-1]))):
             with self.subTest(plano=plano, ant=ant): self.assertTrue(self.aut(plano=plano, fim="18:00", anterior=ant))
-    def test_janela_curta_nao_comeca(self): self.assertTrue(self.aut(fim="14:50")); self.assertTrue(self.aut(plano="completa", anterior={**self.PAR, "plano": "piloto"}, fim="15:30"))
+    def test_janela_curta_nao_comeca(self): self.assertTrue(self.aut(fim="14:50")); self.assertTrue(self.aut(plano="completa", anterior=self.evidencia("piloto"), fim="15:30"))
+    def test_evidencia_que_nao_serve(self):
+        E = self.evidencia; bom = E(); L = bom.splitlines(True); casos = {"simulada": E(origem="simulada"), "sem origem": E(origem=None), "so o inicio real": E(origem="simulada", ini={"origem": "real"}), "outro commit": E(commit="b" * 40), "sem commit": E(commit=None),
+            "velha": E(horas=24 * 8), "do futuro": E(horas=-1), "recente demais": E(horas=.5), "pares a menos": E("piloto", pares_validos=4), "com motivo": E(motivo="lentidao"), "pedido sem resposta": E(pedido_sem_resposta=True),
+            "vazia": "", "torta": "{", "lista": "[1]\n[2]", "so a ultima linha": L[-1], "sem a ultima": L[0], "duas provas": bom + bom, "simulada antes": E(origem="simulada") + bom, "editada": bom.replace('"pares_validos": 1', '"pares_validos": 1.0'), "linha a mais": L[0] + '{"etapa": "bloco"}\n' + L[1], "autorizacao diferente": E(ini={"autorizacao": "e" * 64})}
+        self.assertEqual(pp.conferir_evidencia(bom, "par", self.C, self.AG), [])
+        for nome, t in casos.items():
+            with self.subTest(nome): self.assertTrue(pp.conferir_evidencia(t, "piloto" if nome == "pares a menos" else "par", self.C, self.AG))
+    def test_ensaio_de_verdade_nunca_autoriza(self):
+        """Revisão do Codex: o resultado de ``simulado par`` liberava o piloto real."""
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as d: f = os.path.join(d, "r"); r = ss.ensaiar("par", registro=pp.Registro(f, lambda _: None)); t = open(f, encoding="utf-8").read()
+        self.assertEqual((r["resultado"], r["origem"]), ("aprovada", "simulada"))
+        e = pp.conferir_evidencia(t, "par", self.C, datetime.now(timezone.utc) + timedelta(hours=2)); self.assertIn("a etapa anterior foi simulada: so vale prova real", e); self.assertNotIn("registro anterior cortado ou alterado", e)
+        self.assertTrue(self.aut(anterior={k: v for k, v in r.items() if k[0] != "_"}))
+    def test_ensaio_nao_consegue_se_dizer_real(self):
+        q = dict(origem="real", commit=self.C, autorizacao="d" * 64); v = pp.Vigia("http://127.0.0.1:9", "x"); p = ss.pessoas(2)
+        for vigia, cliente, k in ((v, lambda *a: None, q), (object(), pp.Cliente, q), (v, pp.Cliente, {**q, "commit": None}), (v, pp.Cliente, {**q, "autorizacao": None}), (v, pp.Cliente, {**q, "origem": "outra"})): self.assertRaises(ValueError, pp.Prova, p, vigia, cliente, None, "par", **k)
+        self.assertRaises(ValueError, ss.ensaiar, "par", **q); self.assertEqual(pp.Prova(p, v, pp.Cliente, None, "par", **q).quem, q); self.assertEqual(pp.Prova(p, v, pp.Cliente, None, "par").quem["origem"], "simulada")
     def test_restante(self):
         r = lambda h, m, **k: pp.restante({**self.A, **k}, self.AG.replace(hour=h, minute=m)); self.assertEqual((r(14, 30), r(14, 59), r(15, 0), r(13, 59)), (1800, 60, 0, 0))
         self.assertEqual(r(21, 0, fim="23:30"), 3600); self.assertEqual(r(6, 0, inicio="05:00", fim="10:00"), 1800); self.assertEqual(r(7, 0, inicio="05:00", fim="10:00"), 0); self.assertEqual(pp.restante(self.A, self.AG + timedelta(days=1)), 0)
@@ -140,9 +164,20 @@ class Regras(unittest.TestCase):
             f = lambda n, x: (p := os.path.join(t, n), open(p, "w").write(json.dumps(x)))[0]; args = ["--autorizacao", f("a", self.A), "--alunos", f("p", ss.pessoas(2)), "--registro", os.path.join(t, "r")]; o = io.StringIO()
             with mock.patch.object(pp, "conferir_autorizacao", return_value=[]), mock.patch.object(pp, "Vigia") as v, mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", io.StringIO("AUTORIZO PILOTO 2027-01-05\n")), redirect_stdout(o):
                 self.assertEqual(pp.main(["conferir", *args]), 0); self.assertEqual(pp.main(["real", *args]), 2); v.assert_not_called(); self.assertFalse(os.path.exists(args[-1])); self.assertIn("Cancelado", o.getvalue())
+    def test_autorizacao_serve_uma_vez(self):
+        import os, tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            f = lambda n, x: (p := os.path.join(t, n), open(p, "w").write(json.dumps(x)))[0]; aut = {**self.A, "plano": "par"}; P = ss.pessoas(2); P[0]["matriculas"].pop(); args = ["--autorizacao", f("a", aut), "--alunos", f("p", P), "--registro", os.path.join(t, "r")]; o = io.StringIO(); term = io.StringIO("AUTORIZO PAR 2027-01-05\n" * 2); term.isatty = lambda: True; feitas = []
+            class Falsa:
+                def __init__(s, *a, **k): feitas.append(k)
+                def rodar(s): return {"resultado": "aprovada"}
+            with mock.patch.object(pp, "conferir_autorizacao", return_value=[]), mock.patch.object(pp, "Prova", Falsa), mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", term), redirect_stdout(o):
+                self.assertEqual((pp.main(["real", *args]), pp.main(["real", *args]), pp.main(["conferir", *args])), (0, 2, 2))
+            self.assertEqual(([k["origem"] for k in feitas], len(feitas[0]["autorizacao"])), (["real"], 64)); self.assertIn("ja usada", o.getvalue())
     def test_registro_recusa_dado(self):
         g = pp.Registro(tela=lambda _: None)
-        for d in ({"motivo": "FULANA DE TAL"}, {"motivo": "91000012"}, {"motivo": "a@b.c"}, {"rgm": 1}, {"erros": {"academico": "https://x"}}, {"motivo": ["x"]}):
+        for d in ({"motivo": "FULANA DE TAL"}, {"motivo": "91000012"}, {"motivo": "a@b.c"}, {"rgm": 1}, {"erros": {"academico": "https://x"}}, {"motivo": ["x"]}, {"commit": "FULANA"}, {"hora": "91000012"}, {"origem": "91000012"}):
             with self.subTest(d): self.assertRaises(ValueError, g, d)
         g({"motivo": "geracao_mudou", "academico": "p1"}); self.assertEqual(len(g.linhas), 1)
     def test_plano(self):
