@@ -39,7 +39,7 @@ class Mundo:
         self.cookie[m] = f"{m[:2]}{self.r.getrandbits(64):016x}"; self.geracao[m] = f"{self.r.getrandbits(128):032x}"; self.sess[self.cookie[m]] = {"m": m, "aluno": None, "empresa": self.original}
     def ping(self, limpa=False):
         self.ts += 1   # o keepalive atualiza cookies auxiliares; a sessão e a geração continuam as mesmas
-        n = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"); self.hist += [{"ts_utc": n, "module": m, "status": "200", "estado": "VIVO"} for m in self.andando]
+        n = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"); self.hist += [{"ts": n, "module": m, "status": "200", "estado": "VIVO"} for m in self.andando]
         if limpa: [s.update(aluno=None) for s in self.sess.values()]
     def estado(self, m): return self.sess[self.cookie[m]]
     # ---- defeitos

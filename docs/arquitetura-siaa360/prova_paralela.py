@@ -232,7 +232,9 @@ class Vigia:
             ger[m], jsess[m], ck[m] = p["publicacao_id"], hashlib.sha256(j.group(1).encode()).hexdigest(), d["cookie"]
         self.cookies = ck   # só troca com os dois em mãos: uma falha no meio não deixa a devolução sem cookie
         if jsess["academico"] == jsess["financeiro"]: raise Parar("modulos_com_a_mesma_sessao")
-        linhas = self._le("/history?limit=40").get("rows", []); pings = {m: max((x["ts_utc"] for x in linhas if x["module"] == m), default="") for m in MODULOS}
+        linhas = self._le("/history?limit=40").get("rows", [])
+        if not linhas or any(not {"ts", "module", "estado"} <= set(x) or not _hora(x["ts"]) for x in linhas): raise Parar("session_api_mudou")   # sem isto não há como evitar os pings
+        pings = {m: max((x["ts"] for x in linhas if x["module"] == m), default="") for m in MODULOS}
         ruins = {m for m in MODULOS if next((x["estado"] for x in reversed(linhas) if x["module"] == m), "") not in ("VIVO", "disponivel")}
         return {"geracao": ger, "jsess": jsess, "pings": pings, "ruins": ruins, "renovando": self._le("/renovacao/status").get("estado") == "em_execucao"}
 

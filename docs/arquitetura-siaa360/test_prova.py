@@ -265,6 +265,14 @@ class Primeira(unittest.TestCase):
         def pede(s, metodo, url, **k): v.append((metodo, re.sub(r"^http://[^/]+|[?].*", "", url))); return antigo(s, metodo, url, **k)
         with mock.patch.object(requests.Session, "request", pede): ss.ensaiar("par")
         self.assertEqual({x for x in v if not x[1].startswith("/siaa_")}, {("GET", x) for x in ("/session/academico", "/session/financeiro", "/history", "/renovacao/status")})
+    def test_historico_tem_o_formato_da_session_api(self):
+        """O campo da hora se chama ``ts``. O simulador usava outro nome e escondia que a prova real pararia no começo."""
+        import ast
+        arv = ast.parse((pp.RAIZ / "src" / "session_service.py").read_text(encoding="utf-8")); chaves = next(ast.literal_eval(n.value) for n in arv.body if isinstance(n, ast.Assign) and n.targets[0].id == "_HISTORY_KEYS")
+        self.assertLessEqual(set(ss.Mundo(ss.pessoas(2)).hist[0]), set(chaves)); self.assertLessEqual({"ts", "module", "estado"}, set(chaves))
+        m = ss.Mundo(ss.pessoas(2)); s = ss.servir(m); m.hist = [{"ts_utc": x.pop("ts"), **x} for x in m.hist]
+        try: self.assertRaisesRegex(pp.Parar, "session_api_mudou", pp.Vigia(f"http://127.0.0.1:{s.server_port}", "x").foto)
+        finally: s.shutdown(); s.server_close()
     def foto(self, idade, **k): return {"pings": {"academico": (datetime.now(timezone.utc) - timedelta(seconds=idade)).isoformat()}, "renovando": False, "ruins": set(), **k}
     def test_espera_o_ping_antes_de_confirmar(self):
         V = lambda *f: mock.Mock(foto=mock.Mock(side_effect=f)); q = dict(dizer=lambda _: None, dormir=lambda _: None)
