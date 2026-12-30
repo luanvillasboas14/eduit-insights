@@ -35,19 +35,37 @@ printf %s "$SIAA_LOGIN_ACCOUNT" | tr 'A-Z' 'a-z' | sha256sum | cut -d' ' -f1
 ```
 
 ## Uma renovação por vez
-Na mesma VPS, os dois executores montam `/var/lib/siaa-vez`, que só tem travas vazias.
+Na mesma VPS, os dois executores montam `/var/lib/siaa-vez`. Só um renova de cada vez, qualquer que tenha começado primeiro.
 
 | | Principal | Adicional |
 |---|---|---|
-| Avisa que está renovando | sim, com `SIAA_VEZ_DIR=/vez` | sim |
-| Espera o outro | **nunca** | sim |
-| Enquanto espera | – | continua dando sinal à API como ocupado, então não gera alerta |
-| Pasta com defeito | segue normal | não renova e registra uma vez |
-| Contêiner morre | a trava some sozinha | igual |
+| Outra conta renovando | espera, com preferência: nenhum adicional começa antes dela | não pede trabalho |
+| Durante a espera | dá sinal à API como ocupado, a cada 55 s no máximo. Sem alerta | igual, a cada 30 s |
+| Entra quando a outra termina | em até 1 s se estiver no meio da espera; no pior caso, 30 s | no ciclo seguinte |
+| Limite da espera | **780 s**; depois segue sem a trava e registra | não tem |
+| Pasta com defeito | segue normal | não renova e registra |
+| Renovador morre com a prova rodando | a trava continua presa até a prova acabar | igual |
+| Prova iniciada por uma pessoa | recusa se a outra estiver renovando | igual |
 
-- **Limite:** se a principal precisar renovar com a adicional já no meio, as duas correm juntas. A principal não pode esperar.
-- O revezamento só vale depois de a principal receber `SIAA_VEZ_DIR=/vez` e esta versão. Até lá, use só horários diferentes: 07:30 e 07:40.
-- Vários adicionais também revezam entre si.
+**Com uma conta só, nada muda.** Sem `SIAA_VEZ_DIR`, o executor principal nem olha para a pasta. O adicional, por sua vez, não renova enquanto a principal não participar.
+
+### Por que esperar antes de pedir trabalho
+Os prazos da API só começam quando ela entrega a execução: 90 s para o primeiro sinal, 120 s entre sinais e 600 s no total (780 s nos prazos C). Esperar **depois** disso gastaria a tentativa. Esperando **antes**, nada corre e nada é gasto.
+
+| Alternativa | Por que não |
+|---|---|
+| A principal espera com a execução já entregue | perde a execução em 90 s |
+| Interromper o adicional no meio | pode cortar o MFA da outra conta; cancelamentos repetidos bloqueiam a conta |
+| Só horários diferentes | não cobre renovações por queda, no meio do dia |
+| Principal nunca espera (versão anterior) | as duas renovavam juntas |
+
+### Quanto a principal pode atrasar
+Pelas durações já medidas de uma renovação: 3,8 min na mediana, 6,1 no p90 e 8,0 no máximo. Pelo prazo do código, até cerca de 12 min com os prazos C. Só acontece se a outra já tiver começado.
+
+- **Abertura das 07:30:** por isso a adicional abre às 07:40. Uma nova tentativa da principal depois disso ainda pode encontrar a adicional no meio.
+- **"Renovar agora"** pedido durante a espera é cancelado pela API depois de 10 min sem ser atendido. Basta pedir de novo.
+- **O painel** mostra o executor da principal como ocupado enquanto espera.
+- **780 s** cobrem o pior caso do adicional: 720 s de prazo, 14 s para encerrar e o relato final. A extensão de prazo fica desligada nele por isso.
 
 ## Recursos e portas
 Limite de 2 núcleos e 3 GB. Tela remota só em `127.0.0.1`, porta 6081 (`SIAA_CONTA_NOVNC` muda). O principal usa 6080.
