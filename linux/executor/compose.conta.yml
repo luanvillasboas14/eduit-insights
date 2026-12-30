@@ -23,8 +23,8 @@ services:
       SIAA_CONTA_ID: ${SIAA_CONTA_ID:-}
       # Dormente até valer 1 E os arquivos de /segredos conferirem.
       SIAA_CONTA_ATIVA: ${SIAA_CONTA_ATIVA:-0}
-      # Mesmo servidor da principal: /vez. Outra VPS: vazio.
-      SIAA_VEZ_DIR: ${SIAA_VEZ_DIR:-/vez}
+      # Mesmo servidor da principal: não definir (vale /vez). Outra VPS: definir vazio.
+      SIAA_VEZ_DIR: ${SIAA_VEZ_DIR-/vez}
       # A publicação continua 0 no serviço. O destino vem de /segredos/destino_publicacao, nunca daqui.
       SIAA_SESSION_PUBLISH: "0"
       SIAA_RENOVACAO: ${SIAA_RENOVACAO:-}
@@ -33,7 +33,8 @@ services:
       SIAA_RENOVACAO_CLASSIFICACAO_TECNICA: ${SIAA_RENOVACAO_CLASSIFICACAO_TECNICA:-}
       SIAA_OCR_UMA_THREAD: ${SIAA_OCR_UMA_THREAD:-}
       SIAA_RENOVACAO_PRAZOS_C: ${SIAA_RENOVACAO_PRAZOS_C:-}
-      SIAA_RENOVACAO_EXTENSAO_VM: ${SIAA_RENOVACAO_EXTENSAO_VM:-}
+      # Fixo: a principal pode estar esperando, e a espera dela conta com o prazo sem extensão.
+      SIAA_RENOVACAO_EXTENSAO_VM: "0"
       SIAA_AVD_URL: ${SIAA_AVD_URL:-}
       SIAA_LOGIN_ACCOUNT: ${SIAA_LOGIN_ACCOUNT:-}
       SIAA_STATE_DIR: /estado

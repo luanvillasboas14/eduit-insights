@@ -261,6 +261,7 @@ def ambiente_filho(base: dict[str, str] | None = None, perfil: "Perfil | None" =
     # O token vem só do arquivo de segredos, lido pelo próprio filho.
     env.pop("SIAA_SESSION_TOKEN", None)
     env.pop("SIAA_RENOVACAO", None)
+    env.pop("SIAA_VEZ_HERDADA", None)
     env["PYTHONUNBUFFERED"] = "1"
     return env
 
@@ -1008,7 +1009,7 @@ def comando_prova(modulos: Iterable[str] | None = None, prazo_s: int | None = No
     return argv
 
 
-def _iniciar_padrao(argv: list[str], env: dict[str, str]):
+def _iniciar_padrao(argv: list[str], env: dict[str, str], herdar: int | None = None):
     kwargs = dict(
         env=env,
         stdin=subprocess.DEVNULL,
@@ -1024,6 +1025,8 @@ def _iniciar_padrao(argv: list[str], env: dict[str, str]):
         # Sessão própria: um SIGINT do terminal do supervisor não chega à prova; o renovador
         # sinaliza só este PID (o Chromium do supervisor nunca é sinalizado daqui).
         kwargs["start_new_session"] = True
+        if herdar is not None:
+            kwargs["pass_fds"] = (herdar,)  # a vez fica presa enquanto a prova viver, mesmo se o renovador morrer
     return subprocess.Popen(argv, **kwargs)
 
 
@@ -1032,6 +1035,8 @@ class Renovador:
         self.dep = dep
         self.parar = threading.Event()
         self._filho = None
+        if dep.vez is not None:
+            dep.vez.parar = self.parar
 
     # -- estado local ------------------------------------------------------------------
     @property
@@ -1125,14 +1130,15 @@ class Renovador:
     def ciclo(self) -> str:
         if self.dep.vez is None:
             return self._ciclo(True)
-        with self.dep.vez.pedir_trabalho() as minha_vez:
-            return self._ciclo(minha_vez)
-
-    def _executar_na_vez(self, *args, **kw) -> str:
-        if self.dep.vez is None:
-            return self.executar(*args, **kw)
-        with self.dep.vez.renovando():
-            return self.executar(*args, **kw)
+        minha_vez, fim = self.dep.vez.pedir(), None
+        if self.parar.is_set():
+            self.dep.vez.terminar()
+            return "encerrando"
+        try:
+            fim = self._ciclo(minha_vez)
+        finally:
+            self.dep.vez.terminar(incerto=fim == "api_indisponivel")
+        return fim
 
     def _ciclo(self, minha_vez: bool) -> str:
         if not self.resolver_pendente():
@@ -1166,10 +1172,10 @@ class Renovador:
         oferta = resposta.get("classificacao_tecnica") is True and classificacao_tecnica_ativa()
         extra = {"oferta_tecnica": True} if oferta else {}
         if extensao is not None:
-            return self._executar_na_vez(execucao_id, modulos, perfil, extensao_max=extensao, **extra)
+            return self.executar(execucao_id, modulos, perfil, extensao_max=extensao, **extra)
         if perfil is PERFIL_A:
-            return self._executar_na_vez(execucao_id, modulos, **extra)
-        return self._executar_na_vez(execucao_id, modulos, perfil, **extra)
+            return self.executar(execucao_id, modulos, **extra)
+        return self.executar(execucao_id, modulos, perfil, **extra)
 
     def executar(self, execucao_id: str, modulos: tuple[str, ...] | None = None, perfil: Perfil = PERFIL_A,
                  *, extensao_max: int | None = None, oferta_tecnica: bool = False) -> str:
@@ -1255,6 +1261,9 @@ class Renovador:
         rc: int | None = None
 
         iniciar = dep.iniciar or _iniciar_padrao
+        if dep.vez is not None and dep.iniciar is None:
+            def iniciar(argv, env, fd=dep.vez.fd):
+                return _iniciar_padrao(argv, {**env, "SIAA_VEZ_HERDADA": "1"}, fd)
         try:
             if ext is not None:
                 env_filho = ambiente_filho(dep.env_base, perfil)
@@ -1448,6 +1457,8 @@ class Renovador:
             except Exception as exc:  # noqa: BLE001 - laço não morre por um ciclo
                 _log(f"ciclo falha={type(exc).__name__}")
             self.parar.wait(intervalo)
+        if self.dep.vez is not None:
+            self.dep.vez.fechar()
         _log("encerrado")
         return 0
 

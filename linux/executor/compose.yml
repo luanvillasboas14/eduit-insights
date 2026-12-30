@@ -47,7 +47,7 @@ services:
       # Extensão F (EXTENSAO-VM.md): vazio = sem extensão. Só vale com a API oferecendo extensao_max_s.
       SIAA_RENOVACAO_EXTENSAO_VM: ${SIAA_RENOVACAO_EXTENSAO_VM:-}
       # Só com outra conta neste servidor (CONTAS.md). Vazio (padrão) = como hoje. Com /vez, avisa que está
-      # renovando para a outra esperar; esta nunca espera.
+      # renovando e, se a outra já começou, espera o fim dela antes de pedir trabalho à API.
       SIAA_VEZ_DIR: ${SIAA_VEZ_DIR:-}
       DISPLAY: ":99"
       # O Environment do serviço fornece o link e a conta. Senha e TOTP

@@ -245,6 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     import sys
 
     from canvas_remote.session_publish import capture_publish_config
+    from canvas_remote.conta import vez_da_prova
     from canvas_remote.trava_executor import prova_exclusiva
 
     config = capture_publish_config()
@@ -261,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"t={time.perf_counter() - started:.1f}s {message}", flush=True)
 
     try:
-        with prova_exclusiva():
+        with prova_exclusiva(), vez_da_prova():
             return _conduzir_prova(config, timeout_sec, ate, mark, modulos)
     except RuntimeError as exc:
         if str(exc) == "prova ja ativa":

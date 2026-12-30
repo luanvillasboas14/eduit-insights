@@ -17,6 +17,8 @@ import hashlib
 import os
 import re
 import sys
+import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -89,73 +91,143 @@ def recusa() -> str:
     return ""
 
 
+ESPERA_CICLO_S = 25.0    # por ciclo; com os 30 s entre ciclos, a API ouve a principal a cada 55 s (o alerta é aos 180 s)
+# Depois disto a principal segue sem a trava: quem a segura passou do próprio prazo. O adicional nunca usa a extensão (compose.conta.yml),
+# então o máximo dele é 660 + 60 s de prazo, 14 s para encerrar a prova e o relato final.
+ESPERA_MAX_S = 780.0
+INCERTO_S = 100.0        # a API pode ter atribuído sem a resposta chegar; ela devolve a mesma atribuição por 90 s
+
+
 class Vez:
     """Uma renovação por vez no mesmo servidor, com preferência para a principal.
 
-    A principal nunca espera: só avisa, segurando ``principal.lock`` durante a renovação. O adicional não pede trabalho enquanto a
-    principal ou outro adicional renova. As travas são do sistema: somem sozinhas se o contêiner morrer. Em outra VPS, sem
-    ``SIAA_VEZ_DIR``, não há o que coordenar.
+    ``renovacao.lock`` é de quem está renovando, e fica preso do pedido de trabalho até o fim. ``principal.quer`` é da principal enquanto
+    espera: nenhum adicional começa. A espera acontece ANTES de pedir trabalho à API, então nenhum prazo dela corre e nenhuma tentativa
+    é gasta. As travas são do sistema e a prova herda a dela: somem sozinhas quando o renovador E a prova terminam ou morrem.
+
+    ``principal.visto`` mostra que a principal participa. Sem esse arquivo o adicional não renova: não haveria exclusividade.
+    Em outra VPS, ``SIAA_VEZ_DIR`` vazio: não há o que coordenar.
     """
 
-    def __init__(self, diretorio: Path, da_principal: bool, avisar=lambda _m: None):
-        self.dir, self.da_principal, self.avisar, self._avisou = Path(diretorio), da_principal, avisar, False
+    def __init__(self, diretorio: Path, da_principal: bool, avisar=lambda _m: None, relogio=time.monotonic, parar=None):
+        self.dir, self.da_principal, self.avisar, self.relogio = Path(diretorio), da_principal, avisar, relogio
+        self.parar = parar or threading.Event()
+        self.fd = self._quer = self._desde = self._incerto = None
+        self._avisos: set[str] = set()
+
+    def _avisar(self, texto: str) -> None:
+        if texto not in self._avisos:
+            self._avisos.add(texto)
+            self.avisar(texto)
 
     def _pegar(self, nome: str):
+        """O descritor, ou None se é de outro. Sobe OSError se a pasta não serve."""
         from canvas_remote.trava_executor import adquirir
 
-        fd = adquirir(self.dir / nome, "vez ocupada")
+        try:
+            fd = adquirir(self.dir / nome, "vez ocupada")
+        except RuntimeError:
+            return None
         os.set_inheritable(fd, False)
         return fd
 
-    @contextmanager
-    def _segurar(self, nome: str):
-        """True se a trava é nossa; None se o diretório não serve."""
+    def _largar(self, fd) -> None:
         from canvas_remote.trava_executor import liberar
 
-        fd = None
+        if fd is not None:
+            liberar(fd)
+
+    def pedir(self) -> bool:
+        """Antes de pedir trabalho. Falso = apresentar-se à API como ocupado."""
+        if self.fd is not None:   # resposta incerta no ciclo anterior
+            return True
         try:
-            fd = self._pegar(nome)
-            situacao = True
-        except RuntimeError:
-            situacao = False
+            return self._pedir_principal() if self.da_principal else self._pedir_adicional()
         except OSError as exc:
-            situacao = None
-            if not self._avisou:
-                self._avisou = True
-                self.avisar(f"vez indisponivel falha={type(exc).__name__}")
-        try:
-            yield situacao
-        finally:
-            if fd is not None:
-                liberar(fd)
+            self._avisar(f"vez indisponivel falha={type(exc).__name__}")
+            return self.da_principal
 
-    @contextmanager
-    def pedir_trabalho(self):
-        """Durante o ciclo inteiro do adicional. Falso = apresentar-se à API como ocupado."""
-        if self.da_principal:
-            yield True
+    def _pedir_adicional(self) -> bool:
+        if not (self.dir / "principal.visto").exists():
+            self._avisar("vez sem a principal: adicional nao renova")
+            return False
+        self.fd = self._pegar("renovacao.lock")
+        if self.fd is None:
+            return False
+        quer = self._pegar("principal.quer")   # conferido já com a trava: a principal avisa primeiro e só depois tenta pegá-la
+        if quer is None:
+            self._largar(self.fd)
+            self.fd = None
+            return False
+        self._largar(quer)
+        return True
+
+    def _pedir_principal(self) -> bool:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        (self.dir / "principal.visto").touch()
+        inicio = self.relogio()
+        while True:
+            if self._quer is None:
+                self._quer = self._pegar("principal.quer")   # um adicional conferindo a segura por um instante: tenta de novo
+            self.fd = self._pegar("renovacao.lock")
+            if self.fd is not None:
+                self._largar(self._quer)
+                self._quer = self._desde = None
+                return True
+            agora = self.relogio()
+            self._desde = agora if self._desde is None else self._desde
+            if agora - self._desde >= ESPERA_MAX_S:
+                self._avisar("vez vencida: a principal segue sem esperar")
+                return True
+            if agora - inicio >= ESPERA_CICLO_S or self.parar.wait(0.5 if self._quer else 0.05):
+                return False
+
+    def terminar(self, incerto: bool = False) -> None:
+        """Fim do ciclo. ``incerto``: a API não respondeu; segura um pouco, porque ela pode ter atribuído."""
+        if not incerto:
+            self._incerto = None
+        if self.fd is None:
             return
-        with self._segurar("adicional.lock") as minha:
-            if not minha:
-                yield False
+        agora = self.relogio()
+        if incerto:
+            self._incerto = agora if self._incerto is None else self._incerto
+            if agora - self._incerto < INCERTO_S:
                 return
-            with self._segurar("principal.lock") as livre:
-                pode = bool(livre)
-            yield pode
+        self._largar(self.fd)
+        self.fd = None
 
-    @contextmanager
-    def renovando(self):
-        """Durante a execução. A principal segue mesmo sem conseguir avisar."""
-        if not self.da_principal:
-            yield
-            return
-        with self._segurar("principal.lock"):
-            yield
+    def fechar(self) -> None:
+        self.terminar()
+        self._largar(self._quer)
+        self._quer = None
 
 
 def vez_do_ambiente(avisar=lambda _m: None) -> Vez | None:
     d = _env("SIAA_VEZ_DIR")
     return Vez(Path(d), not adicional(), avisar) if d else None
+
+
+@contextmanager
+def vez_da_prova():
+    """Prova iniciada por uma pessoa: também não corre junto com a renovação de outra conta. A do renovador já tem a vez."""
+    vez = None if _env("SIAA_VEZ_HERDADA") == "1" else vez_do_ambiente()
+    if vez is None:
+        yield
+        return
+    if vez.da_principal:
+        try:
+            vez.fd, livre = vez._pegar("renovacao.lock"), False
+        except OSError:
+            livre = True
+        livre = livre or vez.fd is not None
+    else:
+        livre = vez.pedir()
+    if not livre:
+        raise RuntimeError("outra conta renovando neste servidor")
+    try:
+        yield
+    finally:
+        vez.terminar()
 
 
 def main(argv: list[str] | None = None) -> int:
