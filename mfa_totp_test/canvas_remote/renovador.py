@@ -178,12 +178,18 @@ def id_execucao_valido(valor) -> bool:
 
 
 def url_api() -> str:
-    """A mesma URL de produção permitida para a publicação. Não há outra fonte."""
+    """A mesma URL de produção permitida para a publicação. Conta adicional: só o destino próprio dela."""
+    from canvas_remote import conta
     from canvas_remote.prova_sessao import (
         _URL_PRODUCAO_PUBLICACAO,
         urls_de_publicacao_permitidas,
     )
 
+    if conta.adicional():
+        destino = conta.destino_publicacao()
+        if not destino:
+            raise RuntimeError("destino da conta adicional ausente")
+        return destino
     if _URL_PRODUCAO_PUBLICACAO not in urls_de_publicacao_permitidas():
         raise RuntimeError("url de producao recusada")
     return _URL_PRODUCAO_PUBLICACAO
@@ -255,6 +261,8 @@ def ambiente_filho(base: dict[str, str] | None = None, perfil: "Perfil | None" =
     # O token vem só do arquivo de segredos, lido pelo próprio filho.
     env.pop("SIAA_SESSION_TOKEN", None)
     env.pop("SIAA_RENOVACAO", None)
+    for chave in ("SIAA_VEZ_HERDADA", "SIAA_VEZ_LIMITE", "SIAA_VEZ_PAI"):
+        env.pop(chave, None)
     env["PYTHONUNBUFFERED"] = "1"
     return env
 
@@ -984,6 +992,7 @@ class Dependencias:
     diretorio: Path
     executor_id: str
     trava_livre: Callable[[], bool] = trava_prova_livre
+    vez: object | None = None  # canvas_remote.conta.Vez; None = um executor só, como sempre
     iniciar: Callable | None = None  # (argv, env) -> processo tipo Popen
     env_base: dict | None = None
     agora: Callable[[], float] = time.monotonic
@@ -1001,7 +1010,7 @@ def comando_prova(modulos: Iterable[str] | None = None, prazo_s: int | None = No
     return argv
 
 
-def _iniciar_padrao(argv: list[str], env: dict[str, str]):
+def _iniciar_padrao(argv: list[str], env: dict[str, str], herdar: int | None = None):
     kwargs = dict(
         env=env,
         stdin=subprocess.DEVNULL,
@@ -1017,6 +1026,8 @@ def _iniciar_padrao(argv: list[str], env: dict[str, str]):
         # Sessão própria: um SIGINT do terminal do supervisor não chega à prova; o renovador
         # sinaliza só este PID (o Chromium do supervisor nunca é sinalizado daqui).
         kwargs["start_new_session"] = True
+        if herdar is not None:
+            kwargs["pass_fds"] = (herdar,)  # a vez fica presa enquanto a prova viver, mesmo se o renovador morrer
     return subprocess.Popen(argv, **kwargs)
 
 
@@ -1025,6 +1036,8 @@ class Renovador:
         self.dep = dep
         self.parar = threading.Event()
         self._filho = None
+        if dep.vez is not None:
+            dep.vez.parar = self.parar
 
     # -- estado local ------------------------------------------------------------------
     @property
@@ -1116,9 +1129,23 @@ class Renovador:
 
     # -- um ciclo ----------------------------------------------------------------------
     def ciclo(self) -> str:
+        if self.dep.vez is None:
+            return self._ciclo(True)
+        minha_vez, fim = self.dep.vez.pedir(), None
+        if self.parar.is_set():
+            self.dep.vez.terminar()
+            return "encerrando"
+        try:
+            fim = self._ciclo(minha_vez)
+        finally:
+            self.dep.vez.terminar(incerto=fim == "api_indisponivel")
+        return fim
+
+    def _ciclo(self, minha_vez: bool) -> str:
         if not self.resolver_pendente():
             return "pendente"
-        livre = bool(self.dep.trava_livre())
+        # Sem a vez, o executor continua dando sinal à API, mas como ocupado: ela não atribui nada.
+        livre = bool(self.dep.trava_livre()) and minha_vez
         resposta = self.dep.api.sondar(self.dep.executor_id, livre)
         if resposta is None:
             return "api_indisponivel"
@@ -1159,6 +1186,8 @@ class Renovador:
             extensao_max = None  # F só sobre a C negociada (a mesma regra de ``ciclo``)
         # A: exatamente o prazo injetado (510 s em produção). C: o mesmo + a diferença do perfil.
         prazo_total = dep.prazo_total_s + (perfil.prova_s + perfil.margem_s) - (PERFIL_A.prova_s + PERFIL_A.margem_s)
+        if dep.vez is not None:
+            prazo_total = dep.vez.prazo(prazo_total)
         dep.diretorio.mkdir(parents=True, exist_ok=True)
         estado_local = {
             "execucao_id": execucao_id,
@@ -1235,6 +1264,13 @@ class Renovador:
         rc: int | None = None
 
         iniciar = dep.iniciar or _iniciar_padrao
+        if dep.vez is not None and dep.iniciar is None:
+            def iniciar(argv, env, fd=dep.vez.fd):
+                dep.vez.comecar()
+                env = {**env, "SIAA_VEZ_HERDADA": "1"}
+                if dep.vez.limite() is not None:   # só na conta adicional
+                    env.update(SIAA_VEZ_LIMITE=repr(dep.vez.limite()), SIAA_VEZ_PAI=str(os.getpid()))
+                return _iniciar_padrao(argv, env, fd)
         try:
             if ext is not None:
                 env_filho = ambiente_filho(dep.env_base, perfil)
@@ -1428,6 +1464,8 @@ class Renovador:
             except Exception as exc:  # noqa: BLE001 - laço não morre por um ciclo
                 _log(f"ciclo falha={type(exc).__name__}")
             self.parar.wait(intervalo)
+        if self.dep.vez is not None:
+            self.dep.vez.fechar()
         _log("encerrado")
         return 0
 
@@ -1484,6 +1522,13 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get("SIAA_RENOVACAO", "").strip() != "1":
         _log("desligado (SIAA_RENOVACAO diferente de 1)")
         return 0
+    from canvas_remote import conta, guardiao
+
+    guardiao.morrer_com_o_pai("SIAA_GUARDIAO_PID")   # só existe na conta adicional
+    motivo = conta.recusa()
+    if motivo:
+        _log(f"recusa {motivo}")
+        return 2
     try:
         base = url_api()
     except RuntimeError:
@@ -1496,7 +1541,8 @@ def main(argv: list[str] | None = None) -> int:
     diretorio = diretorio_renovacao()
     diretorio.mkdir(parents=True, exist_ok=True)
     renovador = Renovador(
-        Dependencias(api=ApiRenovacao(base, token), diretorio=diretorio, executor_id=id_executor(diretorio))
+        Dependencias(api=ApiRenovacao(base, token), diretorio=diretorio, executor_id=id_executor(diretorio),
+                     vez=conta.vez_do_ambiente(_log))
     )
 
     def ao_sinal(_numero, _quadro) -> None:

@@ -190,7 +190,15 @@ def _destino_https_exato(url: str) -> bool:
 
 
 def urls_de_publicacao_permitidas() -> tuple[str, ...]:
-    """Somente o laboratório e a API de produção, ambos em HTTPS e sem redirecionar o texto."""
+    """Somente o laboratório e a API de produção, ambos em HTTPS e sem redirecionar o texto.
+
+    Executor de conta adicional: só o destino próprio dele, nunca os dois acima.
+    """
+    from canvas_remote import conta
+
+    if conta.adicional():
+        destino = conta.destino_publicacao()
+        return (destino,) if destino else ()
     return tuple(
         url
         for url in (_LAB_PUBLISH_URL, _URL_PRODUCAO_PUBLICACAO)
@@ -204,7 +212,11 @@ def _preparacao_recusada() -> str:
     from canvas_remote.session_publish import capture_publish_config, effective_publish_flag
     from login_password_store import has_stored_password
     from protected_store import has_stored_secret
+    from canvas_remote import conta as conta_do_executor
 
+    motivo = conta_do_executor.recusa()
+    if motivo:
+        return motivo
     flag = effective_publish_flag()
     if flag != "0":
         config = capture_publish_config()
@@ -233,8 +245,12 @@ def main(argv: list[str] | None = None) -> int:
     import sys
 
     from canvas_remote.session_publish import capture_publish_config
+    from canvas_remote.conta import vez_da_prova
+    from canvas_remote.guardiao import morrer_com_o_pai
     from canvas_remote.trava_executor import prova_exclusiva
 
+    # Só na conta adicional: filha do renovador ou, na prova manual, do guardião.
+    morrer_com_o_pai("SIAA_VEZ_PAI" if os.environ.get("SIAA_VEZ_PAI") else "SIAA_GUARDIAO_PID")
     config = capture_publish_config()
     args = sys.argv[1:] if argv is None else list(argv)
     try:
@@ -249,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"t={time.perf_counter() - started:.1f}s {message}", flush=True)
 
     try:
-        with prova_exclusiva():
+        with prova_exclusiva(), vez_da_prova():
             return _conduzir_prova(config, timeout_sec, ate, mark, modulos)
     except RuntimeError as exc:
         if str(exc) == "prova ja ativa":

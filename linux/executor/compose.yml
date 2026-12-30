@@ -46,6 +46,9 @@ services:
       SIAA_RENOVACAO_PRAZOS_C: ${SIAA_RENOVACAO_PRAZOS_C:-}
       # Extensão F (EXTENSAO-VM.md): vazio = sem extensão. Só vale com a API oferecendo extensao_max_s.
       SIAA_RENOVACAO_EXTENSAO_VM: ${SIAA_RENOVACAO_EXTENSAO_VM:-}
+      # Só com outra conta neste servidor (CONTAS.md). Vazio (padrão) = como hoje. Com /vez, avisa que está
+      # renovando e, se a outra já começou, espera o fim dela antes de pedir trabalho à API.
+      SIAA_VEZ_DIR: ${SIAA_VEZ_DIR:-}
       DISPLAY: ":99"
       # O Environment do serviço fornece o link e a conta. Senha e TOTP
       # continuam só nos arquivos montados em /segredos.
@@ -55,6 +58,7 @@ services:
       - executor_perfil:/perfil
       - executor_estado:/estado
       - /var/lib/siaa-executor-linux/segredos:/segredos:ro
+      - /var/lib/siaa-vez:/vez
     # noVNC (somente visualização): a única porta publicada, presa ao
     # loopback do host. Acesso só por túnel SSH. Sem /segredos/vnc.pass nada
     # escuta em 6080. CDP 9222 e VNC 5900 ficam só em 127.0.0.1 dentro do contêiner.

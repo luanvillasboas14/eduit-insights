@@ -2256,8 +2256,10 @@ def _code_point(view, page: OcrPage):
 
 
 def _load_password() -> str:
+    from canvas_remote.conta import conferir_limite
     from login_password_store import load_password_utf8
 
+    conferir_limite()
     return load_password_utf8()
 
 
@@ -2269,6 +2271,9 @@ def _load_code() -> str:
     if wait <= _MARGEM_CODIGO:
         time.sleep(wait)
         now = int(time.time())
+    from canvas_remote.conta import conferir_limite
+
+    conferir_limite()
     secret = load_secret_bytes()
     try:
         return one_time_code(secret, now)

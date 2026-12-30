@@ -149,8 +149,10 @@ echo "chrome=pronto pid=$CHROME_PID"
 
 # Renovador (pull da session-api), só com SIAA_RENOVACAO=1. Padrão ausente = não sobe.
 # Sem o fd da trava (iniciar_filho). A saída fica em $ESTADO/renovador.log.
+RENOVADOR=canvas_remote.renovador
+conta_adicional && RENOVADOR=canvas_remote.guardiao   # ele inicia o renovador e o encerra se passar do limite
 if [ "${SIAA_RENOVACAO:-}" = 1 ]; then
-  iniciar_filho "$ESTADO/renovador.log" python -m canvas_remote.renovador
+  iniciar_filho "$ESTADO/renovador.log" python -m "$RENOVADOR"
   RENOV_PID=$FILHO_PID
   registrar_pids
   echo "renovador=iniciado pid=$RENOV_PID"
@@ -178,8 +180,19 @@ while :; do
     fi
   fi
   if [ "$avisou_renov" = 0 ] && [ -n "$RENOV_PID" ] && ! pid_vivo "$RENOV_PID"; then
-    echo "aviso: o renovador encerrou (ver $ESTADO/renovador.log); o executor segue sem ele"
-    avisou_renov=1
+    _rc=0
+    conta_adicional && { wait "$RENOV_PID" 2>/dev/null || _rc=$?; }
+    if [ "$_rc" -gt 2 ]; then
+      # Guardião morto: o renovador e a prova morreram com ele. O próximo confere o que sobrou e solta a trava.
+      echo "aviso: o guardiao encerrou rc=$_rc; iniciando outro"
+      dormir 2
+      iniciar_filho "$ESTADO/renovador.log" python -m "$RENOVADOR"
+      RENOV_PID=$FILHO_PID
+      registrar_pids
+    else
+      echo "aviso: o renovador encerrou (ver $ESTADO/renovador.log); o executor segue sem ele"
+      avisou_renov=1
+    fi
   fi
   dormir 1
 done
