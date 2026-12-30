@@ -33,6 +33,8 @@ Uma janela só. A própria prova pausa a fila, acompanha a pausa e a solta no fi
 
 A pausa dura no máximo 15 min: 10 de prova, até 3 de espera final e folga. No caso normal, 1 a 2 min.
 
+**Arquivos autorizados.** Cada um é lido uma vez; a impressão e o conteúdo saem dos mesmos bytes, e só esse conteúdo é usado. Depois da frase e antes de pausar a fila, todos são relidos. Se algum mudou ou sumiu, nada é pausado nem consultado. Vale também para `devolver`, incluindo o registro.
+
 ## Interromper e recuperar
 | Situação | O que acontece | O que fazer |
 |---|---|---|
@@ -62,6 +64,8 @@ O painel não tem botão de pausa. Antes de falar com o SIAA, cada consulta dele
 Os 40 s existem para cobrir o último pedido, que pode levar 27 s, mais os 5 s da confirmação.
 
 **Retomar:** a cada 10 s, enquanto ainda couber uma devolução inteira nos 600 s. Os tetos não mudam: 85 pedidos de consulta e 6 de devolução.
+
+**Retomar não renova os 15 min:** eles contam da primeira tentativa de pausar, com quantas retomadas houver. A pausa retomada recebe só o que sobrou, e sem tempo para uma devolução inteira ela nem é tentada. 20 s ficam de fora para cobrir a conexão, então o tempo útil é de 14 min 40 s. O comando `devolver` é outra execução, com outra frase: tem os próprios 15 min.
 
 ### Risco que resta
 - **Pedido já enviado quando o banco cai.** Ele não pode ser chamado de volta. Por até 27 s pode coincidir com uma consulta do painel. O resultado sai inconclusivo, mas a consulta do painel pode ter sido afetada.

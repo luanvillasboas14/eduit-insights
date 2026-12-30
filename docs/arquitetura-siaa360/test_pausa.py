@@ -25,6 +25,8 @@ class Caso:
     def depois(self, folga=0.): return [q for q in self.m.quando if q > self.hora + folga]
     def banco(self): self.P.sinal("caiu"); time.sleep(.1); self.P.passou("caiu")
     def ssh(self): self.pausa.lig.p.kill()
+    def ate_expirar(self):
+        while not self.pausa.causa and time.monotonic() < self.hora + 15: time.sleep(.05)
     def mudo(self): self.P.sinal("mudo")
 
 class Base(unittest.TestCase):
@@ -94,8 +96,8 @@ class Volta(Base):
         with mock.patch.object(pf.Pausa, "restante", lambda p: 900 if next(n) < 30 else 396): c = Caso()
         self.assertEqual((c.r["resultado"], c.r["motivo"], c.r["pausa"], c.r["pedidos"], c.r["empresa_restaurada"], c.usos), ("inconclusiva", "pausa_no_fim", "mantida", 33, True, []))
     def test_pausa_expira_do_outro_lado(self):
-        with mock.patch.object(pf.Pausa, "restante", lambda p: 900): c = Caso(lambda c: time.sleep(4), 45, minutos=.06)
-        self.confere(c, "expirada")
+        with mock.patch.object(pf.Pausa, "restante", lambda p: 900): c = Caso(Caso.ate_expirar, 10, minutos=(pf.ABRIR_S + 8) / 60)
+        self.confere(c, "expirada", volta=False); self.assertEqual(c.depois(5), [])   # o tempo da pausa acabou: retomar não dá outro
 
 class Ponta(unittest.TestCase):
     """A pausa sozinha, com a ponta remota de verdade em outro processo."""
@@ -105,7 +107,7 @@ class Ponta(unittest.TestCase):
         i = time.monotonic()
         while not self.P.livre(): self.assertLess(time.monotonic() - i, limite); time.sleep(.02)
         return time.monotonic() - i
-    def test_a_graca_cobre_o_pedido_em_andamento(self): self.assertGreaterEqual(pf.GRACA_S, pf.VALIDADE_S + pp.UM_PEDIDO_S + 5); self.assertGreaterEqual(60 * pp.PAUSA_MIN, 600 + pp.QUARENTENA_S + 60)
+    def test_a_graca_cobre_o_pedido_em_andamento(self): self.assertGreaterEqual(pf.GRACA_S, pf.VALIDADE_S + pp.UM_PEDIDO_S + 5); self.assertGreaterEqual(60 * pp.PAUSA_MIN - pf.ABRIR_S, 600 + pp.QUARENTENA_S + 60)
     def test_segura_e_solta(self): p = self.abre(); self.assertFalse(self.P.livre()); self.assertTrue(p.confirmar()); p.soltar(); self.assertTrue(self.P.livre()); self.assertFalse(p.confirmar())
     def test_ocupada(self):
         s = self.P.pega(); p = self.P.pausa(); self.assertEqual(p.abrir(), "fila_ocupada"); s.close(); self.assertIsNone(p.abrir()); p.soltar()
@@ -127,6 +129,17 @@ class Ponta(unittest.TestCase):
         p = pf.Pausa([sys.executable, "-c", falso], "", 15); self.addCleanup(p.soltar); self.assertIsNone(p.abrir()); i = time.monotonic()
         while not p.causa and time.monotonic() - i < 8: time.sleep(.05)
         self.assertEqual(p.causa, "envio_falhou"); self.assertFalse(p.confirmar())
+    def test_retomar_nao_renova_os_15_minutos(self):
+        """O teto conta da primeira abertura, com quantas retomadas houver; a ponta remota recebe só o que sobrou."""
+        t = [1000.]; seg = []; antigo = pf._Ligacao.__init__
+        def ini(l, comando, codigo, segundos): seg.append(segundos); self.assertIn(f"fim = agora() + {segundos};", codigo); antigo(l, comando, codigo, segundos)
+        with mock.patch.object(pf, "relogio", lambda: t[0]), mock.patch.object(pf._Ligacao, "__init__", ini):
+            p = self.P.pausa(15, graca=3); self.addCleanup(p.soltar); self.assertIsNone(p.abrir()); self.assertEqual(p.restante(), 880)
+            for passou in (300, 400, 170): t[0] += passou; self.assertIsNone(p.abrir()); self.assertEqual(p.restante(), 900 - (t[0] - 1000) - pf.ABRIR_S)
+            self.assertEqual(seg, [880, 580, 180, 10]); t[0] += 10; self.assertEqual(p.abrir(), "pausa_no_fim"); self.assertEqual(len(seg), 4); self.assertTrue(self.P.livre())
+    def test_ponta_remota_solta_no_prazo_da_primeira(self):
+        """Em tempo real: 4 s de pausa, retomada aos 2 s. A trava fica livre no prazo da primeira, não 4 s depois da segunda."""
+        i = time.monotonic(); p = self.abre(minutos=(pf.ABRIR_S + 4) / 60); time.sleep(2); self.assertIsNone(p.abrir()); self.solta_em(6); self.assertLess(time.monotonic() - i, 4 + 2); self.assertFalse(p.confirmar())
     def test_confirmacao_velha_nao_serve(self):
         """O banco cai logo depois de uma confirmação: a pergunta seguinte já diz que não."""
         p = self.abre(); self.assertTrue(p.confirmar()); self.P.sinal("caiu"); time.sleep(.05); self.assertFalse(p.confirmar())

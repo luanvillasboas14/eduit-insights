@@ -106,13 +106,18 @@ class _Ligacao:
 class Pausa:
     """``abrir`` pega a trava; ``confirmar`` diz se ainda é nossa; ``soltar`` libera a fila."""
     def __init__(self, comando, trava, minutos, graca=GRACA_S):
-        self.comando, self.segundos, self.lig = list(comando), 60 * minutos, None
-        self.codigo = trava + "\n" + REMOTO.replace("SEGUNDOS", str(self.segundos)).replace("GRACA", str(graca))
+        self.comando, self.segundos, self.lig, self.limite = list(comando), 60 * minutos, None, None   # limite: hora em que tudo acaba, contada da primeira abertura
+        self.codigo = trava + "\n" + REMOTO.replace("GRACA", str(graca))
         self.codigo.encode("ascii")
+    def sobra(self):
+        """Segundos que uma pausa aberta agora teria. Retomar não renova o prazo. Os ABRIR_S saem porque a ponta remota só começa a contar ao conectar."""
+        return (self.segundos if self.limite is None else self.limite - relogio()) - ABRIR_S
     def abrir(self):
-        """None se a fila ficou pausada, ou o motivo: fila_ocupada, pausa_falhou..."""
+        """None se a fila ficou pausada, ou o motivo: fila_ocupada, pausa_falhou, pausa_no_fim."""
         if self.lig: self.soltar()
-        try: self.lig = _Ligacao(self.comando, self.codigo, self.segundos)   # o prazo local começa antes do remoto: acaba antes dele
+        if self.limite is None: self.limite = relogio() + self.segundos
+        if (s := self.sobra()) <= 0: return "pausa_no_fim"
+        try: self.lig = _Ligacao(self.comando, self.codigo.replace("SEGUNDOS", str(s)), s)   # o prazo local começa antes do remoto: acaba antes dele
         except OSError: return "pausa_falhou"
         if self.lig.espera(lambda: self.lig.aberta, ABRIR_S, "pausa_falhou") and self.lig.confirma(): return None
         return "fila_ocupada" if self.lig.causa == "fila_ocupada" else "pausa_falhou"

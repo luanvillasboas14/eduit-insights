@@ -326,7 +326,7 @@ class Prova:
     def _retomar(self, precisa):
         """Pega a trava de novo, se ela se perdeu, enquanto ainda couberem ``precisa`` segundos. Sem ela, nada é pedido ao SIAA."""
         while not self._pausada():
-            if self.restante() < precisa + pf.ABRIR_S + pf.VALIDADE_S: return False
+            if self.restante() < precisa + pf.ABRIR_S + pf.VALIDADE_S or self.pausa.sobra() < precisa: return False   # a pausa retomada só tem o que sobrou da primeira
             m = self.pausa.abrir()
             if m is None: self.retomada = True; self.reg({"etapa": "pausa", "motivo": "retomada"}); return True
             self.dormir(RETOMAR_S)
@@ -539,12 +539,23 @@ def restante(a, agora):
     h = agora.strftime("%H:%M"); s = lambda x: int(x[:2]) * 3600 + int(x[3:]) * 60
     if a["data"] != agora.strftime("%Y-%m-%d") or not a["inicio"] <= h < a["fim"] or any(i <= h < f for i, f in PROIBIDO): return 0
     return min([s(a["fim"])] + [s(i) for i, _ in PROIBIDO if i > h]) - (agora.hour * 3600 + agora.minute * 60 + agora.second)
+class Arquivo:
+    """Um arquivo lido UMA vez: a impressão e o conteúdo saem dos mesmos bytes, e só eles são usados."""
+    def __init__(self, caminho): self.f = Path(caminho); self.b = self.f.read_bytes(); self.sha = hashlib.sha256(self.b).hexdigest()
+    def texto(self): return self.b.decode("utf-8")
+    def json(self): return json.loads(self.texto())
+    def mudou(self):
+        try: return self.f.read_bytes() != self.b
+        except OSError: return True
+def algum_mudou(*arquivos):
+    """Última conferência, depois da frase e antes de pausar a fila."""
+    if not any(x.mudou() for x in arquivos if x): return False
+    print("Um dos arquivos mudou depois de conferido. Nada foi pausado nem consultado."); return True
 class Permissao:
     """A autorização vale durante a prova toda: relê o arquivo e o relógio a cada pergunta. Apagar ou mudar o arquivo encerra a prova."""
-    def __init__(self, arquivo, agora=lambda: datetime.now(timezone(timedelta(hours=-3)))): self.f, self.agora = Path(arquivo), agora; self.b = self.f.read_bytes(); self.a = json.loads(self.b)
+    def __init__(self, arquivo, agora=lambda: datetime.now(timezone(timedelta(hours=-3)))): self.arq, self.agora, self.a = arquivo, agora, arquivo.json()
     def __call__(self):
-        try: return restante(self.a, self.agora()) if self.f.read_bytes() == self.b else 0
-        except OSError: return 0
+        return 0 if self.arq.mudou() else restante(self.a, self.agora())
 EVIDENCIA_DIAS, OBSERVACAO_MIN = 7, 60
 def conferir_evidencia(texto, plano, commit, agora):
     """Impedimentos do registro da etapa anterior, lido inteiro. Só serve prova REAL, do mesmo commit, recente, aprovada e com a empresa devolvida.
@@ -603,23 +614,27 @@ def esperar_pela_vez(vigia, dizer=print, agora=lambda: datetime.now(timezone.utc
         if n % 6 == 0: dizer(f"Esperando o proximo ping (o ultimo foi ha {i:.0f} s). Nada foi consultado no SIAA.")
         dormir(5)
     return "sem_ping"
-def ler_pausa(arquivo): d = json.loads(Path(arquivo).read_text(encoding="utf-8")); return pf.Pausa([x.replace("CARREGAR", pf.CARREGAR) for x in d["comando"]], d["trava"], PAUSA_MIN)
+def ler_pausa(arquivo): d = arquivo.json(); return pf.Pausa([x.replace("CARREGAR", pf.CARREGAR) for x in d["comando"]], d["trava"], PAUSA_MIN)
 def soltar(pausa, incerto, dormir=time.sleep):
     """Libera a fila. Com pedido sem resposta, espera antes: o SIAA ainda pode terminá-lo. Ctrl+C libera na hora."""
     try:
         if incerto and pausa.confirmar(): print("Um pedido ficou sem resposta: seguro a fila por mais 3 min. Ctrl+C libera agora."); dormir(max(0, min(QUARENTENA_S, pausa.restante() - 10)))
     except KeyboardInterrupt: pass
     pausa.soltar(); print("Fila liberada.")
-def devolver(aut, bruto, registro, pausa, dormir=time.sleep):
+def devolver(arq_aut, arq_pausa, registro, dormir=time.sleep):
     """Recuperação: o programa morreu depois de trocar a empresa. Só vale com a mesma sessão e com a fila pausada por este comando. No máximo 3 pedidos."""
-    try: L = [json.loads(x) for x in Path(registro).read_text(encoding="utf-8").splitlines()]; ini = L[0]; emp = next((x for x in L if x["etapa"] == "empresa"), None)
+    aut = arq_aut.json()
+    if aut.get("pausa") != arq_pausa.sha: print("O arquivo da pausa nao e o autorizado. Nada foi consultado."); return 2
+    try: arq_reg = Arquivo(registro); L = [json.loads(x) for x in arq_reg.texto().splitlines()]; ini = L[0]; emp = next((x for x in L if x["etapa"] == "empresa"), None)
     except (OSError, ValueError, LookupError, TypeError): print("Registro ilegivel. Nada foi consultado."); return 2
-    if ini.get("origem") != "real" or ini.get("autorizacao") != hashlib.sha256(bruto).hexdigest(): print("O registro nao e desta autorizacao. Nada foi consultado."); return 2
+    if ini.get("origem") != "real" or ini.get("autorizacao") != arq_aut.sha: print("O registro nao e desta autorizacao. Nada foi consultado."); return 2
     if emp is None or any(x.get("empresa_restaurada") is True for x in L): print("Nada a devolver."); return 0
     br = datetime.now(timezone(timedelta(hours=-3)))
     if aut["data"] != br.strftime("%Y-%m-%d") or any(i <= br.strftime("%H:%M") < f for i, f in PROIBIDO): print("Fora do dia da autorizacao ou em horario proibido. Nada foi consultado."); return 2
     frase = f"DEVOLVER EMPRESA {aut['data']}"
     if not sys.stdin.isatty() or input(f"Ate 3 pedidos ao SIAA; a fila do painel sera pausada. Digite {frase}: ").strip() != frase: print("Cancelado. Nada foi consultado."); return 2
+    if algum_mudou(arq_aut, arq_pausa, arq_reg): return 2
+    pausa = ler_pausa(arq_pausa)
     if m := pausa.abrir(): print("Nao devolvida:", m, "- nada foi consultado no SIAA. Tente de novo em instantes."); return 1
     falha = None
     try: rc, falha = _devolver(emp, registro, pausa, dormir); return rc
@@ -650,19 +665,15 @@ def main(argv=None):
         return 0 if fim["resultado"] == "aprovada" else 1
     if a.modo == "devolver":
         if not a.autorizacao or not a.registro or not a.pausa or not (os.environ.get("SIAA_SESSION_URL") and os.environ.get("SIAA_SESSION_TOKEN")): print("faltam --autorizacao, --pausa, --registro, SIAA_SESSION_URL ou SIAA_SESSION_TOKEN"); return 2
-        b = Path(a.autorizacao).read_bytes(); aut = json.loads(b)
-        if aut.get("pausa") != hashlib.sha256(Path(a.pausa).read_bytes()).hexdigest(): print("O arquivo da pausa nao e o autorizado. Nada foi consultado."); return 2
-        return devolver(aut, b, a.registro, ler_pausa(a.pausa))
+        return devolver(Arquivo(a.autorizacao), Arquivo(a.pausa), a.registro)
     if not a.autorizacao or not a.alunos or not a.pausa: print("faltam --autorizacao, --alunos e --pausa"); return 2
-    aut, ps = (json.loads(Path(f).read_text(encoding="utf-8")) for f in (a.autorizacao, a.alunos)); br = datetime.now(timezone(timedelta(hours=-3)))
-    ant = Path(a.anterior).read_text(encoding="utf-8") if a.anterior else None; usada = Path(a.autorizacao + ".usada")
+    arqs = arq_aut, arq_al, arq_pausa, arq_ant = [Arquivo(f) if f else None for f in (a.autorizacao, a.alunos, a.pausa, a.anterior)]; aut, ps = arq_aut.json(), arq_al.json(); br = datetime.now(timezone(timedelta(hours=-3)))
+    ant = arq_ant.texto() if arq_ant else None; usada = Path(a.autorizacao + ".usada")
     e = conferir_autorizacao(aut, br, _git("rev-parse", "HEAD"), _git("status", "--porcelain", "--untracked-files=no") == "", ant)
     e += conferir_pessoas(ps, aut["plano"]) if aut.get("plano") in LIMITES else []
-    h = hashlib.sha256(Path(a.alunos).read_bytes()).hexdigest()
-    if aut.get("alunos") != h: e.append(f"alunos diferentes dos autorizados; impressao deste arquivo: {h}")
+    if aut.get("alunos") != arq_al.sha: e.append(f"alunos diferentes dos autorizados; impressao deste arquivo: {arq_al.sha}")
     if not fora_do_repositorio(a.alunos): e.append("o arquivo de alunos nao pode ficar dentro de um repositorio")
-    hp = hashlib.sha256(Path(a.pausa).read_bytes()).hexdigest()
-    if aut.get("pausa") != hp: e.append(f"pausa diferente da autorizada; impressao deste arquivo: {hp}")
+    if aut.get("pausa") != arq_pausa.sha: e.append(f"pausa diferente da autorizada; impressao deste arquivo: {arq_pausa.sha}")
     if not fora_do_repositorio(a.pausa): e.append("o arquivo da pausa nao pode ficar dentro de um repositorio")
     if aut.get("plano") in LIMITES and not LIMITES[aut["plano"]]["unica"]: e.append(f"a pausa de {PAUSA_MIN} min so cobre a primeira prova; as outras precisam de outra decisao")
     if usada.exists(): e.append("autorizacao ja usada: cada prova precisa de uma nova")
@@ -678,11 +689,10 @@ def main(argv=None):
     pi.aquecer()   # processos dos pedidos prontos antes de o tempo correr
     disse = input(f"Prova REAL, so leitura. Digite {frase}: "); t0 = time.monotonic()   # os 10 minutos correm daqui, com a reconferencia dentro
     if disse.strip() != frase: print("Cancelado. Nada foi consultado."); return 2
-    perm = Permissao(a.autorizacao)
-    if perm.a != aut: print("A autorizacao mudou. Nada foi consultado."); return 2
-    if unica:   # a pessoa pode ter demorado para digitar
-        if perm() < LIMITES[aut["plano"]]["janela"]: print("A janela autorizada ja nao comporta a prova. Nada foi consultado."); return 2
-    pausa = ler_pausa(a.pausa)
+    perm = Permissao(arq_aut)
+    if unica and perm() < LIMITES[aut["plano"]]["janela"] and not arq_aut.mudou(): print("A janela autorizada ja nao comporta a prova. Nada foi consultado."); return 2   # a pessoa pode ter demorado para digitar
+    pausa = ler_pausa(arq_pausa)
+    if algum_mudou(*arqs): return 2
     if m := pausa.abrir(): print("Nao comecou:", m, "- nada foi consultado e a autorizacao continua valendo."); pausa.soltar(); return 2
     fim = {}
     try: fim = _rodar(a, aut, ps, vigia, perm, pausa, usada, t0); return fim if isinstance(fim, int) else 0 if fim["resultado"] == "aprovada" else 1
@@ -694,7 +704,7 @@ def _rodar(a, aut, ps, vigia, perm, pausa, usada, t0):
         if velho: print("Passou da hora de comecar: rode de novo. Nada foi consultado e a autorizacao continua valendo."); return 2
     try: usada.touch(exist_ok=False)      # antes de tudo: dois terminais nao rodam com a mesma autorizacao
     except OSError: print("Autorizacao ja usada. Nada foi consultado."); return 2
-    prova = Prova(ps, vigia, Cliente, Registro(a.registro), aut["plano"], restante=perm, origem="real", commit=aut["commit"], autorizacao=hashlib.sha256(perm.b).hexdigest(), t0=t0, pausa=pausa)
+    prova = Prova(ps, vigia, Cliente, Registro(a.registro), aut["plano"], restante=perm, origem="real", commit=aut["commit"], autorizacao=perm.arq.sha, t0=t0, pausa=pausa)
     signal.signal(signal.SIGINT, prova.interromper); fim = prova.rodar()
     if not fim.get("empresa_restaurada", True): print("A empresa NAO voltou. Rode: devolver, com os mesmos arquivos.")
     return fim

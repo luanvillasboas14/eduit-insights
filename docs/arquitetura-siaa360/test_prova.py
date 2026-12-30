@@ -6,6 +6,7 @@ import hashlib, io, json, os, re, tempfile, time, threading, unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest import mock
 import prova_paralela as pp, siaa_simulado as ss
 
@@ -151,7 +152,7 @@ class Regras(unittest.TestCase):
     def test_autorizacao_mudada_ou_apagada_encerra(self):
         import os, tempfile
         with tempfile.TemporaryDirectory() as t:
-            f = os.path.join(t, "a"); open(f, "w").write(json.dumps(self.A)); p = pp.Permissao(f, lambda: self.AG); self.assertEqual(p(), 1800)
+            f = os.path.join(t, "a"); open(f, "w").write(json.dumps(self.A)); p = pp.Permissao(pp.Arquivo(f), lambda: self.AG); self.assertEqual(p(), 1800)
             open(f, "w").write(json.dumps({**self.A, "fim": "20:00"})); self.assertEqual(p(), 0); open(f, "w").write(json.dumps(self.A)); self.assertEqual(p(), 1800); os.remove(f); self.assertEqual(p(), 0)
     def test_pessoas(self):
         self.assertEqual(pp.conferir_pessoas(ss.pessoas(2), "piloto"), []); self.assertEqual(pp.conferir_pessoas(ss.pessoas(4), "completa"), []); self.assertTrue(pp.conferir_pessoas(ss.pessoas(2), "completa"))
@@ -314,17 +315,96 @@ class Primeira(unittest.TestCase):
                 m = ss.Mundo(P, original="7"); s = ss.servir(m); painel = ss.Painel(); base = f"http://127.0.0.1:{s.server_port}"; hoje = datetime.now(timezone(timedelta(hours=-3))).strftime("%Y-%m-%d")
                 try:
                     a, r = os.path.join(t, "a"), os.path.join(t, "r"); open(a, "w").write(json.dumps({**Regras.A, "data": hoje})); f = pp.Vigia(base, "x").foto(); g = pp.Registro(r, lambda _: None)
-                    g({"etapa": "inicio", "origem": "real", "autorizacao": sha(a) if caso != "outra_autorizacao" else "0" * 64}); g({"etapa": "empresa", "original": "7", "sessao": pp._sessao(f)})
+                    pa = os.path.join(t, "f"); open(pa, "w").write(json.dumps(PAUSA)); open(a, "w").write(json.dumps({**Regras.A, "data": hoje, "pausa": sha(pa)})); g({"etapa": "inicio", "origem": "real", "autorizacao": sha(a) if caso != "outra_autorizacao" else "0" * 64}); g({"etapa": "empresa", "original": "7", "sessao": pp._sessao(f)})
                     if caso == "ja_devolvida": g({"etapa": "fim", "empresa_restaurada": True})
                     m.estado("academico")["empresa"] = "12"; m.conta = 0
                     if caso == "sessao_trocada": m.publica("academico")
                     term = io.StringIO("nao\n" if caso == "sem_frase" else f"DEVOLVER EMPRESA {hoje}\n"); term.isatty = lambda: True; d = []; C = pp.Cliente
-                    with mock.patch.object(pp, "Cliente", lambda mod, ck, ev: C(mod, ck, ev, base)), mock.patch.object(pp, "PROIBIDO", ()), mock.patch.object(pp.time, "sleep", d.append), mock.patch.dict(os.environ, SIAA_SESSION_URL=base, SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", term), redirect_stdout(io.StringIO()):
-                        rc = pp.devolver(json.loads(open(a).read()), open(a, "rb").read(), r, painel.pausa(), d.append)
+                    with mock.patch.object(pp, "ler_pausa", lambda _: painel.pausa()), mock.patch.object(pp, "Cliente", lambda mod, ck, ev: C(mod, ck, ev, base)), mock.patch.object(pp, "PROIBIDO", ()), mock.patch.object(pp.time, "sleep", d.append), mock.patch.dict(os.environ, SIAA_SESSION_URL=base, SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", term), redirect_stdout(io.StringIO()):
+                        rc = pp.devolver(pp.Arquivo(a), pp.Arquivo(pa), r, d.append)
                     self.assertEqual((rc, m.estado("academico")["empresa"]), espera); self.assertEqual(m.conta, 3 if caso == "volta" else 0)
                     if caso == "volta": self.assertGreater(d[0], 205); self.assertTrue(json.loads(open(r).read().splitlines()[-1])["empresa_restaurada"])
                     self.assertTrue(painel.livre(), "a fila tinha de ser liberada")
                 finally: s.shutdown(); s.server_close(); painel.fechar()
+
+class Arquivos(unittest.TestCase):
+    """Auditoria do Codex: o que foi conferido pela impressão tem de ser exatamente o que é usado."""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.t = t.name; P = ss.pessoas(2); P[0]["matriculas"].pop(); self.P = P
+        self.hoje = datetime.now(timezone(timedelta(hours=-3))).strftime("%Y-%m-%d"); self.al, self.pa = self.grava("p", P), self.grava("f", PAUSA); self.ant = self.grava("ant", {})
+        self.a = self.grava("a", {**Regras.A, "plano": "par", "alunos": sha(self.al), "pausa": sha(self.pa)}); self.r = os.path.join(self.t, "r")
+    def grava(self, n, x): f = os.path.join(self.t, n); open(f, "w").write(json.dumps(x)); return f
+    OUTROS = {"p": [{"id": "p1", "matriculas": [{"rgm": "9999999", "inst": "18", "empresa": "12"}]}], "f": {"comando": ["outro"], "trava": ""}, "a": {"plano": "completa"}, "ant": [1], "r": {"etapa": "inicio"}}
+    def real(self, ao_esperar=lambda: None, ao_digitar=lambda: None):
+        """Roda ``main real`` até a pausa e a prova, que são falsas. Devolve (código, tela, pausas abertas, provas criadas)."""
+        P, abertas, o, args = [], [], io.StringIO(), ["--autorizacao", self.a, "--alunos", self.al, "--pausa", self.pa, "--anterior", self.ant, "--registro", self.r]
+        class Falsa:
+            def __init__(s, ps, *a, pausa=None, **k): P.append((ps, pausa.comando))
+            def interromper(s, *_): pass
+            def rodar(s): return {"resultado": "aprovada"}
+        def digita(_): ao_digitar(); return "AUTORIZO PAR 2027-01-05"
+        term = mock.Mock(isatty=lambda: True); foto = {"pings": {"academico": datetime.now(timezone.utc).isoformat()}}
+        with mock.patch.object(pp, "conferir_autorizacao", return_value=[]), mock.patch.object(pp, "fora_do_repositorio", return_value=True), mock.patch.object(pp, "_git", return_value=""), mock.patch.object(pp, "Prova", Falsa), \
+             mock.patch.object(pp.pf.Pausa, "abrir", lambda s: abertas.append(s.comando)), mock.patch.object(pp.pf.Pausa, "soltar"), mock.patch.object(pp, "esperar_pela_vez", lambda _: ao_esperar()), mock.patch.object(pp.pi, "aquecer"), mock.patch.object(pp.Vigia, "foto", return_value=foto), \
+             mock.patch.object(pp, "Permissao", Regras.perm), mock.patch.object(pp.signal, "signal"), mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", term), mock.patch("builtins.input", digita), redirect_stdout(o):
+            return pp.main(["real", *args]), o.getvalue(), abertas, P
+    def test_sem_alteracao_roda(self): rc, _, ab, P = self.real(); self.assertEqual((rc, ab, P), (0, [PAUSA["comando"]], [(self.P, PAUSA["comando"])]))
+    def test_alterado_ou_apagado_na_espera(self):
+        """Primeiro caso do Codex. Vale para a espera do ping e para a espera da frase."""
+        for n in ("p", "f", "a", "ant"):
+            f = os.path.join(self.t, n); bom = open(f, "rb").read()
+            for como in (lambda: self.grava(n, self.OUTROS[n]), lambda: os.remove(f), lambda: open(f, "ab").write(b" ")):
+                for quando in ("ao_esperar", "ao_digitar"):
+                    with self.subTest(n, quando=quando):
+                        rc, tela, ab, P = self.real(**{quando: lambda: como() and None}); self.assertEqual((rc, ab, P), (2, [], [])); self.assertIn("mudou", tela); self.assertFalse(os.path.exists(self.a + ".usada"))
+                    open(f, "wb").write(bom)
+    def test_alterado_entre_duas_leituras(self):
+        """Segundo caso do Codex: o arquivo muda logo depois de lido. Cada um só é lido uma vez para validar; a releitura vê a diferença e cancela."""
+        antigo = Path.read_bytes
+        for n in ("p", "f", "a", "ant"):
+            f = os.path.join(self.t, n); bom = open(f, "rb").read(); lidas = []
+            def le(p):
+                b = antigo(p)
+                if p.name == n and n not in lidas: self.grava(n, self.OUTROS[n])
+                lidas.append(p.name); return b
+            with self.subTest(n), mock.patch.object(Path, "read_bytes", le), mock.patch.object(Path, "read_text", side_effect=AssertionError("leitura fora de Arquivo")): self.assertEqual(self.real()[::2], (2, []))
+            open(f, "wb").write(bom)
+    def test_impressao_e_conteudo_saem_dos_mesmos_bytes(self):
+        """O arquivo começa com outra matrícula e recebe o conteúdo autorizado logo depois de lido: a impressão tem de ser a do que foi lido."""
+        self.grava("p", self.OUTROS["p"]); antigo, n = Path.read_bytes, []
+        def le(p): b = antigo(p); n.append(1); self.grava("p", self.P); return b
+        with mock.patch.object(Path, "read_bytes", le): x = pp.Arquivo(self.al); self.assertEqual((x.json(), len(n)), (self.OUTROS["p"], 1))
+        self.assertEqual(x.sha, hashlib.sha256(json.dumps(self.OUTROS["p"]).encode()).hexdigest()); self.assertNotEqual(x.sha, sha(self.al)); self.assertTrue(x.mudou())
+    def test_so_usa_os_objetos_validados(self):
+        """Mesmo que a releitura final não visse nada, a prova e a pausa recebem o conteúdo cuja impressão foi conferida."""
+        def troca(): self.grava("p", self.OUTROS["p"]); self.grava("f", self.OUTROS["f"])
+        with mock.patch.object(pp, "algum_mudou", return_value=False): rc, _, ab, P = self.real(ao_digitar=troca)
+        self.assertEqual((rc, ab, P), (0, [PAUSA["comando"]], [(self.P, PAUSA["comando"])]))
+    def recupera(self, ao_digitar=lambda: None):
+        self.a = self.grava("a", {**Regras.A, "data": self.hoje, "pausa": sha(self.pa)}); o, abertas = io.StringIO(), []
+        if os.path.exists(self.r): os.remove(self.r)
+        g = pp.Registro(self.r, lambda _: None); g({"etapa": "inicio", "origem": "real", "autorizacao": sha(self.a)}); g({"etapa": "empresa", "original": "7", "sessao": "a" * 64})
+        def digita(_): ao_digitar(); return f"DEVOLVER EMPRESA {self.hoje}"
+        with mock.patch.object(pp.pf.Pausa, "abrir", lambda s: abertas.append(s.comando) or "fila_ocupada"), mock.patch.object(pp, "PROIBIDO", ()), mock.patch.object(pp, "Vigia") as v, mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), \
+             mock.patch("sys.stdin", mock.Mock(isatty=lambda: True)), mock.patch("builtins.input", digita), redirect_stdout(o): rc = pp.main(["devolver", "--autorizacao", self.a, "--pausa", self.pa, "--registro", self.r])
+        v.assert_not_called(); return rc, o.getvalue(), abertas
+    def test_recuperacao(self):
+        self.assertEqual(self.recupera()[::2], (1, [PAUSA["comando"]]))
+        for n in ("f", "a", "r"):
+            bom = open(self.pa, "rb").read()
+            for como in (lambda: self.grava(n, self.OUTROS[n]), lambda: os.remove(os.path.join(self.t, n))):
+                with self.subTest(n): rc, tela, ab = self.recupera(como); self.assertEqual((rc, ab), (2, [])); self.assertIn("mudou", tela)
+                open(self.pa, "wb").write(bom)
+    def test_recuperacao_alterada_entre_duas_leituras(self):
+        antigo = Path.read_bytes
+        for n in ("f", "a", "r"):
+            lidas = []; bom = open(self.pa, "rb").read()
+            def le(p):
+                b = antigo(p)
+                if p.name == n and not lidas: lidas.append(n); self.grava(n, self.OUTROS[n])
+                return b
+            with self.subTest(n), mock.patch.object(Path, "read_bytes", le): self.assertEqual(self.recupera()[::2], (2, []))
+            open(self.pa, "wb").write(bom)
 
 class Janela(unittest.TestCase):
     """O bloco começa logo depois de um ping dos dois módulos e não começa par que o próximo ping alcançaria."""

@@ -105,6 +105,7 @@ A etapa de um par usa abertura × abertura: é a que coincide seleção com sele
 
 ### Autorização durante a prova
 O arquivo e o relógio são conferidos **antes de cada pedido**. Mudar ou apagar o arquivo encerra a prova.
+- Autorização, alunos, pausa e registro anterior são lidos uma vez e conferidos de novo antes de a fila ser pausada. Qualquer mudança cancela.
 - Um bloco só começa se couber inteiro na janela.
 - Os últimos 397 s ficam reservados para devolver a empresa, em todas as etapas. Pagam as duas tentativas inteiras. Depois do fim, nenhum pedido é feito.
 - Horários proibidos (06:30–09:00 e após 22:00) contam como fim da janela.
