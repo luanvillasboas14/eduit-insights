@@ -60,7 +60,7 @@ E1 e E2 empatam porque a consulta é só HTTP: o tempo é gasto no SIAA, não na
 | Operação | um servidor | dois para atualizar e vigiar |
 
 ## 4. O protótipo
-Administra as sessões em memória, com dados fictícios. 44 testes, com 12 consultas disputando duas sessões enquanto elas expiram e renovam.
+Administra as sessões em memória, com dados fictícios. 46 testes, com 12 consultas disputando duas sessões enquanto elas expiram e renovam.
 
 | Função | Regra |
 |---|---|
@@ -80,7 +80,7 @@ Depois de `expirou()`, a reserva existente continuava podendo pedir e entregar. 
 
 ### Tempo esgotado não encerra o pedido no SIAA
 Quando o nosso lado desiste, o SIAA pode continuar processando e trocar o aluno **depois** que outra consulta pegou a sessão. Por isso:
-- só uma resposta recebida encerra o pedido;
+- cada pedido tem um número, e só a resposta com esse número o encerra. Repetida ou atrasada não muda nada;
 - soltar ou vencer a reserva com pedido aberto põe a sessão em quarentena, ou só o módulo, quando a reserva é por módulo;
 - os 180 s são **suposição**: três vezes o maior tempo de espera do cliente atual, 60 s. Ninguém mediu quanto o SIAA leva.
 
