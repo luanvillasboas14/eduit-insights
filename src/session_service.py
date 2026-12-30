@@ -650,7 +650,11 @@ def contas_pedido(reserva: str):
 
 @app.route("/contas/reservas/<reserva>/resposta", methods=["POST"])
 def contas_resposta(reserva: str):
-    return _contas(lambda g: g.resposta(reserva, _campos("resultado").get("resultado")))
+    def chamada(g):
+        d = _campos("pedido", "resultado")
+        return g.resposta(reserva, d.get("pedido"), d.get("resultado"))
+
+    return _contas(chamada)
 
 
 @app.route("/contas/reservas/<reserva>/entregar", methods=["POST"])

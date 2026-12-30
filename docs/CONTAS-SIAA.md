@@ -37,16 +37,20 @@ Sem `COMPOSE_PROFILES=conta`, os dois Compose adicionais não criam nenhum cont�
 |---|---|
 | Reservar | `POST /contas/reservas` `{"modulos": ["academico","financeiro"], "segundos": 90}` |
 | Cookie | `GET /contas/reservas/<id>/cookie/<modulo>` |
-| Antes de **cada** pedido ao SIAA | `POST …/pedido` `{"limite_s": 20}`, com o tempo máximo desse pedido |
-| O SIAA respondeu | `POST …/resposta` `{"resultado": "ok"}`, `"erro"` ou `"login"` |
+| Antes de **cada** pedido ao SIAA | `POST …/pedido` `{"limite_s": 20}`, com o tempo máximo dele. Devolve `{"pedido": "<número>"}` |
+| O SIAA respondeu | `POST …/resposta` `{"pedido": "<número>", "resultado": "ok"}`, `"erro"` ou `"login"` |
 | Antes de mostrar o resultado | `POST …/entregar`; recusou, descarte |
 | Fim | `DELETE /contas/reservas/<id>` |
 | Situação das contas | `GET /contas` |
 
 - Uma consulta por conta de cada vez. Acadêmico e Financeiro juntos na mesma conta é outra investigação e não está liberado aqui.
 - A reserva é recusada se a sessão cair, renovar, ficar sem confirmação ou a API dela sair do ar. Ela não volta a valer, mesmo que a sessão volte.
+- **Cada pedido tem um número, e a resposta só encerra o dela.** Repetir a mesma resposta não muda nada (`"repetida": true`). Número desconhecido é recusado. O mesmo pedido com dois resultados diferentes encerra a reserva.
+- Se a devolução do número se perder, **não faça o pedido**: libere a reserva. O `limite_s` conta desde a saída dessa chamada.
+- Resposta que chega depois de liberar ou vencer não encerra a quarentena.
 - **Tempo esgotado não é resposta.** Nesse caso não chame `resposta`: ao liberar, a conta fica 180 s em quarentena, porque o SIAA pode ainda estar processando o pedido. Os 180 s são suposição, não medição.
 - As reservas ficam em arquivo e sobrevivem ao reinício. Com o arquivo ilegível, todas as contas esperam 8 min.
+- Um processo só: durante uma troca de versão, o segundo gestor recusa com 503 (`outro_gestor_ativo`) até o primeiro sair.
 
 ### Limites
 - **Ninguém usa o gestor ainda.** O painel lê o cookie direto e tem a trava dele. Se um consumidor usar o gestor e outro não, a exclusividade não vale.
@@ -77,6 +81,7 @@ Exemplo com `conta2`. O nome é curto e **nunca** o e-mail.
    A conta entra **desativada**.
 
 ## 4. Ativar
+0. O executor da principal precisa estar na versão com revezamento e com `SIAA_VEZ_DIR=/vez`. Sem isso a adicional não renova.
 1. `SIAA_CONTA_ATIVA=1` nos dois serviços, API e executor. Antes disso o keepalive e os alertas dela também ficam dormentes. Primeiro login **supervisionado**, com a renovação automática ainda desligada.
 2. Confira a principal por 60 min. Qualquer pedido novo de MFA nela: desative.
 3. Cinco dias úteis só observando.
@@ -100,7 +105,7 @@ A conta nova é **outra conta**, com outro nome (`conta3`). Não troque a senha 
 Nada muda no código.
 1. Desative a conta e pare os dois serviços dela na VPS atual. **O mesmo conjunto nunca pode rodar nas duas ao mesmo tempo.**
 2. Na VPS nova, crie os serviços com o mesmo `SIAA_CONTA_ID`, token e segredos **daquela conta**. Nunca leve segredo da principal.
-3. No executor, nada a mudar: a pasta do revezamento existe na VPS nova e ninguém mais a usa.
+3. No executor, defina `SIAA_VEZ_DIR` **vazio**: não há outra conta com quem revezar. Sem isso ele não renova, porque espera a principal participar.
 4. Aponte o domínio para a VPS nova. Troque o endereço no cadastro: `remover` e `cadastrar` com `https://…`.
 5. Perfil novo significa um login novo, supervisionado.
 
@@ -113,7 +118,7 @@ Nada muda no código.
 | Um executor renovando | até 2,06 GB | 0,98 núcleo em média, pico 1,77 |
 | Os dois renovando juntos | +3,6 GB sobre um parado | média 2,0, pico 3,5 de 4 |
 
-A memória basta. A CPU não tem folga com as duas renovações juntas, por isso elas se revezam. O executor adicional é limitado a 2 núcleos e 3 GB.
+A memória basta. A CPU não tem folga com as duas renovações juntas, por isso só uma roda de cada vez, com preferência para a principal. Os tempos de espera estão em `linux/executor/CONTAS.md`. O executor adicional é limitado a 2 núcleos e 3 GB.
 
 ## 9. Voltar atrás
 `SIAA_GESTOR_CONTAS=0` remove as rotas `/contas`. `desativar` tira só a segunda conta. As rotas antigas não mudaram.

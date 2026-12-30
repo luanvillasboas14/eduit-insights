@@ -75,7 +75,16 @@ class Base(unittest.TestCase):
         self.um, self.dois = Conta("principal", self.r), Conta("conta2", self.r)
 
     def g(self, *c):
-        return Gestor(list(c) or [self.um, self.dois], self.r)
+        for a in getattr(self, "abertos", []):
+            a.fechar()
+        g = Gestor(list(c) or [self.um, self.dois], self.r)
+        self.abertos = [g]
+        self.addCleanup(g.fechar)
+        return g
+
+    def reabrir(self, g):
+        """O processo morreu e voltou: a memória se perde, o arquivo fica."""
+        return self.g(*g._inst)
 
     def recusa(self, motivo, f, *a):
         with self.assertRaises(Recusa) as e:
@@ -87,6 +96,7 @@ class UmaConta(Base):
     def test_sem_cadastro_so_a_principal_sem_rede_nem_aviso(self):
         with mock.patch("requests.Session", side_effect=AssertionError("rede")):
             g = Gestor()
+            self.addCleanup(g.fechar)
             insts, aviso = g.instancias()
             r = g.resumo()
         self.assertEqual(([i.id for i in insts], aviso), (["principal"], None))
@@ -100,8 +110,8 @@ class UmaConta(Base):
         for m in AF:
             self.assertIn("principal", g.cookie(r["id"], m)["cookie"])
         self.recusa("ocupado", g.reservar, AF)
-        g.pedido(r["id"], 20)
-        g.resposta(r["id"], "ok")
+        n = g.pedido(r["id"], 20)["pedido"]
+        g.resposta(r["id"], n, "ok")
         g.entregar(r["id"])
         self.assertTrue(g.liberar(r["id"])["liberada"])
         self.assertFalse(g.liberar(r["id"])["liberada"])
@@ -119,6 +129,37 @@ class SegundaConta(Base):
         g = self.g()
         self.assertEqual([g.reservar(AF)["conta"], g.reservar(AF)["conta"]], ["principal", "conta2"])
         self.recusa("ocupado", g.reservar, AF)
+
+    def test_confirmacao_com_relogio_adiantado_nao_revive(self):
+        g = self.g(self.dois)
+        r = g.reservar(AF)["id"]
+        g.resposta(r, g.pedido(r, 10)["pedido"], "login")
+        g.liberar(r)
+        self.dois.visto = self.r() + contas.RELOGIO_S - 1
+        self.r.t += 10
+        self.recusa("indisponivel", g.reservar, AF)
+        self.r.t += 10
+        self.dois.visto = self.r() + contas.RELOGIO_S
+        self.assertTrue(g.reservar(AF))
+
+    def test_leitura_lenta_nao_apaga_a_mais_nova(self):
+        g, solta, entrou = self.g(), threading.Event(), threading.Event()
+        velho = self.dois.estado()
+
+        def lento():
+            entrou.set()
+            solta.wait(5)
+            return velho
+        with mock.patch.object(self.dois, "estado", lento):
+            t = threading.Thread(target=g._estado, args=(self.dois, 0))
+            t.start()
+            entrou.wait(5)
+        self.r.t += 1
+        self.dois.modo = "expirada"
+        g._estado(self.dois, 0)
+        solta.set()
+        t.join()
+        self.assertFalse(g._estado(self.dois)["modulos"]["academico"]["pode_iniciar"])
 
     def test_segunda_com_problema_nao_afeta_a_principal(self):
         for nome, mexer in {"desativada": lambda c: setattr(c, "ativa", False), "expirada": lambda c: setattr(c, "modo", "expirada"),
@@ -200,8 +241,8 @@ class Durante(Base):
     def test_tela_de_login_vista_pelo_consumidor(self):
         g = self.g(self.um)
         r = g.reservar(AF)["id"]
-        g.pedido(r, 10)
-        g.resposta(r, "login")
+        n = g.pedido(r, 10)["pedido"]
+        g.resposta(r, n, "login")
         self.recusa("sessao_expirada", g.entregar, r)
         g.liberar(r)
         self.r.t += 10
@@ -237,7 +278,9 @@ class Durante(Base):
         self.recusa("nao_cabe_no_prazo", g.pedido, r, 30)
         for v in (0, -1, 121, True, "5", None, float("nan")):
             self.recusa("limite_invalido", g.pedido, r, v)
-        self.recusa("resultado_invalido", g.resposta, r, "timeout")
+        self.recusa("resultado_invalido", g.resposta, r, "a" * 32, "timeout")
+        for v in (None, 1, "", "x", ["a"]):
+            self.recusa("pedido_invalido", g.resposta, r, v, "ok")
         self.r.t += 30
         self.recusa("reserva_vencida", g.entregar, r)
         for m in ([], ["inscricoes"], "academico", None, [1], [["a"]]):
@@ -252,18 +295,163 @@ class Durante(Base):
         self.recusa("modulo_fora_da_reserva", g.cookie, r["id"], "financeiro")
 
 
+class CadaPedido(Base):
+    """Revisão do Codex: a confirmação repetida do pedido 1 encerrava o pedido 2 e tirava a proteção."""
+    def aberto(self):
+        g = self.g(self.um)
+        r = g.reservar(AF, 200)["id"]
+        a = g.pedido(r, 10)["pedido"]
+        g.resposta(r, a, "ok")
+        return g, r, a, g.pedido(r, 10)["pedido"]
+
+    def test_confirmacao_repetida_nao_encerra_o_seguinte(self):
+        g, r, a, b = self.aberto()
+        self.assertNotEqual(a, b)
+        for _ in range(3):
+            self.assertEqual(g.resposta(r, a, "ok"), {"ok": True, "repetida": True})
+        self.recusa("pedido_em_aberto", g.entregar, r)
+        self.recusa("pedido_em_aberto", g.pedido, r, 5)
+        g.liberar(r)
+        self.recusa("ocupado", g.reservar, AF)
+        self.assertEqual(g.resumo()["contas"][0]["ocupacao"], "quarentena")
+
+    def test_repetida_depois_de_reiniciar(self):
+        g, r, a, b = self.aberto()
+        g = self.reabrir(g)
+        self.assertTrue(g.resposta(r, a, "ok")["repetida"])
+        self.recusa("pedido_em_aberto", g.entregar, r)
+        self.assertFalse(g.resposta(r, b, "ok")["repetida"])
+        g.entregar(r)
+        g.liberar(r)
+        self.assertTrue(g.reservar(AF))
+
+    def test_login_visto_na_sessao_antiga_nao_derruba_a_nova(self):
+        g = self.g(self.um)
+        r = g.reservar(AF)["id"]
+        n = g.pedido(r, 10)["pedido"]
+        self.um.ger = {m: "e" * 32 for m in AF}   # renovou durante o pedido
+        self.um.visto = self.r()
+        self.r.t += 5
+        g.resposta(r, n, "login")
+        self.recusa("sessao_expirada", g.entregar, r)
+        g.liberar(r)
+        self.assertEqual(g.reservar(AF)["geracoes"]["academico"], "e" * 32)
+
+    def test_disco_cheio_ao_reservar_nao_prende_a_conta(self):
+        g = self.g(self.um)
+        with mock.patch.object(conexao, "gravar_json_atomico", side_effect=OSError):
+            self.assertRaises(OSError, g.reservar, AF)
+        self.assertTrue(g.reservar(AF))
+
+    def test_salto_do_relogio_nao_encurta_a_quarentena(self):
+        parede, passado = [1_800_000_000.0], [0.0]
+        with mock.patch.object(contas.time, "time", lambda: parede[0]), mock.patch.object(contas.time, "monotonic", lambda: passado[0]):
+            g = Gestor([self.um])
+            self.addCleanup(g.fechar)
+            self.um.r = self.r = lambda: parede[0]
+            self.um.visto = parede[0]
+            r = g.reservar(AF)["id"]
+            g.pedido(r, 30)
+            g.liberar(r)
+            parede[0] += 3600   # o servidor acertou a hora; passaram só 5 s
+            passado[0] += 5
+            self.um.visto = parede[0]
+            self.recusa("ocupado", g.reservar, AF)
+            passado[0] += 30 + contas.QUARENTENA_S
+            self.assertTrue(g.reservar(AF))
+
+    def test_pedido_desconhecido_ou_de_outra_reserva(self):
+        g = self.g()
+        r1, r2 = g.reservar(AF)["id"], g.reservar(AF)["id"]
+        n1, n2 = g.pedido(r1, 10)["pedido"], g.pedido(r2, 10)["pedido"]
+        self.recusa("pedido_desconhecido", g.resposta, r1, n2, "ok")
+        self.recusa("pedido_desconhecido", g.resposta, r1, "f" * 32, "login")
+        self.recusa("pedido_em_aberto", g.entregar, r1)
+        g.resposta(r1, n1, "ok")
+        g.entregar(r1)
+        self.recusa("pedido_em_aberto", g.entregar, r2)
+
+    def test_mesmo_pedido_com_dois_resultados(self):
+        for primeiro, segundo in (("ok", "erro"), ("ok", "login"), ("login", "ok")):
+            with self.subTest(primeiro=primeiro, segundo=segundo):
+                (self.d / "contas_reservas.json").unlink(missing_ok=True)
+                g = self.g(self.um)
+                r = g.reservar(AF)["id"]
+                n = g.pedido(r, 10)["pedido"]
+                g.resposta(r, n, primeiro)
+                g.resposta(r, n, segundo)
+                self.recusa("sessao_expirada" if primeiro == "login" else "respostas_diferentes", g.entregar, r)
+                g.liberar(r)
+                if "login" in (primeiro, segundo):
+                    self.recusa("indisponivel", g.reservar, AF)
+
+    def test_resposta_depois_de_liberar_ou_vencer_nao_encerra_a_quarentena(self):
+        for fim in ("liberar", "vencer"):
+            with self.subTest(fim):
+                (self.d / "contas_reservas.json").unlink(missing_ok=True)
+                g = self.g(self.um)
+                r = g.reservar(AF, 30)["id"]
+                n = g.pedido(r, 20)["pedido"]
+                if fim == "liberar":
+                    g.liberar(r)
+                else:
+                    self.r.t += 31
+                self.recusa("reserva_vencida", g.resposta, r, n, "ok")
+                self.recusa("ocupado", g.reservar, AF)
+
+    def test_dois_pedidos_ao_mesmo_tempo(self):
+        g, saiu, barreira = self.g(self.um), [], threading.Barrier(6)
+        r = g.reservar(AF)["id"]
+
+        def um():
+            barreira.wait()
+            try:
+                saiu.append(g.pedido(r, 10)["pedido"])
+            except Recusa as e:
+                saiu.append(e.motivo)
+        ts = [threading.Thread(target=um) for _ in range(6)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(saiu.count("pedido_em_aberto"), 5)
+
+    def test_falha_ao_gravar_a_resposta_e_repetida(self):
+        """O disco falhou na resposta: a repetição grava, e um reinício não esquece a tela de login."""
+        g = self.g(self.um)
+        r = g.reservar(AF)["id"]
+        n = g.pedido(r, 10)["pedido"]
+        with mock.patch.object(conexao, "gravar_json_atomico", side_effect=OSError):
+            self.assertRaises(OSError, g.resposta, r, n, "login")
+        g.resposta(r, n, "login")
+        g = self.reabrir(g)
+        self.recusa("sessao_expirada", g.entregar, r)
+        g.liberar(r)
+        self.recusa("indisponivel", g.reservar, AF)
+
+
 class Reinicio(Base):
+    def test_dois_processos_na_mesma_pasta(self):
+        g = self.g(self.um)
+        r = g.reservar(AF)["id"]
+        outro = Gestor([self.um], self.r)
+        self.addCleanup(outro.fechar)
+        self.recusa("outro_gestor_ativo", outro.reservar, AF)
+        self.recusa("outro_gestor_ativo", outro.entregar, r)
+        g.fechar()
+        self.recusa("ocupado", outro.reservar, AF)   # relê a reserva do anterior
+        outro.entregar(r)
+
+
     def test_reservas_e_quarentena_sobrevivem(self):
         g = self.g(self.um)
         r = g.reservar(AF, 60)["id"]
-        g.pedido(r, 30)
-        novo = self.g(self.um)
+        n = g.pedido(r, 30)["pedido"]
+        novo = self.reabrir(g)
         self.recusa("ocupado", novo.reservar, AF)
-        novo.resposta(r, "ok")
+        novo.resposta(r, n, "ok")
         novo.entregar(r)
         novo.pedido(r, 20)
         novo.liberar(r)
-        self.recusa("ocupado", self.g(self.um).reservar, AF)
+        self.recusa("ocupado", self.reabrir(novo).reservar, AF)
 
     def test_arquivo_ilegivel_espera_antes_de_usar(self):
         for texto in ("{", "[]", '{"reservas": {"x": {}}, "quarentena": {}, "quedas": {}}', "\0\0"):
@@ -303,8 +491,8 @@ class Corrida(Base):
                     pico[c] = max(pico.get(c, 0), uso[c])
                     total[0] += 1
                 try:
-                    g.pedido(r["id"], 5)
-                    g.resposta(r["id"], "ok")
+                    n = g.pedido(r["id"], 5)["pedido"]
+                    g.resposta(r["id"], n, "ok")
                     g.entregar(r["id"])
                 except Recusa as e:
                     erros.append(e.motivo)
@@ -380,8 +568,8 @@ class Rede(Base):
             t.start()
             time.sleep(0.15)
             ini = time.monotonic()
-            g.pedido(r, 5)
-            g.resposta(r, "ok")
+            n = g.pedido(r, 5)["pedido"]
+            g.resposta(r, n, "ok")
             g.entregar(r)
             self.assertLess(time.monotonic() - ini, 0.5)
             self.assertTrue(t.is_alive())
@@ -431,6 +619,18 @@ class Informado(Base):
         with mock.patch.object(session_store, "publicacao_id_valido", lambda _v: False):
             self.assertEqual(self.pode(), [False, False])
 
+    def test_publicacao_no_meio_da_leitura(self):
+        """Estado lido da sessão antiga com a geração da nova: não pode começar."""
+        original, vezes = session_store.read_module_state, [0]
+
+        def leitura(m):
+            vezes[0] += 1
+            c, v = original(m)
+            return c, {**v, "publicacao_id": "b" * 32} if vezes[0] > 2 else v
+        with mock.patch.object(session_store, "read_module_state", leitura):
+            e = self.estado()
+        self.assertEqual([(x["pode_iniciar"], x["geracao"]) for x in e["modulos"].values()], [(False, None)] * 2)
+
     def test_nome_da_conta(self):
         e = self.estado(SIAA_CONTA_ID="conta2", SIAA_GRUPO_CONTA="grupo_b")
         self.assertEqual((e["sessao"], e["grupo_conta"]), ("conta2", "grupo_b"))
@@ -456,9 +656,11 @@ class Rotas(Base):
             b = f"/contas/reservas/{r.get_json()['id']}"
             self.assertEqual(c.get(b + "/cookie/academico", headers=H).status_code, 200)
             self.assertEqual(c.get(b + "/cookie/outro", headers=H).status_code, 400)
-            self.assertEqual(c.post(b + "/pedido", json={"limite_s": 20}, headers=H).status_code, 200)
+            n = c.post(b + "/pedido", json={"limite_s": 20}, headers=H).get_json()["pedido"]
             self.assertEqual(c.post(b + "/entregar", headers=H).get_json(), {"error": "pedido_em_aberto"})
-            self.assertEqual(c.post(b + "/resposta", json={"resultado": "ok"}, headers=H).status_code, 200)
+            self.assertEqual(c.post(b + "/resposta", json={"resultado": "ok"}, headers=H).status_code, 400)
+            for repetida in (False, True):
+                self.assertEqual(c.post(b + "/resposta", json={"pedido": n, "resultado": "ok"}, headers=H).get_json(), {"ok": True, "repetida": repetida})
             self.assertEqual(c.post(b + "/entregar", headers=H).status_code, 200)
             self.assertEqual(c.delete(b, headers=H).get_json()["liberada"], True)
             self.assertEqual(c.post(b + "/entregar", headers=H).status_code, 409)

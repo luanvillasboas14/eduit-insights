@@ -35,6 +35,7 @@ PEDIDO_MAX_S = 120
 FRESCOR_S = 5             # idade máxima do estado remoto para escolher; pedir e entregar sempre consultam de novo
 ESPERA_FORA_S = 30        # instância sem resposta: não insistir
 TEMPO_HTTP = (1.0, 2.0)
+RELOGIO_S = 60            # diferença de relógio tolerada entre servidores
 _ID = re.compile(r"[a-z][a-z0-9-]{1,30}")
 _GRUPO = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _RESERVA = re.compile(r"[0-9a-f]{32}")
@@ -58,6 +59,7 @@ def estado_local(agora: datetime | None = None) -> dict:
     """Contrato ``GET /sessao/estado`` versão 1. Na dúvida, ``pode_iniciar`` é falso."""
     from src import renovacao
 
+    antes = {m: session_store.read_module_state(m)[1] for m in MODULOS}
     agora = (agora or conexao.agora_utc()).astimezone(timezone.utc)
     pub, eventos = conexao.status_publico(agora), conexao.ler_eventos()
     ren = renovacao.status(agora)
@@ -71,6 +73,8 @@ def estado_local(agora: datetime | None = None) -> dict:
         visto = conexao.parse_iso(x.get("ultima_confirmacao"))
         idade = (agora - visto).total_seconds() if visto else None
         geracao = vinculo["publicacao_id"] if vinculo["consistente"] else None
+        if antes[m]["publicacao_id"] != geracao:
+            geracao = None   # publicada durante esta leitura: o estado lido é da sessão anterior
         mods[m] = {
             "estado": x["estado"], "geracao": geracao, "ultima_confirmacao": x.get("ultima_confirmacao"), "ultima_queda": _ultima_queda(eventos, m),
             "pode_iniciar": bool(x["estado"] == "valida" and geracao and idade is not None and -60 <= idade <= VALIDADE_S and m not in em_uso),
@@ -214,7 +218,7 @@ def _conferir_estado(d, conta: str, agora: datetime) -> dict:
     try:
         if d["versao"] != 1 or d["sessao"] != conta or not _GRUPO.fullmatch(d["grupo_conta"]):
             raise Fora("estado_de_outra_conta" if d["versao"] == 1 else "versao_desconhecida")
-        if not agora - timedelta(seconds=60) <= conexao.parse_iso(d["valido_ate"]) <= agora + timedelta(seconds=120):
+        if not agora - timedelta(seconds=RELOGIO_S) <= conexao.parse_iso(d["valido_ate"]) <= agora + timedelta(seconds=120):
             raise Fora("relogio_diferente")
         mods = {}
         for m in MODULOS:
@@ -240,12 +244,47 @@ class Gestor:
     """Reservas da sessão inteira: uma consulta por conta. O arquivo guarda as reservas, para um reinício não esquecer quem está lendo.
 
     Uso: ``reservar`` -> ``cookie`` -> (``pedido`` -> pedido ao SIAA -> ``resposta``)* -> ``entregar`` -> ``liberar``.
+    Cada ``pedido`` recebe um número próprio, e a ``resposta`` diz a qual se refere. Repetir uma resposta não tem efeito.
     """
 
-    def __init__(self, instancias=None, relogio=time.time):
-        self._inst, self.agora, self.t = instancias, relogio, threading.RLock()
-        self._cad, self._cad_em, self._cache = None, None, {}
+    def __init__(self, instancias=None, relogio=None):
+        # ``parede`` compara com horários da API; ``agora`` mede prazos e não salta quando o servidor acerta a hora.
+        inicio, zero = time.time(), time.monotonic()
+        self.parede = relogio or time.time
+        self.agora = relogio or (lambda: inicio + time.monotonic() - zero)
+        self._inst, self.t = instancias, threading.RLock()
+        self._cad, self._cad_em, self._cache, self._dono = None, None, {}, None
         self.d = self._carregar()
+
+    # -- um processo só
+    def _assumir(self) -> None:
+        """Dois processos com a mesma pasta (troca de versão, por exemplo) dariam a mesma conta a duas consultas. O segundo recusa até o
+        primeiro sair, e então relê as reservas dele."""
+        with self.t:
+            if self._dono is not None:
+                return
+            _pasta().mkdir(parents=True, exist_ok=True)
+            f = open(_pasta() / ".contas.lock", "a+b")
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                f.close()
+                raise Recusa("outro_gestor_ativo", 503) from None
+            self._dono, self.d = f, self._carregar()
+
+    def fechar(self) -> None:
+        with self.t:
+            if self._dono is not None:
+                self._dono.close()
+                self._dono = None
 
     # -- persistência
     def _arquivo(self) -> Path:
@@ -258,8 +297,10 @@ class Gestor:
             return vazio
         try:
             for r in d["reservas"].values():
-                float(r["vence"]), r["conta"], r["modulos"], r["geracoes"], r["quedas"], r["pedido_ate"], r["morta"]
-            [float(v) for v in d["quarentena"].values()], [float(v) for q in d["quedas"].values() for v in q.values()]
+                float(r["vence"]), r["conta"], r["modulos"], r["geracoes"], r["quedas"], r["morta"], dict(r["respondidos"])
+                if r["pedido"] is not None:
+                    str(r["pedido"]["id"]), float(r["pedido"]["ate"])
+            [float(v) for v in d["quarentena"].values()], [(float(q["em"]), q["geracao"]) for c in d["quedas"].values() for q in c.values()]
             return {k: d[k] for k in vazio}
         except (KeyError, TypeError, ValueError, AttributeError):
             # Não sabemos quem estava lendo: todas as contas esperam uma reserva inteira mais a quarentena.
@@ -301,13 +342,14 @@ class Gestor:
                 return c[1]
         inicio = a
         try:
-            e = _conferir_estado(inst.estado(), inst.id if inst.id != PRINCIPAL else conta_local(), datetime.fromtimestamp(a, timezone.utc))
+            e = _conferir_estado(inst.estado(), inst.id if inst.id != PRINCIPAL else conta_local(), datetime.fromtimestamp(self.parede(), timezone.utc))
         except Fora as exc:
             e = exc
         except Exception as exc:  # a leitura local também não pode derrubar as outras
             e = Fora("falha_" + type(exc).__name__)
         with self.t:
-            self._cache[inst.id] = (inicio, e)
+            if self._cache.get(inst.id, (inicio,))[0] <= inicio:   # uma leitura lenta não apaga a mais nova
+                self._cache[inst.id] = (inicio, e)
         if isinstance(e, Fora):
             raise e
         return e
@@ -320,9 +362,9 @@ class Gestor:
 
     def _soltar(self, i: str) -> None:
         r = self.d["reservas"].pop(i)
-        if r["pedido_ate"] is not None:
+        if r["pedido"] is not None:
             c = r["conta"]
-            self.d["quarentena"][c] = max(self.d["quarentena"].get(c, 0), r["pedido_ate"] + QUARENTENA_S)
+            self.d["quarentena"][c] = max(self.d["quarentena"].get(c, 0), r["pedido"]["ate"] + QUARENTENA_S)
 
     def _em_quarentena(self, conta: str) -> bool:
         return conta in self.d["quarentena"] or "*" in self.d["quarentena"]
@@ -334,7 +376,9 @@ class Gestor:
             if not x["pode_iniciar"]:
                 return "indisponivel"
             q = self.d["quedas"].get(inst.id, {}).get(m)
-            if q is not None and (x["confirmado"] is None or x["confirmado"].timestamp() <= q):
+            folga = 0 if inst.id == PRINCIPAL else RELOGIO_S   # o relógio do outro servidor pode estar adiantado
+            # Queda vista em uma sessão já trocada não diz nada sobre a nova.
+            if q is not None and q["geracao"] == x["geracao"] and (x["confirmado"] is None or x["confirmado"].timestamp() <= q["em"] + folga):
                 return "indisponivel"   # alguém viu a tela de login e nada confirmou a sessão depois
         return None
 
@@ -348,7 +392,8 @@ class Gestor:
         insts = [i for i in self.instancias()[0] if i.ativa and conta in (None, i.id)]
         if not insts:
             raise Recusa("conta_indisponivel")
-        ocupada, grupos = False, {}
+        self._assumir()
+        ocupada = False
         for i in insts:
             with self.t:
                 self._limpar()
@@ -370,9 +415,13 @@ class Gestor:
                     continue
                 rid = secrets.token_hex(16)
                 r = {"conta": i.id, "modulos": mods, "vence": self.agora() + segundos, "geracoes": {m: e["modulos"][m]["geracao"] for m in mods},
-                     "quedas": {m: e["modulos"][m]["queda"] for m in mods}, "pedido_ate": None, "morta": None}
+                     "quedas": {m: e["modulos"][m]["queda"] for m in mods}, "pedido": None, "respondidos": {}, "morta": None}
                 self.d["reservas"][rid] = r
-                self._gravar()
+                try:
+                    self._gravar()
+                except OSError:
+                    del self.d["reservas"][rid]   # quem pediu não vai receber o número: não prender a conta
+                    raise
                 return {"id": rid, "conta": i.id, "modulos": mods, "geracoes": r["geracoes"], "vence_em_s": segundos}
         raise Recusa("ocupado" if ocupada else "indisponivel")
 
@@ -396,6 +445,7 @@ class Gestor:
             return False   # sem estado ela já não serve
 
     def _achar(self, rid) -> dict:
+        self._assumir()
         r = self.d["reservas"].get(rid) if isinstance(rid, str) and _RESERVA.fullmatch(rid) else None
         if r is None or r["vence"] <= self.agora():
             raise Recusa("reserva_vencida")
@@ -442,7 +492,11 @@ class Gestor:
         return {"modulo": modulo, "cookie": cookie, "geracao": geracao}
 
     def pedido(self, rid, limite_s) -> dict:
-        """Antes de CADA pedido ao SIAA. ``limite_s``: tempo máximo em que ele pode ficar em andamento do lado de quem pede."""
+        """Antes de CADA pedido ao SIAA. ``limite_s``: tempo máximo em que ele pode ficar em andamento, contado de quando esta chamada saiu.
+
+        Devolve o número do pedido, que a ``resposta`` precisa repetir. Se esta devolução se perder, não faça o pedido: libere a
+        reserva. A conta entra em quarentena, porque daqui não dá para saber se ele foi feito.
+        """
         if isinstance(limite_s, bool) or not isinstance(limite_s, (int, float)) or not 0 < limite_s <= PEDIDO_MAX_S:
             raise Recusa("limite_invalido", 400)
         self._valer(rid)
@@ -450,26 +504,42 @@ class Gestor:
             r = self._achar(rid)
             if r["morta"]:
                 raise Recusa(r["morta"])
-            if r["pedido_ate"] is not None:
+            if r["pedido"] is not None:
                 raise Recusa("pedido_em_aberto")
             if self.agora() + limite_s >= r["vence"]:
                 raise Recusa("nao_cabe_no_prazo")
-            r["pedido_ate"] = self.agora() + limite_s
+            r["pedido"] = {"id": secrets.token_hex(16), "ate": self.agora() + limite_s}
             self._gravar()
-            return {"ok": True}
+            return {"ok": True, "pedido": r["pedido"]["id"]}
 
-    def resposta(self, rid, resultado) -> dict:
-        """``ok`` ou ``erro``: o SIAA respondeu. ``login``: respondeu com a tela de login. Tempo esgotado NÃO é resposta: não chamar."""
+    def resposta(self, rid, pedido, resultado) -> dict:
+        """``ok`` ou ``erro``: o SIAA respondeu. ``login``: respondeu com a tela de login. Tempo esgotado NÃO é resposta: não chamar.
+
+        Só encerra o pedido que ela identifica. Repetida ou atrasada, com o mesmo resultado, não muda nada. Com outro resultado, um dos
+        dois está errado: a reserva deixa de valer.
+        """
+        if not isinstance(pedido, str) or not _RESERVA.fullmatch(pedido):
+            raise Recusa("pedido_invalido", 400)
         if resultado not in ("ok", "erro", "login"):
             raise Recusa("resultado_invalido", 400)
         with self.t:
             r = self._achar(rid)
-            r["pedido_ate"] = None
+            anterior = r["respondidos"].get(pedido)
+            if anterior == resultado:
+                self._gravar()   # a primeira vez pode ter falhado ao gravar
+                return {"ok": True, "repetida": True}
+            if anterior is None and (r["pedido"] is None or r["pedido"]["id"] != pedido):
+                raise Recusa("pedido_desconhecido")
+            if anterior is None:
+                r["pedido"] = None
+                r["respondidos"][pedido] = resultado
+            else:
+                r["morta"] = r["morta"] or "respostas_diferentes"
             if resultado == "login":
                 r["morta"] = r["morta"] or "sessao_expirada"
-                self.d["quedas"].setdefault(r["conta"], {}).update({m: self.agora() for m in r["modulos"]})
+                self.d["quedas"].setdefault(r["conta"], {}).update({m: {"em": self.parede(), "geracao": r["geracoes"][m]} for m in r["modulos"]})
             self._gravar()
-            return {"ok": True}
+            return {"ok": True, "repetida": anterior is not None}
 
     def entregar(self, rid) -> dict:
         self._valer(rid)
@@ -477,12 +547,13 @@ class Gestor:
             r = self._achar(rid)
             if r["morta"]:
                 raise Recusa(r["morta"])
-            if r["pedido_ate"] is not None:
+            if r["pedido"] is not None:
                 raise Recusa("pedido_em_aberto")
             return {"ok": True}
 
     def liberar(self, rid) -> dict:
         """Repetir não faz nada. Com pedido sem resposta, a conta entra em quarentena."""
+        self._assumir()
         with self.t:
             self._limpar()
             achou = isinstance(rid, str) and rid in self.d["reservas"]
@@ -492,6 +563,7 @@ class Gestor:
             return {"ok": True, "liberada": achou}
 
     def resumo(self) -> dict:
+        self._assumir()
         insts, aviso = self.instancias()
         o = []
         for i in insts:
