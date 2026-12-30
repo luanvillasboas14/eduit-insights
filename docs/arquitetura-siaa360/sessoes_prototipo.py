@@ -9,9 +9,10 @@ Uma via é (sessão, módulo). Regras:
 4. Renovar: a sessão para de aceitar reservas, espera quem está lendo até ``DRENAGEM_S`` e só então começa.
 5. Uma renovação por conta e uma por servidor de cada vez. O limite de execuções é da CONTA, não da sessão.
 6. Credencial recusada bloqueia a conta inteira até uma pessoa liberar. Sessão viva continua atendendo.
-7. Pedido sem resposta: o SIAA pode terminá-lo depois. A via fica em quarentena, e nem uma renovação a encerra: a publicação
+7. Cada pedido tem número próprio. Uma confirmação repetida ou atrasada não encerra o pedido seguinte.
+8. Pedido sem resposta: o SIAA pode terminá-lo depois. A via fica em quarentena, e nem uma renovação a encerra: a publicação
    nova pode ter o mesmo JSESSIONID.
-8. Duas sessões na mesma conta são recusadas, a menos que o ensaio peça ``mesma_conta_experimental``.
+9. Duas sessões na mesma conta são recusadas, a menos que o ensaio peça ``mesma_conta_experimental``.
 """
 import itertools, threading
 from dataclasses import dataclass, field
@@ -39,7 +40,7 @@ class Gestor:
         if len(set(contas)) != len(contas) and not mesma_conta_experimental: raise ValueError("duas sessoes na mesma conta: so em ensaio")
         self.S = {s.nome: s for s in sessoes}; self.agora, self.por_modulo = relogio, por_modulo; self.t = threading.RLock(); self.n = itertools.count(1)
         self.reservas, self.renovacoes, self.execucoes, self.bloqueadas = {}, {}, {c: [] for c in contas}, set()
-        self.pedidos, self.quarentena = {}, {}   # reserva -> até quando o pedido pode estar em andamento; (sessão, módulo) -> (até, reserva)
+        self.pedidos, self.quarentena = {}, {}   # reserva -> (número do pedido, até quando ele pode estar em andamento); (sessão, módulo) -> (até, reserva)
         for s in sessoes: s.modulos = s.modulos or {m: Modulo(confirmado=relogio()) for m in MODULOS}
     # ---- reserva
     def _limpa(self):
@@ -50,8 +51,8 @@ class Gestor:
             if r.comecou is not None and a - r.comecou > PRAZO_RENOVACAO_S: del self.renovacoes[i]
     def _solta(self, r):
         """Tira a reserva. Com pedido sem resposta, as vias dela esperam: ninguém sabe quando o SIAA o termina."""
-        del self.reservas[r.id]; ate = self.pedidos.pop(r.id, None)
-        if ate is not None: self.quarentena.update({(r.sessao, m): (ate + QUARENTENA_S, r.id) for m in (r.modulos if self.por_modulo else MODULOS)})
+        del self.reservas[r.id]; p = self.pedidos.pop(r.id, None)
+        if p is not None: self.quarentena.update({(r.sessao, m): (p[1] + QUARENTENA_S, r.id) for m in (r.modulos if self.por_modulo else MODULOS)})
     def _ocupa(self, r, nome, mods): return r.sessao == nome and (not self.por_modulo or set(r.modulos) & set(mods))
     def _serve(self, s, m):
         x = s.modulos[m]; return not s.fora and x.valida and self.agora() - x.confirmado <= VALIDADE_S and (s.nome, m) not in self.quarentena and not any(r.sessao == s.nome and m in r.modulos for r in self.renovacoes.values())
@@ -78,14 +79,16 @@ class Gestor:
             if r.id in self.pedidos: raise Recusa("pedido_em_aberto")
             if fim >= r.vence: raise Recusa("nao_cabe_no_prazo")
             if any(n.sessao == r.sessao and set(n.modulos) & set(r.modulos) and fim > n.pedida + DRENAGEM_S for n in self.renovacoes.values()): raise Recusa("em_manutencao")
-            self.pedidos[r.id] = fim
-    def respondeu(self, r, boa=True):
-        """O SIAA respondeu ao pedido, bem ou mal. ``boa``: veio a tela esperada, o que também confirma a sessão. Tempo esgotado NÃO é resposta."""
+            self.pedidos[r.id] = (next(self.n), fim); return self.pedidos[r.id][0]
+    def respondeu(self, r, pedido, boa=True):
+        """O SIAA respondeu ao ``pedido``, bem ou mal. Só vale uma vez, e só para o pedido em aberto. ``boa``: veio a tela esperada, o que também confirma a sessão. Tempo esgotado NÃO é resposta."""
         with self.t:
-            self.pedidos.pop(r.id, None); self.quarentena = {v: q for v, q in self.quarentena.items() if q[1] != r.id}
+            if self.pedidos.get(r.id, (None,))[0] != pedido: return False   # repetida, atrasada, de outro pedido ou de reserva já solta: nada muda
+            del self.pedidos[r.id]
             for m, g, q in zip(r.modulos, r.geracoes, r.quedas):
                 x = self.S[r.sessao].modulos[m]
                 if boa and (x.geracao, x.quedas) == (g, q): self.confirmar(r.sessao, m, g)
+            return True
     def entregar(self, r):
         """Depois da leitura e antes de mostrar o resultado."""
         with self.t:

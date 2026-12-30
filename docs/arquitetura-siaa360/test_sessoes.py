@@ -18,7 +18,7 @@ class Reservas(unittest.TestCase):
     def test_reserva_dos_dois_modulos_exclui_as_vias(self): _, g = dois(True); g.reservar(MODULOS, "1", preferida="a"); self.assertIsNone(g.reservar(["financeiro"], "2", preferida="a"))
     def test_liberar_velha_nao_solta_a_nova(self):
         r, g = dois(); x = g.reservar(MODULOS, "1", 10, "a"); r.t = 11; y = g.reservar(MODULOS, "2", 90, "a"); self.assertFalse(g.liberar(x)); g.entregar(y); self.assertEqual(motivo(self, g.entregar, x), "reserva_vencida")
-    def test_pedido_tem_de_caber_no_prazo(self): r, g = dois(); x = g.reservar(MODULOS, "1", 60); g.pode_pedir(x, 40); g.respondeu(x); r.t = 25; self.assertEqual(motivo(self, g.pode_pedir, x, 40), "nao_cabe_no_prazo")
+    def test_pedido_tem_de_caber_no_prazo(self): r, g = dois(); x = g.reservar(MODULOS, "1", 60); g.respondeu(x, g.pode_pedir(x, 40)); r.t = 25; self.assertEqual(motivo(self, g.pode_pedir, x, 40), "nao_cabe_no_prazo")
     def test_sem_confirmacao_recente_nao_comeca(self): r, g = dois(); r.t = VALIDADE_S + 1; self.assertIsNone(g.reservar(MODULOS, "1")); g.confirmar("b", "academico", 1); self.assertEqual(g.reservar(["academico"], "1").sessao, "b")
 
 class Geracoes(unittest.TestCase):
@@ -39,7 +39,7 @@ class DuranteAReserva(unittest.TestCase):
             with self.subTest(f.__name__): self.assertEqual(motivo(self, f, *a), quero)
     def test_expirou(self): _, g = dois(); r = g.reservar(["academico"], "1", preferida="a"); g.expirou("a", "academico", 1); self.nada_passa(g, r, "sessao_expirada")
     def test_expirou_um_dos_dois_modulos(self): _, g = dois(); r = g.reservar(MODULOS, "1", preferida="a"); g.expirou("a", "financeiro", 1); self.nada_passa(g, r, "sessao_expirada")
-    def test_expirou_o_outro_modulo_nao_atinge(self): _, g = dois(True); r = g.reservar(["academico"], "1", preferida="a"); g.expirou("a", "financeiro", 1); g.pode_pedir(r, 5); g.respondeu(r); g.entregar(r)
+    def test_expirou_o_outro_modulo_nao_atinge(self): _, g = dois(True); r = g.reservar(["academico"], "1", preferida="a"); g.expirou("a", "financeiro", 1); g.respondeu(r, g.pode_pedir(r, 5)); g.entregar(r)
     def test_caiu_e_voltou_com_a_mesma_geracao(self):
         """O SIAA já recusou e voltou a aceitar a mesma sessão. Quem lia na recusa não entrega; quem chega depois, sim."""
         t, g = dois(); r = g.reservar(["academico"], "1", preferida="a"); g.expirou("a", "academico", 1); t.t = 5; g.confirmar("a", "academico", 1); self.nada_passa(g, r, "sessao_expirada"); g.liberar(r); self.assertTrue(g.reservar(["academico"], "2", preferida="a"))
@@ -48,10 +48,10 @@ class DuranteAReserva(unittest.TestCase):
         _, g = dois(); r = g.reservar(MODULOS, "1", preferida="a"); g.servidor("a", True); self.nada_passa(g, r, "sessao_fora"); g.servidor("a", False); self.nada_passa(g, r, "sessao_expirada")
     def test_confirmacao_vencida(self):
         t, g = dois(); r = g.reservar(MODULOS, "1", 5000, "a"); t.t = VALIDADE_S + 1; self.nada_passa(g, r, "sem_confirmacao")
-    def test_resposta_boa_confirma(self): t, g = dois(); r = g.reservar(["academico"], "1", 5000, "a"); t.t = 900; g.pode_pedir(r, 30); g.respondeu(r); t.t = 1800; g.pode_pedir(r, 30); g.respondeu(r); g.entregar(r)
+    def test_resposta_boa_confirma(self): t, g = dois(); r = g.reservar(["academico"], "1", 5000, "a"); t.t = 900; g.respondeu(r, g.pode_pedir(r, 30)); t.t = 1800; g.respondeu(r, g.pode_pedir(r, 30)); g.entregar(r)
     def test_drenagem_so_aceita_pedido_que_termina_antes_dela(self):
-        t, g = dois(); r = g.reservar(MODULOS, "1", 300, "a"); g.pedir_renovacao("a", MODULOS); g.pode_pedir(r, 10); g.respondeu(r); t.t = 22; self.assertEqual(motivo(self, g.pode_pedir, r, 10), "em_manutencao"); g.entregar(r)
-    def test_conta_bloqueada_nao_corta_leitura_viva(self): _, g = dois(); r = g.reservar(MODULOS, "1", preferida="a"); g.bloqueadas.add("c1"); g.pode_pedir(r, 5); g.respondeu(r); g.entregar(r)
+        t, g = dois(); r = g.reservar(MODULOS, "1", 300, "a"); g.pedir_renovacao("a", MODULOS); g.respondeu(r, g.pode_pedir(r, 10)); t.t = 22; self.assertEqual(motivo(self, g.pode_pedir, r, 10), "em_manutencao"); g.entregar(r)
+    def test_conta_bloqueada_nao_corta_leitura_viva(self): _, g = dois(); r = g.reservar(MODULOS, "1", preferida="a"); g.bloqueadas.add("c1"); g.respondeu(r, g.pode_pedir(r, 5)); g.entregar(r)
     def test_corrida_nunca_entrega_depois_da_mudanca(self):
         """Threads mudam o estado enquanto outra tenta entregar: toda entrega aceita aconteceu antes da mudança."""
         for muda in (lambda g: g.expirou("a", "academico", 1), lambda g: g.servidor("a", True), lambda g: g.comecar_renovacao(g.pedir_renovacao("a", MODULOS)) or None):
@@ -75,6 +75,12 @@ class Quarentena(unittest.TestCase):
     def test_liberar_com_pedido_em_aberto(self):
         t, g = dois(); r = g.reservar(["academico"], "1", 60, "a"); g.pode_pedir(r, 30); t.t = 30; self.assertEqual(motivo(self, g.entregar, r), "pedido_em_aberto"); g.liberar(r)
         self.assertIsNone(g.reservar(["academico"], "2", preferida="a")); self.assertEqual(g.reservar(MODULOS, "2").sessao, "b"); t.t = 30 + QUARENTENA_S; self.assertTrue(g.reservar(["academico"], "3", preferida="a"))
+    def test_confirmacao_repetida_nao_encerra_o_pedido_seguinte(self):
+        """Revisão do Codex: pedir, responder, pedir, repetir a primeira resposta, liberar. A via tem de esperar."""
+        t, g = dois(); r = g.reservar(MODULOS, "1", 90, "a"); a = g.pode_pedir(r, 10); self.assertTrue(g.respondeu(r, a)); b = g.pode_pedir(r, 10)
+        self.assertFalse(g.respondeu(r, a)); self.assertEqual(motivo(self, g.entregar, r), "pedido_em_aberto"); g.liberar(r); self.assertFalse(g.respondeu(r, b)); self.assertIsNone(g.reservar(MODULOS, "2", preferida="a"))
+    def test_resposta_de_outra_reserva(self):
+        _, g = dois(); x, y = g.reservar(MODULOS, "1"), g.reservar(MODULOS, "2"); a, b = g.pode_pedir(x, 10), g.pode_pedir(y, 10); self.assertFalse(g.respondeu(x, b)); self.assertTrue(g.respondeu(x, a)); g.entregar(x); self.assertEqual(motivo(self, g.entregar, y), "pedido_em_aberto")
     def test_consumidor_sumiu_com_pedido_em_aberto(self):
         """Ninguém libera: ao vencer a reserva, a via entra em quarentena sozinha."""
         t, g = dois(); r = g.reservar(["academico"], "1", 60, "a"); g.pode_pedir(r, 30); t.t = 61; self.assertIsNone(g.reservar(["academico"], "2", preferida="a")); t.t = 30 + QUARENTENA_S + 1; self.assertTrue(g.reservar(["academico"], "2", preferida="a"))
@@ -138,10 +144,10 @@ def carga(por_modulo, conferir=True, trava=True, lento=0.0, segundos=1.2, linhas
                 visto = []
                 for m in mods:
                     for f in (lambda: siaa.abre((v.sessao, m), pessoa), lambda: visto.append(siaa.le((v.sessao, m))), lambda: visto.append(siaa.le((v.sessao, m)))):
-                        if trava and conferir: g.pode_pedir(v, limite)
+                        num = g.pode_pedir(v, limite) if trava and conferir else None
                         if lento and r.random() < .15: time.sleep(r.uniform(0, lento))
                         f()
-                        if trava and conferir: g.respondeu(v)
+                        if num: g.respondeu(v, num); g.respondeu(v, num)   # confirmação sempre em dobro
                 if trava: g.entregar(v)
                 soma("certas" if all(x == pessoa for x in visto) else "erradas")
             except Recusa: soma("descartadas")
