@@ -6,7 +6,8 @@
 | Caminho | Decisão |
 |---|---|
 | Acadêmico e Financeiro juntos, nas sessões atuais | **prioridade**; não precisa de login novo |
-| Segunda conta autorizada em segunda VPS | **o caminho para duas sessões**, depois da autorização da instituição |
+| Segunda conta autorizada, **na mesma VPS**, em contêineres próprios | **decidido em 30/12**; a conta virá no futuro |
+| Levar a segunda conta para outra VPS | possível depois, sem mudar o código |
 | Dois perfis do Edge na mesma conta | **não fazer na prática**; só ensaio offline |
 
 **O motivo principal é a experiência da operação:** acessos remotos concorrentes na mesma conta já causaram novos pedidos de MFA e dificuldade de acesso, várias vezes. A conta principal não pode correr esse risco.
@@ -36,62 +37,42 @@ A ideia evita dois acessos remotos **ao mesmo tempo**, e o uso posterior seria s
 ### O que seria preciso para reconsiderar
 Autorização escrita da instituição, uma conta que **não** seja a principal e nova decisão sua. Até lá não há roteiro de prova real.
 
-## 3. Segunda conta em segunda VPS
+## 3. Segunda conta
 ```
-VPS 1: conta principal -> executor 1 -> session-api 1 -> \
-                                                          painel (fila e reservas)
-VPS 2: segunda conta   -> executor 2 -> session-api 2 -> /
+VPS 1: conta principal -> executor   -> session-api   -> \
+                                                          consumidor
+       segunda conta   -> executor 2 -> session-api 2 -> /    (depois, se preciso, em outra VPS)
 ```
+Enquanto a segunda não existe, só a primeira linha roda. A comparação com números está em [COMPARACAO.md](COMPARACAO.md), seção 3.
 
-### O que fica separado
-| Falha | A outra sessão continua? |
-|---|---|
-| Conta bloqueada, MFA ou senha vencida | sim |
-| Expiração ou renovação | sim |
-| Reinício da VPS ou limpeza diária | sim, se não ocorrerem juntos |
-| Falta de CPU na renovação | sim |
-| **VPS 1 fora** | a sessão sim, **mas o painel roda nela**: o atendimento para do mesmo jeito |
-| Provedor com problema geral | não |
-| SIAA, F5 ou Microsoft fora | não |
-
-**A segunda VPS não protege o painel.** Para sobreviver à queda da VPS 1, o painel também precisaria rodar em outro lugar. Isso é decisão da frente dele.
-
-### Uma VPS ou duas
-| | Segunda conta na mesma VPS | Segunda conta na segunda VPS |
+| Falha | A outra conta continua? Mesma VPS | Duas VPS |
 |---|---|---|
-| CPU | as renovações não podem coincidir | independentes |
-| Incidentes de 26 e 29/12 | param as duas | para uma |
-| Operação | um servidor | dois para atualizar, vigiar e copiar |
-| Rede | interna | internet: exige HTTPS |
+| Conta bloqueada, MFA ou senha vencida | sim | sim |
+| Expiração ou renovação | sim | sim |
+| Falta de CPU na renovação | sim, com revezamento | sim |
+| Reinício da VPS, limpeza, incidentes como os de 26 e 29/12 | **não** | sim |
+| VPS 1 fora | **não** | a sessão sim, **mas o painel roda nela** |
+| SIAA, F5 ou Microsoft fora | não | não |
 
-### Requisitos da segunda VPS
-Não acessei a máquina. **Falta conferir** plano, sistema, uso atual, região e se há algo rodando nela.
+### O que foi preparado, em rascunho
+| Ponto | Onde |
+|---|---|
+| Conjunto da API por conta, desligado; estado para o consumidor; reservas e quarentena | [eduit-insights#139](https://github.com/luanvillasboas14/eduit-insights/pull/139) |
+| Executor por conta, dormente; trava contra a conta errada; destino próprio; revezamento | [eduit-insights#140](https://github.com/luanvillasboas14/eduit-insights/pull/140) |
+| Cadastrar, ativar, substituir, desativar e mudar de VPS | `docs/CONTAS-SIAA.md`, no primeiro |
+
+Falta: a conta, a autorização da instituição, um consumidor que use as duas e a prova real.
+
+### Se um dia for para outra VPS
+Não acessei a máquina. **Falta conferir** plano, sistema, uso atual e se há algo rodando nela.
 
 | Item | Mínimo |
 |---|---|
-| Memória | 4 GB livres. O executor chega a 2,06 GB na renovação; API e keepalive usam 0,11 GB |
-| CPU | 2 núcleos livres. O pico medido foi 1,77 |
-| Disco | 20 GB livres para imagens, volumes e cópias |
-| Rede | API só por HTTPS, com token próprio e acesso restrito ao endereço do painel. Nenhuma porta de tela remota aberta |
+| Memória e CPU | 4 GB e 2 núcleos livres |
+| Disco | 20 GB livres |
+| Rede | API só por HTTPS, com token próprio. Nenhuma porta de tela remota aberta |
 | Segredos | da segunda conta apenas. **Nunca copiar senha, TOTP ou perfil da principal** |
-| Proteção | executor com `keep=true` e reinício controlado, como no #132 |
-| Horário | abertura às 07:40, separada da principal |
-| Manutenção | outro horário de limpeza e, se possível, outra região do provedor |
 | Vigilância | cada VPS avisa quando a outra some |
-
-### Trava contra o erro mais perigoso
-Subir a segunda VPS com a conta principal por engano criaria o acesso concorrente que queremos evitar. O executor precisa:
-1. recusar iniciar se a conta não for a daquela instalação;
-2. nunca trocar de conta sozinho, nem quando a dele falhar;
-3. publicar só na session-api da própria VPS.
-
-### O que muda no código (nada implementado)
-| Ponto | Hoje |
-|---|---|
-| Endereço de publicação | fixo no executor; precisa de uma lista fechada |
-| Conta esperada por instalação | vem da configuração, sem a trava acima |
-| Rota de estado para o painel | proposta em [CONTRATO-SESSOES.md](CONTRATO-SESSOES.md) |
-| Painel | precisa aceitar duas sessões e uma reserva por via; é da frente do painel |
 
 ## 4. Fontes
 - [Microsoft: identidade e login único no Edge](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-security-identity)

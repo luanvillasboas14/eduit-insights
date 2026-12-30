@@ -15,7 +15,7 @@
 
 **Recomendação:**
 1. **Acadêmico e Financeiro juntos, com as sessões que já existem.** Não precisa de login novo. É a prioridade.
-2. **Segunda conta autorizada, em outra VPS,** com um conjunto completo.
+2. **Segunda conta autorizada, com um conjunto completo,** começando na mesma VPS (decidido em 30/12).
 3. **Duas sessões na mesma conta: só em ensaio offline.** A estabilidade da conta principal vem antes de qualquer ganho.
 
 ## 2. O que diz a regra da instituição
@@ -134,7 +134,7 @@ O servidor tem 4 núcleos, 15,6 GB e 10,1 GB disponíveis.
 | Trava de renovação por servidor | não existe; só necessária com 3 ou mais |
 | Estado para o consumidor | parcial; ver [CONTRATO-SESSOES.md](CONTRATO-SESSOES.md) |
 
-Nada disso foi implementado.
+Em 30/12 isso foi preparado em rascunho, desligado: [eduit-insights#139](https://github.com/luanvillasboas14/eduit-insights/pull/139) e [eduit-insights#140](https://github.com/luanvillasboas14/eduit-insights/pull/140). A trava de renovação por servidor entrou já com duas contas.
 
 ## 5. Uma ou mais contas
 
