@@ -26,7 +26,7 @@ Usa as sessões que já existem: não faz login, não renova e não grava cookie
 | Pedidos de consulta | **85** |
 | Pedidos para devolver a empresa | 3, com uma segunda tentativa se a primeira falhar. Contados à parte: gastar os 85 nunca impede a devolução |
 | Teto absoluto | **91** |
-| Tempo total | **10 min**, da confirmação ao último pedido |
+| Tempo total | **10 min**, contados do instante em que a pessoa digita a frase, com a reconferência da sessão dentro |
 | Login, renovação, credenciais | o programa só faz GET em quatro endereços da session-api e não tem código de login |
 
 **Por que 85.** Ler um aluno custa 8 pedidos no Acadêmico e de 6 a 9 no Financeiro (um por vencido, até 3).
@@ -43,14 +43,29 @@ Com alunos sem vencidos, cai para 70. Reler no fim só o que o par leu baixaria 
 
 | Trecho | Segundos |
 |---|---|
-| Consulta: depois disto nenhum pedido novo começa | 235 |
-| Último pedido, sem resposta | 40 |
+| Consulta: depois disto nenhum pedido novo começa | 203 |
+| Último pedido, cortado | 27 |
 | Espera antes de devolver a empresa | 180 |
-| Conferir a sessão | 25 |
-| Devolver a empresa, 3 pedidos no pior tempo | 120 |
+| Primeira devolução: conferir a sessão (14) e 3 pedidos (81) | 95 |
+| Segunda devolução, igual | 95 |
 | **Total** | **600** |
 
-No caso normal são de 1 a 2 min. O limite de 40 s por pedido supõe que o SIAA não responda aos pingados: cada leitura parada por 30 s encerra o pedido, mas uma resposta muito lenta e contínua poderia passar disso.
+No caso normal são de 1 a 2 min.
+
+**O prazo de cada pedido é absoluto** (`pedido_isolado.py`). O `timeout` do `requests` não serve para isso: ele recomeça a cada pedaço recebido, e uma resposta pingada passa do limite. Agora cada conexão vive em um processo próprio, e no prazo o sistema mata o processo. Isso vale para DNS, conexão, cabeçalhos, corpo e enxurrada de dados.
+
+| Trecho | Prazo | Mais a confirmação de que o processo morreu |
+|---|---|---|
+| Um pedido ao SIAA | 25 s | 27 s |
+| Uma leitura da session-api, com os quatro pedidos dela | 12 s | 14 s |
+
+- **Nada continua do nosso lado:** pedido cortado = processo morto e conexão fechada. Se o programa principal morrer, os processos dele também saem. Se um processo não morrer, a empresa **não** é devolvida e o registro diz `pedido_nao_encerrou`.
+- **A segunda tentativa de devolver não espera 180 s:** um pedido atrasado da própria devolução só pode pôr a empresa original.
+
+**O que nenhum prazo garante:**
+- **O SIAA pode terminar sozinho um pedido que já recebeu.** Cortar deste lado não o cancela lá. Os 180 s de espera são suposição, não medida. Se ele demorar mais que isso, uma troca de empresa atrasada pode desfazer a devolução. Por isso `pedido_sem_resposta: true` pede conferência e mais 3 min de fila pausada.
+- **O computador suspenso ou travado** para todos os relógios deste lado. O tempo de parede pode passar de 600 s; ao voltar, os prazos já venceram e nenhuma consulta nova começa. Usar na tomada e sem suspensão.
+- **Gravar o registro em disco** não tem prazo. É arquivo local e pequeno.
 
 **Um par primeiro.** Ele usa um quarto dos pedidos do piloto e responde primeiro ao que mais importa: o programa lê as telas reais, a empresa volta ao lugar e os dois módulos não dividem o aluno de forma sistemática. No ensaio, um par bastou para reprovar os cinco defeitos de dado trocado ou repetido testados.
 
@@ -87,7 +102,7 @@ A etapa de um par usa abertura × abertura: é a que coincide seleção com sele
 ### Autorização durante a prova
 O arquivo e o relógio são conferidos **antes de cada pedido**. Mudar ou apagar o arquivo encerra a prova.
 - Um bloco só começa se couber inteiro na janela.
-- Os últimos 150 s ficam reservados para devolver a empresa (365 s na primeira prova). Depois do fim, nenhum pedido é feito.
+- Os últimos 397 s ficam reservados para devolver a empresa, em todas as etapas. Pagam as duas tentativas inteiras. Depois do fim, nenhum pedido é feito.
 - Horários proibidos (06:30–09:00 e após 22:00) contam como fim da janela.
 
 ### Pedido sem resposta
@@ -105,7 +120,7 @@ Quando o tempo se esgota do nosso lado, o SIAA pode terminar o pedido depois. A 
 | `sessao_recusada`, `geracao_mudou` ou `renovacao_em_curso` | a sessão da prova já não é a em uso: não há o que devolver. Não forçar renovação; o automático segue sozinho |
 | `pedido_sem_resposta: true` | manter a fila pausada por mais 3 min |
 
-`python prova_paralela.py devolver --autorizacao A.json --registro R.jsonl` espera o que faltar para 220 s desde o último registro, confere se a sessão ainda é a mesma e faz até 3 pedidos. Exige pessoa no terminal, a mesma autorização e o mesmo dia. Autorizar a prova inclui esta recuperação.
+`python prova_paralela.py devolver --autorizacao A.json --registro R.jsonl` espera o que faltar para 207 s desde o último registro, confere se a sessão ainda é a mesma e faz até 3 pedidos. Exige pessoa no terminal, a mesma autorização e o mesmo dia. Autorizar a prova inclui esta recuperação.
 
 ## 4. Vereditos (`detector_mistura.py`)
 | Veredito | Significa | Ação |
@@ -189,7 +204,7 @@ O ensaio passa pelo mesmo código da prova real, por HTTP em `127.0.0.1`.
 |---|---|
 | Nenhum defeito, nas três etapas | aprovada |
 | Empresa não volta, tela sem empresa marcada, seletor que não acompanha a troca | inconclusiva |
-| SIAA termina um pedido depois do nosso limite | inconclusiva; espera e devolve a empresa |
+| SIAA termina um pedido depois do nosso limite, ou responde um byte por vez | inconclusiva; corta no prazo, espera e devolve a empresa |
 | Autorização vencida, alterada ou apagada no meio de um bloco | inconclusiva; para no pedido seguinte |
 | Módulos dividindo o aluno, troca A-B-A nos dois sentidos, nome trocado | reprovada |
 | Título duplicado, valores trocados, portador trocado, matrícula trocada | reprovada |
@@ -201,7 +216,7 @@ O ensaio passa pelo mesmo código da prova real, por HTTP em `127.0.0.1`.
 | Falha ao devolver a empresa | segunda tentativa; se falhar, inconclusiva |
 | Pings repetidos, SIAA lento, tela instável, alunos iguais, sessão ou geração duvidosa, coluna ou total diferente | inconclusiva |
 
-Testes: `python -m unittest test_prova.Conteudo`, e o mesmo com `Primeira`, `Sessao`, `Devolucao`, `Limpa`, `Regras`, `Janela` e `Telas`. Podem rodar ao mesmo tempo, em cerca de 1 min.
+Testes: `python -m unittest test_prova.Conteudo`, e o mesmo com `Primeira`, `Sessao`, `Devolucao`, `Limpa`, `Regras`, `Janela` e `Telas`, e `test_pedido_isolado`, com um servidor local que responde devagar. Podem rodar ao mesmo tempo, em cerca de 1 min.
 
 ## 8. O que só a prova real dirá
 - Se as telas verdadeiras passam pelo leitor do programa. Ele foi feito pela estrutura conhecida; uma diferença para a prova em vez de virar lista vazia.

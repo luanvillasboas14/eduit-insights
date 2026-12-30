@@ -15,13 +15,16 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin
 import detector_mistura as dm
+import pedido_isolado as pi
 
 RAIZ = Path(__file__).resolve().parents[2]
 MODULOS = ("academico", "financeiro")
 PORTADORES = 3                 # detalhes de título abertos por matrícula
 QUARENTENA_S = 180             # SUPOSTO: espera depois de um pedido sem resposta, que o SIAA ainda pode terminar
-RESERVA_FIM_S, UM_PEDIDO_S = 150, 40   # fim da janela guardado para devolver a empresa; maior duração de um pedido (10 s + 30 s)
-DEVOLVER, TENTATIVAS, FOTO_S = 3, 2, 25   # pedidos para devolver a empresa; vezes que tenta; maior duração de uma leitura da session-api
+PEDIDO_S, LEITURA_S = 25, 12   # prazo absoluto de um pedido ao SIAA e de uma leitura inteira da session-api (4 pedidos): no fim, o processo é morto
+UM_PEDIDO_S, FOTO_S = PEDIDO_S + pi.ENCERRAR_S, LEITURA_S + pi.ENCERRAR_S   # com a confirmação de que ele morreu
+DEVOLVER, TENTATIVAS = 3, 2    # pedidos para devolver a empresa; vezes que tenta
+RESERVA_FIM_S = UM_PEDIDO_S + QUARENTENA_S + TENTATIVAS * (FOTO_S + DEVOLVER * UM_PEDIDO_S)   # 397 s: último pedido, espera e as DUAS tentativas inteiras
 PING_FRESCO_S, PING_MINIMO_S, PING_FOLGA_S = 90, 300, 90   # o keepalive sonda a cada 5 a 8 min; o bloco começa logo depois de um ping
 SL, LS, SS = ("selecao", "leitura"), ("leitura", "selecao"), ("selecao", "selecao")   # (op no Acadêmico, op no Financeiro)
 
@@ -93,13 +96,11 @@ def titulos_da_tela(tela, html, nome, vinculo):
 class Cliente:
     """Um lado da prova: um módulo, uma conexão, cookie fixo. ``ritmo(op)`` é chamado antes de cada pedido crítico."""
     def __init__(self, modulo, cookie, parar, base=None, relogio=time.monotonic):
-        import requests
         sys.path.insert(0, str(RAIZ)) if str(RAIZ) not in sys.path else None
         from src import siaa_http_client as c
         self.c, self.modulo, self.parar, self.base, self.relogio = c, modulo, parar, base, relogio
-        self.nao_enviado = requests.exceptions.ConnectTimeout
-        self.s = requests.Session(); self.s.trust_env = False; self.s.headers.update({**c.DEFAULT_HEADERS, "Cookie": cookie})
-        self.pedidos, self.ritmo, self.contador, self.viu, self.trocou, self.tempo = [], None, None, lambda e: None, lambda e: None, (10, 30)
+        self.s = pi.Mensageiro({**c.DEFAULT_HEADERS, "Cookie": cookie})
+        self.pedidos, self.ritmo, self.contador, self.viu, self.trocou, self.tempo = [], None, None, lambda e: None, lambda e: None, (10, PEDIDO_S); self.prazo = PEDIDO_S
     def pede(self, op, metodo, url, referer=None, dados=None, etapa=""):
         if op in dm.CRITICAS and self.ritmo: self.ritmo(op)
         if self.parar.is_set(): raise Parar("outra_parte_parou")
@@ -107,19 +108,18 @@ class Cliente:
         c = self.c; alvo = url.replace(c.ORIGIN, self.base, 1) if self.base else url
         if self.base and not alvo.startswith("http://127.0.0.1:"): raise Parar("ensaio_fora_do_computador")
         cab = {**c._ajax_headers(), "Referer": referer or url} if dados else {**c.GET_EXTRA_HEADERS, **({"Referer": referer} if referer else {})}
-        i = self.relogio(); r = None
-        try: r = self.s.request(metodo, alvo, headers=cab, data=dados, timeout=self.tempo, allow_redirects=False)
-        except self.nao_enviado: raise Parar("sem_conexao") from None
-        except Exception: raise Parar("sem_resposta") from None   # o SIAA pode ter recebido e ainda estar executando
-        finally:
-            ok = r is not None and r.status_code == 200
-            self.pedidos.append({"op": op, "inicio": i, "fim": self.relogio(), "ok": ok, "etapa": etapa})
-        if 300 <= r.status_code < 400 or r.status_code in (401, 403): self._cai("sessao_recusada")
-        if r.status_code != 200: self._cai("erro_do_siaa")
-        t = r.text.lower()
-        if "j_username" in t or "my.policy" in t or "login.microsoftonline" in t or c._is_access_denied_html(r.text): self._cai("sessao_recusada")
+        i = self.relogio(); tipo, status, texto = "", 0, ""
+        try: tipo, status, texto = self.s.pedir(metodo, alvo, cab, dados, self.tempo, self.prazo)
+        except pi.NaoEncerrou: raise Parar("pedido_nao_encerrou") from None
+        finally: self.pedidos.append({"op": op, "inicio": i, "fim": self.relogio(), "ok": status == 200, "etapa": etapa})
+        if tipo == "nao_enviado": raise Parar("sem_conexao")
+        if tipo != "ok": raise Parar("sem_resposta")   # o SIAA pode ter recebido e ainda estar executando
+        if 300 <= status < 400 or status in (401, 403): self._cai("sessao_recusada")
+        if status != 200: self._cai("erro_do_siaa")
+        t = texto.lower()
+        if "j_username" in t or "my.policy" in t or "login.microsoftonline" in t or c._is_access_denied_html(texto): self._cai("sessao_recusada")
         if "<error-name>" in t: self._cai("erro_do_siaa")
-        return r.text
+        return texto
     def _cai(self, motivo): self.pedidos[-1]["ok"] = False; raise Parar(motivo)
 
 class Leitura:
@@ -218,14 +218,13 @@ def restaurar(cli, chave, original):
 class Vigia:
     """Fala só com a session-api, só com GET. O cookie nunca sai deste objeto e do Cliente."""
     def __init__(self, url, token):
-        import requests
-        self.s = requests.Session(); self.s.trust_env = False; self.s.headers["Authorization"] = f"Bearer {token}"; self.url = url.rstrip("/")
+        self.s = pi.Mensageiro({"Authorization": f"Bearer {token}"}); self.url, self.ate = url.rstrip("/"), 0
     def _le(self, caminho):
-        try: r = self.s.get(self.url + caminho, timeout=6, allow_redirects=False); assert r.status_code == 200; return r.json()
-        except Exception: raise Parar("session_api_sem_resposta") from None
+        try: r = self.s.pedir("GET", self.url + caminho, tempo=(6, 6), prazo=max(.01, self.ate - time.monotonic())); assert r[:2] == ("ok", 200); return json.loads(r[2])
+        except (Exception, pi.NaoEncerrou): raise Parar("session_api_sem_resposta") from None
     def foto(self):
         """Geração = publicação de que o cookie descende. O keepalive que só atualiza cookies não a muda; uma renovação muda."""
-        ger, jsess, ck = {}, {}, {}
+        ger, jsess, ck = {}, {}, {}; self.ate = time.monotonic() + LEITURA_S   # prazo dos quatro pedidos juntos
         for m in MODULOS:
             d = self._le(f"/session/{m}"); p = d.get("publicacao") or {}; j = re.search(r"(?:^|;\s*)JSESSIONID=([^;]+)", d.get("cookie") or "")
             if not j or not p.get("publicacao_id") or not p.get("consistente"): raise Parar("geracao_desconhecida")
@@ -281,15 +280,15 @@ def plano(nome, ids, presencial=None):
 # par, a primeira prova supervisionada. Uma leitura custa 8 pedidos no Acadêmico e até 9 no Financeiro (6 + PORTADORES).
 #   antes: 2 pessoas x 2 módulos = 34 | par: 17 | depois: 34 | total 85. Não há folga: qualquer pedido a mais é defeito e para a prova.
 #   devolução, à parte: 3 pedidos, até 2 vezes. Teto absoluto: 91.
-# 600 s no total, com tudo dando errado: 235 de consulta, 40 do último pedido, 180 de espera, 25 da session-api e 120 da devolução.
-LIMITES = {"par": {"pedidos": 85, "segundos": 600, "bloco": 1, "janela": 600, "pessoas": 2, "antes": None, "reserva": UM_PEDIDO_S + QUARENTENA_S + FOTO_S + DEVOLVER * UM_PEDIDO_S, "unica": True},
+# 600 s no total, com tudo dando errado: 203 de consulta e 397 de RESERVA_FIM_S. Cada parcela é prazo absoluto, garantido por morte do processo.
+LIMITES = {"par": {"pedidos": 85, "segundos": 600, "bloco": 1, "janela": 600, "pessoas": 2, "antes": None, "reserva": RESERVA_FIM_S, "unica": True},
            "piloto": {"pedidos": 700, "segundos": 1800, "bloco": 5, "janela": 1800, "pessoas": 2, "antes": "par", "reserva": RESERVA_FIM_S, "unica": False},
            "completa": {"pedidos": 2600, "segundos": 7200, "bloco": 6, "janela": 5400, "pessoas": 4, "antes": "piloto", "reserva": RESERVA_FIM_S, "unica": False}}
 PARES = {"par": 1, "piloto": 5, "completa": 35}
 
 class Prova:
-    def __init__(self, pessoas, vigia, cliente, registro, nome="piloto", relogio=time.monotonic, dormir=time.sleep, agora=lambda: datetime.now(timezone.utc), esperar_ping=True, restante=lambda: float("inf"), origem="simulada", commit=None, autorizacao=None):
-        """``restante``: segundos que ainda faltam da autorização. É perguntado antes de CADA pedido.
+    def __init__(self, pessoas, vigia, cliente, registro, nome="piloto", relogio=time.monotonic, dormir=time.sleep, agora=lambda: datetime.now(timezone.utc), esperar_ping=True, restante=lambda: float("inf"), origem="simulada", commit=None, autorizacao=None, t0=None):
+        """``t0``: quando a pessoa confirmou; o tempo da prova corre desde aí. ``restante``: segundos que ainda faltam da autorização. É perguntado antes de CADA pedido.
         ``origem``: "real" só com o cliente e o vigia de verdade; qualquer ensaio é "simulada", mesmo que ninguém diga."""
         if origem != "simulada" and not (origem == "real" and cliente is Cliente and type(vigia) is Vigia and commit and autorizacao): raise ValueError("origem real so com cliente, vigia, commit e autorizacao de verdade")
         self.quem = {"origem": origem, "commit": commit, "autorizacao": autorizacao}
@@ -298,7 +297,7 @@ class Prova:
         pres = next((p["id"] for p in pessoas if any(m.get("presencial") for m in p["matriculas"])), None)
         self.fila = deque(plano(nome, [i for i in self.P if i != pres or nome != "completa"], pres)); self.total = len(self.fila)
         self.chave, self.parar, self.vereditos, self.cobertura, self.tempos = dm.nova_chave(), threading.Event(), [], Counter(), defaultdict(list)
-        self.n, self.trava, self.t0, self.descartados, self.lentos, self.refeitos = 0, threading.Lock(), relogio(), 0, 0, 0
+        self.n, self.trava, self.t0, self.descartados, self.lentos, self.refeitos = 0, threading.Lock(), relogio() if t0 is None else t0, 0, 0, 0
         self.unica = self.lim["unica"]; self.nd, self.interrompida, self.base = 0, False, None   # pedidos da devolução; a pessoa pediu para parar; foto do início
         self.restante = (lambda: min(restante(), self.lim["segundos"] - (self.rel() - self.t0))) if self.unica else restante
         self.original, self.empresa, self.incerto = None, None, False   # empresa antes da prova; última pedida por nós; pedido sem resposta
@@ -325,7 +324,7 @@ class Prova:
             self.original = e
         elif e != self.empresa: raise Parar("seletor_nao_confiavel")
     def _trocou(self, e): self.empresa = e
-    def _anota(self, motivo): self.incerto |= motivo == "sem_resposta"; return motivo
+    def _anota(self, motivo): self.incerto |= motivo in ("sem_resposta", "pedido_nao_encerrou"); return motivo
     def _confere(self, foto, base):
         if foto["renovando"]: raise Parar("renovacao_em_curso")
         if foto["geracao"] != base["geracao"] or foto["jsess"] != base["jsess"]: raise Parar("geracao_mudou")
@@ -449,19 +448,19 @@ class Prova:
     def devolver_empresa(self, motivo):
         """True se nada foi trocado ou se a empresa original voltou, conferida na tela. Só com a mesma sessão e dentro da autorização."""
         if self.empresa is None: return True
-        if motivo in ("sessao_recusada", "geracao_mudou", "renovacao_em_curso", "seletor_nao_confiavel"): return False
+        if motivo in ("sessao_recusada", "geracao_mudou", "renovacao_em_curso", "seletor_nao_confiavel", "pedido_nao_encerrou"): return False
         espera = self.incerto
         for _ in range(TENTATIVAS):
-            if self.restante() < (QUARENTENA_S if espera else 0) + DEVOLVER * UM_PEDIDO_S: return False
-            if espera: self.dormir(QUARENTENA_S)   # o pedido atrasado poderia desfazer a troca
+            if self.restante() < (QUARENTENA_S if espera else 0) + FOTO_S + DEVOLVER * UM_PEDIDO_S: return False
+            if espera: self.dormir(QUARENTENA_S); espera = False   # uma consulta atrasada poderia desfazer a troca; um pedido da própria devolução, não: ele pede a empresa original
             try:
                 if (f := self.vigia.foto())["renovando"] or _sessao(f) != _sessao(self.base): return False   # a sessão que mudamos já não é a em uso
             except Parar: pass   # sem a session-api, tenta com o cookie que já temos
             c = self.cliente("academico", self.vigia.cookies["academico"], threading.Event()); c.contador = self._conta_devolucao
             falha = restaurar(c, self.chave, self.original)
             if falha is None: return True
-            self._anota(falha); espera = falha == "sem_resposta"
-            if falha in ("sessao_recusada", "autorizacao_encerrada", "teto_de_pedidos"): return False
+            self._anota(falha)
+            if falha in ("sessao_recusada", "autorizacao_encerrada", "teto_de_pedidos", "pedido_nao_encerrou"): return False
         return False
 
 def _sessao(foto): return hashlib.sha256((foto["geracao"]["academico"] + foto["jsess"]["academico"]).encode()).hexdigest()
@@ -615,7 +614,9 @@ def main(argv=None):
     if not sys.stdin.isatty(): print("Cancelado: precisa de uma pessoa no terminal. Nada foi consultado."); return 2
     vigia, unica = Vigia(os.environ["SIAA_SESSION_URL"], os.environ["SIAA_SESSION_TOKEN"]), LIMITES[aut["plano"]]["unica"]
     if unica and (m := esperar_pela_vez(vigia)): print("Nao comecou:", m, "- nada foi consultado e a autorizacao continua valendo."); return 2
-    if input(f"Prova REAL, so leitura. Digite {frase}: ").strip() != frase: print("Cancelado. Nada foi consultado."); return 2
+    pi.aquecer()   # processos dos pedidos prontos antes de o tempo correr
+    disse = input(f"Prova REAL, so leitura. Digite {frase}: "); t0 = time.monotonic()   # os 10 minutos correm daqui, com a reconferencia dentro
+    if disse.strip() != frase: print("Cancelado. Nada foi consultado."); return 2
     perm = Permissao(a.autorizacao)
     if perm.a != aut: print("A autorizacao mudou. Nada foi consultado."); return 2
     if unica:   # a pessoa pode ter demorado para digitar
@@ -625,7 +626,7 @@ def main(argv=None):
         if velho: print("Passou da hora de comecar: rode de novo. Nada foi consultado e a autorizacao continua valendo."); return 2
     try: usada.touch(exist_ok=False)      # antes de tudo: dois terminais nao rodam com a mesma autorizacao
     except OSError: print("Autorizacao ja usada. Nada foi consultado."); return 2
-    prova = Prova(ps, vigia, Cliente, Registro(a.registro), aut["plano"], restante=perm, origem="real", commit=aut["commit"], autorizacao=hashlib.sha256(perm.b).hexdigest())
+    prova = Prova(ps, vigia, Cliente, Registro(a.registro), aut["plano"], restante=perm, origem="real", commit=aut["commit"], autorizacao=hashlib.sha256(perm.b).hexdigest(), t0=t0)
     signal.signal(signal.SIGINT, prova.interromper); fim = prova.rodar()
     return 0 if fim["resultado"] == "aprovada" else 1
 if __name__ == "__main__":

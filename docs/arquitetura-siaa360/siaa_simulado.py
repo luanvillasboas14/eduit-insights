@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 DEFEITOS = ("comum", "aba", "aba_academico", "duplica", "some", "valor", "portador", "matricula", "nome", "login", "acesso_negado", "erro500", "renova_sessao_viva", "renova_sessao_morta",
-            "renovando", "ping_limpa_tela", "ping_sem_efeito", "pings_repetidos", "lento", "instavel", "iguais", "sem_selecao", "seletor_fixo", "nao_restaura", "atrasado", "sem_geracao", "mesma_sessao", "coluna", "total")
+            "renovando", "ping_limpa_tela", "ping_sem_efeito", "pings_repetidos", "lento", "instavel", "iguais", "sem_selecao", "seletor_fixo", "nao_restaura", "atrasado", "pingado", "sem_geracao", "mesma_sessao", "coluna", "total")
 NOMES = "ALFA BETA GAMA DELTA".split()
 def pessoas(n):
     """p1 tem duas matrículas em empresas diferentes, com uma parcela idêntica nas duas e outra duplicada. p4 é presencial (só na completa)."""
@@ -118,7 +118,10 @@ def servir(mundo):
         protocol_version = "HTTP/1.1"
         def log_message(self, *a): pass
         def _r(self, st_, corpo, **cab):
-            b = corpo.encode(); self.send_response(st_); [self.send_header(k, v) for k, v in {"Content-Type": "text/html; charset=utf-8", "Content-Length": str(len(b)), **cab}.items()]; self.end_headers(); self.wfile.write(b)
+            b = corpo.encode(); self.send_response(st_); [self.send_header(k, v) for k, v in {"Content-Type": "text/html; charset=utf-8", "Content-Length": str(len(b)), **cab}.items()]; self.end_headers()
+            if getattr(self, "pingar", False):   # um byte por vez: nenhuma leitura passa do limite, mas a resposta não acaba nunca
+                for i in range(len(b)): self.wfile.write(b[i:i + 1]); time.sleep(.1)
+            else: self.wfile.write(b)
         def do_GET(self): self.tudo(None)
         def do_POST(self): self.tudo(parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode(), keep_blank_values=True))
         def tudo(self, dados):
@@ -132,7 +135,7 @@ def servir(mundo):
                 if w.uma_vez("ping_limpa_tela"): w.ping(limpa=True)
                 if w.uma_vez("ping_sem_efeito"): w.ping()
                 if w.defeito == "pings_repetidos" and w.conta % 40 == 0: w.ping()
-                atrasar = w.uma_vez("atrasado")
+                atrasar = w.uma_vez("atrasado"); self.pingar = w.uma_vez("pingado")
             try:
                 time.sleep(1.5 if atrasar else 0); time.sleep(w.lat * w.r.uniform(.8, 1.2) * (3 if "Tesouraria" in p else 1)); time.sleep(6 * w.lat if w.defeito == "lento" and eu["junto"] else 0)
                 with w.t:
@@ -152,7 +155,9 @@ def servir(mundo):
                 elif p == "/history": d = {"rows": w.hist[-40:]}
                 else: d = {"estado": "em_execucao" if w.defeito == "renovando" and w.conta > w.depois else "monitorando"}
             self._r(200, json.dumps(d), **{"Content-Type": "application/json"})
-    class S(ThreadingHTTPServer): daemon_threads = True
+    class S(ThreadingHTTPServer): 
+        daemon_threads = True
+        def handle_error(self, *_): pass   # o outro lado cortou a conexão: é o que se espera de um prazo vencido
     s = S(("127.0.0.1", 0), H); threading.Thread(target=s.serve_forever, kwargs={"poll_interval": .05}, daemon=True).start(); return s
 
 def ensaiar(plano="piloto", defeito=None, registro=None, depois=None, lat=.03, original="12", tempo=None, **k):
@@ -160,9 +165,9 @@ def ensaiar(plano="piloto", defeito=None, registro=None, depois=None, lat=.03, o
     ps = pessoas(4 if plano == "completa" else 2)
     if plano == "par": ps[0]["matriculas"].pop()   # um par só: uma matrícula por pessoa, em empresas diferentes
     m = Mundo(ps, defeito, 0, lat, original=original); s = servir(m); base = f"http://127.0.0.1:{s.server_port}"
-    m.depois = (180 if defeito in ("renova_sessao_viva", "renova_sessao_morta", "renovando", "ping_limpa_tela", "ping_sem_efeito", "atrasado") else 0) if depois is None else depois
+    m.depois = (180 if defeito in ("renova_sessao_viva", "renova_sessao_morta", "renovando", "ping_limpa_tela", "ping_sem_efeito", "atrasado", "pingado") else 0) if depois is None else depois
     def cliente(mod, ck, parar):
-        c = pp.Cliente(mod, ck, parar, base); c.tempo = tempo or ((10, .6) if defeito == "atrasado" else c.tempo); return c
+        c = pp.Cliente(mod, ck, parar, base); c.tempo = tempo or ((10, .6) if defeito == "atrasado" else c.tempo); c.prazo = 1.5 if defeito == "pingado" else c.prazo; return c
     if plano == "par": m.depois = min(m.depois, 34)
     k.setdefault("dormir", lambda s: time.sleep(min(s, 2)))
     try:
