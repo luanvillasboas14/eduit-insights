@@ -203,6 +203,17 @@ def diretorio_renovacao() -> Path:
     return diretorio_estado() / "renovacao"
 
 
+def _sincronizar_diretorio(diretorio: Path) -> None:
+    """Sem isto, uma queda do servidor pode desfazer o ``replace`` e a execução pareceria nunca iniciada."""
+    if sys.platform == "win32":
+        return
+    fd = os.open(str(diretorio), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def gravar_atomico(caminho: Path, texto: str) -> None:
     caminho.parent.mkdir(parents=True, exist_ok=True)
     tmp = caminho.with_name(f".{caminho.name}.{os.getpid()}.tmp")
@@ -213,6 +224,7 @@ def gravar_atomico(caminho: Path, texto: str) -> None:
     finally:
         os.close(fd)
     os.replace(tmp, caminho)
+    _sincronizar_diretorio(caminho.parent)
 
 
 def id_executor(diretorio: Path) -> str:
@@ -1061,6 +1073,19 @@ class Renovador:
             pass
 
     # -- pendência (reinício ou conclusão não entregue) --------------------------------
+    def _reenviar_etapas(self, execucao_id: str) -> None:
+        """Etapas que o log guardou, antes do aviso de interrupção. Se a API estava fora durante o login, sem
+        isto a queda fica registrada "sem credencial" e a abertura seguinte autentica sem revisão. A API só
+        acumula etapas: repetir não muda nada, e nenhuma prova é iniciada aqui."""
+        try:
+            linhas = (self.dep.diretorio / f"{execucao_id}.log").read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return
+        vistas = {e for e in map(etapa_da_linha, linhas) if e is not None}
+        for etapa in sorted(vistas, key=_ORDEM_ETAPA.__getitem__):
+            if self.dep.api.progresso(execucao_id, etapa) != "ok":
+                return  # encerrada, ou API fora: o aviso de interrupção segue o caminho de sempre
+
     def resolver_pendente(self) -> bool:
         """True quando não há (mais) pendência local e o laço pode pedir trabalho."""
         atual = self.ler_atual()
@@ -1079,6 +1104,7 @@ class Renovador:
             if not self.dep.trava_livre():
                 _log(f"pendente {execucao_id} aguardando prova anterior terminar")
                 return False
+            self._reenviar_etapas(execucao_id)
             situacao = self.dep.api.interrompida(execucao_id, "reinicio_executor")
             nome = "interrompida"
         if situacao == "tentar":

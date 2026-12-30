@@ -88,6 +88,7 @@ trap 'encerrar_tudo' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
+conter_reinicios
 preparar_tela "$tela" || exit 1
 
 iniciar_filho "$ESTADO/xvfb.log" Xvfb "$DISPLAY" -screen 0 1920x1080x24 -ac +extension GLX +render -noreset

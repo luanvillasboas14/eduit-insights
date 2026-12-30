@@ -139,8 +139,23 @@ O supervisor (`sessao_virtual.sh`, com `lib_sessao.sh`) agora:
 - **recusa iniciar** (com o motivo no log) quando não consegue provar que o perfil está livre.
 
 `SingletonLock` apontando para **outro hostname** só é limpo se o flock do executor é deste processo
-e `/estado/dono_perfil` registra exatamente aquele dono (gravado só pelo supervisor). Evite
-`docker restart` do executor; recrie pelo EasyPanel.
+e `/estado/dono_perfil` registra exatamente aquele dono (gravado só pelo supervisor).
+
+**Reinício do servidor.** O Compose usa `restart: unless-stopped`: depois de reboot ou queda, o Docker religa o
+contêiner e o supervisor limpa as travas órfãs. Um executor parado de propósito continua parado. A proibição de
+`docker start`/`docker restart` valia para o supervisor anterior a `04fb45b` (14/11/2026), que não limpava essas
+travas. Com o atual, `docker start` de um executor **parado** é seguro, desde que nenhum outro contêiner use os
+volumes. Para trocar código, continue usando o Deploy do EasyPanel.
+
+**Limpeza das 23h.** Com "Daily Docker Cleanup" ligado, o EasyPanel roda às 02:00 UTC
+`docker system prune --volumes --all --force --filter label!=keep=true`: apaga contêiner parado, imagem sem contêiner e
+rede sem contêiner em execução. Em 29/12/2026 isso apagou o executor, parado por um reinício do servidor. O Compose marca
+o contêiner e a rede com `keep=true`; os dois são necessários, porque sem a rede o `docker start` falha.
+
+**Contenção.** O Docker religa sem número máximo. Na 6ª partida em 30 min, o supervisor espera 15 min sem navegador nem
+renovador (`contencao:` no log) e recomeça a contagem (`/estado/partidas`). Um `docker stop` durante a espera sai na hora.
+
+Implantação e volta: [IMPLANTACAO-132.md](IMPLANTACAO-132.md).
 
 ## Primeira migração (código `97cfbb1` → esta versão)
 
@@ -152,7 +167,7 @@ Volumes: `banco_siaa-executor-linux_executor_perfil` (`/perfil`) e
 `/var/lib/siaa-executor-linux/segredos` (`/segredos`).
 
 **Preservar:** perfil, estado e segredos. Nenhum passo abaixo apaga volume: não use
-`docker volume rm`, `docker rm -v`, `docker system prune`, nem `docker restart`/`docker start` no
+`docker volume rm`, `docker rm -v`, `docker system prune`, nem, **durante esta migração**, `docker restart`/`docker start` no
 executor. Publicação continua `SIAA_SESSION_PUBLISH=0` (padrão do `compose.yml`); fora da publicação assistida não defina
 `SIAA_SESSION_PUBLISH`, `SIAA_SESSION_URL` nem `SIAA_SESSION_TOKEN` no Environment do serviço (só `SIAA_AVD_URL` e
 `SIAA_LOGIN_ACCOUNT`).

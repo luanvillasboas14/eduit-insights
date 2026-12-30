@@ -11,13 +11,13 @@
 #
 # Ganchos só para teste (todos opcionais, sem efeito em produção):
 #  (exigem SIAA_TESTE=1) SIAA_HOSTNAME, SIAA_X11_UNIX_DIR, SIAA_X_LOCK_DIR, SIAA_X_SONDA,
-#  SIAA_CDP_PORT, SIAA_XVFB_TENTATIVAS, SIAA_CHROME_BIN.
+#  SIAA_CDP_PORT, SIAA_XVFB_TENTATIVAS, SIAA_CHROME_BIN, SIAA_PARTIDAS_ESPERA.
 #  (ajustes de tempo) SIAA_CHROME_GRACE, SIAA_AUX_GRACE, SIAA_XVFB_GRACE.
 
 # Ganchos de teste só valem com SIAA_TESTE=1 (identidade do host, sonda do X, binário do
 # Chromium, diretórios do X, porta do CDP): em produção não há como desviá-los por engano.
 if [ "${SIAA_TESTE:-}" != 1 ]; then
-  unset SIAA_HOSTNAME SIAA_X_SONDA SIAA_CHROME_BIN SIAA_X11_UNIX_DIR SIAA_X_LOCK_DIR SIAA_CDP_PORT SIAA_XVFB_TENTATIVAS
+  unset SIAA_HOSTNAME SIAA_X_SONDA SIAA_CHROME_BIN SIAA_X11_UNIX_DIR SIAA_X_LOCK_DIR SIAA_CDP_PORT SIAA_XVFB_TENTATIVAS SIAA_PARTIDAS_ESPERA
 fi
 
 ESTADO=${SIAA_STATE_DIR:-/estado}
@@ -27,6 +27,10 @@ X_UNIX_DIR=${SIAA_X11_UNIX_DIR:-/tmp/.X11-unix}
 X_LOCK_DIR=${SIAA_X_LOCK_DIR:-/tmp}
 CDP_PORT=${SIAA_CDP_PORT:-9222}
 XVFB_TENTATIVAS=${SIAA_XVFB_TENTATIVAS:-50}
+# O Docker religa sem número máximo. Na 6ª partida em 30 min o supervisor espera antes de abrir o navegador.
+PARTIDAS_LIMITE=5
+PARTIDAS_JANELA=1800
+PARTIDAS_ESPERA=${SIAA_PARTIDAS_ESPERA:-900}
 
 # Orçamento de encerramento (segundos), pior caso: cada processo ignora o SIGTERM e ainda gasta a
 # espera pós-SIGKILL. O total tem de caber, com folga, em stop_grace_period do Compose.
@@ -119,6 +123,27 @@ tenho_trava_executor() {
   _fd=$(fd_trava) || return 1
   [ -e "/proc/$$/fd/$_fd" ] || return 1
   [ "$(readlink "/proc/$$/fd/$_fd" 2>/dev/null)" = "$(trava_caminho)" ]
+}
+
+# ---------------------------------------------------------------------------------------
+# Contenção de reinícios
+
+# conter_reinicios: registra esta partida e, se houve demais na janela, espera sem navegador nem renovador.
+# Linhas ilegíveis (queda no meio da gravação) e horários no futuro são ignorados.
+conter_reinicios() {
+  _arq="$ESTADO/partidas"
+  _agora=$(date +%s)
+  _recentes=$(tr -cd '0-9\n' 2>/dev/null <"$_arq" | awk -v a="$_agora" -v j="$PARTIDAS_JANELA" 'length($0) == length(a) && $0 <= a && $0 > a - j')
+  _n=0
+  [ -n "$_recentes" ] && _n=$(printf '%s\n' "$_recentes" | wc -l)
+  if [ "$_n" -ge "$PARTIDAS_LIMITE" ]; then
+    echo "contencao: $_n partidas em $((PARTIDAS_JANELA / 60)) min; espera de ${PARTIDAS_ESPERA}s sem navegador nem renovador"
+    dormir "$PARTIDAS_ESPERA"
+    _recentes=
+    _agora=$(date +%s)
+  fi
+  { [ -n "$_recentes" ] && printf '%s\n' "$_recentes"; echo "$_agora"; } >"$_arq.tmp" && mv "$_arq.tmp" "$_arq"
+  return 0
 }
 
 # ---------------------------------------------------------------------------------------
