@@ -10,19 +10,53 @@ Usa as sessões que já existem: não faz login, não renova e não grava cookie
 |---|---|---|---|
 | Pares simultâneos | 1 | 5 | 35 |
 | Alunos | 2, com uma matrícula cada | 2 | 4, um deles presencial |
-| Pedidos ao SIAA, no ensaio | **88** | 339 | 1.765 |
+| Pedidos ao SIAA, no ensaio | **88**, que é também o máximo sem falha | 339 | 1.765 |
 | Desses, em paralelo | 17 | cerca de 130 | cerca de 900 |
-| Teto do programa | 200 pedidos ou 25 min | 700 ou 30 min | 2.600 ou 2 h |
+| Teto do programa | **85 + 6 da devolução, e 10 min** | 700 ou 30 min | 2.600 ou 2 h |
 | Tempo de consulta estimado | 1 a 2 min | 4 a 6 min | 20 a 30 min |
-| Com a espera entre pings | até 10 min | até 15 min | cerca de 1 h |
-| Janela mínima autorizada | 20 min | 30 min | 90 min |
+| Com a espera entre pings | a espera vem antes, fora dos 10 min | até 15 min | cerca de 1 h |
+| Janela mínima autorizada | 10 min; recomendo 40 | 30 min | 90 min |
 | Só começa se | autorizada | o par foi aprovado | o piloto foi aprovado |
 
-**Recomendo começar com um par.** Ele usa um quarto dos pedidos do piloto e responde primeiro ao que mais importa: o programa lê as telas reais, a empresa volta ao lugar e os dois módulos não dividem o aluno de forma sistemática. No ensaio, um par bastou para reprovar os cinco defeitos de dado trocado ou repetido testados.
+### A primeira prova supervisionada (`par`)
+| Limite | Valor |
+|---|---|
+| Pares e alunos | 1 par, 2 alunos, uma matrícula cada. O arquivo de alunos é o autorizado, conferido pela impressão |
+| Repetição | nenhuma. Ping no meio ou falta de sobreposição: **inconclusiva** |
+| Pedidos de consulta | **85** |
+| Pedidos para devolver a empresa | 3, com uma segunda tentativa se a primeira falhar. Contados à parte: gastar os 85 nunca impede a devolução |
+| Teto absoluto | **91** |
+| Tempo total | **10 min**, da confirmação ao último pedido |
+| Login, renovação, credenciais | o programa só faz GET em quatro endereços da session-api e não tem código de login |
+
+**Por que 85.** Ler um aluno custa 8 pedidos no Acadêmico e de 6 a 9 no Financeiro (um por vencido, até 3).
+
+| Parte | Pedidos |
+|---|---|
+| 2 alunos a sós nos 2 módulos, antes | 34 |
+| O par | 17 |
+| 2 alunos a sós nos 2 módulos, depois | 34 |
+
+Com alunos sem vencidos, cai para 70. Reler no fim só o que o par leu baixaria para cerca de 68, mas releria o aluno que já está aberto: uma tela presa pareceria certa. **Por isso 85 é o menor valor que recomendo.** Não há folga: um pedido a mais é defeito e para a prova.
+
+**Por que cabe em 10 min, mesmo com tudo dando errado**
+
+| Trecho | Segundos |
+|---|---|
+| Consulta: depois disto nenhum pedido novo começa | 235 |
+| Último pedido, sem resposta | 40 |
+| Espera antes de devolver a empresa | 180 |
+| Conferir a sessão | 25 |
+| Devolver a empresa, 3 pedidos no pior tempo | 120 |
+| **Total** | **600** |
+
+No caso normal são de 1 a 2 min. O limite de 40 s por pedido supõe que o SIAA não responda aos pingados: cada leitura parada por 30 s encerra o pedido, mas uma resposta muito lenta e contínua poderia passar disso.
+
+**Um par primeiro.** Ele usa um quarto dos pedidos do piloto e responde primeiro ao que mais importa: o programa lê as telas reais, a empresa volta ao lugar e os dois módulos não dividem o aluno de forma sistemática. No ensaio, um par bastou para reprovar os cinco defeitos de dado trocado ou repetido testados.
 
 **Um par aprovado não prova segurança.** Uma falha que aparecesse em metade das vezes ainda passaria metade das vezes.
 
-O tempo de consulta é estimado: 0,3 s por pedido no Acadêmico e 1 s no Financeiro, a partir das consultas medidas em 28 e 29/12. O mínimo de 88 pode cair para cerca de 70 sem as releituras alternadas, mas a referência ficaria mais fraca.
+O tempo de consulta é estimado: 0,3 s por pedido no Acadêmico e 1 s no Financeiro, a partir das consultas medidas em 28 e 29/12.
 
 ## 2. Pares
 | Prova | O que coincide | Piloto | Completa |
@@ -53,13 +87,25 @@ A etapa de um par usa abertura × abertura: é a que coincide seleção com sele
 ### Autorização durante a prova
 O arquivo e o relógio são conferidos **antes de cada pedido**. Mudar ou apagar o arquivo encerra a prova.
 - Um bloco só começa se couber inteiro na janela.
-- Os últimos 150 s ficam reservados para devolver a empresa. Depois do fim, nenhum pedido é feito.
+- Os últimos 150 s ficam reservados para devolver a empresa (365 s na primeira prova). Depois do fim, nenhum pedido é feito.
 - Horários proibidos (06:30–09:00 e após 22:00) contam como fim da janela.
 
 ### Pedido sem resposta
 Quando o tempo se esgota do nosso lado, o SIAA pode terminar o pedido depois. A prova para, espera 180 s e só então devolve a empresa. Se a espera não couber na janela, não devolve e avisa. **Nesse caso, manter a fila pausada por pelo menos 3 min.** Os 180 s são suposição: ninguém mediu quanto o SIAA demora para largar um pedido.
 
 **Seleção e leitura precisam coincidir de verdade.** Os dois lados esperam um pelo outro antes de cada pedido crítico. Só vale o par em que a combinação da prova aconteceu, com o pedido mais curto ao menos metade dentro do outro.
+
+### Interromper e recuperar
+| Situação | O que fazer |
+|---|---|
+| Quero parar | **Ctrl+C uma vez.** Nenhum pedido novo começa, o que está em andamento termina e a empresa é devolvida. Não fechar a janela |
+| Terminou com `empresa_restaurada: true` | liberar a fila |
+| Terminou com `empresa_restaurada: false` | manter a fila pausada e rodar `devolver` (abaixo) |
+| A janela fechou, o computador caiu ou perdeu a rede | manter a fila pausada e rodar `devolver` |
+| `sessao_recusada`, `geracao_mudou` ou `renovacao_em_curso` | a sessão da prova já não é a em uso: não há o que devolver. Não forçar renovação; o automático segue sozinho |
+| `pedido_sem_resposta: true` | manter a fila pausada por mais 3 min |
+
+`python prova_paralela.py devolver --autorizacao A.json --registro R.jsonl` espera o que faltar para 220 s desde o último registro, confere se a sessão ainda é a mesma e faz até 3 pedidos. Exige pessoa no terminal, a mesma autorização e o mesmo dia. Autorizar a prova inclui esta recuperação.
 
 ## 4. Vereditos (`detector_mistura.py`)
 | Veredito | Significa | Ação |
@@ -71,11 +117,11 @@ Quando o tempo se esgota do nosso lado, o SIAA pode terminar o pedido depois. A 
 | `incompleta` | faltou dado, inclusive uma cópia de um título repetido | **parar** |
 | `mudou_no_siaa` | a referência mudou entre antes e depois | **parar** |
 | `nao_discrimina` | alunos parecidos demais | **parar** |
-| `sem_sobreposicao` | faltou a combinação exigida | refazer, até 5 vezes |
+| `sem_sobreposicao` | faltou a combinação exigida | na primeira prova, **parar**; nas outras, refazer até 5 vezes |
 
 Cada tela é comparada assim que chega. Na primeira diferença, nenhum dos dois lados começa outro pedido.
 
-Também param a prova: tela de login, redirecionamento, erro do SIAA, geração trocada, renovação em curso, session-api sem resposta, lentidão acima do dobro em 3 pares e dois blocos com ping no meio.
+Também param a prova: tela de login, redirecionamento, erro do SIAA, geração trocada, renovação em curso, session-api sem resposta, lentidão acima do dobro em 3 pares e dois blocos com ping no meio (um, na primeira prova).
 
 ## 5. Resultado
 | Resultado | Condição |
@@ -102,6 +148,7 @@ Também param a prova: tela de login, redirecionamento, erro do SIAA, geração 
   "inicio": "14:00",
   "fim": "15:00",
   "commit": "SHA completo revisado",
+  "alunos": "impressão do arquivo de alunos",
   "autorizado_por": "responsável",
   "fila_do_painel_pausada": true,
   "insights_api_sem_uso": true,
@@ -109,8 +156,8 @@ Também param a prova: tela de login, redirecionamento, erro do SIAA, geração 
 }
 ```
 
-3. `python prova_paralela.py conferir --autorizacao A.json --alunos P.json` não consulta nada; só lista o que falta.
-4. `python prova_paralela.py real --autorizacao A.json --alunos P.json --registro R.jsonl` pede uma frase digitada no terminal. Sem pessoa no terminal, não roda. O piloto e a completa pedem também `--anterior`, com o registro inteiro da etapa anterior. Cada autorização serve **uma vez** (fica marcada em `A.json.usada`) e cada prova usa um registro novo.
+3. `python prova_paralela.py conferir --autorizacao A.json --alunos P.json` não consulta nada; só lista o que falta, inclusive a impressão do arquivo de alunos.
+4. `python prova_paralela.py real --autorizacao A.json --alunos P.json --registro R.jsonl` pede uma frase digitada no terminal. Sem pessoa no terminal, não roda. Na primeira prova, ele antes espera o keepalive passar (até 10 min, sem tocar no SIAA) e só então pede a frase; os 10 minutos começam aí. Se o momento passar, nada é consultado e a autorização continua valendo. O piloto e a completa pedem também `--anterior`, com o registro inteiro da etapa anterior. Cada autorização serve **uma vez** (fica marcada em `A.json.usada`) e cada prova usa um registro novo.
 5. Apagar o arquivo de alunos no fim.
 
 ### O que a etapa anterior precisa provar
@@ -127,7 +174,9 @@ O programa lê o registro inteiro e recusa se faltar qualquer item:
 
 A origem não é declarada por quem chama: o programa só aceita `real` com o cliente e o vigia de verdade. A conferência do arquivo protege contra engano, não contra falsificação de propósito; quem barra isso é a pessoa que autoriza.
 
-**O programa não consegue conferir** se a fila está mesmo pausada: isso depende da frente do painel. Se alguém consultar no meio, a diferença aparece e a prova para.
+**Como pausar a fila.** O painel não tem botão de pausa. Cada consulta dele pega uma trava no banco antes de falar com o SIAA; segurar essa trava durante a prova faz as outras esperarem, sem mudar código, configuração ou dado. Ela se solta sozinha se a conexão cair. É ação em produção e precisa de autorização própria.
+
+**O programa não consegue conferir** se a fila está mesmo pausada. Se alguém consultar no meio, a diferença aparece e a prova para.
 
 **Privacidade:** o registro só aceita apelidos (`p1`), vereditos, contagens e tempos. Texto livre, número longo ou endereço é recusado. Os valores viram códigos com chave sorteada na hora e nunca gravada.
 
@@ -147,10 +196,12 @@ O ensaio passa pelo mesmo código da prova real, por HTTP em `127.0.0.1`.
 | Título sumido, login no meio, acesso negado, erro 500 | inconclusiva, parada na hora |
 | Renovação com a sessão antiga viva ou morta, renovação em curso | inconclusiva |
 | Ping que limpa a tela | inconclusiva |
-| Ping sem efeito | bloco descartado e refeito; aprovada |
+| Ping sem efeito | na primeira prova, inconclusiva; nas outras, bloco descartado e refeito |
+| Orçamento esgotado em vários pontos, Ctrl+C em vários pontos, session-api fora do ar | inconclusiva, com a empresa devolvida |
+| Falha ao devolver a empresa | segunda tentativa; se falhar, inconclusiva |
 | Pings repetidos, SIAA lento, tela instável, alunos iguais, sessão ou geração duvidosa, coluna ou total diferente | inconclusiva |
 
-Testes: `python -m unittest test_prova.Conteudo`, e o mesmo com `Sessao`, `Devolucao`, `Limpa`, `Regras`, `Janela` e `Telas`. Podem rodar ao mesmo tempo, em cerca de 1 min.
+Testes: `python -m unittest test_prova.Conteudo`, e o mesmo com `Primeira`, `Sessao`, `Devolucao`, `Limpa`, `Regras`, `Janela` e `Telas`. Podem rodar ao mesmo tempo, em cerca de 1 min.
 
 ## 8. O que só a prova real dirá
 - Se as telas verdadeiras passam pelo leitor do programa. Ele foi feito pela estrutura conhecida; uma diferença para a prova em vez de virar lista vazia.

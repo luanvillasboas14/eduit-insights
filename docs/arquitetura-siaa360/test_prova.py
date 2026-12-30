@@ -2,10 +2,12 @@
 
 Conteudo, Sessao e Limpa sobem o SIAA simulado; as outras não usam rede.
 """
-import io, json, re, threading, unittest
+import hashlib, io, json, os, re, tempfile, time, threading, unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from unittest import mock
+import requests
 import prova_paralela as pp, siaa_simulado as ss
 
 # defeito: (resultado, motivos aceitos). Um defeito que não aparece aqui faz o teste falhar.
@@ -18,6 +20,8 @@ ESPERADO = {
     "instavel": ("inconclusiva", {"tela_instavel_a_sos"}), "iguais": ("inconclusiva", {"pessoas_parecidas_demais"}), "sem_selecao": ("inconclusiva", {"empresa_original_desconhecida"}), "seletor_fixo": ("inconclusiva", {"seletor_nao_confiavel"}),
     "nao_restaura": ("inconclusiva", {"empresa_nao_restaurada"}), "atrasado": ("inconclusiva", {"sem_resposta"}), "sem_geracao": ("inconclusiva", {"geracao_desconhecida"}),
     "mesma_sessao": ("inconclusiva", {"modulos_com_a_mesma_sessao"}), "coluna": ("inconclusiva", {"tela_nao_reconhecida"}), "total": ("inconclusiva", {"tela_incompleta"})}
+
+def sha(f): return hashlib.sha256(open(f, "rb").read()).hexdigest()
 
 class Conteudo(unittest.TestCase):
     """Dado errado, faltando ou a mais, e falhas de resposta."""
@@ -106,7 +110,7 @@ class Limpa(unittest.TestCase):
 
 class Regras(unittest.TestCase):
     AG = datetime(2027, 1, 5, 14, 30, tzinfo=timezone(timedelta(hours=-3))); C = "a" * 40
-    A = {"plano": "piloto", "data": "2027-01-05", "inicio": "14:00", "fim": "15:00", "commit": C, "autorizado_por": "responsavel", "fila_do_painel_pausada": True, "insights_api_sem_uso": True, "acompanhante_presente": True}
+    A = {"plano": "piloto", "data": "2027-01-05", "inicio": "14:00", "fim": "15:00", "commit": C, "alunos": "e" * 64, "autorizado_por": "responsavel", "fila_do_painel_pausada": True, "insights_api_sem_uso": True, "acompanhante_presente": True}
     def evidencia(self, plano="par", origem="real", commit=C, horas=2, ini=None, **k):
         """Registro como o da prova real, sem ter havido prova: só para testar a conferência."""
         g = pp.Registro(tela=lambda _: None); h = lambda m: (self.AG - timedelta(hours=horas) + timedelta(minutes=m)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"); q = {"origem": origem, "commit": commit, "autorizacao": "d" * 64}; n = pp.PARES[plano]
@@ -117,7 +121,7 @@ class Regras(unittest.TestCase):
         return pp.conferir_autorizacao({**self.A, **k}, agora or self.AG, self.C, limpo, anterior)
     def test_autorizacao(self):
         self.assertEqual(self.aut(), [])
-        for k in ({"data": "2027-01-04"}, {"fim": "14:20"}, {"commit": "b" * 40}, {"limpo": False}, {"autorizado_por": " "}, {"fila_do_painel_pausada": "sim"}, {"insights_api_sem_uso": False}, {"acompanhante_presente": False}, {"plano": "outro"}, {"extra": 1}):
+        for k in ({"data": "2027-01-04"}, {"fim": "14:20"}, {"commit": "b" * 40}, {"limpo": False}, {"autorizado_por": " "}, {"fila_do_painel_pausada": "sim"}, {"insights_api_sem_uso": False}, {"acompanhante_presente": False}, {"plano": "outro"}, {"alunos": "x"}, {"extra": 1}):
             with self.subTest(k): self.assertTrue(self.aut(**k))
         for h, m in ((7, 30), (8, 59), (23, 0)): self.assertTrue(self.aut(agora=self.AG.replace(hour=h, minute=m), inicio="00:00", fim="23:59"))
     def test_cada_etapa_exige_a_anterior(self):
@@ -153,7 +157,7 @@ class Regras(unittest.TestCase):
             open(f, "w").write(json.dumps({**self.A, "fim": "20:00"})); self.assertEqual(p(), 0); open(f, "w").write(json.dumps(self.A)); self.assertEqual(p(), 1800); os.remove(f); self.assertEqual(p(), 0)
     def test_pessoas(self):
         self.assertEqual(pp.conferir_pessoas(ss.pessoas(2), "piloto"), []); self.assertEqual(pp.conferir_pessoas(ss.pessoas(4), "completa"), []); self.assertTrue(pp.conferir_pessoas(ss.pessoas(2), "completa"))
-        p = ss.pessoas(2); p[0]["matriculas"].pop(); self.assertTrue(pp.conferir_pessoas(p, "piloto")); p = ss.pessoas(2); p[0]["nome"] = "x"; p[0]["matriculas"][0]["cpf"] = "1"; self.assertTrue(pp.conferir_pessoas(p, "piloto"))
+        p = ss.pessoas(2); p[0]["matriculas"].pop(); self.assertTrue(pp.conferir_pessoas(p, "piloto")); self.assertEqual(pp.conferir_pessoas(p, "par"), []); self.assertTrue(pp.conferir_pessoas(ss.pessoas(2), "par")); p = ss.pessoas(2); p[0]["nome"] = "x"; p[0]["matriculas"][0]["cpf"] = "1"; self.assertTrue(pp.conferir_pessoas(p, "piloto"))
     def test_real_sem_autorizacao_ou_terminal(self):
         with redirect_stdout(io.StringIO()): self.assertEqual(pp.main(["real"]), 2)
     def test_real_autorizado_mas_sem_pessoa_no_terminal(self):
@@ -161,20 +165,24 @@ class Regras(unittest.TestCase):
         import os, tempfile
         from unittest import mock
         with tempfile.TemporaryDirectory() as t:
-            f = lambda n, x: (p := os.path.join(t, n), open(p, "w").write(json.dumps(x)))[0]; args = ["--autorizacao", f("a", self.A), "--alunos", f("p", ss.pessoas(2)), "--registro", os.path.join(t, "r")]; o = io.StringIO()
+            f = lambda n, x: (p := os.path.join(t, n), open(p, "w").write(json.dumps(x)))[0]; al = f("p", ss.pessoas(2)); args = ["--autorizacao", f("a", {**self.A, "alunos": sha(al)}), "--alunos", al, "--registro", os.path.join(t, "r")]; o = io.StringIO()
             with mock.patch.object(pp, "conferir_autorizacao", return_value=[]), mock.patch.object(pp, "Vigia") as v, mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", io.StringIO("AUTORIZO PILOTO 2027-01-05\n")), redirect_stdout(o):
                 self.assertEqual(pp.main(["conferir", *args]), 0); self.assertEqual(pp.main(["real", *args]), 2); v.assert_not_called(); self.assertFalse(os.path.exists(args[-1])); self.assertIn("Cancelado", o.getvalue())
     def test_autorizacao_serve_uma_vez(self):
         import os, tempfile
         from unittest import mock
         with tempfile.TemporaryDirectory() as t:
-            f = lambda n, x: (p := os.path.join(t, n), open(p, "w").write(json.dumps(x)))[0]; aut = {**self.A, "plano": "par"}; P = ss.pessoas(2); P[0]["matriculas"].pop(); args = ["--autorizacao", f("a", aut), "--alunos", f("p", P), "--registro", os.path.join(t, "r")]; o = io.StringIO(); term = io.StringIO("AUTORIZO PAR 2027-01-05\n" * 2); term.isatty = lambda: True; feitas = []
+            f = lambda n, x: (p := os.path.join(t, n), open(p, "w").write(json.dumps(x)))[0]; P = ss.pessoas(2); P[0]["matriculas"].pop(); al = f("p", P); aut = {**self.A, "plano": "par", "alunos": sha(al)}; args = ["--autorizacao", f("a", aut), "--alunos", al, "--registro", os.path.join(t, "r")]; o = io.StringIO(); term = io.StringIO("AUTORIZO PAR 2027-01-05\n" * 2); term.isatty = lambda: True; feitas = []
             class Falsa:
                 def __init__(s, *a, **k): feitas.append(k)
+                def interromper(s, *_): pass
                 def rodar(s): return {"resultado": "aprovada"}
-            with mock.patch.object(pp, "conferir_autorizacao", return_value=[]), mock.patch.object(pp, "Prova", Falsa), mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", term), redirect_stdout(o):
+            ping = {"pings": {"academico": datetime.now(timezone.utc).isoformat()}}
+            with mock.patch.object(pp, "conferir_autorizacao", return_value=[]), mock.patch.object(pp, "Prova", Falsa), mock.patch.object(pp, "esperar_pela_vez", return_value=None), mock.patch.object(pp.Vigia, "foto", return_value=ping), mock.patch.object(pp, "Permissao", self.perm), mock.patch.object(pp.signal, "signal"), mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", term), redirect_stdout(o):
                 self.assertEqual((pp.main(["real", *args]), pp.main(["real", *args]), pp.main(["conferir", *args])), (0, 2, 2))
             self.assertEqual(([k["origem"] for k in feitas], len(feitas[0]["autorizacao"])), (["real"], 64)); self.assertIn("ja usada", o.getvalue())
+    class perm(pp.Permissao):
+        def __init__(s, f): super().__init__(f, lambda: Regras.AG)
     def test_registro_recusa_dado(self):
         g = pp.Registro(tela=lambda _: None)
         for d in ({"motivo": "FULANA DE TAL"}, {"motivo": "91000012"}, {"motivo": "a@b.c"}, {"rgm": 1}, {"erros": {"academico": "https://x"}}, {"motivo": ["x"]}, {"commit": "FULANA"}, {"hora": "91000012"}, {"origem": "91000012"}):
@@ -183,6 +191,114 @@ class Regras(unittest.TestCase):
     def test_plano(self):
         ids = ["p1", "p2", "p3"]; c = pp.plano("completa", ids, "p4"); self.assertEqual((len(pp.plano("piloto", ["p1", "p2"])), len(c)), (5, 35)); self.assertRaises(ValueError, pp.plano, "completa", ids)
         aba = [p for p in c if p[0].startswith("aba")]; self.assertTrue(aba and all(p[1] == p[2] != p[3] for p in aba)); self.assertTrue({(p[1], p[2]) for p in c} >= {("p1", "p2"), ("p2", "p1")})
+
+class Primeira(unittest.TestCase):
+    """A primeira prova supervisionada (plano ``par``): um par, nada se repete, 85 pedidos mais a devolução, 10 minutos."""
+    def test_orcamento_e_o_maximo_exato(self):
+        ac, fin = 8, 6 + pp.PORTADORES; L = pp.LIMITES["par"]; self.assertEqual(L["pedidos"], 2 * 2 * (ac + fin) + ac + fin); self.assertEqual((L["pedidos"], L["pedidos"] + pp.DEVOLVER * pp.TENTATIVAS), (85, 91))
+        r = ss.ensaiar("par"); self.assertEqual((r["resultado"], r["pedidos"], r["pedidos_da_devolucao"], len(r["_mundo"].log)), ("aprovada", 88, 3, 88))
+    def test_estouro_do_orcamento_ainda_devolve(self):
+        for n in (3, 40, 60, 84):
+            with self.subTest(n), mock.patch.dict(pp.LIMITES["par"], pedidos=n): r = ss.ensaiar("par", original="7"); self.assertEqual((r["resultado"], r["motivo"], r["pedidos"], r["empresa_restaurada"], r["_mundo"].estado("academico")["empresa"]), ("inconclusiva", "teto_de_pedidos", n + 3, True, "7"))
+    def test_nada_se_repete(self):
+        r = ss.ensaiar("par", "ping_sem_efeito"); self.assertEqual((r["resultado"], r["motivo"], r["empresa_restaurada"]), ("inconclusiva", "pings_no_meio", True)); self.assertLessEqual(r["pedidos"], 88)
+        with mock.patch.object(pp.dm, "falta_evidencia", return_value=[1]): r = ss.ensaiar("par")
+        self.assertEqual((r["resultado"], r["motivo"], r["pedidos"], r["empresa_restaurada"]), ("inconclusiva", "sem_simultaneidade", 88, True))
+    def test_ping_antes_do_par_impede_o_paralelo(self):
+        r = ss.ensaiar("par", "ping_sem_efeito", depois=5); self.assertEqual((r["motivo"], r["simultaneos"], r["pedidos"], r["empresa_restaurada"]), ("pings_no_meio", {}, 37, True))
+    def test_dez_minutos_com_tudo_dando_errado(self):
+        """Consulta lenta até o limite, último pedido sem resposta e devolução no pior tempo: acaba em 600 s e com a empresa de volta."""
+        t = [0.]; antigo = requests.Session.request; fim = []; estado = {"parou": False}
+        def pede(s, metodo, url, **k):
+            if "/siaa_" not in url: t[0] += 6 if estado["parou"] else .5; return antigo(s, metodo, url, **k)
+            if not estado["parou"] and t[0] >= 234: t[0] += 40; estado["parou"] = True; raise requests.exceptions.ReadTimeout()
+            t[0] += 39.9 if estado["parou"] else 7; fim.append(t[0]); return antigo(s, metodo, url, **k)
+        with mock.patch.object(requests.Session, "request", pede): r = ss.ensaiar("par", relogio=lambda: t[0], dormir=lambda s: t.__setitem__(0, t[0] + s))
+        self.assertEqual((r["motivo"], r["empresa_restaurada"], r["pedidos_da_devolucao"]), ("sem_resposta", True, 3)); self.assertLessEqual(t[0], 600); self.assertGreater(t[0], 550)
+    def test_depois_da_reserva_nenhuma_consulta_comeca(self):
+        t = [0.]; antigo = requests.Session.request; q = []
+        def pede(s, metodo, url, **k):
+            if "/siaa_" in url: q.append(t[0]); t[0] += 9
+            return antigo(s, metodo, url, **k)
+        with mock.patch.object(requests.Session, "request", pede): r = ss.ensaiar("par", relogio=lambda: t[0])
+        self.assertEqual((r["motivo"], r["empresa_restaurada"]), ("autorizacao_encerrada", True)); self.assertLessEqual(q[-4], 235); self.assertLess(t[0], 300)
+    def falha_na_devolucao(self, erro, vezes=1):
+        """Erro no primeiro pedido da devolução."""
+        dormiu, faltam, antigo = [], [vezes], pp.Leitura.tela_academica
+        def tela(l):
+            if l.p["id"] == "-" and faltam[0]: faltam[0] -= 1; l.cli.contador(); raise pp.Parar(erro)
+            return antigo(l)
+        with mock.patch.object(pp.Leitura, "tela_academica", tela): r = ss.ensaiar("par", original="7", dormir=dormiu.append)
+        return r, dormiu
+    def test_devolucao_tenta_de_novo(self):
+        for erro, espera in (("erro_do_siaa", []), ("sem_conexao", []), ("sem_resposta", [180])):
+            with self.subTest(erro): r, d = self.falha_na_devolucao(erro); self.assertEqual((r["empresa_restaurada"], d, r["_mundo"].estado("academico")["empresa"], r["pedidos_da_devolucao"]), (True, espera, "7", 4))
+        r, _ = self.falha_na_devolucao("erro_do_siaa", 9); self.assertEqual((r["empresa_restaurada"], r["resultado"], r["motivo"]), (False, "inconclusiva", "empresa_nao_restaurada"))
+        r, _ = self.falha_na_devolucao("sessao_recusada"); self.assertEqual((r["empresa_restaurada"], r["pedidos_da_devolucao"]), (False, 1))
+    def test_session_api_fora_nao_impede_a_devolucao(self):
+        antigo = pp.Vigia._le; n = iter(range(99))
+        def le(v, c):
+            if next(n) >= 9: raise pp.Parar("session_api_sem_resposta")   # duas fotos boas; a terceira falha com um cookie já lido
+            return antigo(v, c)
+        with mock.patch.object(pp.Vigia, "_le", le): r = ss.ensaiar("par", original="7")
+        self.assertEqual((r["motivo"], r["empresa_restaurada"], r["_mundo"].estado("academico")["empresa"]), ("session_api_sem_resposta", True, "7"))
+    def test_interromper(self):
+        """Ctrl+C em vários pontos: nenhum pedido novo de consulta e a empresa volta."""
+        for quando in (5, 20, 45, 70):
+            with self.subTest(quando), redirect_stdout(io.StringIO()):
+                antigo = pp.Prova._conta
+                def conta(p):
+                    if p.n == quando: p.interromper()
+                    return antigo(p)
+                with mock.patch.object(pp.Prova, "_conta", conta): r = ss.ensaiar("par", original="7")
+                self.assertEqual((r["resultado"], r["motivo"], r["pedidos"], r["empresa_restaurada"], r["_mundo"].estado("academico")["empresa"]), ("inconclusiva", "interrompida_pela_pessoa", quando + 3, True, "7"))
+    def test_corte_no_meio_de_um_pedido_espera_antes_de_devolver(self):
+        antigo = pp.Leitura.ler; d = []
+        def ler(l):
+            if len(d) == 0 and l.p["id"] == "p2": raise KeyboardInterrupt
+            return antigo(l)
+        with mock.patch.object(pp.Leitura, "ler", ler): r = ss.ensaiar("par", dormir=d.append)
+        self.assertEqual((r["motivo"], d, r["empresa_restaurada"]), ("interrompida_pela_pessoa", [180], True))
+    def test_so_le_a_session_api(self):
+        """Nenhum login, renovação ou escrita: na session-api, só GET em quatro endereços."""
+        v = []; antigo = requests.Session.request
+        def pede(s, metodo, url, **k): v.append((metodo, re.sub(r"^http://[^/]+|[?].*", "", url))); return antigo(s, metodo, url, **k)
+        with mock.patch.object(requests.Session, "request", pede): ss.ensaiar("par")
+        self.assertEqual({x for x in v if not x[1].startswith("/siaa_")}, {("GET", x) for x in ("/session/academico", "/session/financeiro", "/history", "/renovacao/status")})
+    def foto(self, idade, **k): return {"pings": {"academico": (datetime.now(timezone.utc) - timedelta(seconds=idade)).isoformat()}, "renovando": False, "ruins": set(), **k}
+    def test_espera_o_ping_antes_de_confirmar(self):
+        V = lambda *f: mock.Mock(foto=mock.Mock(side_effect=f)); q = dict(dizer=lambda _: None, dormir=lambda _: None)
+        self.assertIsNone(pp.esperar_pela_vez(V(self.foto(200), self.foto(300), self.foto(4)), **q))
+        for motivo, v in (("sem_ping", V(*[self.foto(200)] * 200)), ("renovacao_em_curso", V(self.foto(1, renovando=True))), ("modulo_sem_confirmacao", V(self.foto(1, ruins={"financeiro"}))), ("session_api_sem_resposta", V(pp.Parar("session_api_sem_resposta")))): self.assertEqual(pp.esperar_pela_vez(v, **q), motivo)
+    def test_main_nao_gasta_a_autorizacao_a_toa(self):
+        """Sem ping, com demora para digitar, com a janela curta ou com outros alunos: nada é consultado e a autorização continua valendo."""
+        P = ss.pessoas(2); P[0]["matriculas"].pop()
+        for nome, ping, idade, fim, troca in (("sem ping", "sem_ping", 1, "15:00", False), ("demorou", None, 90, "15:00", False), ("janela", None, 1, "14:39", False), ("alunos", None, 1, "15:00", True)):
+            with self.subTest(nome), tempfile.TemporaryDirectory() as t:
+                f = lambda n, x: (p := os.path.join(t, n), open(p, "w").write(json.dumps(x)))[0]; al = f("p", P); a = f("a", {**Regras.A, "plano": "par", "fim": fim, "alunos": sha(al)})
+                if troca: f("p", P[::-1])
+                term = io.StringIO("AUTORIZO PAR 2027-01-05\n"); term.isatty = lambda: True
+                with mock.patch.object(pp, "conferir_autorizacao", return_value=[]), mock.patch.object(pp, "conferir_pessoas", return_value=[]), mock.patch.object(pp, "Prova") as prova, mock.patch.object(pp, "esperar_pela_vez", return_value=ping), mock.patch.object(pp.Vigia, "foto", return_value=self.foto(idade)), \
+                     mock.patch.object(pp, "Permissao", Regras.perm), mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", term), redirect_stdout(io.StringIO()):
+                    self.assertEqual(pp.main(["real", "--autorizacao", a, "--alunos", al, "--registro", os.path.join(t, "r")]), 2)
+                prova.assert_not_called(); self.assertFalse(os.path.exists(a + ".usada"))
+    def test_devolver_depois_que_o_programa_morreu(self):
+        P = ss.pessoas(2); P[0]["matriculas"].pop()
+        for caso, espera in (("volta", (0, "7")), ("sessao_trocada", (0, "7")), ("outra_autorizacao", (2, "12")), ("ja_devolvida", (0, "12")), ("sem_frase", (2, "12"))):
+            with self.subTest(caso), tempfile.TemporaryDirectory() as t:
+                m = ss.Mundo(P, original="7"); s = ss.servir(m); base = f"http://127.0.0.1:{s.server_port}"; hoje = datetime.now(timezone(timedelta(hours=-3))).strftime("%Y-%m-%d")
+                try:
+                    a, r = os.path.join(t, "a"), os.path.join(t, "r"); open(a, "w").write(json.dumps({**Regras.A, "data": hoje})); f = pp.Vigia(base, "x").foto(); g = pp.Registro(r, lambda _: None)
+                    g({"etapa": "inicio", "origem": "real", "autorizacao": sha(a) if caso != "outra_autorizacao" else "0" * 64}); g({"etapa": "empresa", "original": "7", "sessao": pp._sessao(f)})
+                    if caso == "ja_devolvida": g({"etapa": "fim", "empresa_restaurada": True})
+                    m.estado("academico")["empresa"] = "12"; m.conta = 0
+                    if caso == "sessao_trocada": m.publica("academico")
+                    term = io.StringIO("nao\n" if caso == "sem_frase" else f"DEVOLVER EMPRESA {hoje}\n"); term.isatty = lambda: True; d = []; C = pp.Cliente
+                    with mock.patch.object(pp, "Cliente", lambda mod, ck, ev: C(mod, ck, ev, base)), mock.patch.object(pp, "PROIBIDO", ()), mock.patch.object(pp.time, "sleep", d.append), mock.patch.dict(os.environ, SIAA_SESSION_URL=base, SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", term), redirect_stdout(io.StringIO()):
+                        rc = pp.devolver(json.loads(open(a).read()), open(a, "rb").read(), r, d.append)
+                    self.assertEqual((rc, m.estado("academico")["empresa"]), espera); self.assertEqual(m.conta, 3 if caso == "volta" else 0)
+                    if caso == "volta": self.assertGreater(d[0], 210); self.assertTrue(json.loads(open(r).read().splitlines()[-1])["empresa_restaurada"])
+                finally: s.shutdown(); s.server_close()
 
 class Janela(unittest.TestCase):
     """O bloco começa logo depois de um ping dos dois módulos e não começa par que o próximo ping alcançaria."""
