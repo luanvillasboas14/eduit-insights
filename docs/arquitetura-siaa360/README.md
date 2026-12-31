@@ -229,6 +229,9 @@ Outro modelo (Claude Sonnet) tentou refutar o estudo, sem ver o raciocínio que 
 | `politica_fila.py`, `test_politica.py` | protótipo das regras P0 a P4, só para a simulação |
 | `simulador.py` | capacidade, rajada, prioridade e sensibilidade |
 | `detector_mistura.py`, `test_detector.py` | decide se uma leitura da prova trouxe dado de outra pessoa |
+| `pausa_fila.py`, `test_pausa.py` | pausa da fila do painel, segurada pela própria prova, e os testes de queda |
+| `prova_paralela.py`, `test_prova.py` | programa da prova Acadêmico e Financeiro; sem autorização, só ensaio |
+| `siaa_simulado.py` | SIAA e session-api falsos, em 127.0.0.1, com 29 defeitos |
 | `ensaio_duas_sessoes.py` | duas session-api isoladas, sem rede externa: `python ensaio_duas_sessoes.py ../..` |
 | `../../ops/logins_e_sessoes.py` | efeito de logins novos sobre sessões vivas |
 
