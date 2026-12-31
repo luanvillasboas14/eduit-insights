@@ -2,7 +2,7 @@
 
 30/12/2026. Análise de código, sem acesso à produção e sem login. **Nada foi implementado.**
 Avalia a proposta de contrato da frente complementar (versão 1, de 30/12) contra a API `main` 9e577a0, o executor cd510af e os PRs 106 e 136 a 140, todos em rascunho.
-O que passa a valer entre as frentes está em [CONTRATO-ENTRE-FRENTES.md](CONTRATO-ENTRE-FRENTES.md).
+O que passa a valer entre as frentes está em [CONTRATO-ENTRE-FRENTES.md](CONTRATO-ENTRE-FRENTES.md), já na versão 3. Este parecer avaliou a versão 1.
 
 ## 1. Conclusão
 
@@ -70,7 +70,7 @@ O renovador atual fica parado enquanto uma prova roda. Para continuar dando sina
 |---|---|---|
 | 106, coleta sem login | rascunho; conflita com o executor atual em 3 arquivos | **necessário só em parte.** Extrair o modo sem login para um PR pequeno. A recuperação R3 e os módulos independentes não são necessários |
 | 136, contrato de sessões | documento | compatível. Campo desconhecido já deve ser ignorado |
-| 137, prova na mesma sessão | congelado em 883ef4a | complementar desligado nos dias de prova. Uma aprovação futura vale só para Acadêmico com Financeiro: **não cria uma terceira via** |
+| 137, prova na mesma sessão | em e6d7d1d, aguardando nova auditoria | complementar desligado nos dias de prova. Uma aprovação futura vale só para Acadêmico com Financeiro: **não cria uma terceira via** |
 | 138, duas sessões | protótipo | sem conflito |
 | 139, estado e gestor de contas | rascunho | o bloco `complementares` cabe: o leitor atual só confere os campos que conhece. As reservas do gestor recusam outros módulos. Se um dia ele for usado, o complementar terá de reservar a conta inteira |
 | 140, segunda conta | em espera | não é pré-requisito. Quando voltar, será ele a se ajustar ao executor da época. Conflita com o 106 em 4 arquivos |
