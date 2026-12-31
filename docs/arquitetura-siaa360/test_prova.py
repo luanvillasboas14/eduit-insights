@@ -109,7 +109,7 @@ class Limpa(unittest.TestCase):
 
 class Regras(unittest.TestCase):
     AG = datetime(2027, 1, 5, 14, 30, tzinfo=timezone(timedelta(hours=-3))); C = "a" * 40
-    A = {"plano": "piloto", "data": "2027-01-05", "inicio": "14:00", "fim": "15:00", "commit": C, "alunos": "e" * 64, "pausa": "f" * 64, "autorizado_por": "responsavel", "pausar_fila_do_painel": True, "insights_api_sem_uso": True, "acompanhante_presente": True}
+    A = {"plano": "piloto", "data": "2027-01-05", "inicio": "14:00", "fim": "15:00", "recuperacao_inicio": "14:00", "recuperacao_fim": "15:40", "commit": C, "alunos": "e" * 64, "pausa": "f" * 64, "autorizado_por": "responsavel", "pausar_fila_do_painel": True, "insights_api_sem_uso": True, "acompanhante_presente": True}
     def evidencia(self, plano="par", origem="real", commit=C, horas=2, ini=None, **k):
         """Registro como o da prova real, sem ter havido prova: só para testar a conferência."""
         g = pp.Registro(tela=lambda _: None); h = lambda m: (self.AG - timedelta(hours=horas) + timedelta(minutes=m)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"); q = {"origem": origem, "commit": commit, "autorizacao": "d" * 64}; n = pp.PARES[plano]
@@ -117,12 +117,20 @@ class Regras(unittest.TestCase):
         return "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in g.linhas)
     def aut(self, limpo=True, anterior="", agora=None, **k):
         if anterior == "": anterior = self.evidencia()
+        if "fim" in k and "recuperacao_fim" not in k: k["recuperacao_fim"] = (datetime.strptime(k["fim"], "%H:%M") + timedelta(minutes=40)).strftime("%H:%M")   # a janela de recuperação não pode ser o motivo da recusa
         return pp.conferir_autorizacao({**self.A, **k}, agora or self.AG, self.C, limpo, anterior)
     def test_autorizacao(self):
         self.assertEqual(self.aut(), [])
         for k in ({"data": "2027-01-04"}, {"fim": "14:20"}, {"commit": "b" * 40}, {"limpo": False}, {"autorizado_por": " "}, {"pausar_fila_do_painel": "sim"}, {"insights_api_sem_uso": False}, {"acompanhante_presente": False}, {"plano": "outro"}, {"alunos": "x"}, {"pausa": "x"}, {"extra": 1}):
             with self.subTest(k): self.assertTrue(self.aut(**k))
-        for h, m in ((7, 30), (8, 59), (23, 0)): self.assertTrue(self.aut(agora=self.AG.replace(hour=h, minute=m), inicio="00:00", fim="23:59"))
+        for h, m in ((7, 30), (8, 59)): self.assertEqual(self.aut(plano="par", anterior=None, agora=self.AG.replace(hour=h, minute=m), inicio="05:00", fim="10:00", recuperacao_inicio="10:00"), ["horario proibido: abertura ou limpeza do servidor"])
+    def test_janelas(self):
+        """A janela de recuperação é explícita, começa durante a da prova e acaba de 30 a 60 min depois. Sem isso, a prova nem começa."""
+        for k in ({"recuperacao_fim": "15:30"}, {"recuperacao_fim": "16:00"}, {"recuperacao_inicio": "15:00"}, {"recuperacao_inicio": "14:20"}, {"fim": "21:00", "recuperacao_fim": "22:00"}):
+            with self.subTest(k): self.assertEqual(self.aut(**k), [])
+        for k in ({"recuperacao_fim": "15:29"}, {"recuperacao_fim": "16:01"}, {"recuperacao_fim": "23:59"}, {"recuperacao_fim": "00:30"}, {"recuperacao_inicio": "13:59"}, {"recuperacao_inicio": "15:01"}, {"fim": "21:30", "recuperacao_fim": "22:10"}, {"recuperacao_fim": None}, {"recuperacao_fim": "25:00"}, {"recuperacao_inicio": "9:00"}, {"inicio": "15:00"}, {"inicio": "05:00", "fim": "06:00", "recuperacao_inicio": "05:00", "recuperacao_fim": "06:40"}):
+            with self.subTest(k): self.assertTrue(pp.conferir_janelas({**self.A, **k})); self.assertTrue(self.aut(**k)); self.assertTrue(pp.conferir_recuperacao({**self.A, "plano": "par", **k}, self.AG, self.C, True))
+        for falta in ("recuperacao_inicio", "recuperacao_fim"): self.assertEqual(pp.conferir_autorizacao({k: v for k, v in self.A.items() if k != falta}, self.AG, self.C, True), ["campos da autorizacao diferentes do esperado"])
     def test_cada_etapa_exige_a_anterior(self):
         E = self.evidencia; self.assertEqual(self.aut(plano="par", anterior=None), []); self.assertEqual(self.aut(plano="completa", fim="18:00", anterior=E("piloto")), [])
         for plano, ant in (("piloto", None), ("piloto", E(resultado="inconclusiva")), ("piloto", E(empresa_restaurada=False)), ("completa", E()), ("completa", E("piloto", empresa_restaurada=False)), ("completa", E("piloto", empresa_restaurada=None)), ("piloto", json.loads(E().splitlines()[-1]))):
@@ -308,30 +316,97 @@ class Primeira(unittest.TestCase):
                      mock.patch.object(pp, "Permissao", Regras.perm), mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", term), redirect_stdout(io.StringIO()):
                     self.assertEqual(pp.main(["real", "--autorizacao", a, "--alunos", al, "--pausa", pa, "--registro", os.path.join(t, "r")]), 2)
                 prova.assert_not_called(); self.assertFalse(os.path.exists(a + ".usada"))
-    def test_devolver_depois_que_o_programa_morreu(self):
-        P = ss.pessoas(2); P[0]["matriculas"].pop()
-        for caso, espera in (("volta", (0, "7")), ("sessao_trocada", (0, "7")), ("outra_autorizacao", (2, "12")), ("ja_devolvida", (0, "12")), ("sem_frase", (2, "12"))):
-            with self.subTest(caso), tempfile.TemporaryDirectory() as t:
-                m = ss.Mundo(P, original="7"); s = ss.servir(m); painel = ss.Painel(); base = f"http://127.0.0.1:{s.server_port}"; hoje = datetime.now(timezone(timedelta(hours=-3))).strftime("%Y-%m-%d")
-                try:
-                    a, r = os.path.join(t, "a"), os.path.join(t, "r"); open(a, "w").write(json.dumps({**Regras.A, "data": hoje})); f = pp.Vigia(base, "x").foto(); g = pp.Registro(r, lambda _: None)
-                    pa = os.path.join(t, "f"); open(pa, "w").write(json.dumps(PAUSA)); open(a, "w").write(json.dumps({**Regras.A, "data": hoje, "pausa": sha(pa)})); g({"etapa": "inicio", "origem": "real", "autorizacao": sha(a) if caso != "outra_autorizacao" else "0" * 64}); g({"etapa": "empresa", "original": "7", "sessao": pp._sessao(f)})
-                    if caso == "ja_devolvida": g({"etapa": "fim", "empresa_restaurada": True})
-                    m.estado("academico")["empresa"] = "12"; m.conta = 0
-                    if caso == "sessao_trocada": m.publica("academico")
-                    term = io.StringIO("nao\n" if caso == "sem_frase" else f"DEVOLVER EMPRESA {hoje}\n"); term.isatty = lambda: True; d = []; C = pp.Cliente
-                    with mock.patch.object(pp, "ler_pausa", lambda _: painel.pausa()), mock.patch.object(pp, "Cliente", lambda mod, ck, ev: C(mod, ck, ev, base)), mock.patch.object(pp, "PROIBIDO", ()), mock.patch.object(pp.time, "sleep", d.append), mock.patch.dict(os.environ, SIAA_SESSION_URL=base, SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", term), redirect_stdout(io.StringIO()):
-                        rc = pp.devolver(pp.Arquivo(a), pp.Arquivo(pa), r, d.append)
-                    self.assertEqual((rc, m.estado("academico")["empresa"]), espera); self.assertEqual(m.conta, 3 if caso == "volta" else 0)
-                    if caso == "volta": self.assertGreater(d[0], 205); self.assertTrue(json.loads(open(r).read().splitlines()[-1])["empresa_restaurada"])
-                    self.assertTrue(painel.livre(), "a fila tinha de ser liberada")
-                finally: s.shutdown(); s.server_close(); painel.fechar()
+
+class Recuperacao(unittest.TestCase):
+    """``devolver``: janela própria, uma execução, orçamento e pausa dentro da autorização. Prova das 14:00 às 15:00; recuperação das 14:00 às 15:40."""
+    def git(self, commit=Regras.C, sujo=""): return lambda *a: commit if a[0] == "rev-parse" else sujo
+    def setUp(self):
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.t = t.name; P = ss.pessoas(2); P[0]["matriculas"].pop()
+        self.m = ss.Mundo(P, original="7"); s = ss.servir(self.m); self.addCleanup(s.server_close); self.addCleanup(s.shutdown); self.painel = ss.Painel(); self.addCleanup(self.painel.fechar)
+        self.base = f"http://127.0.0.1:{s.server_port}"; self.a, self.pa, self.r = (os.path.join(self.t, x) for x in "afr"); open(self.pa, "w").write(json.dumps(PAUSA)); self.autoriza()
+        g = pp.Registro(self.r, lambda _: None); g({"etapa": "inicio", "origem": "real", "autorizacao": sha(self.a)}); g({"etapa": "empresa", "original": "7", "sessao": pp._sessao(pp.Vigia(self.base, "x").foto())}); self.m.estado("academico")["empresa"] = "12"; self.m.conta = 0
+    def autoriza(self, **k): open(self.a, "w").write(json.dumps({**Regras.A, "plano": "par", "pausa": sha(self.pa), **k}))
+    def reg(self, **d): pp.Registro(self.r, lambda _: None)(d)
+    def roda(self, hora="14:40:00", a=None, frase="DEVOLVER EMPRESA 2027-01-05", depois=None, ao_esperar=lambda: None, git=None, dia=5):
+        """Roda pelo ``main``. ``depois``: hora em que a frase acaba de ser digitada. Guarda esperas, minutos das pausas e a tela."""
+        h = [hora]; self.esperas, self.pausas, o, C = [], [], io.StringIO(), pp.Cliente
+        agora = lambda: datetime.strptime(f"2027-01-{dia:02} {h[0]}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone(timedelta(hours=-3)))
+        def digita(_): h[0] = depois or hora; return frase
+        def dorme(s): self.esperas.append(s); ao_esperar()
+        D = pp.devolver
+        with mock.patch.object(pp, "BR", agora), mock.patch.object(pp, "_git", git or self.git()), mock.patch.object(pp, "ler_pausa", lambda _, minutos: self.pausas.append(minutos) or self.painel.pausa(minutos)), mock.patch.object(pp, "Cliente", lambda mod, ck, ev: C(mod, ck, ev, self.base)), mock.patch.object(pp, "devolver", lambda *x, **k: D(*x, dormir=dorme, **k)), \
+             mock.patch.dict(os.environ, SIAA_SESSION_URL=self.base, SIAA_SESSION_TOKEN="x"), mock.patch("sys.stdin", mock.Mock(isatty=lambda: True)), mock.patch("builtins.input", digita), redirect_stdout(o):
+            try: rc = pp.main(["devolver", "--autorizacao", a or self.a, "--pausa", self.pa, "--registro", self.r])
+            finally: self.tela = o.getvalue(); self.assertTrue(self.painel.livre(), "a fila tinha de ser liberada")
+        return rc
+    def empresa(self): return self.m.estado("academico")["empresa"]
+    def intacto(self, pausas=0): self.assertEqual((self.m.conta, self.empresa(), len(self.pausas)), (0, "12", pausas)); self.assertFalse(os.path.exists(self.a + ".recuperada"))
+    def test_devolve(self):
+        self.assertEqual((self.roda(), self.empresa(), self.m.conta, self.pausas), (0, "7", 3, [15])); self.assertGreater(self.esperas[0], 205); self.assertLessEqual(self.esperas[0], 207); self.assertTrue(json.loads(open(self.r).read().splitlines()[-1])["empresa_restaurada"])
+    def test_fora_da_janela(self):
+        """O caso do Codex: a autorização da manhã deixava o ``devolver`` chegar à pausa às 11h. Nem a session-api é lida."""
+        for hora in ("11:00:00", "13:59:59", "15:30:44", "15:40:00", "16:10:00", "21:00:00"):
+            with self.subTest(hora), mock.patch.object(pp, "Vigia") as v: self.assertEqual(self.roda(hora), 2); self.intacto(); v.assert_not_called(); self.assertIn("RECUPERACAO NAO AUTORIZADA", self.tela)
+        self.assertEqual(self.roda(dia=6), 2); self.intacto()
+    def test_outra_autorizacao_das_9h30(self):
+        self.autoriza(inicio="09:30", fim="10:10", recuperacao_inicio="09:30", recuperacao_fim="10:50")
+        L = open(self.r).read().splitlines(); L[0] = json.dumps({**json.loads(L[0]), "autorizacao": sha(self.a)}); open(self.r, "w").write("\n".join(L) + "\n")
+        self.assertEqual(self.roda("11:00:00"), 2); self.intacto(); self.assertEqual(self.roda("10:50:00"), 2); self.intacto(); self.assertEqual((self.roda("10:12:00"), self.empresa()), (0, "7"))
+    def test_prova_que_acaba_no_fim_da_janela(self):
+        """Fim da prova às 15:00: a recuperação vale antes, na hora e depois, até caber inteira pela última vez."""
+        for hora in ("14:00:00", "14:59:59", "15:00:00", "15:30:43"):
+            with self.subTest(hora): self.assertEqual(pp.conferir_recuperacao({**Regras.A, "plano": "par"}, datetime.fromisoformat(f"2027-01-05T{hora}-03:00"), Regras.C, True), [])
+        self.assertEqual((self.roda("15:30:43"), self.empresa()), (0, "7")); self.assertAlmostEqual(self.pausas[0] * 60, 557)
+    def test_a_pausa_acaba_junto_com_a_janela(self): self.assertEqual(self.roda("15:28:00"), 0); self.assertEqual(self.pausas, [12])
+    def test_o_pior_caso_cabe(self):
+        """Conectar, confirmar, esperar, conferir a sessão, três pedidos no limite e a espera final, dentro da pausa mais curta permitida."""
+        f = pp.pf; gasto = f.ABRIR_S + f.VALIDADE_S + 207 + pp.FOTO_S + 3 * (f.VALIDADE_S + pp.UM_PEDIDO_S) + f.VALIDADE_S + 180; self.assertLessEqual(gasto + f.ABRIR_S, pp.RECUPERA_S); self.assertLess(pp.RECUPERA_S, 60 * pp.RECUPERA_DEPOIS_MIN[0])
+    def test_demorou_para_digitar(self): self.assertEqual(self.roda("15:20:00", depois="15:31:00"), 2); self.intacto()
+    def test_codigo_diferente(self):
+        for g in (self.git("b" * 40), self.git(sujo=" M x")): self.assertEqual(self.roda(git=g), 2); self.intacto()
+    def test_uma_execucao(self):
+        """Uma vez só, mesmo que a primeira tenha falhado, com a marca apagada ou com a autorização copiada para outro nome."""
+        self.m.defeito = "nao_restaura"; self.m.acabou = lambda: True; self.assertEqual(self.roda(), 1); n = self.m.conta; self.m.defeito = None; self.assertLessEqual(n, 3); self.assertIn("Nao ha segunda", self.tela)
+        copia = self.a + "2"; open(copia, "wb").write(open(self.a, "rb").read()); self.assertEqual((self.roda(), self.roda(a=copia)), (2, 2)); os.remove(self.a + ".recuperada"); self.assertEqual(self.roda(), 2); self.assertEqual((self.m.conta, self.pausas), (n, [])); self.assertIn("ja foi usada", self.tela)
+    def test_so_a_marca_ja_impede(self): open(self.a + ".recuperada", "w").close(); self.assertEqual((self.roda(), self.m.conta, self.pausas), (2, 0, []))
+    def test_dois_terminais(self):
+        """O outro terminal marca enquanto este digita: a fila é pausada e solta, sem nenhum pedido."""
+        A = pp.pf.Pausa.abrir
+        def abre(p): x = A(p); open(self.a + ".recuperada", "w").close(); return x
+        with mock.patch.object(pp.pf.Pausa, "abrir", abre): self.assertEqual((self.roda(), self.m.conta), (2, 0))
+    def test_antes_da_pausa_nada_se_gasta(self):
+        """Fila ocupada, frase errada, session-api fora ou renovação em curso: pode tentar de novo na janela."""
+        s = self.painel.pega(); self.assertTrue(s)
+        with mock.patch.object(self.painel, "livre", return_value=True): self.assertEqual(self.roda(), 1); self.intacto(1)
+        s.close(); self.assertEqual(self.roda(frase="nao"), 2); self.intacto()
+        for f in (mock.Mock(side_effect=pp.Parar("session_api_sem_resposta")), mock.Mock(return_value={"renovando": True})):
+            with mock.patch.object(pp.Vigia, "foto", f): self.assertEqual(self.roda(), 1); self.intacto()
+        self.assertEqual((self.roda(), self.empresa()), (0, "7"))
+    def test_sessao_trocada(self): self.m.publica("academico"); self.assertEqual((self.roda(), self.m.conta, self.pausas), (0, 0, []))
+    def test_registro_de_outra_ou_ja_devolvida(self):
+        self.reg(etapa="fim", empresa_restaurada=True); self.assertEqual(self.roda(), 0); self.intacto(); open(self.r, "w").write('{"etapa": "inicio", "origem": "real", "autorizacao": "' + "0" * 64 + '"}\n'); self.assertEqual(self.roda(), 2); self.intacto()
+    def test_autorizacao_retirada_durante_a_espera(self):
+        """Apagar ou mudar o arquivo durante os 207 s cancela antes do primeiro pedido."""
+        self.assertEqual(self.roda(ao_esperar=lambda: open(self.a, "a").write(" ")), 1); self.assertEqual((self.m.conta, self.empresa()), (0, "12"))
+    def test_autorizacao_retirada_entre_pedidos(self):
+        self.m.gatilho = lambda n: self.m.conta == 1 and open(self.a, "a").write(" "); self.assertEqual(self.roda(), 1); self.assertEqual(self.m.conta, 1); self.assertEqual(json.loads(open(self.r).read().splitlines()[-1])["motivo"], "autorizacao_encerrada")
+    def test_ctrl_c(self):
+        """Na espera, solta a fila na hora. No meio de um pedido, segura mais 3 min. Nos dois casos, a execução foi gasta."""
+        def para(): raise KeyboardInterrupt
+        self.assertRaises(KeyboardInterrupt, self.roda, ao_esperar=para); self.assertEqual((self.m.conta, len(self.esperas)), (0, 1)); self.assertEqual(self.roda(), 2)
+    def test_ctrl_c_no_meio_de_um_pedido(self):
+        P = pp.pi.Mensageiro.pedir
+        def pedir(s, metodo, url, *x, **k):
+            if "siaa_" in url: raise KeyboardInterrupt
+            return P(s, metodo, url, *x, **k)
+        with mock.patch.object(pp.pi.Mensageiro, "pedir", pedir): self.assertRaises(KeyboardInterrupt, self.roda)
+        self.assertEqual([round(x) for x in self.esperas], [207, 180])
 
 class Arquivos(unittest.TestCase):
     """Auditoria do Codex: o que foi conferido pela impressão tem de ser exatamente o que é usado."""
     def setUp(self):
         t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.t = t.name; P = ss.pessoas(2); P[0]["matriculas"].pop(); self.P = P
-        self.hoje = datetime.now(timezone(timedelta(hours=-3))).strftime("%Y-%m-%d"); self.al, self.pa = self.grava("p", P), self.grava("f", PAUSA); self.ant = self.grava("ant", {})
+        self.al, self.pa = self.grava("p", P), self.grava("f", PAUSA); self.ant = self.grava("ant", {})
         self.a = self.grava("a", {**Regras.A, "plano": "par", "alunos": sha(self.al), "pausa": sha(self.pa)}); self.r = os.path.join(self.t, "r")
     def grava(self, n, x): f = os.path.join(self.t, n); open(f, "w").write(json.dumps(x)); return f
     OUTROS = {"p": [{"id": "p1", "matriculas": [{"rgm": "9999999", "inst": "18", "empresa": "12"}]}], "f": {"comando": ["outro"], "trava": ""}, "a": {"plano": "completa"}, "ant": [1], "r": {"etapa": "inicio"}}
@@ -381,11 +456,11 @@ class Arquivos(unittest.TestCase):
         with mock.patch.object(pp, "algum_mudou", return_value=False): rc, _, ab, P = self.real(ao_digitar=troca)
         self.assertEqual((rc, ab, P), (0, [PAUSA["comando"]], [(self.P, PAUSA["comando"])]))
     def recupera(self, ao_digitar=lambda: None):
-        self.a = self.grava("a", {**Regras.A, "data": self.hoje, "pausa": sha(self.pa)}); o, abertas = io.StringIO(), []
+        self.a = self.grava("a", {**Regras.A, "plano": "par", "pausa": sha(self.pa)}); o, abertas = io.StringIO(), []
         if os.path.exists(self.r): os.remove(self.r)
         g = pp.Registro(self.r, lambda _: None); g({"etapa": "inicio", "origem": "real", "autorizacao": sha(self.a)}); g({"etapa": "empresa", "original": "7", "sessao": "a" * 64})
-        def digita(_): ao_digitar(); return f"DEVOLVER EMPRESA {self.hoje}"
-        with mock.patch.object(pp.pf.Pausa, "abrir", lambda s: abertas.append(s.comando) or "fila_ocupada"), mock.patch.object(pp, "PROIBIDO", ()), mock.patch.object(pp, "Vigia") as v, mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), \
+        def digita(_): ao_digitar(); return "DEVOLVER EMPRESA 2027-01-05"
+        with mock.patch.object(pp.pf.Pausa, "abrir", lambda s: abertas.append(s.comando) or "fila_ocupada"), mock.patch.object(pp, "BR", lambda: Regras.AG), mock.patch.object(pp, "_git", lambda *a: Regras.C if a[0] == "rev-parse" else ""), mock.patch.object(pp, "_sem_o_que_devolver", return_value=None), mock.patch.object(pp, "_devolver") as v, mock.patch.dict(os.environ, SIAA_SESSION_URL="http://127.0.0.1:9", SIAA_SESSION_TOKEN="x"), \
              mock.patch("sys.stdin", mock.Mock(isatty=lambda: True)), mock.patch("builtins.input", digita), redirect_stdout(o): rc = pp.main(["devolver", "--autorizacao", self.a, "--pausa", self.pa, "--registro", self.r])
         v.assert_not_called(); return rc, o.getvalue(), abertas
     def test_recuperacao(self):

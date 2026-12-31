@@ -120,13 +120,28 @@ Quando o tempo se esgota do nosso lado, o SIAA pode terminar o pedido depois. A 
 |---|---|
 | Quero parar | **Ctrl+C uma vez.** Nenhum pedido novo começa, o que está em andamento termina e a empresa é devolvida. Não fechar a janela |
 | Terminou com `empresa_restaurada: true` | nada: a fila é solta sozinha |
-| Terminou com `empresa_restaurada: false` | rodar `devolver` (abaixo), que pausa a fila de novo |
+| Terminou com `empresa_restaurada: false` | rodar `devolver` (abaixo) uma vez, na janela de recuperação; ele pausa a fila de novo |
 | A janela fechou ou o computador caiu | rodar `devolver`. A fila volta ao normal em cerca de 40 s |
 | `pausa_perdida` | nada, se a empresa voltou; senão, `devolver` |
 | `sessao_recusada`, `geracao_mudou` ou `renovacao_em_curso` | a sessão da prova já não é a em uso: não há o que devolver. Não forçar renovação; o automático segue sozinho |
 | `pedido_sem_resposta: true` | esperar: o programa segura a fila por mais 3 min |
 
-`python prova_paralela.py devolver --autorizacao A.json --pausa F.json --registro R.jsonl` pausa a fila, espera o que faltar para 207 s desde o último registro, confere se a sessão ainda é a mesma e faz até 3 pedidos. Exige pessoa no terminal, a mesma autorização e o mesmo dia. Autorizar a prova inclui esta recuperação.
+`python prova_paralela.py devolver --autorizacao A.json --pausa F.json --registro R.jsonl` pausa a fila, espera o que faltar para 207 s desde o último registro, confere se a sessão ainda é a mesma e faz até 3 pedidos. Exige pessoa no terminal, a mesma autorização, o mesmo commit e a **janela de recuperação**, escrita à parte.
+
+### Janela de recuperação
+A autorização traz duas janelas: `inicio` e `fim`, para a prova, e `recuperacao_inicio` e `recuperacao_fim`, só para o `devolver`. Uma não vale pela outra.
+
+| Regra | Motivo |
+|---|---|
+| Começa dentro da janela da prova | se a prova cair cedo, a empresa volta logo. As duas nunca rodam juntas: disputam a mesma trava da fila |
+| Acaba de 30 a 60 min depois do fim da prova | mesmo que ela termine no último minuto, sobra tempo para reagir. O teto evita uma autorização que valha o dia todo |
+| Não entra em horário proibido | igual à prova |
+| Só começa se restarem 557 s | é o pior caso inteiro: conectar, esperar 207 s, três pedidos no limite e segurar a fila no fim |
+| A pausa da fila nunca passa do fim da janela | perto do fim, ela é menor que 15 min |
+| **Uma execução**, gasta quando a fila é pausada | marcada em `A.json.recuperada` e no registro da prova. Falhou depois disso, não há outra |
+| Conferida antes de cada pedido | mudar ou apagar a autorização para no pedido seguinte |
+
+Fila ocupada, frase errada, session-api fora do ar ou renovação em curso não gastam a execução: nada foi pausado nem consultado, e dá para tentar de novo dentro da janela.
 
 ## 4. Vereditos (`detector_mistura.py`)
 | Veredito | Significa | Ação |
@@ -168,6 +183,8 @@ Também param a prova: tela de login, redirecionamento, erro do SIAA, geração 
   "data": "AAAA-MM-DD",
   "inicio": "14:00",
   "fim": "15:00",
+  "recuperacao_inicio": "14:00",
+  "recuperacao_fim": "15:40",
   "commit": "SHA completo revisado",
   "alunos": "impressão do arquivo de alunos",
   "pausa": "impressão do arquivo da pausa",
@@ -225,7 +242,7 @@ O ensaio passa pelo mesmo código da prova real, por HTTP em `127.0.0.1`.
 | Pausa da fila perdida, em qualquer ponto | inconclusiva; para no pedido seguinte e só devolve com a pausa retomada |
 | Pings repetidos, SIAA lento, tela instável, alunos iguais, sessão ou geração duvidosa, coluna ou total diferente | inconclusiva |
 
-Testes: `python -m unittest test_prova.Conteudo`, e o mesmo com `Primeira`, `Sessao`, `Devolucao`, `Limpa`, `Regras`, `Janela` e `Telas`, e `test_pedido_isolado`, com um servidor local que responde devagar, e `test_pausa` (`Consulta`, `Volta`, `Ponta` e `Janela`), com um painel que disputa a trava. Podem rodar ao mesmo tempo, em 1 a 2 min. Em máquina muito carregada, os testes de prazo curto podem falhar sozinhos.
+Testes: `python -m unittest test_prova.Conteudo`, e o mesmo com `Primeira`, `Recuperacao`, `Sessao`, `Devolucao`, `Limpa`, `Regras`, `Janela` e `Telas`, e `test_pedido_isolado`, com um servidor local que responde devagar, e `test_pausa` (`Consulta`, `Volta`, `Ponta` e `Janela`), com um painel que disputa a trava. Podem rodar ao mesmo tempo, em 1 a 2 min. Em máquina muito carregada, os testes de prazo curto podem falhar sozinhos.
 
 ## 8. O que só a prova real dirá
 - Se as telas verdadeiras passam pelo leitor do programa. Ele foi feito pela estrutura conhecida; uma diferença para a prova em vez de virar lista vazia.

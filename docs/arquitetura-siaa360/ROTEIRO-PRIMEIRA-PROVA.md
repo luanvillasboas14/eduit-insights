@@ -12,7 +12,7 @@ Versão para auditoria. **Nada aqui foi executado.** Endereços, nomes de contê
 
 **Tem de ser conferido de novo na hora.** Esse estado muda.
 
-## Janela recomendada: 09:30 às 10:10
+## Janela recomendada: 09:30 às 10:10. Recuperação: 09:30 às 10:50
 Depois da abertura das 07:30 e, pelo uso visto em um dia, antes do movimento do painel. É pouca evidência: conferir a fila na hora.
 
 ## Condições na hora. Qualquer "não" adia
@@ -44,7 +44,7 @@ A pausa dura no máximo 15 min: 10 de prova, até 3 de espera final e folga. No 
 | Sessão caiu ou renovação começou | a empresa não é devolvida: a sessão já é outra | não insistir nem renovar à mão; o automático segue |
 | `pedido_sem_resposta: true` | a fila fica presa por mais 3 min antes de ser solta | esperar |
 
-`devolver` só age se o registro for desta autorização e do mesmo dia, e se a sessão ainda for a mesma. Pede outra frase, **pausa a fila de novo**, espera 207 s desde o último registro e faz até 3 pedidos. Sem conseguir a pausa, não pede nada.
+`devolver` tem **janela própria** na autorização (`recuperacao_inicio` e `recuperacao_fim`) e roda **uma vez**. Só age com o mesmo commit, com o registro desta autorização e se a sessão ainda for a mesma. Recusa se faltarem menos de 557 s para o fim da janela, porque não caberia inteiro. Com o fim às 10:50, a última hora para começar é 10:40:43. Pede outra frase, **pausa a fila de novo**, espera 207 s desde o último registro e faz até 3 pedidos. Sem conseguir a pausa, não pede nada e não gasta a execução.
 
 ## Pausa da fila (`pausa_fila.py`)
 O painel não tem botão de pausa. Antes de falar com o SIAA, cada consulta dele pega uma trava no banco, que dura enquanto a conexão durar. A prova segura essa mesma trava. Não muda código, configuração nem dado do painel.
@@ -65,7 +65,7 @@ Os 40 s existem para cobrir o último pedido, que pode levar 27 s, mais os 5 s d
 
 **Retomar:** a cada 10 s, enquanto ainda couber uma devolução inteira nos 600 s. Os tetos não mudam: 85 pedidos de consulta e 6 de devolução.
 
-**Retomar não renova os 15 min:** eles contam da primeira tentativa de pausar, com quantas retomadas houver. A pausa retomada recebe só o que sobrou, e sem tempo para uma devolução inteira ela nem é tentada. 20 s ficam de fora para cobrir a conexão, então o tempo útil é de 14 min 40 s. O comando `devolver` é outra execução, com outra frase: tem os próprios 15 min.
+**Retomar não renova os 15 min:** eles contam da primeira tentativa de pausar, com quantas retomadas houver. A pausa retomada recebe só o que sobrou, e sem tempo para uma devolução inteira ela nem é tentada. 20 s ficam de fora para cobrir a conexão, então o tempo útil é de 14 min 40 s. O comando `devolver` é outra execução, com outra frase: tem os próprios 15 min, cortados no fim da janela de recuperação.
 
 ### Risco que resta
 - **Pedido já enviado quando o banco cai.** Ele não pode ser chamado de volta. Por até 27 s pode coincidir com uma consulta do painel. O resultado sai inconclusivo, mas a consulta do painel pode ter sido afetada.
@@ -93,4 +93,4 @@ Fica fora de qualquer repositório, e a impressão dele entra na autorização. 
 O código dos dois lados está em `pausa_fila.py`, sem partes ocultas além dessa função.
 
 ## O que a autorização precisa dizer
-Data e horário, commit, dois alunos, a impressão do arquivo da pausa, até 91 pedidos em 10 min (85 de consulta e até 6 de devolução), a pausa da fila por até 15 min e a recuperação, com nova pausa e até 3 pedidos.
+Data, as duas janelas (prova e recuperação), commit, dois alunos, a impressão do arquivo da pausa, até 91 pedidos em 10 min (85 de consulta e até 6 de devolução), a pausa da fila por até 15 min e uma única recuperação, com nova pausa e até 3 pedidos.

@@ -3,7 +3,7 @@
 python prova_paralela.py simulado [par|piloto|completa] [--defeito NOME]     ensaio contra o SIAA simulado, em 127.0.0.1
 python prova_paralela.py conferir --autorizacao A.json --alunos P.json --pausa F.json     só confere a autorização; não toca em nada
 python prova_paralela.py real --autorizacao A.json --alunos P.json --pausa F.json --registro R.jsonl     PROVA REAL; exige pessoa no terminal
-python prova_paralela.py devolver --autorizacao A.json --pausa F.json --registro R.jsonl     só se a prova acabou sem devolver a empresa; exige pessoa no terminal
+python prova_paralela.py devolver --autorizacao A.json --pausa F.json --registro R.jsonl     só se a prova acabou sem devolver a empresa; uma vez, na janela de recuperação; exige pessoa no terminal
 
 A própria prova pausa a fila do painel e confirma a pausa antes de cada pedido ao SIAA (pausa_fila.py).
 
@@ -29,6 +29,8 @@ UM_PEDIDO_S, FOTO_S = PEDIDO_S + pi.ENCERRAR_S, LEITURA_S + pi.ENCERRAR_S   # co
 PAUSA_MIN, RETOMAR_S = 15, 10   # duração da pausa: 10 min de prova, 3 de espera final e folga; intervalo entre tentativas de retomar uma pausa perdida
 DEVOLVER, TENTATIVAS = 3, 2    # pedidos para devolver a empresa; vezes que tenta
 RESERVA_FIM_S = UM_PEDIDO_S + QUARENTENA_S + TENTATIVAS * (FOTO_S + DEVOLVER * UM_PEDIDO_S)   # 397 s: último pedido, espera e as DUAS tentativas inteiras
+RECUPERA_S = 2 * pf.ABRIR_S + pf.VALIDADE_S + UM_PEDIDO_S + QUARENTENA_S + FOTO_S + DEVOLVER * (UM_PEDIDO_S + pf.VALIDADE_S) + pf.VALIDADE_S + QUARENTENA_S + 10   # 557 s: o ``devolver`` inteiro, no pior caso, até soltar a fila
+RECUPERA_DEPOIS_MIN = (30, 60)   # a janela de recuperação acaba de 30 a 60 min depois da janela da prova
 PING_FRESCO_S, PING_MINIMO_S, PING_FOLGA_S = 90, 300, 90   # o keepalive sonda a cada 5 a 8 min; o bloco começa logo depois de um ping
 SL, LS, SS = ("selecao", "leitura"), ("leitura", "selecao"), ("selecao", "selecao")   # (op no Acadêmico, op no Financeiro)
 
@@ -534,8 +536,12 @@ def conferir_pessoas(ps, nome):
     if nome == "completa" and not any(m.get("presencial") for m in ms): e.append("precisa de uma pessoa presencial")
     return e
 PROIBIDO = (("06:30", "09:00"), ("22:00", "24:00"))   # abertura e limpeza do servidor
-def restante(a, agora):
-    """Segundos até o fim da autorização ou até o próximo horário proibido. Zero fora da data ou da janela."""
+HORA = r"([01]\d|2[0-3]):[0-5]\d"
+JANELA_PROVA, JANELA_RECUPERACAO = ("inicio", "fim"), ("recuperacao_inicio", "recuperacao_fim")
+CAMPOS = {"plano", "data", *JANELA_PROVA, *JANELA_RECUPERACAO, "commit", "alunos", "pausa", "autorizado_por", "pausar_fila_do_painel", "insights_api_sem_uso", "acompanhante_presente"}
+def restante(a, agora, janela=JANELA_PROVA):
+    """Segundos até o fim da janela ou até o próximo horário proibido. Zero fora da data ou da janela."""
+    a = {"data": a["data"], "inicio": a[janela[0]], "fim": a[janela[1]]}
     h = agora.strftime("%H:%M"); s = lambda x: int(x[:2]) * 3600 + int(x[3:]) * 60
     if a["data"] != agora.strftime("%Y-%m-%d") or not a["inicio"] <= h < a["fim"] or any(i <= h < f for i, f in PROIBIDO): return 0
     return min([s(a["fim"])] + [s(i) for i, _ in PROIBIDO if i > h]) - (agora.hour * 3600 + agora.minute * 60 + agora.second)
@@ -553,9 +559,9 @@ def algum_mudou(*arquivos):
     print("Um dos arquivos mudou depois de conferido. Nada foi pausado nem consultado."); return True
 class Permissao:
     """A autorização vale durante a prova toda: relê o arquivo e o relógio a cada pergunta. Apagar ou mudar o arquivo encerra a prova."""
-    def __init__(self, arquivo, agora=lambda: datetime.now(timezone(timedelta(hours=-3)))): self.arq, self.agora, self.a = arquivo, agora, arquivo.json()
+    def __init__(self, arquivo, agora=lambda: datetime.now(timezone(timedelta(hours=-3))), janela=JANELA_PROVA): self.arq, self.agora, self.a, self.janela = arquivo, agora, arquivo.json(), janela
     def __call__(self):
-        return 0 if self.arq.mudou() else restante(self.a, self.agora())
+        return 0 if self.arq.mudou() else restante(self.a, self.agora(), self.janela)
 EVIDENCIA_DIAS, OBSERVACAO_MIN = 7, 60
 def conferir_evidencia(texto, plano, commit, agora):
     """Impedimentos do registro da etapa anterior, lido inteiro. Só serve prova REAL, do mesmo commit, recente, aprovada e com a empresa devolvida.
@@ -582,21 +588,44 @@ def conferir_evidencia(texto, plano, commit, agora):
     if fim.get("pausa") != "mantida": e.append("a etapa anterior nao teve a fila pausada do comeco ao fim")
     if fim.get("empresa_restaurada") is not True: e.append("a etapa anterior nao devolveu a empresa")
     return e
-def conferir_autorizacao(a, agora, commit, limpo, anterior=None):
-    """Lista de impedimentos. Vazia = pode. ``agora`` no horário de Brasília. ``anterior``: o texto inteiro do registro da etapa anterior."""
-    e = []; campos = {"plano", "data", "inicio", "fim", "commit", "alunos", "pausa", "autorizado_por", "pausar_fila_do_painel", "insights_api_sem_uso", "acompanhante_presente"}
-    if set(a) != campos: return ["campos da autorizacao diferentes do esperado"]
+def conferir_janelas(a):
+    """As duas janelas, sem olhar o relógio. A de recuperação começa durante a da prova, para não haver espera se ela cair cedo, e acaba depois."""
+    h = [a[k] for k in JANELA_PROVA + JANELA_RECUPERACAO]
+    if not all(isinstance(x, str) and re.fullmatch(HORA, x) for x in h): return ["horario invalido nas janelas"]
+    i, f, ri, rf = (int(x[:2]) * 60 + int(x[3:]) for x in h); e = []
+    if not i < f: e.append("janela da prova invalida")
+    if not i <= ri <= f: e.append("a recuperacao precisa comecar dentro da janela da prova")
+    if not RECUPERA_DEPOIS_MIN[0] <= rf - f <= RECUPERA_DEPOIS_MIN[1]: e.append("a recuperacao precisa acabar de %d a %d min depois da janela da prova" % RECUPERA_DEPOIS_MIN)
+    if any(h[2] < y and x < h[3] for x, y in PROIBIDO): e.append("a janela de recuperacao entra em horario proibido")
+    return e
+def conferir_comum(a, agora, commit, limpo):
+    """O que vale para a prova e para a recuperação. As janelas já foram conferidas."""
+    e = []
     if a["plano"] not in LIMITES: e.append("plano desconhecido")
     if a["data"] != agora.strftime("%Y-%m-%d"): e.append("autorizacao de outro dia")
-    if not (re.fullmatch(r"\d\d:\d\d", a["inicio"]) and re.fullmatch(r"\d\d:\d\d", a["fim"]) and a["inicio"] <= agora.strftime("%H:%M") < a["fim"]): e.append("fora do horario autorizado")
-    elif any(i <= agora.strftime("%H:%M") < f for i, f in PROIBIDO): e.append("horario proibido: abertura ou limpeza do servidor")
-    elif a["plano"] in LIMITES and restante(a, agora) < LIMITES[a["plano"]]["janela"]: e.append("o tempo que resta da janela e menor que o minimo do plano")
-    if not re.fullmatch(r"[0-9a-f]{40}", a["commit"]) or a["commit"] != commit: e.append("commit diferente do autorizado")
+    if not re.fullmatch(r"[0-9a-f]{40}", str(a["commit"])) or a["commit"] != commit: e.append("commit diferente do autorizado")
     if not re.fullmatch(r"[0-9a-f]{64}", str(a["alunos"])): e.append("falta a impressao do arquivo de alunos")
     if not re.fullmatch(r"[0-9a-f]{64}", str(a["pausa"])): e.append("falta a impressao do arquivo da pausa")
     if not limpo: e.append("codigo alterado depois do commit")
     if not str(a["autorizado_por"]).strip(): e.append("sem responsavel")
-    e += [f"{k} nao confirmado" for k in ("pausar_fila_do_painel", "insights_api_sem_uso", "acompanhante_presente") if a[k] is not True]
+    return e + [f"{k} nao confirmado" for k in ("pausar_fila_do_painel", "insights_api_sem_uso", "acompanhante_presente") if a[k] is not True]
+def conferir_recuperacao(a, agora, commit, limpo):
+    """Impedimentos do ``devolver``. Só vale a janela de recuperação: a da prova não serve, nem o resto do dia."""
+    if not isinstance(a, dict) or set(a) != CAMPOS: return ["campos da autorizacao diferentes do esperado"]
+    if e := conferir_janelas(a): return e
+    e = conferir_comum(a, agora, commit, limpo); r = restante(a, agora, JANELA_RECUPERACAO)
+    if a["plano"] in LIMITES and not LIMITES[a["plano"]]["unica"]: e.append("a recuperacao so cobre a primeira prova")
+    if r == 0: e.append(f"fora da janela de recuperacao ({a['recuperacao_inicio']} as {a['recuperacao_fim']})")
+    elif r < RECUPERA_S: e.append(f"faltam menos de {RECUPERA_S} s para o fim da janela de recuperacao: nao cabe inteira")
+    return e
+def conferir_autorizacao(a, agora, commit, limpo, anterior=None):
+    """Lista de impedimentos. Vazia = pode. ``agora`` no horário de Brasília. ``anterior``: o texto inteiro do registro da etapa anterior."""
+    if not isinstance(a, dict) or set(a) != CAMPOS: return ["campos da autorizacao diferentes do esperado"]
+    if e := conferir_janelas(a): return e
+    e = conferir_comum(a, agora, commit, limpo)
+    if not a["inicio"] <= agora.strftime("%H:%M") < a["fim"]: e.append("fora do horario autorizado")
+    elif any(i <= agora.strftime("%H:%M") < f for i, f in PROIBIDO): e.append("horario proibido: abertura ou limpeza do servidor")
+    elif a["plano"] in LIMITES and restante(a, agora) < LIMITES[a["plano"]]["janela"]: e.append("o tempo que resta da janela e menor que o minimo do plano")
     quer = LIMITES.get(a["plano"], {}).get("antes")
     if quer: e += conferir_evidencia(anterior, quer, commit, agora)
     return e
@@ -614,42 +643,60 @@ def esperar_pela_vez(vigia, dizer=print, agora=lambda: datetime.now(timezone.utc
         if n % 6 == 0: dizer(f"Esperando o proximo ping (o ultimo foi ha {i:.0f} s). Nada foi consultado no SIAA.")
         dormir(5)
     return "sem_ping"
-def ler_pausa(arquivo): d = arquivo.json(); return pf.Pausa([x.replace("CARREGAR", pf.CARREGAR) for x in d["comando"]], d["trava"], PAUSA_MIN)
+def ler_pausa(arquivo, minutos=PAUSA_MIN): d = arquivo.json(); return pf.Pausa([x.replace("CARREGAR", pf.CARREGAR) for x in d["comando"]], d["trava"], minutos)
 def soltar(pausa, incerto, dormir=time.sleep):
     """Libera a fila. Com pedido sem resposta, espera antes: o SIAA ainda pode terminá-lo. Ctrl+C libera na hora."""
     try:
         if incerto and pausa.confirmar(): print("Um pedido ficou sem resposta: seguro a fila por mais 3 min. Ctrl+C libera agora."); dormir(max(0, min(QUARENTENA_S, pausa.restante() - 10)))
     except KeyboardInterrupt: pass
     pausa.soltar(); print("Fila liberada.")
-def devolver(arq_aut, arq_pausa, registro, dormir=time.sleep):
-    """Recuperação: o programa morreu depois de trocar a empresa. Só vale com a mesma sessão e com a fila pausada por este comando. No máximo 3 pedidos."""
-    aut = arq_aut.json()
-    if aut.get("pausa") != arq_pausa.sha: print("O arquivo da pausa nao e o autorizado. Nada foi consultado."); return 2
-    try: arq_reg = Arquivo(registro); L = [json.loads(x) for x in arq_reg.texto().splitlines()]; ini = L[0]; emp = next((x for x in L if x["etapa"] == "empresa"), None)
+BR = lambda: datetime.now(timezone(timedelta(hours=-3)))
+def devolver(arq_aut, arq_pausa, registro, dormir=time.sleep, agora=BR):
+    """Recuperação: o programa morreu depois de trocar a empresa. Só vale na janela de recuperação, com a mesma sessão e com a fila pausada por este comando.
+    Uma execução por autorização, gasta quando a fila é pausada; antes disso nada mudou e pode ser chamada de novo. No máximo 3 pedidos."""
+    try: aut = arq_aut.json(); e = conferir_recuperacao(aut, agora(), _git("rev-parse", "HEAD"), _git("status", "--porcelain", "--untracked-files=no") == "")
+    except (ValueError, TypeError, KeyError): print("Autorizacao ilegivel. Nada foi consultado."); return 2
+    if e: print("RECUPERACAO NAO AUTORIZADA:"); [print(" -", x) for x in e]; return 2
+    if aut["pausa"] != arq_pausa.sha: print("O arquivo da pausa nao e o autorizado. Nada foi consultado."); return 2
+    try: arq_reg = Arquivo(registro); L = [json.loads(x) for x in arq_reg.texto().splitlines()]; ini = L[0]; emp = next((x for x in L if x["etapa"] == "empresa"), None); ultimo = arq_reg.f.stat().st_mtime
     except (OSError, ValueError, LookupError, TypeError): print("Registro ilegivel. Nada foi consultado."); return 2
     if ini.get("origem") != "real" or ini.get("autorizacao") != arq_aut.sha: print("O registro nao e desta autorizacao. Nada foi consultado."); return 2
     if emp is None or any(x.get("empresa_restaurada") is True for x in L): print("Nada a devolver."); return 0
-    br = datetime.now(timezone(timedelta(hours=-3)))
-    if aut["data"] != br.strftime("%Y-%m-%d") or any(i <= br.strftime("%H:%M") < f for i, f in PROIBIDO): print("Fora do dia da autorizacao ou em horario proibido. Nada foi consultado."); return 2
-    frase = f"DEVOLVER EMPRESA {aut['data']}"
-    if not sys.stdin.isatty() or input(f"Ate 3 pedidos ao SIAA; a fila do painel sera pausada. Digite {frase}: ").strip() != frase: print("Cancelado. Nada foi consultado."); return 2
-    if algum_mudou(arq_aut, arq_pausa, arq_reg): return 2
-    pausa = ler_pausa(arq_pausa)
-    if m := pausa.abrir(): print("Nao devolvida:", m, "- nada foi consultado no SIAA. Tente de novo em instantes."); return 1
-    falha = None
-    try: rc, falha = _devolver(emp, registro, pausa, dormir); return rc
-    finally: soltar(pausa, falha in ("sem_resposta", "pedido_nao_encerrou"), dormir)
-def _devolver(emp, registro, pausa, dormir):
-    dormir(max(0, QUARENTENA_S + UM_PEDIDO_S - (time.time() - Path(registro).stat().st_mtime)))   # um pedido de antes ainda pode terminar
+    gasta = Path(str(arq_aut.f) + ".recuperada")
+    if gasta.exists() or any(x["etapa"] in ("recuperacao", "devolucao") for x in L): print("A recuperacao desta autorizacao ja foi usada. Nada foi consultado."); return 2
     v = Vigia(os.environ["SIAA_SESSION_URL"], os.environ["SIAA_SESSION_TOKEN"])
+    if m := _sem_o_que_devolver(v, emp): print(m[1], "Nada foi pausado, e a recuperacao nao foi gasta."); return m[0]   # só a session-api: nada de pausar a fila à toa
+    frase = f"DEVOLVER EMPRESA {aut['data']}"
+    if not sys.stdin.isatty() or input(f"Uma unica vez, ate 3 pedidos ao SIAA; a fila do painel sera pausada. Digite {frase}: ").strip() != frase: print("Cancelado. Nada foi consultado."); return 2
+    if algum_mudou(arq_aut, arq_pausa, arq_reg): return 2
+    perm = Permissao(arq_aut, agora, JANELA_RECUPERACAO); sobra = perm()   # a pessoa pode ter demorado para digitar
+    if sobra < RECUPERA_S: print("A janela de recuperacao ja nao comporta a devolucao. Nada foi pausado nem consultado."); return 2
+    pausa = ler_pausa(arq_pausa, min(PAUSA_MIN, sobra / 60)); estado = {"incerto": False}   # a pausa nunca passa do fim da janela
+    if m := pausa.abrir(): pausa.soltar(); print("Nao devolvida:", m, "- nada foi consultado no SIAA e a recuperacao nao foi gasta. Da para tentar de novo dentro da janela."); return 1
+    try:
+        try: gasta.touch(exist_ok=False); Registro(registro)({"etapa": "recuperacao"})   # nas duas marcas: copiar a autorizacao com outro nome nao da outra execucao
+        except OSError: print("A recuperacao ja foi usada ou nao pode ser marcada. Nada foi consultado."); return 2
+        return _devolver(emp, registro, pausa, perm, ultimo, estado, dormir)
+    finally: soltar(pausa, estado["incerto"], dormir)
+def _sem_o_que_devolver(v, emp):
     try: f = v.foto()
-    except Parar as e: print("Nao devolvida:", e.motivo); return 1, None
-    if f["renovando"]: print("Nao devolvida: renovacao em curso."); return 1, None
-    if _sessao(f) != emp["sessao"]: print("A sessao ja foi trocada: nada a devolver."); return 0, None
-    n = iter(range(DEVOLVER)); c = Cliente("academico", v.cookies["academico"], threading.Event()); c.contador = lambda: "pausa_perdida" if not pausa.confirmar() else "teto_de_pedidos" if next(n, None) is None else None
-    falha = restaurar(c, dm.nova_chave(), emp["original"])
+    except Parar as e: return 1, f"Nao devolvida: {e.motivo}."
+    if f["renovando"]: return 1, "Nao devolvida: renovacao em curso."
+    if _sessao(f) != emp["sessao"]: return 0, "A sessao ja foi trocada: nada a devolver."
+def _devolver(emp, registro, pausa, perm, ultimo, estado, dormir):
+    espera = QUARENTENA_S + UM_PEDIDO_S; dormir(min(espera, max(0, espera - (time.time() - ultimo))))   # um pedido de antes ainda pode terminar
+    v = Vigia(os.environ["SIAA_SESSION_URL"], os.environ["SIAA_SESSION_TOKEN"])
+    if m := _sem_o_que_devolver(v, emp): print(m[1]); return m[0]
+    if perm() < DEVOLVER * (UM_PEDIDO_S + pf.VALIDADE_S): print("Nao devolvida: a autorizacao acabou ou mudou durante a espera. Nada foi consultado no SIAA."); return 1
+    n = iter(range(DEVOLVER)); c = Cliente("academico", v.cookies["academico"], threading.Event())
+    def contador():
+        if perm() < UM_PEDIDO_S + pf.VALIDADE_S: return "autorizacao_encerrada"
+        if not pausa.confirmar(): return "pausa_perdida"
+        if next(n, None) is None: return "teto_de_pedidos"
+        estado["incerto"] = True   # Ctrl+C no meio de um pedido: o SIAA ainda pode termina-lo
+    c.contador = contador; falha = restaurar(c, dm.nova_chave(), emp["original"]); estado["incerto"] = falha in ("sem_resposta", "pedido_nao_encerrou")
     if falha is None and not pausa.confirmar(): falha = "pausa_perdida"
-    Registro(registro)({"etapa": "devolucao", "empresa_restaurada": falha is None, "motivo": falha}); print("Empresa devolvida." if falha is None else f"Nao devolvida: {falha}"); return (0 if falha is None else 1), falha
+    Registro(registro)({"etapa": "devolucao", "empresa_restaurada": falha is None, "motivo": falha}); print("Empresa devolvida." if falha is None else f"Nao devolvida: {falha}. Nao ha segunda execucao: avise os administradores."); return 0 if falha is None else 1
 
 def main(argv=None):
     logging.disable(logging.CRITICAL)     # requests e urllib3 escreveriam o endereço, que tem a matrícula
@@ -665,7 +712,7 @@ def main(argv=None):
         return 0 if fim["resultado"] == "aprovada" else 1
     if a.modo == "devolver":
         if not a.autorizacao or not a.registro or not a.pausa or not (os.environ.get("SIAA_SESSION_URL") and os.environ.get("SIAA_SESSION_TOKEN")): print("faltam --autorizacao, --pausa, --registro, SIAA_SESSION_URL ou SIAA_SESSION_TOKEN"); return 2
-        return devolver(Arquivo(a.autorizacao), Arquivo(a.pausa), a.registro)
+        return devolver(Arquivo(a.autorizacao), Arquivo(a.pausa), a.registro, agora=BR)
     if not a.autorizacao or not a.alunos or not a.pausa: print("faltam --autorizacao, --alunos e --pausa"); return 2
     arqs = arq_aut, arq_al, arq_pausa, arq_ant = [Arquivo(f) if f else None for f in (a.autorizacao, a.alunos, a.pausa, a.anterior)]; aut, ps = arq_aut.json(), arq_al.json(); br = datetime.now(timezone(timedelta(hours=-3)))
     ant = arq_ant.texto() if arq_ant else None; usada = Path(a.autorizacao + ".usada")
@@ -680,7 +727,7 @@ def main(argv=None):
     if a.registro and Path(a.registro).exists(): e.append("o registro ja existe: use um arquivo novo")
     if not (os.environ.get("SIAA_SESSION_URL") and os.environ.get("SIAA_SESSION_TOKEN")): e.append("sem SIAA_SESSION_URL ou SIAA_SESSION_TOKEN")
     if e: print("NAO AUTORIZADO:"); [print(" -", x) for x in e]; return 2
-    if a.modo == "conferir": print("Autorizacao em ordem. Nada foi consultado."); return 0
+    if a.modo == "conferir": print(f"Autorizacao em ordem. Nada foi consultado. Prova: {aut['inicio']} as {aut['fim']}; recuperacao, se precisar: {aut['recuperacao_inicio']} as {aut['recuperacao_fim']}."); return 0
     if not a.registro: print("falta --registro"); return 2
     frase = f"AUTORIZO {aut['plano'].upper()} {aut['data']}"
     if not sys.stdin.isatty(): print("Cancelado: precisa de uma pessoa no terminal. Nada foi consultado."); return 2
@@ -706,7 +753,7 @@ def _rodar(a, aut, ps, vigia, perm, pausa, usada, t0):
     except OSError: print("Autorizacao ja usada. Nada foi consultado."); return 2
     prova = Prova(ps, vigia, Cliente, Registro(a.registro), aut["plano"], restante=perm, origem="real", commit=aut["commit"], autorizacao=perm.arq.sha, t0=t0, pausa=pausa)
     signal.signal(signal.SIGINT, prova.interromper); fim = prova.rodar()
-    if not fim.get("empresa_restaurada", True): print("A empresa NAO voltou. Rode: devolver, com os mesmos arquivos.")
+    if not fim.get("empresa_restaurada", True): print(f"A empresa NAO voltou. Rode devolver, com os mesmos arquivos, uma vez e ate as {aut['recuperacao_fim']}. O comando recusa se faltarem menos de {RECUPERA_S} s.")
     return fim
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8"); raise SystemExit(main())
