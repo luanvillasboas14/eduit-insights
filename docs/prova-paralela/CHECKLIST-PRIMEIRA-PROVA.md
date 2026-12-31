@@ -1,6 +1,6 @@
 # Checklist executivo: primeira prova real de Acadêmico e Financeiro
 
-30/12/2026. **Não executada e não autorizada.** Programa congelado no PR 137, commit `883ef4affaef7ba24b1b776361b079f11aa9f3c7`.
+30/12/2026. **Não executada e não autorizada.** Programa no PR 137, commit `e6d7d1d8f6c8e38df222b776bbcbe408ae199126`. O anterior, 883ef4a, **não serve mais**: nele a recuperação não tinha janela própria.
 Qualquer commit novo no PR 137 invalida este checklist e a autorização.
 
 **O que a prova responde:** se o SIAA aceita um aluno aberto no Acadêmico e outro no Financeiro, na mesma sessão, sem misturar os dois.
@@ -9,11 +9,11 @@ Qualquer commit novo no PR 137 invalida este checklist e a autorização.
 ## 1. Pré-requisitos
 
 ### Antes do dia
-- [x] Codex auditou o commit acima: 103 testes aprovados em Linux.
+- [ ] Codex auditou o commit acima, com os testes em Linux. Aqui passaram no Windows; a auditoria anterior valia para o 883ef4a.
 - [ ] Texto da seção 7 preenchido e enviado por quem autoriza.
 - [ ] Dois alunos escolhidos (seção 2), em arquivo fora de qualquer repositório.
 - [ ] Arquivo da pausa preenchido, também fora de repositório.
-- [ ] Arquivo de autorização com data, janela, commit e as impressões dos dois arquivos.
+- [ ] Arquivo de autorização com data, **as duas janelas**, commit e as impressões dos dois arquivos.
 - [ ] Frente do painel e administradores avisados do horário e do efeito.
 - [ ] Confirmado que nenhum outro sistema usa a sessão, incluindo a `insights-api`.
 - [ ] Nenhuma coleta de módulo complementar prevista no dia. A pausa da fila **não** segura o executor.
@@ -44,7 +44,14 @@ Escolher por consultas que já foram feitas. **Não fazer consulta nova só para
 
 ## 3. Janela recomendada
 
-**Terça-feira, 05/01/2027, das 09:30 às 10:10.**
+**Terça-feira, 05/01/2027.**
+
+| Janela | Horário | Serve para |
+|---|---|---|
+| Prova | **09:30 às 10:10** | `real`. Só começa até as 10:00, porque precisa de 10 min |
+| Recuperação | **09:30 às 10:50** | só `devolver`, uma vez. Só começa até as 10:40:43, porque precisa de 557 s |
+
+As duas começam juntas para que a empresa possa ser devolvida logo, se a prova cair cedo. Não rodam ao mesmo tempo: disputam a mesma trava da fila. Se a prova usar o último minuto, ainda sobram 30 min para começar a recuperação. **Depois das 10:50 nada roda**, nem com a mesma autorização.
 
 | Opção | Avaliação |
 |---|---|
@@ -73,7 +80,9 @@ O horário vem depois da abertura e, pelo uso visto em um único dia, antes do m
 | Quero parar | Ctrl+C **uma vez** e esperar | o pedido em curso acaba em até 27 s, a empresa é devolvida e a fila é solta |
 | Fila ocupada no início | nada | o programa sai sem consultar; a autorização continua valendo na janela |
 | Pausa da fila perdida | nada | para sozinho, tenta pausar de novo e devolver a empresa. Resultado inconclusivo |
-| `empresa_restaurada: false`, ou janela fechada por engano | rodar `devolver` uma vez, no mesmo dia, digitando a frase que ele mostra | nova pausa de até 15 min, espera de 207 s e até 3 pedidos |
+| `empresa_restaurada: false`, ou janela fechada por engano | rodar `devolver` **uma vez, até as 10:40**, digitando a frase que ele mostra | nova pausa de até 15 min, espera de 207 s e até 3 pedidos |
+| `devolver` diz que a execução não foi gasta (fila ocupada, session-api fora, renovação em curso) | tentar de novo dentro da janela | nada foi consultado no SIAA |
+| Passou das 10:40 sem devolver | não rodar nem mudar a autorização | avisar administradores para conferirem a empresa selecionada |
 | `devolver` não conseguiu | não insistir | avisar administradores para conferirem a empresa selecionada antes de consultar |
 | Sessão caiu ou renovação começou | **não** usar Renovar agora nem Liberar | o automático segue; `devolver` não se aplica, porque a sessão já é outra |
 | `pedido_sem_resposta: true` | esperar | a fila fica presa por mais 3 min |
@@ -103,15 +112,21 @@ O horário vem depois da abertura e, pelo uso visto em um único dia, antes do m
 
 Copiar, preencher os espaços e enviar. As duas impressões aparecem no modo `conferir`.
 
-> Autorizo **uma única execução** da primeira prova real entre Acadêmico e Financeiro, plano "par", em **05/01/2027, das 09:30 às 10:10**, com o programa do PR 137 no commit **883ef4affaef7ba24b1b776361b079f11aa9f3c7**, na sessão já aberta da conta principal.
+> Autorizo **uma única execução** da primeira prova real entre Acadêmico e Financeiro, plano "par", em **05/01/2027, das 09:30 às 10:10**, com o programa do PR 137 no commit **e6d7d1d8f6c8e38df222b776bbcbe408ae199126**, na sessão já aberta da conta principal.
 >
-> Autorizo, somente nessa janela:
+> Autorizo:
 > 1. até 85 consultas e até 6 pedidos para devolver a empresa, em até 10 minutos a partir da frase que vou digitar, com os dois alunos do arquivo de impressão **____________**;
 > 2. a pausa da fila de consultas do painel por até 15 minutos, com o arquivo de impressão **____________**;
-> 3. se a empresa não for devolvida, uma única execução da recuperação no mesmo dia, com nova pausa de até 15 minutos e até 3 pedidos.
+> 3. se a empresa não for devolvida, **uma única execução** da recuperação (`devolver`), **somente entre 09:30 e 10:50 do mesmo dia**, com nova pausa de até 15 minutos, que acaba no máximo às 10:50, e até 3 pedidos.
 >
 > Confirmo que a insights-api estará sem uso, que os administradores foram avisados e que **____________** estará no terminal do começo ao fim.
 >
 > **Não autorizo** login, MFA, Renovar agora, Liberar, logout, repetição da prova, outras etapas, mudança de configuração, merge ou deploy. Se qualquer condição do checklist não for atendida, esta autorização perde a validade sem execução.
 
 No momento da prova, a pessoa responsável ainda digita `AUTORIZO PAR 2027-01-05`, em até 30 s. Mudou o dia: mudam a data do texto, a do arquivo e a da frase.
+
+No arquivo de autorização, os horários ficam assim:
+
+```json
+"data": "2027-01-05", "inicio": "09:30", "fim": "10:10", "recuperacao_inicio": "09:30", "recuperacao_fim": "10:50"
+```
